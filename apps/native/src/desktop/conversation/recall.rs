@@ -11,7 +11,7 @@ pub(super) struct Copying {
     _job: sent::CopyJob,
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn recalling(&self) -> bool {
         self.conversation.recall.is_some()
     }
@@ -22,13 +22,13 @@ impl Tab {
 }
 
 impl Desktop {
-    pub(super) fn recall_candidate(
+    pub(super) fn recall_candidate<'a>(
         &self,
         key: TabId,
         via: Recall,
-        cx: &Cx,
-    ) -> Option<&HistoryItem> {
-        let tab = self.tabs.get(&key)?;
+        cx: &'a Cx,
+    ) -> Option<&'a HistoryItem> {
+        let tab = self.tab(key, cx)?;
         let row = self.summary(key, cx)?;
         let control = &tab.history.as_ref()?.control;
         if !self.submissions.read(cx).online
@@ -63,17 +63,17 @@ impl Desktop {
         })
     }
 
-    fn recall_source(
+    fn recall_source<'a>(
         &self,
         key: TabId,
         via: Recall,
         w: &mut Window,
-        cx: &mut Cx,
-    ) -> Option<&HistoryItem> {
+        cx: &'a mut Cx,
+    ) -> Option<&'a HistoryItem> {
         if !self.active_conversation(key, cx)
             || self.pages.is_expanded()
             || self.pages_covered(w, cx)
-            || !self.tabs.get(&key)?.input.focus_handle(cx).is_focused(w)
+            || !self.tab(key, cx)?.input.focus_handle(cx).is_focused(w)
         {
             return None;
         }
@@ -96,21 +96,21 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let Some(item) = self.recall_source(key, via, w, cx) else {
+        let Some(item) = self.recall_source(key, via, w, cx).cloned() else {
             return false;
         };
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let generation = tab.generation;
         if tab
             .conversation
             .recall
             .as_ref()
-            .is_some_and(|r| r.generation == generation && r.source.as_ref() == item)
+            .is_some_and(|r| r.generation == generation && r.source.as_ref() == &item)
         {
             return true;
         }
         let source = Arc::new(item.clone());
-        self.tabs.get_mut(&key).unwrap().cancel_recall();
+        self.tabs[&key].as_mut(cx).cancel_recall();
         self.edit_in_place(key, cx);
         let item = source.clone();
         let epoch = self.model.read(cx).snapshot.epoch.clone();
@@ -126,18 +126,22 @@ impl Desktop {
             cx,
             move |cancelled| via.prepare(engine, &read_epoch, &read, cancelled),
             move |this, result, w, cx| {
-                let Some(tab) = this.tabs.get_mut(&key) else {
+                let Some(view) = this.tabs.get(&key) else {
                     return;
                 };
-                tab.cancel_recall();
+                view.update(cx, |tab, _| {
+                    tab.cancel_recall();
+                });
                 cx.notify();
+                let tab = view.read(cx);
+
                 if tab.generation == generation
                     && this.model.read(cx).snapshot.epoch == epoch
                     && this.recall_source(key, via, w, cx) == Some(item.as_ref())
                 {
                     this.install_recall(key, result, w, cx);
                 } else if this.active_conversation(key, cx)
-                    && this.tabs[&key].draft == Draft::default()
+                    && this.tabs[&key].read(cx).draft == Draft::default()
                 {
                     this.notices.show(
                         "The session changed. Review the latest message before trying again."
@@ -147,7 +151,7 @@ impl Desktop {
                 }
             },
         );
-        self.tabs.get_mut(&key).unwrap().conversation.recall = Some(Copying {
+        self.tabs[&key].as_mut(cx).conversation.recall = Some(Copying {
             generation,
             source,
             _job: job,
@@ -178,39 +182,40 @@ impl Desktop {
             );
             return;
         }
-        let tab = self.tabs.get_mut(&key).unwrap();
-        let draft = Draft {
-            text: std::mem::take(&mut copies.text),
-            attachment_ids: copies
-                .files
-                .metadata()
-                .iter()
-                .map(|f| f.id.clone())
-                .collect(),
-            // Only local chips survive. Never import the sent Skill selection.
-            skills: tab.draft.skills.clone(),
-            comments: tab.draft.comments.clone(),
-        };
-        // Transfer every handle together, only after the draft is durable.
-        if let Err(error) = self.composers.edit(&tab.editor, &draft) {
-            self.notices
-                .show(format!("Draft could not be saved. {error}"), cx);
-            return;
-        }
-        tab.draft_files.extend(
-            copies
-                .files
-                .adopt()
-                .into_iter()
-                .map(edits::DraftFile::prepared),
-        );
-        tab.saving = Default::default();
-        tab.draft = draft;
-        let visible = navigation::editor_text(&tab.draft.text);
-        let end = visible.len();
-        tab.input.update(cx, |editor, cx| {
-            editor.set_value(visible, w, cx);
-            editor.set_selected_range(end..end, cx);
+        self.tabs[&key].update(cx, |tab, cx| {
+            let draft = Draft {
+                text: std::mem::take(&mut copies.text),
+                attachment_ids: copies
+                    .files
+                    .metadata()
+                    .iter()
+                    .map(|f| f.id.clone())
+                    .collect(),
+                // Only local chips survive. Never import the sent Skill selection.
+                skills: tab.draft.skills.clone(),
+                comments: tab.draft.comments.clone(),
+            };
+            // Transfer every handle together, only after the draft is durable.
+            if let Err(error) = self.composers.edit(&tab.editor, &draft) {
+                self.notices
+                    .show(format!("Draft could not be saved. {error}"), cx);
+                return;
+            }
+            tab.draft_files.extend(
+                copies
+                    .files
+                    .adopt()
+                    .into_iter()
+                    .map(edits::DraftFile::prepared),
+            );
+            tab.saving = Default::default();
+            tab.draft = draft;
+            let visible = navigation::editor_text(&tab.draft.text);
+            let end = visible.len();
+            tab.input.update(cx, |editor, cx| {
+                editor.set_value(visible, w, cx);
+                editor.set_selected_range(end..end, cx);
+            });
         });
     }
 }

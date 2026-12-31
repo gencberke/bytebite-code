@@ -59,7 +59,7 @@ impl Page {
         recovery::target(&self.session, &self.workspace, &self.path)
     }
 
-    fn current(&self, tab: &Tab, verify_path: bool) -> bool {
+    fn current(&self, tab: &Conversation, verify_path: bool) -> bool {
         let Origin::Reply { index, .. } = &self.origin else {
             return self.current_file(tab);
         };
@@ -120,14 +120,19 @@ impl Cards {
         !self.entries.is_empty()
     }
 
-    pub(super) fn retain_current(&mut self, tabs: &HashMap<TabId, Tab>, model: &Model) {
+    pub(super) fn retain_current(
+        &mut self,
+        tabs: &HashMap<TabId, Entity<Conversation>>,
+        model: &Model,
+        cx: &App,
+    ) {
         self.entries.retain(|_, card| {
             model
                 .session(&card.page.session)
                 .is_some_and(|s| s.archive.is_none() && s.workspace == card.page.workspace)
                 && tabs
                     .get(&card.page.tab)
-                    .is_some_and(|t| card.page.current(t, false))
+                    .is_some_and(|t| card.page.current(t.read(cx), false))
         });
         self.validate();
     }
@@ -235,8 +240,7 @@ impl Desktop {
             || self.state(cx).popover.is_some()
             || window.has_active_dialog(cx)
             || self.state(cx).visible_tabs(&self.tabs).any(|key| {
-                self.tabs
-                    .get(&key)
+                self.tab(key, cx)
                     .is_some_and(|tab| tab.media.read(cx).gallery_open())
             })
     }
@@ -253,14 +257,13 @@ impl Desktop {
                 s.id == page.session && s.archive.is_none() && s.workspace == page.workspace
             })
             && self
-                .tabs
-                .get(&page.tab)
+                .tab(page.tab, cx)
                 .is_some_and(|tab| page.current(tab, verify))
     }
 
     pub(super) fn prune_pages(&mut self, key: TabId, cx: &mut Cx) {
         let before = self.pages.entries.len();
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             self.pages.remove_tab(key);
             return;
         };
@@ -296,7 +299,7 @@ impl Desktop {
     }
 
     pub(super) fn inspect(&mut self, key: TabId, path: String, window: &mut Window, cx: &mut Cx) {
-        if self.tabs.get(&key).is_none_or(|t| t.session.is_none())
+        if self.tab(key, cx).is_none_or(|t| t.session.is_none())
             || !self.state(cx).visible_tabs(&self.tabs).any(|t| t == key)
         {
             return;

@@ -60,7 +60,7 @@ struct Traversal {
     superseded: bool,
 }
 
-impl Tab {
+impl Conversation {
     pub(super) fn set_archive(
         &mut self,
         entry: Option<bytebite_code_native_client::workspace_access::LocalArchiveEntry>,
@@ -120,9 +120,8 @@ impl Navigation {
 impl Desktop {
     pub(super) fn cancel_selection_for(&mut self, session: &str, cx: &App) {
         let active = self
-            .tabs
-            .get(&self.state(cx).focused_tab())
-            .and_then(Tab::ordinary_session);
+            .tab(self.state(cx).focused_tab(), cx)
+            .and_then(Conversation::ordinary_session);
         self.navigation
             .cancel_unavailable(active, |id| id == session);
     }
@@ -173,31 +172,33 @@ impl Desktop {
             window,
             move |this, input, event: &InputEvent, window, cx| {
                 if this
-                    .tabs
-                    .get(&key)
+                    .tab(key, cx)
                     .is_none_or(|tab| tab.archive.is_some() || !tab.editor.loaded())
                 {
                     return;
                 }
                 if matches!(event, InputEvent::Blur | InputEvent::Change)
-                    && this.tabs[&key].recalling()
+                    && this.tabs[&key].read(cx).recalling()
                 {
-                    this.tabs.get_mut(&key).unwrap().cancel_recall();
+                    this.tabs[&key].as_mut(cx).cancel_recall();
                     cx.notify();
                 }
                 match event {
                     InputEvent::Change => {
-                        let value = input.read(cx).text();
-                        let tab = this.tabs.get_mut(&key).unwrap();
+                        let value = input.read(cx).text().to_string();
+                        let tab = this.tabs[&key].read(cx);
                         if crate::commands::split_session_references(&tab.draft.text).0 != value {
-                            tab.draft.text = edited_text(&tab.draft.text, String::from(value));
-                            let visible =
-                                crate::commands::split_session_references(&tab.draft.text).0;
-                            if visible != value {
-                                input.update(cx, |editor, cx| {
-                                    editor.set_value(visible.to_owned(), window, cx)
-                                });
-                            }
+                            this.tabs[&key].update(cx, |tab, cx| {
+                                tab.draft.text = edited_text(&tab.draft.text, value.clone());
+                                let visible =
+                                    crate::commands::split_session_references(&tab.draft.text).0;
+                                if visible != value {
+                                    input.update(cx, |editor, cx| {
+                                        editor.set_value(visible.to_owned(), window, cx)
+                                    });
+                                }
+                            });
+
                             this.edit_in_place(key, cx);
                             if !this.is_side(key, cx) {
                                 this.schedule_save(key, window, cx);
@@ -277,7 +278,7 @@ impl Desktop {
         .detach();
         self.tabs.insert(
             key,
-            Tab {
+            cx.new(|cx| Conversation {
                 editor_attempt: None,
                 archive: None,
                 archive_restore: None,
@@ -309,7 +310,7 @@ impl Desktop {
                 list,
                 expanded: HashSet::new(),
                 pending_branch: None,
-            },
+            }),
         );
         self.restore_draft_files(key, cx);
         Some(key)
@@ -317,8 +318,7 @@ impl Desktop {
 
     pub(super) fn reopen_draft(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let Some(tab) = self
-            .tabs
-            .get_mut(&key)
+            .tab(key, cx)
             .filter(|tab| !tab.editor.loaded() && tab.archive.is_none())
         else {
             return;
@@ -335,12 +335,15 @@ impl Desktop {
                 return;
             }
         };
-        tab.editor = state.editor;
-        tab.draft = state.draft;
-        tab.set_uncertain(state.uncertain, &self.composers);
-        tab.input.update(cx, |input, cx| {
-            input.set_value(editor_text(&tab.draft.text), window, cx)
+        self.tabs[&key].update(cx, |tab, cx| {
+            tab.editor = state.editor;
+            tab.draft = state.draft;
+            tab.set_uncertain(state.uncertain, &self.composers);
+            tab.input.update(cx, |input, cx| {
+                input.set_value(editor_text(&tab.draft.text), window, cx)
+            });
         });
+
         self.restore_draft_files(key, cx);
         cx.notify();
     }
@@ -371,10 +374,12 @@ impl Desktop {
             self.focus.focus(window, cx);
             return;
         }
-        if let Some(tab) = self.tabs.get(&self.state(cx).active).filter(|tab| {
+        if let Some(tab) = self.tab(self.state(cx).active, cx).filter(|tab| {
             tab.archive.is_none() && !self.composer_read_only(self.state(cx).active, cx)
         }) {
-            tab.input.update(cx, |editor, cx| editor.focus(window, cx));
+            tab.input
+                .clone()
+                .update(cx, |editor, cx| editor.focus(window, cx));
         } else {
             self.focus.focus(window, cx);
         }
@@ -420,9 +425,10 @@ impl Desktop {
         let existing = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .find_map(|(&k, t)| (t.session.as_ref() == Some(&session)).then_some(k));
         let key = if let Some(key) = existing {
-            if self.tabs[&key].archive.is_none() {
+            if self.tabs[&key].read(cx).archive.is_none() {
                 self.notices
                     .show("Finish closing the previous session tab first.".into(), cx);
                 self.sync_surface(w, cx);
@@ -441,10 +447,11 @@ impl Desktop {
             }
             key
         };
-        let tab = self.tabs.get_mut(&key).unwrap();
-        tab.set_archive(Some(entry), &self.submissions, cx);
-        tab.history = None;
-        tab.list.reset(0);
+        self.tabs[&key].update(cx, |tab, cx| {
+            tab.set_archive(Some(entry), &self.submissions, cx);
+            tab.history = None;
+            tab.list.reset(0);
+        });
         self.load(key, None, w, cx);
         self.reveal_tab(cx);
         self.activate(key, w, cx);
@@ -550,9 +557,12 @@ impl Desktop {
         let existing = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .find_map(|(&key, tab)| (tab.session == session).then_some(key));
         let key = if let Some(key) = existing {
-            if self.state(cx).layout.pane(key).is_none() || self.tabs[&key].archive.is_some() {
+            if self.state(cx).layout.pane(key).is_none()
+                || self.tabs[&key].read(cx).archive.is_some()
+            {
                 return;
             }
             key
@@ -611,7 +621,7 @@ impl Desktop {
         if self.readers.contains(key) {
             return self.focus_reader(key, window, cx);
         }
-        let Some(target) = self.tabs.get(&key) else {
+        let Some(target) = self.tab(key, cx) else {
             return;
         };
         let session_id = target.session.clone();
@@ -635,8 +645,8 @@ impl Desktop {
             self.set_search(None, cx);
             if self
                 .tabs
-                .get_mut(&self.state(cx).active)
-                .is_some_and(Tab::cancel_message_copies)
+                .get(&self.state(cx).active)
+                .is_some_and(|view| view.update(cx, |tab, _| tab.cancel_message_copies()))
             {
                 self.copy_cancelled(cx);
             }
@@ -687,6 +697,7 @@ impl Desktop {
                 && let Some(session) = self
                     .tabs
                     .get(&active)
+                    .map(|v| v.read(cx))
                     .filter(|tab| tab.archive.is_none())
                     .and_then(|tab| tab.session.as_ref())
             {
@@ -729,9 +740,8 @@ impl Desktop {
         if self.navigation.pending.is_some()
             || self.navigation.deferred_selection
             || self
-                .tabs
-                .get(&self.state(cx).active)
-                .and_then(Tab::ordinary_session)
+                .tab(self.state(cx).active, cx)
+                .and_then(Conversation::ordinary_session)
                 .is_some()
         {
             self.reselect_active(cx);
@@ -758,7 +768,7 @@ impl Desktop {
             self.request_selection(None, None, cx);
             return;
         }
-        let Some(tab) = self.tabs.get(&self.state(cx).active) else {
+        let Some(tab) = self.tab(self.state(cx).active, cx) else {
             return;
         };
         self.request_selection(self.selection_target(tab.session.clone(), cx), None, cx);
@@ -769,8 +779,7 @@ impl Desktop {
             return;
         }
         let Some(tab) = self
-            .tabs
-            .get(&self.state(cx).active)
+            .tab(self.state(cx).active, cx)
             .filter(|tab| tab.archive.is_none())
         else {
             return;
@@ -887,8 +896,7 @@ impl Desktop {
                 if !self.state(cx).on_remote_tab()
                     && self.navigation.index == index
                     && self
-                        .tabs
-                        .get(&self.state(cx).active)
+                        .tab(self.state(cx).active, cx)
                         .is_some_and(|t| t.session == receipt.session_id)
                 {
                     return;
@@ -899,8 +907,7 @@ impl Desktop {
             self.reselect_active(cx);
         } else if let Some(receipt) = accepted
             && self
-                .tabs
-                .get(&self.state(cx).active)
+                .tab(self.state(cx).active, cx)
                 .is_some_and(|t| t.session == receipt.session_id)
         {
             self.record_active_place(cx);
@@ -939,7 +946,7 @@ impl Desktop {
                 .reader_for(key)
                 .is_none_or(|r| r.read(cx).can_close(cx));
         }
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return false;
         };
         if tab.input.read(cx).is_composing() {
@@ -963,9 +970,9 @@ impl Desktop {
         self.ready_to_remove(key, cx) && (self.readers.contains(key) || self.persist(key, cx))
     }
 
-    pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Tab> {
-        let mut tab = self.tabs.remove(&key)?;
-        tab.set_archive(None, &self.submissions, cx);
+    pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Entity<Conversation>> {
+        let tab = self.tabs.remove(&key)?;
+        tab.update(cx, |tab, cx| tab.set_archive(None, &self.submissions, cx));
         Some(tab)
     }
 
@@ -1046,8 +1053,7 @@ impl Desktop {
             next = layout;
         } else {
             let other = if self
-                .tabs
-                .get(&self.state(cx).active)
+                .tab(self.state(cx).active, cx)
                 .is_some_and(|t| t.session.is_some())
             {
                 None
@@ -1099,6 +1105,7 @@ impl Desktop {
                 Some(
                     self.tabs
                         .iter()
+                        .map(|(key, view)| (key, view.read(cx)))
                         .find_map(|(&key, t)| (t.session.as_ref() == Some(session)).then_some(key))
                         .unwrap_or(self.next_tab),
                 )

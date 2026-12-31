@@ -47,11 +47,11 @@ impl Source {
     // revision, byte count, or skills that will be copied.
     fn resolve<'a>(
         &self,
-        desktop: &'a Desktop,
+        desktop: &Desktop,
         window: &Window,
-        cx: &App,
+        cx: &'a App,
     ) -> Option<&'a HistoryTextValue> {
-        let tab = desktop.tabs.get(&self.key)?;
+        let tab = desktop.tab(self.key, cx)?;
         let history = tab.history.as_ref()?;
         if !window.is_window_active()
             || !window.is_visible()
@@ -109,7 +109,8 @@ fn with_skills(prefix: &str, text: String) -> Result<String, String> {
 impl Desktop {
     pub(in crate::desktop) fn cancel_pending_copies(&mut self, cx: &mut Cx) {
         let mut interrupted = false;
-        for tab in self.tabs.values_mut() {
+        for view in self.tabs.values() {
+            let mut tab = view.as_mut(cx);
             if let Some(pending) = tab.conversation.copying.take() {
                 interrupted |= pending.intent.is_current();
             }
@@ -135,7 +136,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let p = transcript(Palette::current(cx));
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let source = Source {
             key,
             generation: tab.generation,
@@ -162,6 +163,7 @@ impl Desktop {
             let mounted = window.use_keyed_state(format!("lease-{name}"), cx, |_, _| Arc::new(()));
             Arc::downgrade(mounted.read(cx))
         });
+        let tab = self.tabs[&key].read(cx);
         let feedback = tab
             .conversation
             .copied
@@ -185,9 +187,12 @@ impl Desktop {
                 this.copy_cancelled(cx);
                 return;
             };
-            let state = &mut this.tabs.get_mut(&key).unwrap().conversation;
-            state.copying = None;
-            state.copied = None;
+            this.tabs[&key].update(cx, |tab, _| {
+                let state = &mut tab.conversation;
+                state.copying = None;
+                state.copied = None;
+            });
+
             let name = name.clone();
             if value.complete {
                 this.finish_message_copy(
@@ -229,8 +234,10 @@ impl Desktop {
                     .and_then(|text| with_skills(&prefix, text))
                 },
                 move |this, result, w, cx| {
-                    if let Some(tab) = this.tabs.get_mut(&key) {
-                        tab.conversation.copying = None;
+                    if let Some(view) = this.tabs.get(&key) {
+                        view.update(cx, |tab, _| {
+                            tab.conversation.copying = None;
+                        });
                         cx.notify();
                     }
                     if !intent.is_current() {
@@ -245,7 +252,7 @@ impl Desktop {
                     this.finish_message_copy(key, name, intent, result, cx);
                 },
             );
-            state.copying = Some(Pending {
+            this.tabs[&key].as_mut(cx).conversation.copying = Some(Pending {
                 name: pending_name,
                 intent: pending_intent,
                 _job: job,
@@ -266,7 +273,7 @@ impl Desktop {
         result: Result<String, String>,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
         if !intent.is_current() {
@@ -277,21 +284,23 @@ impl Desktop {
             self.notices.first(error.clone(), cx);
         }
         let at = Instant::now();
-        tab.conversation.copied = Some((name, at, result));
+        view.update(cx, |tab, _| {
+            tab.conversation.copied = Some((name, at, result));
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1200))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(tab) = this.tabs.get_mut(&key)
+                if let Some(tab) = this.tab(key, cx)
                     && tab
                         .conversation
                         .copied
                         .as_ref()
                         .is_some_and(|(_, stamp, _)| *stamp == at)
                 {
-                    tab.conversation.copied = None;
+                    this.tabs[&key].as_mut(cx).conversation.copied = None;
                     cx.notify();
                 }
             });

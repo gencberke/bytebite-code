@@ -100,8 +100,9 @@ impl Scope {
         key: TabId,
         turn: &TurnOverview,
         revision: Revision,
+        cx: &App,
     ) -> Option<Self> {
-        let tab = desktop.tabs.get(&key)?;
+        let tab = desktop.tab(key, cx)?;
         let history = tab.history.as_ref()?;
         let scope = Self {
             key,
@@ -111,7 +112,7 @@ impl Scope {
             turn: turn.id.clone(),
             revision,
         };
-        scope.mounted(desktop).then_some(scope)
+        scope.mounted(desktop, cx).then_some(scope)
     }
 
     // Keep the cursor when reopening the same session in this tab. Reads
@@ -120,8 +121,8 @@ impl Scope {
         (self.key, &self.epoch, &self.session, &self.turn)
     }
 
-    fn mounted(&self, desktop: &Desktop) -> bool {
-        let Some(tab) = desktop.tabs.get(&self.key) else {
+    fn mounted(&self, desktop: &Desktop, cx: &App) -> bool {
+        let Some(tab) = desktop.tab(self.key, cx) else {
             return false;
         };
         let Some(history) = &tab.history else {
@@ -192,8 +193,7 @@ impl Scope {
     fn ready(&self, desktop: &Desktop, cx: &App) -> bool {
         desktop.model.read(cx).snapshot.epoch == self.epoch
             && desktop
-                .tabs
-                .get(&self.key)
+                .tab(self.key, cx)
                 .is_some_and(|tab| tab.generation == self.generation && tab.opening.is_none())
     }
 
@@ -206,15 +206,14 @@ impl Scope {
         load: impl FnOnce(&LocalWorkspace, &Scope, &dyn Fn() -> bool) -> Result<T, String>
         + Send
         + 'static,
-        finish: impl FnOnce(&mut Desktop, T) -> U + 'static,
+        finish: impl FnOnce(&mut Desktop, T, &mut App) -> U + 'static,
     ) -> Result<(Arc<U>, Option<Div>), Div> {
         let p = transcript(Palette::current(cx));
         // Do not mount a previous generation's page during a session change.
         let ready = self.ready(desktop, cx);
         if matches!(self.revision, Revision::TextPage { .. }) && !ready {
             let message = if desktop
-                .tabs
-                .get(&self.key)
+                .tab(self.key, cx)
                 .is_some_and(|tab| tab.opening.is_some())
             {
                 "Loading…"
@@ -259,8 +258,7 @@ impl Scope {
                 });
             }
             if desktop
-                .tabs
-                .get(&self.key)
+                .tab(self.key, cx)
                 .is_none_or(|tab| tab.opening.is_none())
             {
                 return Err(column().child(caption("Session changed. Reload to view details.", p)));
@@ -288,13 +286,13 @@ impl Scope {
                 .and_then(|r| r);
                 let _ = this.update_in(cx, |desktop, _, cx| {
                     if let Some(state) = weak.upgrade() {
-                        let current = scope.ready(desktop, cx) && scope.mounted(desktop);
-                        state.update(cx, |s, _| {
+                        let current = scope.ready(desktop, cx) && scope.mounted(desktop, cx);
+                        state.update(cx, |s, cx| {
                             s.job = None;
                             if current {
                                 s.finish(
                                     &scope.revision,
-                                    result.map(|value| finish(desktop, value)),
+                                    result.map(|value| finish(desktop, value, cx)),
                                 );
                             }
                         });
@@ -317,11 +315,17 @@ impl Scope {
 
     // Only an unfinished assistant field can reuse a validated prefix.
     // Its sequence changes on replacement or a break in the append chain.
-    fn live_page(&self, desktop: &Desktop, value: &HistoryTextValue, index: usize) -> Option<Self> {
+    fn live_page(
+        &self,
+        desktop: &Desktop,
+        value: &HistoryTextValue,
+        index: usize,
+        cx: &App,
+    ) -> Option<Self> {
         let Revision::Message(item, field, _) = &self.revision else {
             return None;
         };
-        let history = desktop.tabs.get(&self.key)?.history.as_ref()?;
+        let history = desktop.tab(self.key, cx)?.history.as_ref()?;
         let page = Self {
             revision: Revision::TextPage {
                 item: item.clone(),
@@ -332,7 +336,7 @@ impl Scope {
             },
             ..self.clone()
         };
-        page.mounted(desktop).then_some(page)
+        page.mounted(desktop, cx).then_some(page)
     }
 
     fn page_job(&self, id: &str, index: usize) -> String {
@@ -363,7 +367,7 @@ impl Scope {
         if *expanded.read(cx) == MessageView::Expand
             && (History::needs_message_pages(value)
                 || (History::full_tool_page(value, 0)
-                    && self.live_page(desktop, value, 0).is_some()))
+                    && self.live_page(desktop, value, 0, cx).is_some()))
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
@@ -440,14 +444,13 @@ impl Scope {
                         cancelled,
                     )
                 },
-                move |desktop, full| {
-                    // The same scope was checked immediately before installation.
-                    if let Some(history) = desktop
-                        .tabs
-                        .get_mut(&key)
-                        .and_then(|tab| tab.history.as_mut())
-                    {
-                        let _ = history.install_text(&full);
+                move |desktop, full, cx| {
+                    if let Some(view) = desktop.tabs.get(&key) {
+                        view.update(cx, |tab, _| {
+                            if let Some(history) = tab.history_mut() {
+                                let _ = history.install_text(&full);
+                            }
+                        });
                     }
                 },
             ) {
@@ -531,7 +534,7 @@ impl Scope {
             page.update(cx, |value, _| *value = index);
         }
         let field = value.clone();
-        let live = self.live_page(desktop, value, index);
+        let live = self.live_page(desktop, value, index, cx);
         let scope = live.as_ref().unwrap_or(self);
         let job = scope.page_job(&id, index);
         match scope.read(
@@ -553,7 +556,7 @@ impl Scope {
                     cancelled,
                 )
             },
-            |_, text| text,
+            |_, text, _| text,
         ) {
             Ok((text, status)) => {
                 body = body
@@ -610,7 +613,7 @@ impl Scope {
                 }
                 Ok(page)
             },
-            |_, page| page,
+            |_, page, _| page,
         );
         let p = transcript(Palette::current(cx));
         let navigate = |label: &str, target: HistoryWindow| {

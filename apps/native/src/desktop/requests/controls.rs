@@ -300,13 +300,14 @@ impl Responses {
     pub(super) fn prepare(
         &mut self,
         target: Arc<Target>,
-        root: &SessionControl,
+        session: &str,
+        sequence: u32,
         window: &mut Window,
         cx: &mut App,
     ) {
         let through = match self.children.get(&target.key.session) {
-            Some(Child::Ready(c)) if root.session_id != target.key.session => c.sequence,
-            _ => root.sequence,
+            Some(Child::Ready(c)) if session != target.key.session => c.sequence,
+            _ => sequence,
         };
         if let Some(form) = self.forms.get_mut(&target.key)
             && form.target.request == target.request

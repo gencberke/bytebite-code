@@ -102,7 +102,7 @@ struct RetainedStop {
     turn: TurnOverview,
 }
 
-struct Tab {
+struct Conversation {
     editor: Editor,
     editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     // Archive membership never enters the active session snapshot.
@@ -123,7 +123,7 @@ struct Tab {
     receipts: edits::ReceiptHints,
     checking_delivery: bool,
     fault: Option<String>,
-    history: Option<History>,
+    history: Option<std::rc::Rc<History>>,
     // Control reads outlive transcript failures but never a connection gap.
     fallback_control: Option<Box<bytebite_code_contracts::SessionControl>>,
     control_reading: bool,
@@ -139,7 +139,7 @@ struct Tab {
     pending_branch: Option<SwitchBranchRequest>,
 }
 
-impl Tab {
+impl Conversation {
     fn empty_composer(&self, cx: &App) -> bool {
         self.draft == Draft::default()
             && self.input.read(cx).text().len() == 0
@@ -148,18 +148,26 @@ impl Tab {
 
     // Splice only the two changed edges. GPUI tracks the measured rows and
     // scroll anchor inside the overlap, even when the row count is unchanged.
+    // Row rendering needs a frame-local handle while GPUI mounts keyed state.
+    // No callback keeps it. All writes are serialized outside the paint.
+    fn history_mut(&mut self) -> Option<&mut History> {
+        self.history
+            .as_mut()
+            .map(|h| std::rc::Rc::get_mut(h).expect("history retained past render"))
+    }
     fn update_history(&mut self, update: impl FnOnce(&mut History)) {
-        let Some(history) = self.history.as_mut() else {
+        let Some(history) = self.history_mut() else {
             return;
         };
         let old = history.window();
         update(history);
         let new = history.window();
+        let len = history.turns.len();
         if old == new {
             return;
         }
         if old.end <= new.start || new.end <= old.start {
-            self.list.reset(history.turns.len());
+            self.list.reset(len);
             return;
         }
         if new.start != old.start {
@@ -167,7 +175,7 @@ impl Tab {
             self.list
                 .splice(0..shift.max(0) as usize, (-shift).max(0) as usize);
         }
-        let len = history.turns.len();
+
         let count = self.list.item_count();
         if len != count {
             self.list
@@ -263,7 +271,7 @@ pub struct Desktop {
     editor_probe: Option<acceptance::EditorProbe>,
     notices: Entity<Notices>,
 
-    tabs: HashMap<TabId, Tab>,
+    tabs: HashMap<TabId, Entity<Conversation>>,
     other_panel: Option<navigation::OtherPanel>,
     next_tab: TabId,
     navigation: navigation::Navigation,
@@ -301,6 +309,10 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    fn tab<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a Conversation> {
+        self.tabs.get(&key).map(|view| view.read(cx))
+    }
+
     pub(crate) fn prepare_for_quit(&mut self, cx: &mut App) {
         if self.close_phase == lifetime::Phase::Restarting {
             // The history and application locks may already belong to the new process.
@@ -805,8 +817,7 @@ impl Desktop {
                             && !this.state(cx).settings
                             && !this.state(cx).library
                             && command.session_id().is_some_and(|id| {
-                                this.tabs
-                                    .get(&this.state(cx).active)
+                                this.tab(this.state(cx).active, cx)
                                     .and_then(|tab| tab.session.as_deref())
                                     == Some(id)
                                     && this
@@ -948,6 +959,7 @@ impl Desktop {
         if let Some(key) = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .find_map(|(k, t)| (t.session.as_deref() == Some(session_id)).then_some(*k))
         {
             self.forget_tab(key, None, window, cx);
@@ -1043,22 +1055,26 @@ impl Desktop {
                         .read(cx)
                         .new_activity_workspace(&session.workspace, cx);
                 }
-                if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
-                    t.archive
+                if let Some((&key, tab)) = self.tabs.iter().find(|(_, t)| {
+                    t.read(cx)
+                        .archive
                         .as_ref()
                         .is_some_and(|a| a.details.session_id == session.id)
                 }) {
-                    tab.set_archive(None, &self.submissions, cx);
-                    tab.archive_restore = None;
-                    tab.history = None;
-                    tab.list.reset(0);
+                    tab.update(cx, |tab, cx| {
+                        tab.set_archive(None, &self.submissions, cx);
+                        tab.archive_restore = None;
+                        tab.history = None;
+                        tab.list.reset(0);
+                    });
                     batch.retry.insert(key);
                     batch.restored_tab = true;
                 }
                 if change.appeared {
                     // If closing was deferred while a draft was being saved,
                     // a later Restore must also restart the first transcript.
-                    for (&key, tab) in &self.tabs {
+                    for (&key, view) in &self.tabs {
+                        let tab = view.read(cx);
                         if tab.session.as_ref() == Some(&session.id)
                             && tab.history.is_none()
                             && tab.archive.is_none()
@@ -1079,33 +1095,35 @@ impl Desktop {
                 self.remove_if_confirmed(session_id, window, cx);
             }
             if let Some(session) = change.session {
-                for (&key, tab) in &mut self.tabs {
-                    if tab.session.as_deref() != Some(session) {
+                for (&key, view) in &self.tabs {
+                    if view.read(cx).session.as_deref() != Some(session) {
                         continue;
                     }
-                    if change.archived && tab.archive.is_none() {
-                        // A first read has no History yet. Only an explicit archive
-                        // can retire that tab before the first transcript arrives.
-                        // The same event can mark an already open archive as read.
-                        if tab.history.is_none() {
-                            batch.archived_while_loading.insert(key);
-                            batch.retry.remove(&key);
+                    view.update(cx, |tab, cx| {
+                        if change.archived && tab.archive.is_none() {
+                            // A first read has no History yet. Only an explicit archive
+                            // can retire that tab before the first transcript arrives.
+                            // The same event can mark an already open archive as read.
+                            if tab.history.is_none() {
+                                batch.archived_while_loading.insert(key);
+                                batch.retry.remove(&key);
+                            }
+                            tab.cancel_loading();
+                            tab.loading.behind = false;
                         }
-                        tab.cancel_loading();
-                        tab.loading.behind = false;
-                    }
-                    tab.loading.record(&event);
-                    if tab.observe_fallback(&event, self.model.read(cx)) {
-                        batch.controls.insert(key);
-                    }
-                    if tab.loading.behind {
-                        if let Some(history) = &mut tab.history {
-                            crate::history::control_event(&mut history.control, &event);
+                        tab.loading.record(&event);
+                        if tab.observe_fallback(&event, self.model.read(cx)) {
+                            batch.controls.insert(key);
                         }
-                    } else {
-                        let following = tab.list.is_following_tail();
-                        tab.update_history(|history| history.apply_visible(&event, following));
-                    }
+                        if tab.loading.behind {
+                            if let Some(history) = tab.history_mut() {
+                                crate::history::control_event(&mut history.control, &event);
+                            }
+                        } else {
+                            let following = tab.list.is_following_tail();
+                            tab.update_history(|history| history.apply_visible(&event, following));
+                        }
+                    });
                 }
             }
             if self
@@ -1177,7 +1195,8 @@ impl Desktop {
         }
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
-        self.pages.retain_current(&self.tabs, self.model.read(cx));
+        self.pages
+            .retain_current(&self.tabs, self.model.read(cx), cx);
         let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
@@ -1192,6 +1211,7 @@ impl Desktop {
             let gone: Vec<_> = self
                 .tabs
                 .iter()
+                .map(|(key, view)| (key, view.read(cx)))
                 .filter_map(|(&k, t)| {
                     t.session
                         .as_ref()
@@ -1313,12 +1333,13 @@ impl Desktop {
             .snapshot
             .draft
             .as_ref()
-            .map(|d| d.work_mode_revision.as_str());
-        for tab in self.tabs.values_mut() {
+            .map(|d| d.work_mode_revision.clone());
+        for view in self.tabs.values() {
+            let mut tab = view.as_mut(cx);
             if tab
                 .pending_branch
                 .as_ref()
-                .is_some_and(|r| r.expected_draft_revision.as_deref() != revision)
+                .is_some_and(|r| r.expected_draft_revision.as_deref() != revision.as_deref())
             {
                 tab.pending_branch = None;
             }
@@ -1327,22 +1348,24 @@ impl Desktop {
             || self
                 .state(cx)
                 .visible_tabs(&self.tabs)
-                .any(|k| self.tabs.get(&k).is_some_and(|t| t.session.is_none()));
+                .any(|k| self.tab(k, cx).is_some_and(|t| t.session.is_none()));
         if covered {
             self.pages.cover();
         }
-        for (&key, tab) in &self.tabs {
+        for (&key, view) in &self.tabs {
+            let tab = view.read(cx);
             let session = if !covered && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
-                tab.session.as_deref()
+                tab.session.clone()
             } else {
                 None
             };
-            tab.media.update(cx, |media, cx| {
+            tab.media.clone().update(cx, |media, cx| {
                 match session
+                    .as_deref()
                     .and_then(|id| self.model.read(cx).session(id))
                     .map(|s| s.workspace.clone())
                 {
-                    Some(workspace) => media.begin(session, &workspace, cx),
+                    Some(workspace) => media.begin(session.as_deref(), &workspace, cx),
                     None => media.hide(cx),
                 }
             });
@@ -1367,9 +1390,9 @@ impl Desktop {
             });
         }
         let session = self
-            .tabs
-            .get(&self.state(cx).active)
-            .and_then(|t| t.session.as_deref());
+            .tab(self.state(cx).active, cx)
+            .and_then(|t| t.session.clone());
+        let session = session.as_deref();
         if self.state(cx).library {
             self.extensions
                 .update(cx, |view, cx| view.sync(&self.model, session, window, cx));
@@ -1382,12 +1405,11 @@ impl Desktop {
             let side_status = self.side_status(self.state(cx).active, cx);
             self.inspector.update(cx, |view, cx| {
                 view.set_tools(side, side_status, cx);
-                view.set_editor_attempt(
-                    self.tabs
-                        .get(&self.state(cx).active)
-                        .and_then(|tab| tab.editor_attempt.as_ref()),
-                    cx,
-                );
+                let attempt = self
+                    .tab(self.state(cx).active, cx)
+                    .and_then(|t| t.editor_attempt.clone());
+                view.set_editor_attempt(attempt.as_ref(), cx);
+
                 view.sync(
                     &self.model,
                     session,

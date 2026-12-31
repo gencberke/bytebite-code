@@ -87,7 +87,7 @@ impl Desktop {
         };
         let session = h.control.session_id.clone();
         let epoch = h.control.epoch.clone();
-        let generation = self.tabs[&key].generation;
+        let generation = self.tabs[&key].read(cx).generation;
         let item = id.to_owned();
         let provider = child
             .provider
@@ -108,7 +108,7 @@ impl Desktop {
                     || !this.visible_conversation(key, cx)
                     || this.modal_blocks_input(w, cx)
                     || this.model.read(cx).snapshot.epoch != epoch
-                    || !this.tabs.get(&key).is_some_and(|tab| {
+                    || !this.tab(key, cx).is_some_and(|tab| {
                         tab.generation == generation
                             && tab.session.as_ref() == Some(&session)
                             && tab.history.as_ref().is_some_and(|h| {
@@ -174,7 +174,7 @@ impl Desktop {
             let p = transcript(Palette::current(cx));
             let name = format!("{} subagents", ids.len());
             let fold = format!("kept-children-{key}-{turn}");
-            let open = self.tabs[&key].expanded.contains(&fold);
+            let open = self.tabs[&key].read(cx).expanded.contains(&fold);
             group = group.child(
                 action(
                     fold.clone(),

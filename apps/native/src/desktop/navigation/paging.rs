@@ -27,8 +27,7 @@ impl Before {
 impl Desktop {
     pub(in crate::desktop) fn older(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
         let Some(cursor) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|t| t.history.as_ref()?.before.clone())
         else {
             return;
@@ -64,7 +63,7 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get_mut(&key).filter(|t| {
+        let Some(tab) = self.tab(key, cx).filter(|t| {
             !t.paging
                 && t.opening.is_none()
                 && t.history.as_ref().is_some_and(|h| before.current(h))
@@ -76,7 +75,9 @@ impl Desktop {
         };
         let generation = tab.generation;
         let engine = self.host.workspace.clone();
-        tab.paging = true;
+        self.tabs[&key].update(cx, |tab, _| {
+            tab.paging = true;
+        });
         let request = before.clone();
         let read = tokio::task::spawn_blocking(move || match request.turn {
             Some(turn) => {
@@ -87,15 +88,13 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
             let _ = this.update_in(cx, |this, w, cx| {
-                let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|t| t.generation == generation)
-                else {
+                let Some(_) = this.tab(key, cx).filter(|t| t.generation == generation) else {
                     return;
                 };
-                tab.paging = false;
                 cx.notify();
+                let mut tab = this.tabs[&key].as_mut(cx);
+                tab.paging = false;
+
                 if !tab.history.as_ref().is_some_and(|h| before.current(h)) {
                     return;
                 }
@@ -111,6 +110,7 @@ impl Desktop {
                         });
                         match error {
                             Some(PageError::Stale) if retry => {
+                                drop(tab);
                                 this.read_older(key, before, false, w, cx)
                             }
                             Some(error) => tab.fault = Some(error.to_string()),

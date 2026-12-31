@@ -986,7 +986,7 @@ impl Plan {
                             desktop.read_with(cx, |d, _| -> Result<bool> {
                                 ensure!(d.submissions.read(cx).online && d.model.read(cx).session(id).is_none(), "stale subscription");
                                 ensure!(
-                                    d.tabs.values().all(|tab| tab.session.as_deref() != Some(id)),
+                                    d.tabs.values().map(|view|view.read(cx)).all(|tab| tab.session.as_deref() != Some(id)),
                                     "deleted session still open"
                                 );
                                 ensure!(
@@ -1247,7 +1247,7 @@ impl Plan {
                         let key = d.state(cx).active;
                         ensure!(d.driver_side_editor(w, cx) && d.side_of(key, cx).is_none(),
                             "expected a focused new Side chat");
-                        let history = d.tabs[&key].history.as_ref().context("missing main history")?;
+                        let history = d.tabs[&key].read(cx).history.as_ref().context("missing main history")?;
                         let turn = history.control.latest_turn.as_ref().context("missing main Turn")?;
                         ensure!(!passage.is_empty() && history.items.get(&turn.id).into_iter().flatten()
                             .any(|item| item.kind == ItemKind::AssistantMessage
@@ -1259,7 +1259,7 @@ impl Plan {
                 Step::CheckSideDraft { text, quote } => cx.update(|_, cx| -> Result<()> {
                     desktop.read_with(cx, |d, cx| -> Result<()> {
                         let key = d.side_of(d.state(cx).active, cx).context("missing Side chat")?;
-                        let tab = d.tabs.get(&key).context("missing Side editor")?;
+                        let tab = d.tab(key,cx).context("missing Side editor")?;
                         let mut expected = super::Draft { text: text.clone(), ..Default::default() };
                         if let Some(quote) = quote {
                             expected.comments.push(super::edits::ReviewComment::Reply {
@@ -1277,7 +1277,7 @@ impl Plan {
                         let key = d.state(cx).active;
                         d.save_quote(key, "A local passage", "Keep this comment", cx)
                             .map_err(anyhow::Error::msg)?;
-                        let draft = &d.tabs[&key].draft;
+                        let draft = &d.tabs[&key].read(cx).draft;
                         ensure!(draft.text.is_empty() && draft.attachment_ids.is_empty()
                             && matches!(draft.skills.as_slice(), [s] if s.name == "fixture-review")
                             && matches!(draft.comments.as_slice(), [super::edits::ReviewComment::Reply {quote, comment}]
@@ -1302,7 +1302,7 @@ impl Plan {
                 } => loop {
                     let saved = cx.update(|_, cx| -> Result<bool> {
                         desktop.read_with(cx, |d, cx| -> Result<bool> {
-                            let tab = d.tabs.get(&d.state(cx).active).context("missing active tab")?;
+                            let tab = d.tab(d.state(cx).active,cx).context("missing active tab")?;
                             ensure!(tab.session.is_none() == *new_session, "wrong draft target");
                             if let Some(queued) = queued_text {
                                 let session = d.summary(d.state(cx).active, cx).context("missing queue owner")?;
@@ -1434,7 +1434,7 @@ impl Plan {
                         }))??.context("expected one visible panel tab")?
                     } else if matches!(step, Step::ClickReplyImage) {
                         cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
-                            d.tabs.get(&d.state(cx).active)?.media.read(cx).driver_thumbnail.get()
+                            d.tab(d.state(cx).active,cx)?.media.read(cx).driver_thumbnail.get()
                         }))??.context("no painted reply thumbnail")?
                     } else if let Step::ClickGenerated { file } = step {
                         cx.update(|w, cx| desktop.read_with(cx, |d, cx| {
@@ -1786,7 +1786,7 @@ impl Plan {
                     cx.update(|w, cx| -> Result<()> {
                         require_editor(desktop, w, cx)?;
                         let input =
-                            desktop.read_with(cx, |d, _| d.tabs[&d.state(cx).active].input.clone())?;
+                            desktop.read_with(cx, |d, _| d.tabs[&d.state(cx).active].read(cx).input.clone())?;
                         input.update(cx, |editor, cx| {
                             editor.replace_text_in_range(None, &text, w, cx);
                         });
@@ -1835,7 +1835,7 @@ impl Plan {
                     files.perform(&files::Gesture::Drop, &self.directory, w, cx)?;
                     desktop.update(cx, |d, cx| -> Result<()> {
                         ensure!(
-                            d.tabs[&d.state(cx).active].intake.preparing(),
+                            d.tabs[&d.state(cx).active].read(cx).intake.preparing(),
                             "drop did not start intake"
                         );
                         ensure!(d.can_finish_close(true, cx), "intake prevented hiding");
@@ -2402,8 +2402,7 @@ fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
         && !d.state(cx).onboarding()
         && d.search.is_none()
         && d.state(cx).popover.is_none()
-        && d.tabs
-            .get(&d.state(cx).active)
+        && d.tab(d.state(cx).active, cx)
             .is_some_and(|t| t.input.focus_handle(cx).is_focused(w))
 }
 
@@ -2509,11 +2508,11 @@ fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
 }
 
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
-    let tab = d.tabs.get(&d.state(cx).active);
+    let tab = d.tab(d.state(cx).active, cx);
     let history = tab.and_then(|t| t.history.as_ref());
     let side = d
         .side_of(d.state(cx).active, cx)
-        .and_then(|key| d.tabs.get(&key));
+        .and_then(|key| d.tab(key, cx));
     let turn = tab.and_then(|t| {
         let control = t.control()?;
         control.latest_turn.as_ref().filter(|turn| {
@@ -2759,7 +2758,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "queue_editor".into(),
                 json!(d.queue_edit_focused(d.state(cx).active, w, cx)),
             ),
-            ("editing_queue".into(), json!(d.editing_queue(d.state(cx).active))),
+            ("editing_queue".into(), json!(d.editing_queue(d.state(cx).active, cx))),
             ("stop_armed".into(), json!(d.escape.is_some())),
             (
                 "queued_id".into(),
@@ -2948,7 +2947,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         base.extend(rest);
     }
     state["delivery_deferred"] = json!(tab.is_some_and(|t| t.deferred_delivery.is_some()));
-    if let Some(exchanges) = history.and_then(files::sample_exchanges) {
+    if let Some(exchanges) = history.and_then(|h| files::sample_exchanges(h)) {
         state["sample_exchanges"] = json!(exchanges.len());
         state["sample_ids"] = json!(exchanges);
         state["sample_command_sha256"] = json!(d.export_command_digest(cx));
@@ -3591,7 +3590,7 @@ impl Control {
                 return Some(format!("{prefix}-{key}-{slot}-{index}"));
             }
             Self::TaskRow(TaskControl::End) => {
-                let history = d.tabs.get(&d.state(cx).active)?.history.as_ref()?;
+                let history = d.tab(d.state(cx).active, cx)?.history.as_ref()?;
                 let job = history
                     .tasks
                     .headers()
@@ -3640,12 +3639,12 @@ impl Control {
             }
             Self::SideRetry => {
                 let key = d.side_of(d.state(cx).active, cx)?;
-                let turn = d.tabs.get(&key)?.control()?.latest_turn.as_ref()?;
+                let turn = d.tab(key, cx)?.control()?.latest_turn.as_ref()?;
                 return Some(format!("retry-turn-{key}-{}", turn.id));
             }
             Self::EditReview | Self::RemoveReview => {
                 let [super::edits::ReviewComment::Diff { .. }] =
-                    d.tabs.get(&d.state(cx).active)?.draft.comments.as_slice()
+                    d.tab(d.state(cx).active, cx)?.draft.comments.as_slice()
                 else {
                     return None;
                 };
@@ -3666,8 +3665,7 @@ impl Control {
             }
             Self::DetailImage => {
                 let item = d
-                    .tabs
-                    .get(&d.state(cx).active)?
+                    .tab(d.state(cx).active, cx)?
                     .control()?
                     .latest_turn
                     .as_ref()?
@@ -3692,7 +3690,7 @@ impl Control {
                 }
                 // Use the unique scripted brief to resolve the actual parent Item.
                 // The runner independently checks the endpoint's second receipt.
-                let tab = d.tabs.get(&d.state(cx).active)?;
+                let tab = d.tab(d.state(cx).active, cx)?;
                 let turn = tab.control()?.latest_turn.as_ref()?;
                 let history = tab.history.as_ref()?;
                 let mut matching = history.items.get(&turn.id)?.iter().filter(|item| {
@@ -3734,8 +3732,7 @@ impl Control {
                 let anchor = wait.turn_id.as_deref();
                 if wait.state != bytebite_code_contracts::ArchiveWaitState::Waiting
                     || anchor?
-                        != d.tabs
-                            .get(&d.state(cx).active)?
+                        != d.tab(d.state(cx).active, cx)?
                             .control()?
                             .latest_turn
                             .as_ref()?
@@ -3794,7 +3791,7 @@ impl Control {
         {
             return None;
         }
-        let tab = d.tabs.get(&d.state(cx).active)?;
+        let tab = d.tab(d.state(cx).active, cx)?;
         let rows = &d.model.read(cx).snapshot.sessions;
         match control {
             Activity | HoverActivity
@@ -3930,7 +3927,7 @@ impl Control {
     }
 
     fn enabled(self, d: &Desktop, cx: &App) -> bool {
-        let Some(tab) = d.tabs.get(&d.state(cx).active) else {
+        let Some(tab) = d.tab(d.state(cx).active, cx) else {
             return false;
         };
         match self {
@@ -4088,7 +4085,7 @@ impl Control {
                 !d.state(cx).covered()
                     && d.state(cx).popover.is_none()
                     && d.side_of(d.state(cx).active, cx)
-                        .and_then(|k| d.tabs.get(&k))
+                        .and_then(|k| d.tab(k, cx))
                         .is_some_and(|t| !t.editor.loaded())
             }
             Self::EditStopped => {
@@ -4108,7 +4105,7 @@ impl Control {
             }
             Self::QueueEditor => {
                 d.visible_find(cx)
-                    && d.editing_queue(d.state(cx).active)
+                    && d.editing_queue(d.state(cx).active, cx)
                     && Self::EditQueued.enabled(d, cx)
             }
             Self::EditReview | Self::RemoveReview => {

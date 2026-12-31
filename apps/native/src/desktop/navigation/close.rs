@@ -39,7 +39,7 @@ impl Desktop {
         }
         let session = match next {
             Some(key) if self.readers.contains(key) => None,
-            Some(key) => self.tabs.get(&key)?.ordinary_session().map(str::to_owned),
+            Some(key) => self.tab(key, cx)?.ordinary_session().map(str::to_owned),
             None => None,
         };
         Some(Close {
@@ -155,7 +155,7 @@ impl Desktop {
             return;
         }
         if self.state(cx).layout.keys().len() == 1
-            && self.tabs.get(&key).is_some_and(|t| t.session.is_none())
+            && self.tab(key, cx).is_some_and(|t| t.session.is_none())
         {
             return;
         }

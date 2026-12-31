@@ -75,7 +75,7 @@ impl Desktop {
         sent: Draft,
         cx: &App,
     ) -> bool {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let Some(session) = tab.session.as_deref() else {
             return true;
         };
@@ -99,7 +99,7 @@ impl Desktop {
         status: TurnStatus,
         cx: &Cx,
     ) -> Option<&Request> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let row = self.summary(key, cx)?;
         let parent = row.side_chat_parent_id.as_deref()?;
         let request = self.branches.cards.sent.get(&row.id)?;
@@ -147,7 +147,7 @@ impl Desktop {
         turn: &str,
         cx: &Cx,
     ) -> Option<&Draft> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         if tab.draft != Draft::default() || tab.input.read(cx).text().len() != 0 {
             return None;
         }
@@ -160,7 +160,7 @@ impl Desktop {
 
     fn failed_side_request(&self, key: TabId, turn: &str, cx: &Cx) -> Option<&Request> {
         let request = self.side_request(key, turn, TurnStatus::Failed, cx)?;
-        let control = &self.tabs[&key].history.as_ref()?.control;
+        let control = &self.tabs[&key].read(cx).history.as_ref()?.control;
         let latest = control.latest_turn.as_ref()?;
         let row = self.summary(key, cx)?;
         let snapshot = &self.model.read(cx).snapshot;
@@ -204,11 +204,11 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
         self.failed_side_request(key, &turn.id, cx)?;
-        if self.tabs[&key].session.as_ref() != Some(&turn.session_id) {
+        if self.tabs[&key].read(cx).session.as_ref() != Some(&turn.session_id) {
             return None;
         }
         let turn = turn.id.clone();
-        let generation = self.tabs[&key].generation;
+        let generation = self.tabs[&key].read(cx).generation;
         Some(
             button(
                 format!("retry-turn-{key}-{turn}"),
@@ -217,8 +217,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this
-                        .tabs
-                        .get(&key)
+                        .tab(key, cx)
                         .is_some_and(|t| t.generation == generation)
                         && !this.pages_covered(w, cx)
                     {
@@ -234,7 +233,7 @@ impl Desktop {
         let Some(request) = self.failed_side_request(key, turn, cx) else {
             return;
         };
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let row = self.summary(key, cx).unwrap();
         let control = &tab.history.as_ref().unwrap().control;
         let Some(target) = LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
@@ -254,8 +253,7 @@ impl Desktop {
             Some(target),
             Some(turn),
         );
-        let tab = self.tabs.get_mut(&key).unwrap();
-        match result {
+        self.tabs[&key].update(cx, |tab, _| match result {
             Ok(edits::Submitted { token, checking }) => {
                 if let Some(request) = self.branches.cards.sent.get_mut(&session) {
                     request.retry = Some(token.clone());
@@ -269,7 +267,7 @@ impl Desktop {
                 tab.set_uncertain(self.composers.has_pending(&tab.editor), &self.composers);
                 tab.fault = Some(error);
             }
-        }
+        });
         cx.notify();
     }
 }

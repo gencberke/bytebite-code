@@ -255,7 +255,7 @@ impl Desktop {
             && self.valid_details(cx).is_some_and(|state| {
                 state.key == key && state.status.is_none() && !state.tasks.ready()
             })
-            && self.tabs.get(&key).is_some_and(|tab| tab.opening.is_none())
+            && self.tab(key, cx).is_some_and(|tab| tab.opening.is_none())
         {
             self.load_detail_tasks(key, cx);
             self.read_detail_agents(cx);
@@ -271,6 +271,7 @@ impl Desktop {
         if let Some(history) = self
             .tabs
             .get(&key)
+            .map(|v| v.read(cx))
             .filter(|tab| !tab.loading.behind)
             .and_then(|tab| tab.history.as_ref())
             .filter(|h| {
@@ -455,14 +456,16 @@ impl Desktop {
             return;
         }
         let Some(history) = self.tabs[&key]
+            .read(cx)
             .history
             .as_ref()
+            .cloned()
             .filter(|h| h.control.session_id == session)
         else {
             return;
         };
         self.inspector
-            .update(cx, |view, cx| view.show_subagent(history, item, w, cx));
+            .update(cx, |view, cx| view.show_subagent(&history, item, w, cx));
     }
 
     fn reveal_details(&mut self, key: TabId, id: &str, w: &mut Window, cx: &mut Cx) -> bool {
@@ -574,7 +577,7 @@ impl Desktop {
         let Some(session) = self.summary(key, cx) else {
             return menu;
         };
-        let control = self.tabs[&key].control();
+        let control = self.tabs[&key].read(cx).control();
         let checkout = control.and_then(|c| c.checkout.as_ref());
         let change = self.detail_changes(cx).unwrap_or("Reading changes…");
         let git = change != "No Git";

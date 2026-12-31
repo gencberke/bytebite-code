@@ -170,10 +170,12 @@ impl Desktop {
         let color = faint(p);
         let id = format!("run-{key}-{}", items[0].id);
         let fold = self.tabs[&key]
+            .read(cx)
             .conversation
             .detail(&id, pref.tool_calls == ToolDetail::Open);
         let expanded = fold.open;
         let active = self.tabs[&key]
+            .read(cx)
             .history
             .as_ref()
             .and_then(|h| h.turns.iter().find(|t| t.id == items[0].turn_id))
@@ -296,7 +298,7 @@ impl Desktop {
             row = row.child(caption(format!("Exit {code}"), p));
             any = true;
         }
-        if self.tabs[&key].archive.is_none()
+        if self.tabs[&key].read(cx).archive.is_none()
             && item.work.as_ref().is_some_and(|w| w.change_count <= 1)
             && matches!(action.kind, Read | Edit | Create)
             && let Some(path) = action.path.as_deref().filter(|path| !path.contains("://"))
@@ -368,7 +370,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         if state.read(cx).job.is_some() {
@@ -394,11 +396,11 @@ impl Desktop {
             }
             return;
         };
+        let epoch = history.control.epoch.clone();
+        let session = history.control.session_id.clone();
         let intent = copy.then(|| {
             crate::clipboard::CopyIntent::begin_mounted(state, cx, Desktop::copy_cancelled)
         });
-        let epoch = history.control.epoch.clone();
-        let session = history.control.session_id.clone();
         let lease = Arc::downgrade(&state.read(cx).lease);
         let weak = state.downgrade();
         let engine = self.host.workspace.clone();
@@ -455,11 +457,10 @@ impl Desktop {
                 }
                 state.update(cx, |s, _| s.job = None);
                 cx.notify();
-                let Some(history) = this
-                    .tabs
-                    .get_mut(&key)
+                let Some(_history) = this
+                    .tab(key, cx)
                     .filter(|t| t.generation == generation && t.opening.is_none())
-                    .and_then(|t| t.history.as_mut())
+                    .and_then(|t| t.history.as_ref())
                     .filter(|h| {
                         (!copy || h.control.epoch == this.model.read(cx).snapshot.epoch)
                             && (h.current_tool(&request)
@@ -476,9 +477,12 @@ impl Desktop {
                     _ if intent.as_ref().is_some_and(|copy| !copy.is_current()) => {
                         Some("Copy cancelled.".into())
                     }
-                    Ok(Response::Install(response)) => {
-                        history.install_tool(&request, response).err()
-                    }
+                    Ok(Response::Install(response)) => this.tabs[&key].update(cx, |tab, _| {
+                        tab.history_mut()
+                            .unwrap()
+                            .install_tool(&request, response)
+                            .err()
+                    }),
                     Ok(Response::Page(text)) => {
                         page = Some(text);
                         None
@@ -520,7 +524,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let Some(h) = tab.history.as_ref() else {
             return div();
         };
@@ -599,6 +603,7 @@ impl Desktop {
         let content = input.is_some() || output.is_some() || deleted || work.change_count > 0;
         let id = format!("item-{key}-{}", item.id);
         let fold = self.tabs[&key]
+            .read(cx)
             .conversation
             .detail(&id, pref.command_output == ToolDetail::Open);
         let open = content && fold.open;
@@ -729,12 +734,12 @@ impl Desktop {
                     well.child(self.tool_read(key, item, Target::Field(value.clone()), window, cx));
             }
         }
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let copy_id = (
             key,
             tab.generation,
             &item.session_id,
-            tab.history.as_ref().map(|h| &h.control.epoch),
+            tab.history.as_ref().map(|h| h.control.epoch.clone()),
             &item.turn_id,
             &item.id,
         );
@@ -787,7 +792,7 @@ impl Desktop {
                 let text = display::readable_json(&clean);
                 let shown = format!("{}{text}", tools::output_prefix(work.output_dropped_bytes));
                 well = well.child(self.tool_text(
-                    self.output_id(key, item),
+                    self.output_id(key, item, cx),
                     &shown,
                     color,
                     window,
@@ -930,7 +935,7 @@ impl Desktop {
         if copy.read(cx).job.is_some() {
             return None;
         }
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let generation = tab.generation;
         let request = tab
             .history
@@ -954,7 +959,7 @@ impl Desktop {
                     if w.is_visible()
                         && w.is_window_active()
                         && s.can_copy_conversation(key, cx)
-                        && s.tabs.get(&key).is_some_and(|t| t.generation == generation)
+                        && s.tab(key, cx).is_some_and(|t| t.generation == generation)
                     {
                         s.start_tool_read(
                             key,
@@ -984,8 +989,9 @@ impl Desktop {
         let turn = item.turn_id.clone();
         let id = item.id.clone();
         let session = item.session_id.clone();
-        let generation = self.tabs[&key].generation;
+        let generation = self.tabs[&key].read(cx).generation;
         let sequence = self.tabs[&key]
+            .read(cx)
             .history
             .as_ref()
             .and_then(|h| h.item_sequence(&turn, &id));
@@ -1009,7 +1015,7 @@ impl Desktop {
                 if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(key, cx) {
                     return;
                 }
-                let Some(tab) = s.tabs.get(&key).filter(|t| {
+                let Some(tab) = s.tab(key, cx).filter(|t| {
                     t.generation == generation
                         && t.session.as_ref() == Some(&session)
                         && t.opening.is_none()
@@ -1062,11 +1068,8 @@ impl Desktop {
     }
 
     fn saved_files(&self, key: TabId, item: &HistoryItem, window: &mut Window, cx: &mut Cx) -> Div {
-        let Some(page) = self.tabs[&key]
-            .history
-            .as_ref()
-            .and_then(|h| h.changes(&item.id))
-        else {
+        let history = self.tabs[&key].read(cx).history.clone();
+        let Some(page) = history.as_ref().and_then(|h| h.changes(&item.id)) else {
             return self.tool_read(key, item, Target::Files(HistoryWindow::First), window, cx);
         };
         let mut body = column().w_full().gap(px(5.));
@@ -1128,7 +1131,7 @@ impl Desktop {
     ) -> Div {
         let p = transcript(Palette::current(cx));
         let id = format!("patch-{key}-{}-{}", item.id, file.id);
-        let fold = self.tabs[&key].conversation.detail(&id, false);
+        let fold = self.tabs[&key].read(cx).conversation.detail(&id, false);
         let expanded = fold.open;
         let path = &file.path.preview;
         let kind = file.change.preview.as_str();
@@ -1189,7 +1192,7 @@ impl Desktop {
             .child(mark(glyph, 14., p.muted))
             .child(verb);
         let name = folder(path);
-        if self.tabs[&key].archive.is_none()
+        if self.tabs[&key].read(cx).archive.is_none()
             && kind != "delete"
             && !path.contains("://")
             && let Some(summary) = self.summary(key, cx).filter(|s| s.id == item.session_id)
@@ -1241,7 +1244,11 @@ impl Desktop {
             let (content, copyable) =
                 self.large_field(key, item, &file.diff, count, None, p.foreground, window, cx);
             let copy = large::mounted_copy(
-                (&id, self.tabs[&key].generation, &file.diff.text_ref),
+                (
+                    &id,
+                    self.tabs[&key].read(cx).generation,
+                    &file.diff.text_ref,
+                ),
                 window,
                 cx,
             );

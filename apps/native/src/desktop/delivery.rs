@@ -54,7 +54,7 @@ impl Desktop {
                     cx.notify();
                 }
                 if key == this.state(cx).active
-                    && this.tabs.get(&key).is_some_and(|tab| {
+                    && this.tab(key, cx).is_some_and(|tab| {
                         tab.session.is_none()
                             && tab.draft == Draft::default()
                             && !tab.saving.pending()
@@ -64,7 +64,7 @@ impl Desktop {
                 }
             });
         });
-        if let Some(tab) = self.tabs.get_mut(&key) {
+        if let Some(mut tab) = self.tabs.get(&key).map(|view| view.as_mut(cx)) {
             tab.saving = DraftSave::Scheduled { _timer: timer };
         }
     }
@@ -73,7 +73,7 @@ impl Desktop {
         if self.is_side(key, cx) {
             return true;
         }
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return false;
         };
         if tab.archive.is_some() {
@@ -86,18 +86,22 @@ impl Desktop {
             return !tab.saving.pending() && tab.draft == Draft::default();
         }
         if let Err(error) = self.composers.edit(&tab.editor, &tab.draft) {
-            tab.saving = DraftSave::Failed;
+            self.tabs[&key].as_mut(cx).saving = DraftSave::Failed;
             self.notices.show(format!("{SAVE_FAILURE}{error}"), cx);
             return false;
         }
-        tab.saving = DraftSave::Saved;
+        self.tabs[&key].as_mut(cx).saving = DraftSave::Saved;
         if self
             .notices
             .read(cx)
             .text
             .as_deref()
             .is_some_and(|s| s.starts_with(SAVE_FAILURE))
-            && !self.tabs.values().any(|tab| tab.saving.pending())
+            && !self
+                .tabs
+                .values()
+                .map(|view| view.read(cx))
+                .any(|tab| tab.saving.pending())
         {
             self.notices.clear(cx);
         }
@@ -108,7 +112,7 @@ impl Desktop {
         let mut saved = true;
         for key in self.state(cx).layout.keys() {
             // Try every modified tab even if another write failed.
-            if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) {
+            if self.tab(key, cx).is_some_and(|tab| tab.saving.pending()) {
                 saved &= self.persist(key, cx);
             }
         }
@@ -116,7 +120,7 @@ impl Desktop {
     }
 
     pub(super) fn follow_up_modes(&self, key: TabId, cx: &App) -> (Mode, Mode) {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let turn = tab.active_turn();
         let stopping = turn.is_some_and(|turn| {
             self.stops
@@ -133,14 +137,14 @@ impl Desktop {
     }
 
     pub(super) fn delivery_keys(&self, key: TabId, cx: &App) -> edits::Shortcuts {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let (primary, modified) = self.follow_up_modes(key, cx);
         tab.receipts
             .shortcuts(&tab.draft, tab.latest_delivery_turn(), primary, modified)
     }
 
     fn proposal(&self, key: TabId, mode: Mode, cx: &App) -> Result<Command, String> {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let destination = if let Some(session) = tab.session.as_deref() {
             let summary = self
                 .model
@@ -175,7 +179,7 @@ impl Desktop {
             || self.state(cx).covered()
             || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
-            || !self.tabs.get(&key).is_some_and(|t| {
+            || !self.tab(key, cx).is_some_and(|t| {
                 t.archive.is_none() && t.sending.is_none() && !t.input.read(cx).is_composing()
             })
         {
@@ -185,7 +189,7 @@ impl Desktop {
             .submissions
             .read(cx)
             .configuration
-            .blocked(self.tabs[&key].session.as_deref())
+            .blocked(self.tabs[&key].read(cx).session.as_deref())
             .is_some()
         {
             cx.notify();
@@ -193,12 +197,12 @@ impl Desktop {
         }
         // A failed-Turn retry may have a different payload from the Side
         // draft. Check the durable command, never submit the visible text.
-        if self.is_side(key, cx) && self.tabs[&key].uncertain {
+        if self.is_side(key, cx) && self.tabs[&key].read(cx).uncertain {
             self.check_delivery(key, window, cx);
             return;
         }
         self.edit_in_place(key, cx);
-        if self.tabs[&key].intake.busy() {
+        if self.tabs[&key].read(cx).intake.busy() {
             self.wait_for_intake(key, alternate, cx);
             return;
         }
@@ -206,33 +210,36 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let editor = self.tabs[&key].editor.clone();
-        if self.tabs[&key].uncertain && self.tabs[&key].receipts.is_empty() {
+        let editor = self.tabs[&key].read(cx).editor.clone();
+        if self.tabs[&key].read(cx).uncertain && self.tabs[&key].read(cx).receipts.is_empty() {
             // A failed hint read must not offer a fresh action in place of a
             // receipt check. Refresh and let the user see the current choice.
-            let tab = self.tabs.get_mut(&key).unwrap();
-            tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
-            tab.fault = Some("Check the previous delivery before sending.".into());
+            self.tabs[&key].update(cx, |tab, _| {
+                tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                tab.fault = Some("Check the previous delivery before sending.".into());
+            });
             cx.notify();
             return;
         }
         let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
-        let retry = if self.tabs[&key].uncertain {
+        let retry = if self.tabs[&key].read(cx).uncertain {
             match self.composers.earlier_message(
                 &editor,
                 action.mode,
-                self.tabs[&key].latest_delivery_turn(),
+                self.tabs[&key].read(cx).latest_delivery_turn(),
             ) {
                 Ok(retry) if retry.is_some() == action.checking => retry,
                 Ok(_) => {
-                    let tab = self.tabs.get_mut(&key).unwrap();
-                    tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
-                    tab.fault = Some("Delivery changed. Review the draft and try again.".into());
+                    self.tabs[&key].update(cx, |tab, _| {
+                        tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                        tab.fault =
+                            Some("Delivery changed. Review the draft and try again.".into());
+                    });
                     cx.notify();
                     return;
                 }
                 Err(error) => {
-                    self.tabs.get_mut(&key).unwrap().fault = Some(error);
+                    self.tabs[&key].as_mut(cx).fault = Some(error);
                     cx.notify();
                     return;
                 }
@@ -243,9 +250,9 @@ impl Desktop {
         if self.block_side_send(key, cx) {
             return;
         }
-        if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
+        if self.tabs[&key].read(cx).pending_branch.is_some() && retry.is_none() {
             if let Err(error) = self.proposal(key, action.mode, cx) {
-                self.tabs.get_mut(&key).unwrap().fault = Some(error);
+                self.tabs[&key].as_mut(cx).fault = Some(error);
                 cx.notify();
                 return;
             }
@@ -253,7 +260,7 @@ impl Desktop {
             return;
         }
         let result = (|| {
-            let tab = &self.tabs[&key];
+            let tab = self.tabs[&key].read(cx);
             let prior = retry.is_some();
             let command = match retry {
                 Some(command) => command,
@@ -302,19 +309,26 @@ impl Desktop {
                 tab.latest_delivery_turn(),
             )
         })();
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let view = &self.tabs[&key];
+
         match result {
             Ok(edits::Submitted { token, checking }) => {
-                tab.supersede_retry();
-                tab.checking_delivery = checking;
-                tab.sending = Some(token);
-                tab.fault = None;
-                tab.list.scroll_to_end();
+                view.update(cx, |tab, _| {
+                    tab.supersede_retry();
+                    tab.checking_delivery = checking;
+                    tab.sending = Some(token);
+
+                    tab.fault = None;
+                    tab.list.scroll_to_end();
+                });
+
                 self.focus_conversation(key, window, cx);
             }
             Err(error) => {
-                tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
-                tab.fault = Some(error);
+                view.update(cx, |tab, _| {
+                    tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                    tab.fault = Some(error);
+                });
             }
         }
         cx.notify();
@@ -353,12 +367,12 @@ impl Desktop {
                 self.sync_configuration(cx);
                 let Some((&key, tab)) = self
                     .tabs
-                    .iter_mut()
-                    .find(|(_, tab)| tab.sending.as_deref() == Some(token))
+                    .iter()
+                    .find(|(_, tab)| tab.read(cx).sending.as_deref() == Some(token))
                 else {
                     return self.shared_receipt(&result, cx);
                 };
-                if tab.retry_receipt(token, outcome.as_ref().ok()) {
+                if tab.update(cx, |t, _| t.retry_receipt(token, outcome.as_ref().ok())) {
                     cx.notify();
                     return;
                 }
@@ -482,24 +496,28 @@ impl Desktop {
                     .update(cx, |archive, cx| archive.receipt(token, &result, cx));
                 if let Some(tab) = self
                     .tabs
-                    .values_mut()
-                    .find(|t| t.archive_restore.as_deref() == Some(token))
+                    .values()
+                    .find(|t| t.read(cx).archive_restore.as_deref() == Some(token))
                 {
-                    tab.archive_restore = None;
-                    if !result
-                        .as_ref()
-                        .is_ok_and(|receipt| receipt.command_id == token && receipt.accepted)
-                    {
-                        tab.fault = Some(
-                            result
-                                .as_ref()
-                                .ok()
-                                .and_then(|r| r.error.clone())
-                                .unwrap_or_else(|| {
-                                    "Could not confirm the restore. Check Archived sessions.".into()
-                                }),
-                        );
-                    }
+                    tab.update(cx, |tab, _| {
+                        tab.archive_restore = None;
+                        if !result
+                            .as_ref()
+                            .is_ok_and(|receipt| receipt.command_id == token && receipt.accepted)
+                        {
+                            tab.fault = Some(
+                                result
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|r| r.error.clone())
+                                    .unwrap_or_else(|| {
+                                        "Could not confirm the restore. Check Archived sessions."
+                                            .into()
+                                    }),
+                            );
+                        }
+                    });
+
                     cx.notify();
                     return;
                 }
@@ -567,15 +585,15 @@ impl Desktop {
     fn resume_delivery(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let Some(pending) = self
             .tabs
-            .get_mut(&key)
-            .and_then(|t| t.deferred_delivery.take())
+            .get(&key)
+            .and_then(|view| view.update(cx, |tab, _| tab.deferred_delivery.take()))
         else {
             return;
         };
         let token = pending.outcome.receipt().command_id.clone();
         self.finish_delivery(key, &token, Ok(pending.outcome), window, cx);
         for id in std::iter::once(key).chain((pending.blocked != key).then_some(pending.blocked)) {
-            if self.tabs.get(&id).is_some_and(|tab| {
+            if self.tab(id, cx).is_some_and(|tab| {
                 tab.sending.is_none()
                     && !tab.uncertain
                     && tab.ordinary_session().is_some_and(|s| {
@@ -600,7 +618,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let input = &self.tabs[&blocked].input;
+        let input = &self.tabs[&blocked].read(cx).input.clone();
         let events = cx.subscribe_in(
             input,
             window,
@@ -618,7 +636,7 @@ impl Desktop {
         let released = cx.observe_release_in(input, window, move |_, _, window, cx| {
             cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
         });
-        self.tabs.get_mut(&key).unwrap().deferred_delivery = Some(Box::new(Deferred {
+        self.tabs[&key].as_mut(cx).deferred_delivery = Some(Box::new(Deferred {
             outcome,
             blocked,
             _events: events,
@@ -636,8 +654,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let Some(tab) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .filter(|tab| tab.sending.as_deref() == Some(token))
         else {
             return;
@@ -652,15 +669,14 @@ impl Desktop {
                 self.state(cx).layout.keys().into_iter().find(|k| {
                     *k != key
                         && self
-                            .tabs
-                            .get(k)
+                            .tab(*k, cx)
                             .is_some_and(|tab| tab.session.as_deref() == Some(id))
                 })
             });
         let result = match result {
             Ok(outcome) if outcome.receipt().accepted && outcome.receipt().command_id == token => {
                 if let Some(blocked) = std::iter::once(key).chain(other).find(|id| {
-                    self.tabs[id].input.read(cx).is_composing()
+                    self.tabs[id].read(cx).input.read(cx).is_composing()
                         && (*id == key
                             || self.composers.first_destination_available(&outcome) == Ok(true))
                 }) {
@@ -671,10 +687,12 @@ impl Desktop {
             }
             other => other,
         };
-        let tab = self.tabs.get_mut(&key).unwrap();
-        tab.sending = None;
-        tab.checking_delivery = false;
-        let target = tab.editor.clone();
+        let target = self.tabs[&key].update(cx, |tab, _| {
+            tab.sending = None;
+            tab.checking_delivery = false;
+            let target = tab.editor.clone();
+            target
+        });
         // Flush edits made while the receipt was in flight before subtracting
         // the submitted text. Never install an acknowledgement for another id.
         let resolved = result.and_then(|outcome| {
@@ -698,9 +716,10 @@ impl Desktop {
         });
         match resolved {
             Err(error) => {
-                let tab = self.tabs.get_mut(&key).unwrap();
-                tab.set_uncertain(true, &self.composers);
-                tab.fault = Some(error);
+                self.tabs[&key].update(cx, |tab, _| {
+                    tab.set_uncertain(true, &self.composers);
+                    tab.fault = Some(error);
+                });
             }
             Ok((delivery, other)) => {
                 let edits::Delivered {
@@ -722,21 +741,30 @@ impl Desktop {
                 };
                 let preserve_side = side_sent
                     .is_some_and(|sent| self.finish_side_request(dest, &receipt, sent, cx));
-                let tab = self.tabs.get_mut(&dest).unwrap();
-                tab.editor = editor;
-                tab.set_uncertain(uncertain, &self.composers);
-                if receipt.accepted && preserve_side {
-                    tab.fault = None;
-                } else if receipt.accepted {
-                    if tab.draft.text != draft.text {
-                        tab.input.update(cx, |input, cx| {
-                            input.set_value(navigation::editor_text(&draft.text), window, cx)
-                        });
+                self.tabs[&dest].update(cx, |tab, cx| {
+                    tab.editor = editor;
+                    tab.set_uncertain(uncertain, &self.composers);
+                    if receipt.accepted && preserve_side {
+                        tab.fault = None;
+                    } else if receipt.accepted {
+                        if tab.draft.text != draft.text {
+                            tab.input.update(cx, |input, cx| {
+                                input.set_value(navigation::editor_text(&draft.text), window, cx)
+                            });
+                        }
+                        tab.draft = draft;
+                        tab.draft_files
+                            .retain(|id, _| tab.draft.attachment_ids.contains(id));
+                        tab.fault = None;
+                    } else {
+                        tab.fault = Some(
+                            receipt
+                                .error
+                                .unwrap_or_else(|| "Your message was not accepted.".into()),
+                        );
                     }
-                    tab.draft = draft;
-                    tab.draft_files
-                        .retain(|id, _| tab.draft.attachment_ids.contains(id));
-                    tab.fault = None;
+                });
+                if receipt.accepted && !preserve_side {
                     if first && !keep_editor {
                         if let Some(other) = other {
                             // The engine published this session before replying.
@@ -744,10 +772,13 @@ impl Desktop {
                             // under the old new-session key on close.
                             self.forget_tab(key, Some(other), window, cx);
                         } else {
-                            tab.session = receipt.session_id;
-                            tab.input.update(cx, |input, cx| {
-                                input.set_placeholder("Message ByteBite Code", window, cx)
+                            self.tabs[&dest].update(cx, |tab, cx| {
+                                tab.session = receipt.session_id;
+                                tab.input.update(cx, |input, cx| {
+                                    input.set_placeholder("Message ByteBite Code", window, cx)
+                                });
                             });
+
                             self.load(key, None, window, cx);
                         }
                     }
@@ -760,12 +791,6 @@ impl Desktop {
                         self.session_started(cx);
                         self.sync_surface(window, cx);
                     }
-                } else {
-                    tab.fault = Some(
-                        receipt
-                            .error
-                            .unwrap_or_else(|| "Your message was not accepted.".into()),
-                    );
                 }
             }
         }
@@ -782,7 +807,7 @@ impl Desktop {
         expected: &str,
         cx: &mut Cx,
     ) -> Option<String> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let session_id = tab.session.clone()?;
         let turn = tab.active_turn().filter(|turn| turn.id == expected)?;
         let command_id = id();

@@ -25,13 +25,16 @@ impl Desktop {
     }
 
     // The painted gallery belongs to a visible pane, which need not be active.
-    pub(super) fn visible_gallery(&self, cx: &App) -> Option<&Entity<crate::media::Media>> {
+    pub(super) fn visible_gallery<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a Entity<crate::media::Media>> {
         if self.state(cx).covered() || self.state(cx).popover.is_some() {
             return None;
         }
         self.state(cx)
             .visible_tabs(&self.tabs)
-            .map(|key| &self.tabs[&key].media)
+            .map(|key| &self.tabs[&key].read(cx).media)
             .find(|media| media.read(cx).gallery_open())
     }
 
@@ -179,15 +182,15 @@ impl Desktop {
             }
             ExtensionsEvent::Ask(text) => {
                 self.open(None, true, window, cx);
-                if let Some(tab) = self
-                    .tabs
-                    .get_mut(&self.state(cx).active)
-                    .filter(|t| t.session.is_none())
-                {
-                    tab.draft.append_text(text);
-                    tab.input.update(cx, |input, cx| {
-                        input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+                let key = self.state(cx).active;
+                if self.tab(key, cx).is_some_and(|t| t.session.is_none()) {
+                    self.tabs[&key].update(cx, |tab, cx| {
+                        tab.draft.append_text(text);
+                        tab.input.update(cx, |input, cx| {
+                            input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+                        });
                     });
+
                     self.persist(self.state(cx).active, cx);
                 }
             }
@@ -198,8 +201,7 @@ impl Desktop {
 
     pub(super) fn suggest(&self, window: &mut Window, cx: &mut Cx) {
         let editor = self
-            .tabs
-            .get(&self.state(cx).active)
+            .tab(self.state(cx).active, cx)
             .filter(|_| {
                 !self.state(cx).covered()
                     && !self.composer_read_only(self.state(cx).active, cx)
@@ -210,22 +212,24 @@ impl Desktop {
             .and_then(|tab| {
                 let input = tab.input.read(cx);
                 (!input.is_composing() && input.selected_range().is_empty())
-                    .then_some((&tab.draft.text, input.cursor()))
+                    .then_some((self.tabs[&self.state(cx).active].clone(), input.cursor()))
             });
-        self.suggestions.update(cx, |list, cx| match editor {
-            Some((text, cursor)) => list.sync(
-                &self.model,
-                self.tabs
-                    .get(&self.state(cx).active)
-                    .and_then(|t| t.session.as_deref()),
-                text,
-                cursor,
-                Palette::current(cx),
-                window,
-                cx,
-            ),
-            None => list.hide(cx),
-        });
+        match editor {
+            Some((view, cursor)) => view.update(cx, |tab, cx| {
+                self.suggestions.update(cx, |list, cx| {
+                    list.sync(
+                        &self.model,
+                        tab.session.as_deref(),
+                        &tab.draft.text,
+                        cursor,
+                        Palette::current(cx),
+                        window,
+                        cx,
+                    )
+                })
+            }),
+            None => self.suggestions.update(cx, |list, cx| list.hide(cx)),
+        }
     }
 
     pub(super) fn command_event(
@@ -245,21 +249,25 @@ impl Desktop {
                 cursor_byte,
                 skill,
             } => {
-                let Some(tab) = self.tabs.get_mut(&self.state(cx).active) else {
+                let key = self.state(cx).active;
+                let Some(tab) = self.tab(key, cx) else {
                     return;
                 };
                 if &tab.draft.text != expected || !text.is_char_boundary(*cursor_byte) {
                     return;
                 }
-                if let Some(skill) = skill {
-                    tab.draft.skills.retain(|s| s.name != skill.name);
-                    tab.draft.skills.push(skill.clone());
-                }
-                tab.draft.text = text.clone();
-                tab.input.update(cx, |input, cx| {
-                    input.set_value(navigation::editor_text(text), window, cx);
-                    input.set_selected_range(*cursor_byte..*cursor_byte, cx);
+                self.tabs[&key].update(cx, |tab, cx| {
+                    if let Some(skill) = skill {
+                        tab.draft.skills.retain(|s| s.name != skill.name);
+                        tab.draft.skills.push(skill.clone());
+                    }
+                    tab.draft.text = text.clone();
+                    tab.input.update(cx, |input, cx| {
+                        input.set_value(navigation::editor_text(text), window, cx);
+                        input.set_selected_range(*cursor_byte..*cursor_byte, cx);
+                    });
                 });
+
                 self.persist(self.state(cx).active, cx);
             }
             CommandsEvent::Manage {
@@ -280,7 +288,7 @@ impl Desktop {
         if !self.dismiss(cx) || self.state(cx).covered() {
             return;
         }
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         if tab.session.is_none() && self.submissions.read(cx).configuration.changing_draft() {
@@ -366,27 +374,25 @@ impl Desktop {
                                     Some(&draft.work_mode_revision) == revision.as_ref()
                                         && draft.workspace_choice.is_none()
                                 })
-                            && let Some(tab) =
-                                this.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
+                            && this.tab(key, cx).is_some_and(|tab| tab.session.is_none())
                         {
                             this.submissions
                                 .update(cx, |sub, _| sub.configuration.chose_current_checkout());
-                            tab.pending_branch = request.clone();
+                            this.tabs[&key].as_mut(cx).pending_branch = request.clone();
                         } else {
                             this.notices
                                 .show("The workspace changed. Choose the branch again.".into(), cx);
                         }
                     }
                     CheckoutEvent::Ready => {
-                        if let Some(tab) = this.tabs.get_mut(&key) {
+                        if let Some(mut tab) = this.tabs.get(&key).map(|view| view.as_mut(cx)) {
                             tab.pending_branch = None;
                         }
                         if prepared.is_some_and(|(id, draft, revision)| {
                             id == key
                                 && this.state(cx).focused_tab() == key
                                 && this
-                                    .tabs
-                                    .get(&key)
+                                    .tab(key, cx)
                                     .is_some_and(|tab| tab.session.is_none() && tab.draft == draft)
                                 && this
                                     .model

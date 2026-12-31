@@ -64,7 +64,7 @@ impl Saved {
     }
 
     pub(super) fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
-        desktop.tabs.get(&key).is_some_and(|tab| {
+        desktop.tab(key, cx).is_some_and(|tab| {
             tab.generation == self.generation
                 && tab.session == self.session
                 && tab.archive.is_none()
@@ -129,15 +129,15 @@ impl Saved {
 
 impl Desktop {
     pub(in crate::desktop) fn review_controls(&self, key: TabId, cx: &Cx) -> Vec<Stateful<Div>> {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let p = Palette::current(cx);
         let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
         let editable = !self.composer_read_only(key, cx)
             && tab.archive.is_none()
             && tab.sending.is_none()
             && self.can_change_context(key, cx)
-            && !self.editing_queue(key)
-            && !self.editing_passage(key);
+            && !self.editing_queue(key, cx)
+            && !self.editing_passage(key, cx);
         let excerpt = |text: &str| {
             text.chars()
                 .take(180)
@@ -223,10 +223,10 @@ impl Desktop {
         cx: &mut Cx,
         edit: impl FnOnce(&mut Draft) -> Result<bool, &'static str>,
     ) -> Result<(), String> {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         if !tab.editor.loaded()
             || tab.archive.is_some()
-            || self.editing_queue(key)
+            || self.editing_queue(key, cx)
             || tab.sending.is_some()
             || !self.can_change_context(key, cx)
             || tab.intake.busy()
@@ -245,7 +245,7 @@ impl Desktop {
                     .edit(&tab.editor, &next)
                     .map_err(|err| format!("Could not save the draft. {err}"))?;
             }
-            let tab = self.tabs.get_mut(&key).unwrap();
+            let mut tab = self.tabs[&key].as_mut(cx);
             tab.saving = Default::default();
             tab.draft = next;
         }
@@ -275,7 +275,7 @@ impl Desktop {
         {
             return None;
         }
-        let saved = self.tabs.values().any(|tab| {
+        let saved = self.tabs.values().map(|view| view.read(cx)).any(|tab| {
             tab.session.as_ref() == Some(parent) && quoted(&tab.draft, &item.text.preview)
         });
         let parent = parent.clone();
@@ -308,6 +308,7 @@ impl Desktop {
                         return;
                     };
                     let Some(history) = this.tabs[&key]
+                        .read(cx)
                         .history
                         .as_ref()
                         .filter(|h| h.control.session_id == chat.id)
@@ -338,16 +339,21 @@ impl Desktop {
                     else {
                         return;
                     };
-                    let Some(main) = this.tabs.iter().find_map(|(&id, t)| {
-                        (t.session.as_ref() == Some(&target.id)).then_some(id)
-                    }) else {
+                    let Some(main) = this
+                        .tabs
+                        .iter()
+                        .map(|(key, view)| (key, view.read(cx)))
+                        .find_map(|(&id, t)| {
+                            (t.session.as_ref() == Some(&target.id)).then_some(id)
+                        })
+                    else {
                         this.notices
                             .show("Open the main session before adding a quote.".into(), cx);
                         cx.notify();
                         return;
                     };
                     let text = reply.text.preview.clone();
-                    if this.tabs[&main].opening.is_some() {
+                    if this.tabs[&main].read(cx).opening.is_some() {
                         this.notices
                             .show("Wait for the main session to finish opening.".into(), cx);
                         cx.notify();

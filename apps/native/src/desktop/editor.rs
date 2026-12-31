@@ -41,7 +41,7 @@ impl Desktop {
                 .state(cx)
                 .visible_tabs(&self.tabs)
                 .any(|tab| tab == key)
-            || self.tabs.get(&key).and_then(|tab| tab.session.as_deref()) != Some(session)
+            || self.tab(key, cx).and_then(|tab| tab.session.as_deref()) != Some(session)
         {
             return;
         }
@@ -99,7 +99,7 @@ impl Desktop {
     }
 
     pub(super) fn conversation_editor_notice(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let attempt = tab.editor_attempt.as_ref()?;
         if attempt.origin != EditorOrigin::Conversation
             || tab.session.as_ref() != Some(&attempt.target.session_id)
@@ -124,13 +124,14 @@ impl Desktop {
     }
 
     pub(super) fn retry_editor(&mut self, key: TabId, attempt: &Rc<EditorAttempt>, cx: &mut Cx) {
-        if matches!(attempt.status, EditorStatus::Failed(_)) && self.owns_attempt(key, attempt) {
+        if matches!(attempt.status, EditorStatus::Failed(_)) && self.owns_attempt(key, attempt, cx)
+        {
             self.launch_editor(key, attempt.target.clone(), attempt.origin, cx);
         }
     }
 
-    fn owns_attempt(&self, key: TabId, attempt: &Rc<EditorAttempt>) -> bool {
-        self.tabs.get(&key).is_some_and(|tab| {
+    fn owns_attempt(&self, key: TabId, attempt: &Rc<EditorAttempt>, cx: &App) -> bool {
+        self.tab(key, cx).is_some_and(|tab| {
             tab.session.as_ref() == Some(&attempt.target.session_id)
                 && tab
                     .editor_attempt
@@ -140,8 +141,8 @@ impl Desktop {
     }
 
     fn publish_attempt(&mut self, key: TabId, attempt: Rc<EditorAttempt>, cx: &mut Cx) {
-        if let Some(tab) = self.tabs.get_mut(&key) {
-            tab.editor_attempt = Some(attempt.clone());
+        if let Some(view) = self.tabs.get(&key) {
+            view.as_mut(cx).editor_attempt = Some(attempt.clone());
             if let Some(panel) = self.panel_for(key, cx) {
                 panel.update(cx, |panel, cx| panel.set_editor_attempt(Some(&attempt), cx));
             }
@@ -156,7 +157,7 @@ impl Desktop {
         origin: EditorOrigin,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         if self.state(cx).covered()
@@ -193,7 +194,7 @@ impl Desktop {
                 if let Some(probe) = &mut this.editor_probe {
                     probe.pending = false;
                 }
-                if !this.owns_attempt(key, &pending) {
+                if !this.owns_attempt(key, &pending, cx) {
                     return;
                 }
                 let status = match result {

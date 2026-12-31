@@ -96,6 +96,7 @@ impl Desktop {
             && (self
                 .tabs
                 .values()
+                .map(|view| view.read(cx))
                 .any(|tab| tab.input.read(cx).is_composing())
                 || self.composing_initial_side(cx))
         {
@@ -108,7 +109,13 @@ impl Desktop {
         }
         // Hiding keeps intake running, but Quit must wait for attachments to
         // finish so a late completion cannot land behind the quit decision.
-        if !hide && self.tabs.values().any(|tab| tab.intake.busy()) {
+        if !hide
+            && self
+                .tabs
+                .values()
+                .map(|view| view.read(cx))
+                .any(|tab| tab.intake.busy())
+        {
             self.notices.show(intake::QUIT_NOTICE.into(), cx);
             cx.notify();
             return false;
@@ -197,7 +204,8 @@ impl Desktop {
             return;
         }
         self.responses.cancel_question_advances();
-        for tab in self.tabs.values_mut() {
+        for view in self.tabs.values() {
+            let mut tab = view.as_mut(cx);
             tab.cancel_message_copies();
         }
         self.end_import(window, cx);

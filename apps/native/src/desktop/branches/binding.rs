@@ -14,6 +14,7 @@ impl Desktop {
         self.branches.inherited.retain(|key, view| {
             self.tabs
                 .get(key)
+                .map(|v| v.read(cx))
                 .and_then(|tab| tab.session.as_deref())
                 .and_then(|id| self.model.read(cx).session(id))
                 .is_some_and(|row| {
@@ -25,6 +26,7 @@ impl Desktop {
             let Some(tab) = self
                 .tabs
                 .get(key)
+                .map(|v| v.read(cx))
                 .filter(|tab| tab.sending.as_ref() == Some(&wait.token))
             else {
                 return false;
@@ -60,7 +62,7 @@ impl Desktop {
         if self.branches.waits.contains_key(&key) {
             return;
         }
-        let editor = self.tabs[&key].editor.clone();
+        let editor = self.tabs[&key].read(cx).editor.clone();
         let binding = match self.composers.bind_fork(&editor, proof) {
             Ok(binding) => binding,
             Err(error) => {
@@ -91,7 +93,7 @@ impl Desktop {
                     return;
                 }
                 this.branches.waits.remove(&key);
-                if this.tabs.get(&key).is_none_or(|tab| {
+                if this.tab(key, cx).is_none_or(|tab| {
                     tab.sending.as_ref() != Some(&token) || !tab.editor.same_editor(&editor)
                 }) {
                     return;
@@ -137,20 +139,23 @@ impl Desktop {
         if !self.persist(key, cx) {
             return Err(RESTORE.into());
         }
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tabs[&key].read(cx);
         let restored = self.composers.recover_fork(&tab.editor, failed)?;
-        for old in restored.originals {
-            tab.draft_files.remove(&old);
-        }
-        tab.draft_files
-            .extend(restored.files.into_iter().map(edits::DraftFile::prepared));
-        tab.draft = restored.draft;
-        tab.sending = None;
-        tab.set_uncertain(restored.uncertain, &self.composers);
-        tab.fault = Some(
-            "This message did not connect to the fork. Review the draft before sending again."
-                .into(),
-        );
+        self.tabs[&key].update(cx, |tab, _| {
+            for old in restored.originals {
+                tab.draft_files.remove(&old);
+            }
+            tab.draft_files
+                .extend(restored.files.into_iter().map(edits::DraftFile::prepared));
+            tab.draft = restored.draft;
+            tab.sending = None;
+            tab.set_uncertain(restored.uncertain, &self.composers);
+            tab.fault = Some(
+                "This message did not connect to the fork. Review the draft before sending again."
+                    .into(),
+            );
+        });
+
         cx.notify();
         Ok(())
     }

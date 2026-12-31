@@ -114,7 +114,7 @@ pub(super) struct Feedback {
 impl Desktop {
     fn export_target(&self, cx: &App) -> Option<Export> {
         let state = self.valid_details(cx)?;
-        let tab = self.tabs.get(&state.key)?;
+        let tab = self.tab(state.key, cx)?;
         let control = tab.control()?;
         if !self.submissions.read(cx).online
             || self.state(cx).covered()

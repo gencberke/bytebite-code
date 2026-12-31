@@ -80,7 +80,7 @@ fn steering(session: &SessionSummary, message: &QueuedMessage) -> bool {
     })
 }
 
-fn held(tab: &Tab, session: &SessionSummary) -> bool {
+fn held(tab: &Conversation, session: &SessionSummary) -> bool {
     !session.queue.paused
         && !session.queue.entries.is_empty()
         && tab.history.as_ref().is_some_and(|history| {
@@ -114,9 +114,8 @@ fn queued_label(message: &QueuedMessage) -> String {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn editing_queue(&self, key: TabId) -> bool {
-        self.tabs
-            .get(&key)
+    pub(in crate::desktop) fn editing_queue(&self, key: TabId, cx: &App) -> bool {
+        self.tab(key, cx)
             .is_some_and(|tab| tab.conversation.queue.edit.is_some())
     }
 
@@ -124,7 +123,7 @@ impl Desktop {
         if !self.allow_passage_close(key, cx) {
             return false;
         }
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return true;
         };
         let tray = &tab.conversation.queue;
@@ -145,7 +144,7 @@ impl Desktop {
     }
 
     fn queue_command(&mut self, key: TabId, command: Command, observed: &LocalTarget, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         let Some(session) = self.summary(key, cx) else {
@@ -230,7 +229,7 @@ impl Desktop {
             Some(observed.clone()),
             cx,
         ) {
-            self.tabs.get_mut(&key).unwrap().conversation.queue.pending = Some(command);
+            self.tabs[&key].as_mut(cx).conversation.queue.pending = Some(command);
             cx.notify();
         }
     }
@@ -242,8 +241,9 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, tab)| {
-            tab.conversation
+        let Some((&key, view)) = self.tabs.iter().find(|(_, tab)| {
+            tab.read(cx)
+                .conversation
                 .queue
                 .pending
                 .as_ref()
@@ -251,8 +251,8 @@ impl Desktop {
         }) else {
             return self.shared_receipt(result, cx);
         };
-        let tray = &mut tab.conversation.queue;
-        let command = tray.pending.take();
+        let command = view.update(cx, |tab, _| tab.conversation.queue.pending.take());
+
         let editing = matches!(&command, Some(Command::EditQueuedMessage { .. }));
         match result {
             Ok(receipt)
@@ -260,7 +260,7 @@ impl Desktop {
                     && receipt
                         .session_id
                         .as_ref()
-                        .is_none_or(|id| tab.session.as_ref() == Some(id)) =>
+                        .is_none_or(|id| view.read(cx).session.as_ref() == Some(id)) =>
             {
                 if receipt.accepted {
                     if let Some(Command::EditQueuedMessage {
@@ -279,17 +279,20 @@ impl Desktop {
                             message_id,
                         ) {
                             // Keep the acknowledgement with the edit if marked input delays the merge.
-                            if let Some(edit) = &mut tray.edit {
+                            if let Some(edit) = &mut view.as_mut(cx).conversation.queue.edit {
                                 edit.save = EditSave::Accepted;
                             }
                             self.keep_queue_edit(key, true, window, cx);
-                        } else if tray.edit.as_ref().is_some_and(|edit| {
-                            // A final input event may have arrived before the
-                            // editor became read-only.
-                            edit.input.read(cx).value().as_ref() != text.as_str()
-                        }) {
+                        } else if view.read(cx).conversation.queue.edit.as_ref().is_some_and(
+                            |edit| {
+                                // A final input event may have arrived before the
+                                // editor became read-only.
+                                edit.input.read(cx).value().as_ref() != text.as_str()
+                            },
+                        ) {
                             self.keep_queue_edit(key, false, window, cx);
-                        } else if let Some(edit) = tray.edit.take()
+                        } else if let Some(edit) =
+                            view.update(cx, |tab, _| tab.conversation.queue.edit.take())
                             && edit.input.focus_handle(cx).is_focused(window)
                         {
                             self.focus_conversation(key, window, cx);
@@ -310,7 +313,7 @@ impl Desktop {
                 }
             }
             _ => {
-                if editing && let Some(edit) = tray.edit.as_mut() {
+                if editing && let Some(edit) = view.as_mut(cx).conversation.queue.edit.as_mut() {
                     edit.save = EditSave::Unconfirmed;
                 }
                 self.notices.show(
@@ -328,7 +331,7 @@ impl Desktop {
     }
 
     fn start_queue_edit(&mut self, key: TabId, message: &str, window: &mut Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         // A controls-only tab cannot preserve an edit when the message leaves.
@@ -350,7 +353,7 @@ impl Desktop {
             || tab.recalling()
             || tab.retry_preparing()
             || tab.input.read(cx).is_composing()
-            || self.editing_passage(key)
+            || self.editing_passage(key, cx)
         {
             self.notices.show(
                 "Finish the current draft action before editing the queue.".into(),
@@ -372,7 +375,8 @@ impl Desktop {
         };
         let original = entry.clone();
         let session = session.id.clone();
-        let tray = &mut self.tabs.get_mut(&key).unwrap().conversation.queue;
+        let tray = &self.tabs[&key].read(cx).conversation.queue;
+
         if tray.pending.is_some() || tray.edit.is_some() {
             return;
         }
@@ -382,7 +386,7 @@ impl Desktop {
                 .submit_on_enter(true)
                 .default_value(original.text.clone())
         });
-        tray.edit = Some(Edit {
+        self.tabs[&key].as_mut(cx).conversation.queue.edit = Some(Edit {
             session,
             attachments: original
                 .attachments
@@ -411,8 +415,7 @@ impl Desktop {
                     && !this.modal_blocks_input(window, cx)
                     && this.active_conversation(key, cx)
                     && this
-                        .tabs
-                        .get(&key)
+                        .tab(key, cx)
                         .and_then(|t| t.conversation.queue.edit.as_ref())
                         .is_some_and(|edit| &edit.input == input && edit.save == EditSave::Editing)
                     && input.focus_handle(cx).is_focused(window)
@@ -452,8 +455,7 @@ impl Desktop {
         window: &Window,
         cx: &App,
     ) -> bool {
-        self.tabs
-            .get(&key)
+        self.tab(key, cx)
             .and_then(|tab| tab.conversation.queue.edit.as_ref())
             .is_some_and(|edit| edit.input.focus_handle(cx).is_focused(window))
     }
@@ -465,8 +467,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> bool {
         let Some(edit) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|tab| tab.conversation.queue.edit.as_ref())
             .filter(|edit| edit.input.focus_handle(cx).is_focused(window))
         else {
@@ -475,20 +476,23 @@ impl Desktop {
         if edit.input.read(cx).is_composing() {
             return true;
         }
+        let editing = edit.save == EditSave::Editing;
         cx.stop_propagation();
         // A failed acknowledgement leaves this as the only visible copy.
         // Require an explicit choice between Keep in draft and Cancel.
-        if edit.save == EditSave::Editing {
+        if editing {
             self.cancel_queue_edit(key, window, cx);
         }
         true
     }
 
     fn cancel_queue_edit(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if let Some(tab) = self.tabs.get_mut(&key)
-            && tab.conversation.queue.pending.is_none()
-            && tab.conversation.queue.edit.take().is_some()
-        {
+        if self.tabs.get(&key).is_some_and(|v| {
+            v.update(cx, |tab, _| {
+                tab.conversation.queue.pending.is_none()
+                    && tab.conversation.queue.edit.take().is_some()
+            })
+        }) {
             self.focus_conversation(key, window, cx);
             cx.notify();
         }
@@ -496,8 +500,7 @@ impl Desktop {
 
     fn save_queue_edit(&mut self, key: TabId, cx: &mut Cx) {
         let Some(edit) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|t| t.conversation.queue.edit.as_ref())
         else {
             return;
@@ -544,6 +547,7 @@ impl Desktop {
         let editing: Vec<_> = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .filter_map(|(&key, tab)| tab.conversation.queue.edit.is_some().then_some(key))
             .collect();
         for key in editing {
@@ -552,7 +556,7 @@ impl Desktop {
     }
 
     fn reconcile_queue(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         let tray = &tab.conversation.queue;
@@ -576,10 +580,10 @@ impl Desktop {
     // Never transfer an attachment handle from a sent message to a new draft.
     // A failed disk write leaves the merged text visible and blocks normal close.
     fn keep_queue_edit(&mut self, key: TabId, automatic: bool, window: &mut Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
-        let tray = &mut tab.conversation.queue;
+        let tray = &tab.conversation.queue;
         if tab.archive.is_some()
             || tab.sending.is_some()
             || tab.uncertain
@@ -592,7 +596,10 @@ impl Desktop {
         {
             return;
         }
-        let Some(edit) = tray.edit.take() else { return };
+        let Some(edit) = self.tabs[&key].update(cx, |tab, _| tab.conversation.queue.edit.take())
+        else {
+            return;
+        };
         if automatic && !edit.changed(cx) {
             cx.notify();
             return;
@@ -604,11 +611,14 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let visible = tab.input.read(cx).value().to_string();
-        merge_edit(&mut tab.draft, visible, &text, edit.skills);
-        tab.input.update(cx, |input, cx| {
-            input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+        self.tabs[&key].update(cx, |tab, cx| {
+            let visible = tab.input.read(cx).value().to_string();
+            merge_edit(&mut tab.draft, visible, &text, edit.skills);
+            tab.input.update(cx, |input, cx| {
+                input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+            });
         });
+
         if self.persist(key, cx) {
             self.notices.show(if edit.save == EditSave::Unconfirmed {
                     "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
@@ -631,7 +641,7 @@ impl Desktop {
         message: &QueuedMessage,
         cx: &App,
     ) -> Option<&'a str> {
-        let turn = self.tabs.get(&key)?.active_turn()?;
+        let turn = self.tab(key, cx)?.active_turn()?;
         if !waiting(message) || steering(session, message) {
             return None;
         }
@@ -646,7 +656,7 @@ impl Desktop {
 
 impl Desktop {
     pub(super) fn queue_view(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let tray = &tab.conversation.queue;
         let p = Palette::current(cx);
         let frame = column()
@@ -702,9 +712,11 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    if let Some(tab) = this.tabs.get_mut(&key) {
-                        let tray = &mut tab.conversation.queue;
-                        tray.collapsed = !tray.collapsed;
+                    if let Some(view) = this.tabs.get(&key) {
+                        view.update(cx, |tab, _| {
+                            let tray = &mut tab.conversation.queue;
+                            tray.collapsed = !tray.collapsed;
+                        });
                         cx.notify();
                     }
                 },
@@ -899,7 +911,12 @@ impl Desktop {
 
     fn queue_editor(&self, key: TabId, edit: &Edit, cx: &Cx) -> Div {
         let p = Palette::current(cx);
-        let busy = self.tabs[&key].conversation.queue.pending.is_some();
+        let busy = self.tabs[&key]
+            .read(cx)
+            .conversation
+            .queue
+            .pending
+            .is_some();
         let current = self.summary(key, cx).is_some_and(|s| {
             s.id == edit.session
                 && s.archive.is_none()
@@ -944,13 +961,16 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        if let Some(tray) =
-                            this.tabs.get_mut(&key).map(|t| &mut t.conversation.queue)
-                            && tray.pending.is_none()
-                            && let Some(edit) = tray.edit.as_mut()
-                        {
-                            edit.attachments.retain(|a| a != &attachment);
-                            cx.notify();
+                        if let Some(view) = this.tabs.get(&key) {
+                            let mut tab = view.as_mut(cx);
+                            let tray = &mut tab.conversation.queue;
+                            if tray.pending.is_none()
+                                && let Some(edit) = tray.edit.as_mut()
+                            {
+                                edit.attachments.retain(|a| a != &attachment);
+                                drop(tab);
+                                cx.notify();
+                            }
                         }
                     },
                 ));
@@ -968,14 +988,17 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        if let Some(tray) =
-                            this.tabs.get_mut(&key).map(|t| &mut t.conversation.queue)
-                            && tray.pending.is_none()
-                            && let Some(edit) = tray.edit.as_mut()
-                            && edit.skills.get(i) == Some(&skill)
-                        {
-                            edit.skills.remove(i);
-                            cx.notify();
+                        if let Some(view) = this.tabs.get(&key) {
+                            let mut tab = view.as_mut(cx);
+                            let tray = &mut tab.conversation.queue;
+                            if tray.pending.is_none()
+                                && let Some(edit) = tray.edit.as_mut()
+                                && edit.skills.get(i) == Some(&skill)
+                            {
+                                edit.skills.remove(i);
+                                drop(tab);
+                                cx.notify();
+                            }
                         }
                     },
                 ));

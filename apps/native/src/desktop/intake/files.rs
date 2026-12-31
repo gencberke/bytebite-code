@@ -3,8 +3,7 @@ use super::*;
 impl Desktop {
     pub(in crate::desktop) fn restore_draft_files(&self, key: TabId, cx: &mut Cx) {
         let Some(tab) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .filter(|tab| !tab.draft.attachment_ids.is_empty())
         else {
             return;
@@ -28,32 +27,39 @@ impl Desktop {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                let Some(tab) = this.tabs.get_mut(&key).filter(|tab| tab.session == session) else {
+                let Some(view) = this
+                    .tabs
+                    .get(&key)
+                    .filter(|v| v.read(cx).session == session)
+                else {
                     return;
                 };
-                names.retain(|id, _| tab.draft.attachment_ids.contains(id));
-                // An accepted delivery can already own the missing handle.
-                // Reattaching it before checking could repeat paid work.
-                let unavailable = if tab.uncertain {
-                    "Attachment unavailable · check delivery"
-                } else {
-                    "Unavailable attachment · remove and reattach"
-                };
-                tab.draft_files.extend(names.into_iter().map(|(id, name)| {
-                    (
-                        id,
-                        name.unwrap_or_else(|| {
-                            edits::DraftFile::unavailable(unavailable.to_owned())
-                        }),
-                    )
-                }));
+                view.update(cx, |tab, _| {
+                    names.retain(|id, _| tab.draft.attachment_ids.contains(id));
+                    // An accepted delivery can already own the missing handle.
+                    // Reattaching it before checking could repeat paid work.
+                    let unavailable = if tab.uncertain {
+                        "Attachment unavailable · check delivery"
+                    } else {
+                        "Unavailable attachment · remove and reattach"
+                    };
+                    tab.draft_files.extend(names.into_iter().map(|(id, name)| {
+                        (
+                            id,
+                            name.unwrap_or_else(|| {
+                                edits::DraftFile::unavailable(unavailable.to_owned())
+                            }),
+                        )
+                    }));
+                });
+
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn removable_file(&self, key: TabId, file: &str, cx: &App) -> Option<&Tab> {
+    fn removable_file<'a>(&self, key: TabId, file: &str, cx: &'a App) -> Option<&'a Conversation> {
         if self.closing()
             || self.state(cx).covered()
             || self.pages.is_expanded()
@@ -64,7 +70,7 @@ impl Desktop {
         {
             return None;
         }
-        self.tabs.get(&key).filter(|tab| {
+        self.tab(key, cx).filter(|tab| {
             tab.sending.is_none()
                 && !tab.intake.busy()
                 && tab.archive.is_none()
@@ -112,28 +118,31 @@ impl Desktop {
     }
 
     fn remove_chip(&mut self, key: TabId, file: &str, cx: &mut Cx) {
-        if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) && !self.persist(key, cx) {
+        if self.tab(key, cx).is_some_and(|tab| tab.saving.pending()) && !self.persist(key, cx) {
             cx.notify();
             return;
         }
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
-        let Some(index) = tab.draft.attachment_ids.iter().position(|id| id == file) else {
-            return;
-        };
-        match self
-            .composers
-            .remove_local_chip(&tab.editor, &tab.draft, index)
-        {
-            Ok(draft) => {
-                tab.draft = draft;
-                tab.draft_files.remove(file);
+        view.update(cx, |tab, cx| {
+            let Some(index) = tab.draft.attachment_ids.iter().position(|id| id == file) else {
+                return;
+            };
+            match self
+                .composers
+                .remove_local_chip(&tab.editor, &tab.draft, index)
+            {
+                Ok(draft) => {
+                    tab.draft = draft;
+                    tab.draft_files.remove(file);
+                }
+                Err(error) => self
+                    .notices
+                    .show(format!("Could not save draft changes. {error}"), cx),
             }
-            Err(error) => self
-                .notices
-                .show(format!("Could not save draft changes. {error}"), cx),
-        }
+        });
+
         cx.notify();
     }
 }

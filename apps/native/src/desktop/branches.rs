@@ -116,7 +116,7 @@ impl Desktop {
         {
             return None;
         }
-        let history = self.tabs.get(&key)?.history.as_ref()?;
+        let history = self.tab(key, cx)?.history.as_ref()?;
         let latest = history.control.latest_turn.as_ref();
         if let Some(t) = turn {
             return (t.session_id == source.id
@@ -152,6 +152,7 @@ impl Desktop {
         }
         let now = if from_turn {
             self.tabs[&key]
+                .read(cx)
                 .history
                 .as_ref()
                 .and_then(|h| h.turns.iter().find(|t| t.id == point))
@@ -228,7 +229,7 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            if self.tabs.values().any(|tab| {
+            if self.tabs.values().map(|view| view.read(cx)).any(|tab| {
                 tab.archive
                     .as_ref()
                     .is_some_and(|row| row.details.session_id == parent)

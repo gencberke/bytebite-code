@@ -224,7 +224,7 @@ impl Prompt {
                     .forms
                     .get(&self.target.key)
                     .is_some_and(|f| f.submitted.is_some())
-                && d.tabs.get(&self.tab).is_some_and(|t| t.empty_composer(cx))
+                && d.tab(self.tab, cx).is_some_and(|t| t.empty_composer(cx))
             {
                 d.focus_conversation(self.tab, w, cx);
             }
@@ -246,7 +246,7 @@ impl Desktop {
             && let Some(tab) = state.pane
             && self.active_conversation(tab, cx)
             && state.focus.contains_focused(w, cx)
-            && self.tabs.get(&tab).is_some_and(|t| t.empty_composer(cx))
+            && self.tab(tab, cx).is_some_and(|t| t.empty_composer(cx))
             && !self.pages_covered(w, cx)
         {
             self.focus_conversation(tab, w, cx);
@@ -341,7 +341,7 @@ impl Desktop {
                     || !this.request_control(key, cx).is_some_and(|control| {
                         this.responses.dock(control).targets.first() == Some(&first.target)
                     })
-                    || !this.tabs.get(&key).is_some_and(|tab| {
+                    || !this.tab(key, cx).is_some_and(|tab| {
                         tab.input.focus_handle(cx).is_focused(w) && tab.empty_composer(cx)
                     })
                 {

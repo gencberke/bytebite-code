@@ -72,7 +72,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         if tab.sending.is_some()
             || tab.uncertain
             || row.side_chat_expires_at_ms.is_some()
@@ -198,7 +198,7 @@ impl Desktop {
         else {
             return;
         };
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let current = self.side_turn(key, cx);
         let background = self.side_background(&job.chat, cx);
         if current.map(|t| &t.id) != job.turn.as_ref()
@@ -389,8 +389,7 @@ impl Desktop {
         match job.phase {
             Phase::Stopping => {
                 let current = self
-                    .tabs
-                    .get(&job.key)
+                    .tab(job.key, cx)
                     .filter(|tab| tab.session.as_ref() == Some(&job.chat))
                     .and_then(|tab| tab.control())
                     .and_then(|control| control.latest_turn.as_ref());

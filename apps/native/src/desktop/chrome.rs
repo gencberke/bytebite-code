@@ -236,11 +236,10 @@ impl Desktop {
             && !self.state(cx).settings
             && self.summary(current, cx).is_some();
         let (tasks, children) = self
-            .tabs
-            .get(&current)
+            .tab(current, cx)
             .filter(|tab| session_tools && !tab.loading.behind)
             .and_then(|tab| tab.history.as_ref())
-            .map(History::background_counts)
+            .map(|h| h.background_counts())
             .unwrap_or_default();
         let running = tasks + children;
         let detail_width = if running == 0 {
@@ -280,8 +279,7 @@ impl Desktop {
                 .reader_title(key, cx)
                 .or_else(|| session.map(|s| s.title.clone()))
                 .or_else(|| {
-                    self.tabs
-                        .get(&key)?
+                    self.tab(key, cx)?
                         .archive
                         .as_ref()
                         .map(|a| a.details.title.clone())
@@ -372,7 +370,7 @@ impl Desktop {
             if pane.tabs.len() > 1
                 || self.readers.contains(key)
                 || session.is_some()
-                || self.tabs.get(&key).is_some_and(|t| t.archive.is_some())
+                || self.tab(key, cx).is_some_and(|t| t.archive.is_some())
             {
                 tab = tab
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
@@ -678,7 +676,7 @@ impl Desktop {
                 )
             });
         if !replaces {
-            let session = self.tabs.get(&key).is_some_and(|t| t.session.is_some());
+            let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
             let inset = if session
                 && key == self.state(cx).active
                 && self.state(cx).popover == Some(Popover::Detail)
@@ -1248,7 +1246,7 @@ impl Desktop {
                 ))
                 .child(menu);
         } else if let Some(media) = self.visible_gallery(cx) {
-            area = area.children(media.update(cx, |v, cx| v.gallery(p, cx)));
+            area = area.children(media.clone().update(cx, |v, cx| v.gallery(p, cx)));
         }
         area
     }
@@ -1299,7 +1297,9 @@ impl Desktop {
             return;
         }
         if let Some(media) = self.visible_gallery(cx) {
-            media.update(cx, |view, cx| view.gallery_key(event, window, cx));
+            media
+                .clone()
+                .update(cx, |view, cx| view.gallery_key(event, window, cx));
             return;
         }
         if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
@@ -1386,7 +1386,7 @@ impl Desktop {
         if key == "escape" && self.escape_queue_edit(target, window, cx) {
             return;
         }
-        if let Some(tab) = self.tabs.get(&target)
+        if let Some(tab) = self.tab(target, cx)
             && tab.input.read(cx).is_composing()
         {
             return;
@@ -1403,7 +1403,7 @@ impl Desktop {
         } else if target == self.state(cx).active && self.escape_passage(window, cx) {
             cx.stop_propagation();
             return;
-        } else if let Some(tab) = self.tabs.get(&target)
+        } else if let Some(tab) = self.tab(target, cx)
             && tab.input.focus_handle(cx).is_focused(window)
             && let Some(turn) = (if self.is_side(target, cx) {
                 self.side_stop_turn(target, cx)
@@ -1441,7 +1441,7 @@ impl Desktop {
         if direction != 0
             && let Some(field) = w.focused_input(cx)
             && !matches!(field, gpui_component::input::AnyInputState::Textarea(ref input)
-                if self.tabs.values().any(|tab| tab.input == *input)
+                if self.tabs.values().map(|view|view.read(cx)).any(|tab| tab.input == *input)
                     && input.read(cx).text().len() == 0
                     && !input.read(cx).is_composing())
         {
@@ -1604,7 +1604,8 @@ impl Render for Desktop {
         if self.pages.active() && self.pages_covered(window, cx) {
             self.pages.cover();
         }
-        self.pages.retain_current(&self.tabs, self.model.read(cx));
+        self.pages
+            .retain_current(&self.tabs, self.model.read(cx), cx);
         self.prune_file_pages(cx);
         let p = Palette::current(cx);
         let mut root =

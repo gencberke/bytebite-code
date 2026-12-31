@@ -75,9 +75,13 @@ pub(super) struct Drag {
 
 impl Desktop {
     fn take_intake(&mut self, key: TabId, cx: &mut App) -> Option<Intake> {
-        let previous = std::mem::take(&mut self.tabs.get_mut(&key)?.intake);
+        let previous = std::mem::take(&mut self.tabs.get(&key).map(|view| view.as_mut(cx))?.intake);
         if self.notices.read(cx).text.as_deref() == Some(QUIT_NOTICE)
-            && !self.tabs.values().any(|tab| tab.intake.busy())
+            && !self
+                .tabs
+                .values()
+                .map(|view| view.read(cx))
+                .any(|tab| tab.intake.busy())
         {
             self.notices.clear(cx);
         }
@@ -85,18 +89,19 @@ impl Desktop {
     }
 
     fn intake_target(&self, key: TabId, w: &mut Window, cx: &mut App) -> Option<Target> {
-        let tab = self.tabs.get(&key)?;
+        let blocked = self.modal_blocks_input(w, cx);
+        let tab = self.tab(key, cx)?;
         if self.closing()
             || self.composer_read_only(key, cx)
             || self.state(cx).covered()
             || self.state(cx).popover.is_some()
             || self.pages.is_expanded()
-            || self.modal_blocks_input(w, cx)
+||blocked
             || self.attachment_open(cx)
             || !self.active_conversation(key, cx)
             || self.is_side(key, cx)
             || self.side_focused(w, cx)
-            || self.editing_queue(key)
+            || self.editing_queue(key, cx)
             || tab.archive.is_some()
             || tab.opening.is_some()
             || tab.sending.is_some()
@@ -256,7 +261,7 @@ impl Desktop {
             multiple: true,
             prompt: Some("Attach".into()),
         });
-        self.tabs.get_mut(&key).unwrap().intake = Intake::Choosing;
+        self.tabs[&key].as_mut(cx).intake = Intake::Choosing;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let selection = picker.await;
@@ -277,7 +282,7 @@ impl Desktop {
                     ),
                     Ok(Ok(None)) => {}
                     _ => {
-                        this.tabs.get_mut(&key).unwrap().fault =
+                        this.tabs[&key].as_mut(cx).fault =
                             Some("Could not open the file picker.".into())
                     }
                 }
@@ -298,14 +303,19 @@ impl Desktop {
             return;
         }
         self.edit_in_place(key, cx);
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tabs[&key].read(cx);
         if sources.len() + tab.draft.attachment_ids.len() > 100 {
-            tab.fault = Some("Attach up to 100 files per message.".into());
+            self.tabs[&key].update(cx, |tab, _| {
+                tab.fault = Some("Attach up to 100 files per message.".into());
+            });
             cx.notify();
             return;
         }
-        tab.fault = None;
-        tab.intake = Intake::Preparing(None);
+        self.tabs[&key].update(cx, |tab, _| {
+            tab.fault = None;
+            tab.intake = Intake::Preparing(None);
+        });
+
         let workspace = self.host.workspace.clone();
         let mut ready = workspace.prepare_files(target.session.as_deref());
         let job = tokio::task::spawn_blocking(move || {
@@ -339,7 +349,7 @@ impl Desktop {
     }
 
     fn file_intent(&self, key: TabId, alternate: bool, cx: &App) -> Intent {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
         Intent {
             alternate,
@@ -392,11 +402,11 @@ impl Desktop {
     }
 
     pub(super) fn wait_for_intake(&mut self, key: TabId, alternate: bool, cx: &mut Cx) {
-        if !matches!(&self.tabs[&key].intake, Intake::Preparing(None)) {
+        if !matches!(&self.tabs[&key].read(cx).intake, Intake::Preparing(None)) {
             return;
         }
         let intended = self.file_intent(key, alternate, cx);
-        self.tabs.get_mut(&key).unwrap().intake = Intake::Preparing(Some(Box::new(intended)));
+        self.tabs[&key].as_mut(cx).intake = Intake::Preparing(Some(Box::new(intended)));
         cx.notify();
     }
 
@@ -404,23 +414,27 @@ impl Desktop {
     // their id or workspace string. Another tab may address that same checkout
     // through an alias. Never carry a queued Enter across an explicit switch.
     pub(super) fn before_checkout(&mut self, cx: &mut Cx) {
-        for tab in self.tabs.values_mut() {
+        for view in self.tabs.values() {
+            let mut tab = view.as_mut(cx);
             if let Intake::Preparing(waiting) = &mut tab.intake
                 && waiting.take().is_some()
             {
                 tab.fault = Some(
                     "Send canceled. Review the branch and attachments before sending again.".into(),
                 );
+                drop(tab);
                 cx.notify();
             }
         }
     }
 
     pub(super) fn cancel_file_send(&mut self, key: TabId, cx: &mut Cx) {
-        if let Some(tab) = self.tabs.get_mut(&key)
+        if let Some(view) = self.tabs.get(&key)
+            && let mut tab = view.as_mut(cx)
             && let Intake::Preparing(waiting) = &mut tab.intake
         {
             *waiting = None;
+            drop(tab);
             cx.notify();
         }
     }
@@ -439,8 +453,7 @@ impl Desktop {
         if !matches!(waiting, Some(Intake::Preparing(_)))
             || self.model.read(cx).snapshot.epoch != target.epoch
             || self
-                .tabs
-                .get(&key)
+                .tab(key, cx)
                 .is_none_or(|tab| tab.session != target.session || tab.archive.is_some())
         {
             return;
@@ -454,15 +467,16 @@ impl Desktop {
                 && self.intake_target(key, w, cx).as_ref() == Some(&target)
                 && self.file_intent(key, intent.alternate, cx) == *intent
         });
-        let tab = self.tabs.get_mut(&key).unwrap();
-        for file in files.adopt() {
-            let (id, file) = edits::DraftFile::prepared(file);
-            tab.draft_files.insert(id.clone(), file);
-            tab.draft.attachment_ids.push(id);
-        }
-        if !errors.is_empty() {
-            tab.fault = Some(errors.join("\n"));
-        }
+        self.tabs[&key].update(cx, |tab, _| {
+            for file in files.adopt() {
+                let (id, file) = edits::DraftFile::prepared(file);
+                tab.draft_files.insert(id.clone(), file);
+                tab.draft.attachment_ids.push(id);
+            }
+            if !errors.is_empty() {
+                tab.fault = Some(errors.join("\n"));
+            }
+        });
         if !self.persist(key, cx) {
             return;
         }
@@ -475,7 +489,7 @@ impl Desktop {
             {
                 self.submit(key, intent.alternate, w, cx);
             } else {
-                self.tabs.get_mut(&key).unwrap().fault = Some(
+                self.tabs[&key].as_mut(cx).fault = Some(
                     "The draft or its destination changed. Review the attachments and send again."
                         .into(),
                 );

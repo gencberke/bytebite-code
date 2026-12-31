@@ -114,8 +114,8 @@ pub(in crate::desktop) struct ChildApproval<'a> {
 }
 
 impl Desktop {
-    fn request_control(&self, key: TabId, cx: &App) -> Option<&SessionControl> {
-        let tab = self.tabs.get(&key)?;
+    fn request_control<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a SessionControl> {
+        let tab = self.tab(key, cx)?;
         let control = tab.control()?;
         (self.submissions.read(cx).online
             && !self.closing()
@@ -201,10 +201,13 @@ impl Desktop {
     ) -> Option<AnyElement> {
         let control = self.request_control(key, cx)?;
         let dock = self.responses.dock(control);
-        let root = self.tabs[&key].control()?;
+        let root = self.tabs[&key].read(cx).control()?;
         self.responses.reconcile(root);
+        let session = root.session_id.clone();
+        let sequence = root.sequence;
         for target in &dock.targets {
-            self.responses.prepare(target.clone(), root, window, cx);
+            self.responses
+                .prepare(target.clone(), &session, sequence, window, cx);
         }
         let p = Palette::current(cx);
         let waiting = dock.waiting || !dock.missing.is_empty();
@@ -255,7 +258,10 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_approval(&self, cx: &App) -> Option<(&str, &ApprovalRequest)> {
+    pub(in crate::desktop) fn driver_approval<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<(&'a str, &'a ApprovalRequest)> {
         let root = self.request_control(self.state(cx).active, cx)?;
         let [request] = root.pending_requests.as_slice() else {
             return None;

@@ -95,7 +95,7 @@ pub(super) fn begin(
         .saturating_sub(usize::from(kind != Input::Send));
     let (key, session_id, turn_id, valid) = desktop.read_with(cx, |desktop, cx| {
         let key = desktop.state(cx).active;
-        let tab = &desktop.tabs[&key];
+        let tab = desktop.tabs[&key].read(cx);
         let editor = tab.input.read(cx).value();
         let turn = tab
             .active_turn()
@@ -159,8 +159,7 @@ fn sample_callback(window: &Window, desktop: WeakEntity<Desktop>, index: usize) 
             && desktop
                 .read_with(cx, |d, _| {
                     d.state(cx).active == probe.key
-                        && d.tabs
-                            .get(&probe.key)
+                        && d.tab(probe.key, cx)
                             .and_then(|tab| tab.active_turn())
                             .is_some_and(|turn| {
                                 turn.status == TurnStatus::Working
@@ -189,7 +188,7 @@ pub(in crate::desktop) fn editor(
     if !cx.try_global::<Probe>()?.pending(key, Input::Key) {
         return None;
     }
-    let tab = desktop.tabs.get(&key)?;
+    let tab = desktop.tab(key, cx)?;
     let turn = tab.active_turn()?;
     if tab.input.read(cx).value().as_str() != "x" || turn.status != TurnStatus::Working {
         return None;

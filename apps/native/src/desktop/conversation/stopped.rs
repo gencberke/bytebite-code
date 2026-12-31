@@ -16,13 +16,13 @@ pub(super) fn review_comments(text: &str) -> bool {
 impl Desktop {
     // Side chat owns a separate, transient draft. Only main Sessions can
     // adopt saved files through the durable recall path.
-    fn stopped_message(&self, key: TabId, cx: &Cx) -> Option<&HistoryItem> {
+    fn stopped_message<'a>(&self, key: TabId, cx: &'a Cx) -> Option<&'a HistoryItem> {
         if !self.is_side(key, cx) {
             return self
                 .recall_candidate(key, Recall::Stopped, cx)
-                .filter(|_| !self.tabs[&key].recalling());
+                .filter(|_| !self.tabs[&key].read(cx).recalling());
         }
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let turn = tab.history.as_ref()?.control.latest_turn.as_ref()?;
         self.stopped_side_request(key, &turn.id, cx)?;
         turn.user_message.as_ref()
@@ -78,13 +78,14 @@ impl Desktop {
         let Some(draft) = self.stopped_side_request(key, &item.turn_id, cx).cloned() else {
             return;
         };
-        let tab = self.tabs.get_mut(&key).unwrap();
-        tab.draft = draft;
-        tab.input.update(cx, |input, cx| {
-            let visible = navigation::editor_text(&tab.draft.text);
-            let end = visible.len();
-            input.set_value(visible, window, cx);
-            input.set_selected_range(end..end, cx);
+        self.tabs[&key].update(cx, |tab, cx| {
+            tab.draft = draft;
+            tab.input.update(cx, |input, cx| {
+                let visible = navigation::editor_text(&tab.draft.text);
+                let end = visible.len();
+                input.set_value(visible, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
         });
         self.focus_conversation(key, window, cx);
         cx.notify();

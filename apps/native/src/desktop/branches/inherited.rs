@@ -58,6 +58,7 @@ impl Desktop {
                 && self
                     .tabs
                     .get(key)
+                    .map(|v| v.read(cx))
                     .is_some_and(|tab| tab.generation == r.generation)
         });
     }
@@ -70,7 +71,7 @@ impl Desktop {
                 .summary(key, cx)
                 .is_some_and(|row| source.matches(row, &self.model.read(cx).snapshot.epoch))
             && source.visible(self.model.read(cx))
-            && self.tabs.get(&key).is_some_and(|tab| {
+            && self.tab(key, cx).is_some_and(|tab| {
                 tab.opening.is_none()
                     && tab.history.as_ref().is_some_and(|h| {
                         h.control.epoch == self.model.read(cx).snapshot.epoch
@@ -84,7 +85,7 @@ impl Desktop {
 
     fn reading(&self, key: TabId, cx: &App) -> Option<&Reading> {
         let r = self.branches.inherited.get(&key)?;
-        (self.tabs.get(&key)?.generation == r.generation
+        (self.tab(key, cx)?.generation == r.generation
             && self.source_current(key, &r.place.source, cx))
         .then_some(r)
     }
@@ -106,7 +107,7 @@ impl Desktop {
             Reading {
                 place: place.clone(),
                 ticket: ticket.clone(),
-                generation: self.tabs[&key].generation,
+                generation: self.tabs[&key].read(cx).generation,
                 content: None,
                 lease,
                 preview: None,
@@ -145,7 +146,7 @@ impl Desktop {
             // A virtual list may lay out earlier turns beyond its viewport.
             // Start only after the first own turn's marker is actually painted.
             let weak = cx.weak_entity();
-            let generation = self.tabs[&key].generation;
+            let generation = self.tabs[&key].read(cx).generation;
             return Some(
                 caption("Loading source turn…", p).relative().child(
                     canvas(
@@ -158,8 +159,7 @@ impl Desktop {
                             }
                             window.defer(cx, move |_, cx| {
                                 let _ = weak.update(cx, |s, cx| {
-                                    if s.tabs
-                                        .get(&key)
+                                    if s.tab(key, cx)
                                         .is_some_and(|tab| tab.generation == generation)
                                     {
                                         s.read_inherited(key, first.first_page(), None, cx);

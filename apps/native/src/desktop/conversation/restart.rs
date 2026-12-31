@@ -164,7 +164,7 @@ fn refresh_at(name: String, at: i64, window: &mut Window, cx: &mut Cx) {
 
 impl Desktop {
     fn recovery_target(&self, key: TabId, cx: &App) -> Option<Target> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let control = tab.control()?;
         let turn = control.latest_turn.as_ref()?;
         if tab.archive.is_some()
@@ -224,7 +224,7 @@ impl Desktop {
         let Some(row) = self.summary(key, cx) else {
             return false;
         };
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         tab.sending.is_none()
             && !tab.uncertain
             && tab.pending_branch.is_none()

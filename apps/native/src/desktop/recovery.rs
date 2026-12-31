@@ -85,7 +85,8 @@ impl Desktop {
                                 .update(cx, |s, _| s.sidebar_state.undo.disconnect());
                             this.responses.cancel_question_advances();
                             let mut interrupted = false;
-                            for tab in this.tabs.values_mut() {
+                            for view in this.tabs.values() {
+                                let mut tab = view.as_mut(cx);
                                 interrupted |= tab.cancel_message_copies();
                             }
                             interrupted |= crate::clipboard::cancel_pending(cx);
@@ -146,8 +147,7 @@ impl Desktop {
         // last so its replacement is a survivor, even after a bulk removal.
         let mut removed = self.composers.removals_through(next);
         if let Some(id) = self
-            .tabs
-            .get(&self.state(cx).active)
+            .tab(self.state(cx).active, cx)
             .and_then(|t| t.session.as_ref())
             && let Some(i) = removed.iter().position(|item| item == id)
         {
@@ -197,13 +197,13 @@ impl Desktop {
         let gone =
             |id: &str| self.model.read(cx).session(id).is_some() && model.session(id).is_none();
         let active = self
-            .tabs
-            .get(&self.state(cx).focused_tab())
-            .and_then(Tab::ordinary_session);
+            .tab(self.state(cx).focused_tab(), cx)
+            .and_then(Conversation::ordinary_session);
         self.navigation.cancel_unavailable(active, gone);
         let missing: HashSet<_> = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .filter_map(|(&key, tab)| {
                 tab.ordinary_session()
                     .is_some_and(|id| gone(id) && self.composers.confirmed_archived(id))
@@ -268,40 +268,43 @@ impl Desktop {
                 .filter(|&k| k != active)
                 .chain(missing.get(&active).copied())
             {
-                if let Some(tab) = self.tabs.get_mut(&key) {
+                if let Some(mut tab) = self.tabs.get(&key).map(|view| view.as_mut(cx)) {
                     tab.cancel_loading();
                     tab.loading.behind = false;
                 }
                 self.retire_tab(key, window, cx);
             }
             for key in self.tabs.keys().copied().collect::<Vec<_>>() {
-                if let Some(tab) = self.tabs.get_mut(&key)
+                if let Some(tab) = self.tab(key, cx)
                     && tab.session.is_some()
                     && !missing.contains(&key)
                 {
-                    if tab.archive.is_some()
-                        && tab
-                            .session
-                            .as_deref()
-                            .and_then(|id| self.model.read(cx).session(id))
-                            .is_some_and(|s| s.archive.is_none())
-                    {
-                        tab.set_archive(None, &self.submissions, cx);
-                    }
-                    tab.archive_restore = None;
-                    tab.retain_stop(
-                        tab.session
-                            .as_deref()
-                            .and_then(|id| self.model.read(cx).session(id)),
-                        &self.model.read(cx).snapshot.epoch,
-                        self.model.read(cx).snapshot.sequence,
-                    );
-                    if let Some(history) = &mut tab.history {
-                        // Never offer Stop from an old roster during recovery,
-                        // including if the replacement transcript fails.
-                        history.tasks.accept(None);
-                    }
-                    tab.list.reset(0);
+                    self.tabs[&key].update(cx, |tab, cx| {
+                        if tab.archive.is_some()
+                            && tab
+                                .session
+                                .as_deref()
+                                .and_then(|id| self.model.read(cx).session(id))
+                                .is_some_and(|s| s.archive.is_none())
+                        {
+                            tab.set_archive(None, &self.submissions, cx);
+                        }
+                        tab.archive_restore = None;
+                        tab.retain_stop(
+                            tab.session
+                                .as_deref()
+                                .and_then(|id| self.model.read(cx).session(id)),
+                            &self.model.read(cx).snapshot.epoch,
+                            self.model.read(cx).snapshot.sequence,
+                        );
+                        if let Some(history) = tab.history_mut() {
+                            // Never offer Stop from an old roster during recovery,
+                            // including if the replacement transcript fails.
+                            history.tasks.accept(None);
+                        }
+                        tab.list.reset(0);
+                    });
+
                     self.load(key, None, window, cx);
                 }
             }

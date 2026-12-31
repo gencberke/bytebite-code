@@ -149,7 +149,7 @@ impl Desktop {
             let mut picker = Picker::new(key, window, cx);
             let searchable = self.check(key, cx).filter(|check| {
                 unavailable(check).is_none()
-                    && self.tabs.get(&key).is_some_and(|tab| {
+                    && self.tab(key, cx).is_some_and(|tab| {
                         tab.session.is_none()
                             || (check.catalog_revision.is_some()
                                 && self.summary(key, cx).is_none_or(|s| s.archive.is_none()))
@@ -224,7 +224,7 @@ impl Desktop {
                 .submissions
                 .read(cx)
                 .configuration
-                .blocked(self.tabs[&key].session.as_deref())
+                .blocked(self.tabs[&key].read(cx).session.as_deref())
                 .is_some()
         {
             // A model change without an effort restores the model's own last effort.
@@ -388,7 +388,7 @@ impl Desktop {
         let Some(picker) = &self.model_picker else {
             return panel;
         };
-        let locked = self.tabs[&key].session.is_some();
+        let locked = self.tabs[&key].read(cx).session.is_some();
         let mut content = column().flex_1();
         let preview = picker
             .preview

@@ -82,17 +82,16 @@ impl Desktop {
             return;
         }
         let view = other.view.clone();
-        let session = key.and_then(|id| self.tabs.get(&id)?.session.as_deref());
+        let session = key.and_then(|id| self.tab(id, cx)?.session.clone());
         let side =
             key.is_some_and(|key| self.side_shown(key, cx) || self.side_tool_available(key, cx));
         let side_status = key.map_or("New", |key| self.side_status(key, cx));
+        let attempt = key.and_then(|id| self.tab(id, cx)?.editor_attempt.clone());
         view.update(cx, |panel, cx| {
+            let session = session.as_deref();
             panel.set_tools(side, side_status, cx);
-            panel.set_editor_attempt(
-                key.and_then(|id| self.tabs.get(&id))
-                    .and_then(|tab| tab.editor_attempt.as_ref()),
-                cx,
-            );
+            panel.set_editor_attempt(attempt.as_ref(), cx);
+
             panel.sync(
                 &self.model,
                 session,

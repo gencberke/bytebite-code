@@ -86,7 +86,7 @@ impl Desktop {
         number: Option<usize>,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let scope = match &request {
             Request::Draft { session, id } => format!("draft/{session:?}/{id:?}"),
             Request::Message(target) | Request::Detail(target) => {
@@ -138,7 +138,7 @@ impl Desktop {
             .rounded(px(8.))
             .overflow_hidden()
             .bg(p.code);
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         if !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).covered()

@@ -67,15 +67,11 @@ impl Desktop {
         if !self.current_attachment(key, view, cx) || view.target.file.kind != Kind::Image {
             return;
         }
-        if let Some(view) = self
-            .tabs
-            .get_mut(&key)
-            .and_then(|t| t.conversation.attachment.as_mut())
-        {
+        if let Some(view) = self.tabs[&key].as_mut(cx).conversation.attachment.as_mut() {
             adjust(&mut view.picture);
             view.picture.offset = view.picture.clamp(w);
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn attachment_image(
@@ -220,6 +216,7 @@ impl Desktop {
         if image {
             let mut toolbar = row().flex_none().gap(px(4.)).justify_center();
             if self.tabs[&key]
+                .read(cx)
                 .history
                 .as_ref()
                 .and_then(|h| adjacent(h, &view.target, true))

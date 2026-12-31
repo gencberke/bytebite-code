@@ -145,7 +145,7 @@ pub(super) fn generated<'a>(
         return None;
     }
     let key = d.state(cx).active;
-    let tab = d.tabs.get(&key)?;
+    let tab = d.tab(key, cx)?;
     let turn = tab.history.as_ref()?.control.latest_turn.as_ref()?;
     let fold = format!("turn-files-{key}-{}-{}", tab.generation, turn.id);
     let prefix = format!("{fold}-");
@@ -170,7 +170,7 @@ pub(super) fn generated<'a>(
 
 pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
     if let Some(search) = d.search.as_ref().filter(|s| s.read(cx).is_find())
-        && let Some(tab) = d.tabs.get(&d.state(cx).active)
+        && let Some(tab) = d.tab(d.state(cx).active, cx)
     {
         state["find_position"] = json!(search.read(cx).driver_find_position());
         let list = &tab.list;
@@ -194,7 +194,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
         state["find_edge"] = json!(edge);
     }
     if cx.has_global::<HistoryRoute>()
-        && let Some(tab) = d.tabs.get(&d.state(cx).active)
+        && let Some(tab) = d.tab(d.state(cx).active, cx)
     {
         let list = &tab.list;
         let index = list.logical_scroll_top().item_ix;
@@ -257,7 +257,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
     state["pane_rows"] = Value::Array(
         d.state(cx).visible_tabs(&d.tabs)
             .filter_map(|key| {
-                let tab = d.tabs.get(&key)?;
+                let tab = d.tab(key,cx)?;
                 let history = tab.history.as_ref()?;
                 let turn = history.control.latest_turn.as_ref()?;
                 let items = history.items.get(&turn.id);

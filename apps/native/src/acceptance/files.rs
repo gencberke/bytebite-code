@@ -82,7 +82,7 @@ impl Samples {
 }
 
 /// Both handles must still belong to this editor after removing the sources.
-pub(super) fn check_drop(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
+pub(super) fn check_drop(d: &Desktop, tab: &super::super::Conversation) -> Result<()> {
     let ids = &tab.draft.attachment_ids;
     ensure!(
         ids.len() == 2 && ids[0] != ids[1],
@@ -106,7 +106,7 @@ pub(super) fn check_drop(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
 
 /// Compare the two small samples after their source directory was removed.
 /// The original message must still own its files and the draft must own copies.
-pub(super) fn check_recall(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
+pub(super) fn check_recall(d: &Desktop, tab: &super::super::Conversation) -> Result<()> {
     let original = tab
         .control()
         .and_then(|c| c.latest_turn.as_ref())

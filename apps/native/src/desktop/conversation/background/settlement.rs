@@ -28,7 +28,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Vec<Div> {
-        let h = self.tabs[&key].history.as_ref().unwrap();
+        let h = self.tabs[&key].read(cx).history.clone().unwrap();
         h.tasks
             .headers()
             .iter()
@@ -67,9 +67,9 @@ impl Desktop {
         else {
             return None;
         };
-        let tab = &self.tabs[&key];
-        let history = tab.history.as_ref()?;
-        if child_task(history, task) {
+        let tab = self.tabs[&key].read(cx);
+        let history = tab.history.clone()?;
+        if child_task(&history, task) {
             return None;
         }
         let p = transcript(Palette::current(cx));
@@ -101,10 +101,13 @@ impl Desktop {
             format!("{label} {what} {after}")
         };
         let disclosure = action(fold.clone(), spoken, p, cx, move |s, _, cx| {
-            if let Some(tab) = s.tabs.get_mut(&key) {
-                if !tab.expanded.remove(&fold) {
-                    tab.expanded.insert(fold.clone());
-                }
+            if let Some(view) = s.tabs.get(&key) {
+                view.update(cx, |tab, _| {
+                    if !tab.expanded.remove(&fold) {
+                        tab.expanded.insert(fold.clone());
+                    }
+                });
+
                 cx.notify();
             }
         })

@@ -98,7 +98,7 @@ impl Desktop {
     fn import_target(&self, key: TabId, cx: &App) -> Option<Target> {
         let snapshot = &self.model.read(cx).snapshot;
         let draft = snapshot.draft.as_ref()?;
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         if !self.submissions.read(cx).online
             || self.closing()
             || self.storage_unavailable(cx)

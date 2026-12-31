@@ -80,7 +80,7 @@ impl Desktop {
                 .blocked(None)
                 .is_none()
             && !self.initial_provider.deferred
-            && self.tabs.get(&self.state(cx).active).is_some_and(|tab| {
+            && self.tab(self.state(cx).active, cx).is_some_and(|tab| {
                 tab.session.is_none()
                     && !tab.uncertain
                     && tab.sending.is_none()
@@ -114,11 +114,11 @@ impl Desktop {
     pub(super) fn summary<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a SessionSummary> {
         self.model
             .read(cx)
-            .session(self.tabs.get(&key)?.session.as_deref()?)
+            .session(self.tab(key, cx)?.session.as_deref()?)
     }
 
     pub(super) fn check<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a ProviderCheck> {
-        let instance = match self.tabs.get(&key)?.session.as_ref() {
+        let instance = match self.tab(key, cx)?.session.as_ref() {
             Some(session) => &self.model.read(cx).session(session)?.provider_instance,
             None => {
                 &self
@@ -134,7 +134,7 @@ impl Desktop {
     }
 
     pub(super) fn selection<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a ModelSelection> {
-        match self.tabs.get(&key)?.session.as_ref() {
+        match self.tab(key, cx)?.session.as_ref() {
             Some(session) => {
                 let s = self.model.read(cx).session(session)?;
                 Some(
@@ -158,6 +158,7 @@ impl Desktop {
         if let Some(s) = self.summary(key, cx) {
             s.next_work_modes.clone().or_else(|| {
                 self.tabs[&key]
+                    .read(cx)
                     .history
                     .as_ref()?
                     .control
@@ -233,7 +234,7 @@ impl Desktop {
         selection: ModelSelection,
         cx: &App,
     ) -> Option<Command> {
-        if let Some(session_id) = self.tabs[&key].session.clone() {
+        if let Some(session_id) = self.tabs[&key].read(cx).session.clone() {
             let check = self.check(key, cx)?;
             Some(Command::ConfigureSessionModel {
                 command_id: id(),

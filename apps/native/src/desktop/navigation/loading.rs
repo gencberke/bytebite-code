@@ -110,7 +110,7 @@ impl Loading {
     }
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn cancel_loading(&mut self) {
         self.generation += 1;
         self.opening = None;
@@ -120,7 +120,7 @@ impl Tab {
 
     fn history_failed(&mut self, message: String) {
         if self.loading.behind
-            && let Some(history) = &mut self.history
+            && let Some(history) = self.history_mut()
         {
             history.has_newer = true;
         }
@@ -180,45 +180,48 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get_mut(&key).filter(|tab| tab.session.is_some()) else {
+        let Some(view) = self.tabs.get(&key).filter(|v| v.read(cx).session.is_some()) else {
             return;
         };
-        tab.loading.cancel();
-        tab.conversation.navigator.begin(destination.is_some());
-        tab.generation += 1;
-        tab.opening = Some(tab.generation);
-        tab.paging = false;
-        if tab.history.is_none() {
-            tab.loading.behind = false;
-        }
-        tab.enqueue(
-            &self.model.read(cx).snapshot.epoch,
-            position,
-            destination,
-            false,
-        );
-        if let Some(intent) = &mut tab.loading.pending
-            && intent.position.is_some()
-            && intent.destination.is_none()
-        {
-            intent.reveal = self
-                .search
-                .as_ref()
-                .and_then(|s| s.read(cx).reveal())
-                .map(std::rc::Rc::downgrade);
-        }
+        view.update(cx, |tab, cx| {
+            tab.loading.cancel();
+            tab.conversation.navigator.begin(destination.is_some());
+            tab.generation += 1;
+            tab.opening = Some(tab.generation);
+            tab.paging = false;
+            if tab.history.is_none() {
+                tab.loading.behind = false;
+            }
+            tab.enqueue(
+                &self.model.read(cx).snapshot.epoch,
+                position,
+                destination,
+                false,
+            );
+            if let Some(intent) = &mut tab.loading.pending
+                && intent.position.is_some()
+                && intent.destination.is_none()
+            {
+                intent.reveal = self
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.read(cx).reveal())
+                    .map(std::rc::Rc::downgrade);
+            }
+        });
+
         self.start_history(key, window, cx);
         cx.notify();
     }
 
     fn start_history(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
-        let Some(intent) = tab.loading.start() else {
+        let Some(intent) = view.update(cx, |tab, _| tab.loading.start()) else {
             return;
         };
-        if tab.history.is_none() {
+        if view.read(cx).history.is_none() {
             self.read_fallback_control(key, window, cx);
         }
         let engine = self.host.workspace.clone();
@@ -297,17 +300,21 @@ impl Desktop {
             Destination::Turn(turn) => turn.valid(self, key, intent.generation, cx),
             Destination::Task(task) => task.valid(self, key, window, cx),
         });
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
-        let Some(replay) = tab.loading.finish() else {
+        let Some(replay) = view.update(cx, |tab, _| tab.loading.finish()) else {
             self.start_history(key, window, cx);
             return;
         };
-        if tab.opening == Some(intent.generation) {
-            tab.opening = None;
-            tab.conversation.navigator.begin(false);
-        }
+        view.update(cx, |tab, _| {
+            if tab.opening == Some(intent.generation) {
+                tab.opening = None;
+                tab.conversation.navigator.begin(false);
+            }
+        });
+
+        let tab = view.read(cx);
         if !valid
             || tab.session.as_ref() != Some(&intent.session)
             || tab.archive.as_ref().map(|row| row.details.archived_at_ms) != intent.archive
@@ -320,6 +327,7 @@ impl Desktop {
         // A Turn-only refresh can evict an older command from a long Turn.
         // Keep the live page instead of focusing an incomplete task result.
         let missed_task = task && replay.incomplete;
+        let missing = tab.history.is_none();
         if current && (abandoned || !destination_valid || missed_task) {
             if missed_task && destination_valid {
                 self.notices.show(
@@ -329,7 +337,7 @@ impl Desktop {
             }
             // Both search and task navigation can supersede the first read.
             // A newer edit cancels the jump, not the Session's transcript.
-            if tab.history.is_none() {
+            if missing {
                 self.load(key, None, window, cx);
             } else {
                 self.schedule_catch_up(key, window, cx);
@@ -350,9 +358,13 @@ impl Desktop {
             }
             match result {
                 Ok(history) => {
-                    if let Err(message) = tab.publish_history(key, intent, history, replay) {
-                        tab.history_failed(message);
-                        if tab.history.is_none() {
+                    if let Err(message) = view.update(cx, |tab, _| {
+                        tab.publish_history(key, intent, history, replay)
+                    }) {
+                        view.update(cx, |tab, _| {
+                            tab.history_failed(message);
+                        });
+                        if view.read(cx).history.is_none() {
                             self.read_fallback_control(key, window, cx);
                         }
                         cx.notify();
@@ -360,7 +372,9 @@ impl Desktop {
                     }
                 }
                 Err(error) => {
-                    tab.history_failed(error);
+                    view.update(cx, |tab, _| {
+                        tab.history_failed(error);
+                    });
                     cx.notify();
                     return;
                 }
@@ -375,17 +389,19 @@ impl Desktop {
     pub(in crate::desktop) fn resume_incomplete_history(&mut self, window: &Window, cx: &mut Cx) {
         let pending: Vec<_> = self
             .tabs
-            .iter_mut()
+            .iter()
             .filter_map(|(&key, tab)| {
-                if tab.session.is_none() || (tab.history.is_some() && !tab.loading.behind) {
-                    return None;
-                }
-                if let Some(read) = tab.loading.replay.as_mut() {
-                    // Superseding a read discards its replay, including this flag.
-                    read.retry_on_error = true;
-                    return None;
-                }
-                Some((key, tab.history.is_none()))
+                tab.update(cx, |tab, _| {
+                    if tab.session.is_none() || (tab.history.is_some() && !tab.loading.behind) {
+                        return None;
+                    }
+                    if let Some(read) = tab.loading.replay.as_mut() {
+                        // Superseding a read discards its replay, including this flag.
+                        read.retry_on_error = true;
+                        return None;
+                    }
+                    Some((key, tab.history.is_none()))
+                })
             })
             .collect();
         for (key, missing) in pending {
@@ -398,7 +414,7 @@ impl Desktop {
     }
 
     fn schedule_catch_up(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         if !tab.loading.behind || !self.submissions.read(cx).online || tab.history.is_none() {
@@ -410,12 +426,13 @@ impl Desktop {
         let session = tab.session.clone();
         let epoch = self.model.read(cx).snapshot.epoch.clone();
         let archive = tab.archive.as_ref().map(|row| row.details.archived_at_ms);
-        tab.loading.wake = Some(cx.spawn_in(window, async move |this, cx| {
+        let wake = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(tab) = this.tabs.get_mut(&key).filter(|t| {
+                let Some(view) = this.tabs.get(&key).filter(|v| {
+                    let t = v.read(cx);
                     t.generation == generation
                         && t.loading.behind
                         && this.submissions.read(cx).online
@@ -425,19 +442,23 @@ impl Desktop {
                 }) else {
                     return;
                 };
-                tab.enqueue(
-                    &this.model.read(cx).snapshot.epoch,
-                    tab.reader_anchor().map(|a| a.0),
-                    None,
-                    true,
-                );
+                view.update(cx, |tab, cx| {
+                    tab.enqueue(
+                        &this.model.read(cx).snapshot.epoch,
+                        tab.reader_anchor().map(|a| a.0),
+                        None,
+                        true,
+                    );
+                });
+
                 this.start_history(key, window, cx);
             });
-        }));
+        });
+        self.tabs[&key].update(cx, |tab, _| tab.loading.wake = Some(wake));
     }
 }
 
-impl Tab {
+impl Conversation {
     fn publish_history(
         &mut self,
         key: TabId,

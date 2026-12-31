@@ -14,7 +14,7 @@ pub(in crate::desktop) fn receipt_hints(
     }
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn latest_delivery_turn(&self) -> Option<&str> {
         let control = self.control()?;
         let turn = control.latest_turn.as_ref()?;
@@ -32,7 +32,7 @@ impl Tab {
 
 impl Desktop {
     pub(in crate::desktop) fn can_change_context(&self, key: TabId, cx: &App) -> bool {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         tab.editor.loaded()
             && (!tab.uncertain
                 || (!self.is_side(key, cx) && tab.receipts.independent_edit(&tab.draft)))
@@ -52,7 +52,7 @@ impl Desktop {
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
-            || !self.tabs.get(&key).is_some_and(|tab| {
+            || !self.tab(key, cx).is_some_and(|tab| {
                 tab.uncertain
                     && !tab.checking_delivery
                     && tab.sending.is_none()
@@ -66,41 +66,50 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tabs[&key].read(cx);
         let read = match self.composers.check_pending(&tab.editor) {
             Ok(pending) => pending,
             Err(error) => {
-                tab.fault = Some(error);
+                self.tabs[&key].as_mut(cx).fault = Some(error);
                 cx.notify();
                 return;
             }
         };
         let target = tab.editor.clone();
         let token = read.token().to_owned();
-        tab.sending = Some(token.clone());
-        tab.checking_delivery = true;
-        tab.fault = None;
+        self.tabs[&key].update(cx, |tab, _| {
+            tab.sending = Some(token.clone());
+            tab.checking_delivery = true;
+            tab.fault = None;
+        });
+
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let checked = read.wait(Duration::from_secs(10)).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(tab) = this.tabs.get_mut(&key).filter(|tab| {
+                let Some(_) = this.tab(key, cx).filter(|tab| {
                     tab.editor.same_editor(&target) && tab.sending.as_deref() == Some(&token)
                 }) else {
                     return;
                 };
-                match checked.and_then(|proof| this.composers.finish_check(&mut tab.editor, proof))
-                {
+                match checked.and_then(|proof| {
+                    this.tabs[&key].update(cx, |tab, _| {
+                        this.composers.finish_check(&mut tab.editor, proof)
+                    })
+                }) {
                     Ok(edits::CheckStatus::Received(receipt)) => {
                         // Route the proof by its real delivery ID after
                         // matching the separate check request above.
                         let delivery = receipt.receipt().command_id.clone();
-                        tab.sending = Some(delivery.clone());
+                        this.tabs[&key].as_mut(cx).sending = Some(delivery.clone());
                         this.received(Purpose::Message, &delivery, Ok(receipt), window, cx)
                     }
                     Ok(edits::CheckStatus::Unclaimed { remaining }) => {
-                        tab.sending = None;
-                        tab.set_uncertain(remaining, &this.composers);
+                        this.tabs[&key].update(cx, |tab, _| {
+                            tab.sending = None;
+                            tab.set_uncertain(remaining, &this.composers);
+                        });
+
                         this.notices.show(
                             "The earlier message was not sent. Review your draft before sending."
                                 .into(),
@@ -108,9 +117,11 @@ impl Desktop {
                         );
                     }
                     Err(error) => {
-                        tab.sending = None;
-                        tab.checking_delivery = false;
-                        tab.fault = Some(error);
+                        this.tabs[&key].update(cx, |tab, _| {
+                            tab.sending = None;
+                            tab.checking_delivery = false;
+                            tab.fault = Some(error);
+                        });
                     }
                 }
                 cx.notify();

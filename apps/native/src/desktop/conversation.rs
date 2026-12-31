@@ -166,7 +166,7 @@ fn answer<'a>(turn: &'a TurnOverview, items: &'a [HistoryItem]) -> Option<&'a Hi
         .find(|i| i.kind == ItemKind::AssistantMessage && i.child_item_id.is_none())
 }
 
-impl Tab {
+impl Conversation {
     pub(super) fn disclose_find(
         &mut self,
         key: TabId,
@@ -235,7 +235,7 @@ fn can_enhance(session: &str, turn: &TurnOverview, item: &HistoryItem) -> bool {
 impl ConversationState {
     pub(super) fn current_reply<'a>(
         &self,
-        tab: &'a Tab,
+        tab: &'a Conversation,
         page: &pages::Page,
     ) -> Option<&'a HistoryItem> {
         if tab.archive.is_some()
@@ -299,7 +299,7 @@ impl TabContent {
 impl Render for TabContent {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.desktop
-            .update(cx, |d, cx| match d.tabs.get(&self.key) {
+            .update(cx, |d, cx| match d.tab(self.key, cx) {
                 None => div(),
                 Some(tab) if tab.session.is_none() => {
                     d.welcome_content(self.key, self.width, window, cx)
@@ -316,7 +316,7 @@ impl Desktop {
         // the window can read the projection again.
         for main in self.state(cx).visible_tabs(&self.tabs) {
             for key in std::iter::once(main).chain(self.side_of(main, cx)) {
-                let tab = &self.tabs[&key];
+                let tab = self.tabs[&key].read(cx);
                 if let Some(view) = tab.conversation.content.get()
                 && let Some(session) = &tab.session
                 && events.iter().any(|event| matches!(
@@ -335,10 +335,17 @@ impl Desktop {
         width: f32,
         cx: &mut Cx,
     ) -> impl IntoElement + use<> {
-        let view = self.tabs[&key]
-            .conversation
-            .content
-            .get_or_init(|| TabContent::new(key, width, cx));
+        let view = match self.tabs[&key].read(cx).conversation.content.get().cloned() {
+            Some(view) => view,
+            None => {
+                let view = TabContent::new(key, width, cx);
+                self.tabs[&key].update(cx, |tab, _| {
+                    let _ = tab.conversation.content.set(view.clone());
+                });
+                view
+            }
+        };
+
         if view.read(cx).width != width {
             view.update(cx, |view, cx| {
                 view.width = width;
@@ -349,10 +356,10 @@ impl Desktop {
     }
 
     fn transcript_body(&mut self, key: TabId, width: f32, window: &mut Window, cx: &mut Cx) -> Div {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return div();
         };
-        let Some(history) = &tab.history else {
+        let Some(history) = tab.history.clone() else {
             return div();
         };
         let weak = cx.weak_entity();
@@ -368,7 +375,7 @@ impl Desktop {
         .w_full()
         .flex_1()
         .min_h_0();
-        if let Some(nav) = self.turn_navigator(key, history, width, window, cx) {
+        if let Some(nav) = self.turn_navigator(key, &history, width, window, cx) {
             let right = (width - COLUMN - 48.).clamp(12., 48.);
             area = area
                 .child(
@@ -397,31 +404,36 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let p = Palette::current(cx);
-        if self.tabs[&key].archive.is_some() {
+        if self.tabs[&key].read(cx).archive.is_some() {
             return self.archive_timeline(key, cx);
         }
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
-        let tab = self.tabs.get_mut(&key).unwrap();
-        let live = tab.active_turn().map(|t| t.id.clone());
-        let settled = tab.conversation.live_turn.is_some() && tab.conversation.live_turn != live;
-        tab.conversation.live_turn = live;
+        let settled = self.tabs[&key].update(cx, |tab, _| {
+            let live = tab.active_turn().map(|t| t.id.clone());
+            let settled =
+                tab.conversation.live_turn.is_some() && tab.conversation.live_turn != live;
+            tab.conversation.live_turn = live;
+            settled
+        });
         if settled {
             self.prune_pages(key, cx);
         }
         let request = self.request_card(key, window, cx);
-        if let Some(tab) = self.tabs.get_mut(&key)
-            && let Some(history) = tab.history.as_ref()
-            && let Some(session) = tab
-                .session
-                .as_deref()
-                .and_then(|id| self.model.read(cx).session(id))
-            && history.control.session_id == session.id
-        {
-            let paths = tab.conversation.gallery.paths(history, &session.workspace);
-            tab.media.update(cx, |media, _| media.order(paths));
-        }
+        self.tabs[&key].update(cx, |tab, cx| {
+            if let Some(history) = tab.history.as_ref()
+                && let Some(session) = tab
+                    .session
+                    .as_deref()
+                    .and_then(|id| self.model.read(cx).session(id))
+                && history.control.session_id == session.id
+            {
+                let paths = tab.conversation.gallery.paths(history, &session.workspace);
+                tab.media.update(cx, |media, _| media.order(paths));
+            }
+        });
         let inherited = if self.tabs[&key]
+            .read(cx)
             .history
             .as_ref()
             .is_some_and(|h| h.turns.is_empty())
@@ -431,7 +443,7 @@ impl Desktop {
             None
         };
         let from_fork = inherited.is_some();
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let mut area = column()
             .flex_1()
             .min_h_0()
@@ -441,7 +453,7 @@ impl Desktop {
         if let Some(view) = inherited {
             area = area.child(view);
         }
-        if let Some(history) = &tab.history {
+        if let Some(history) = tab.history.clone() {
             if history.turns.is_empty() {
                 area = area.child(fill().flex().items_center().justify_center().child(caption(
                     if from_fork {
@@ -458,6 +470,7 @@ impl Desktop {
             } else {
                 area = area.child(self.tab_content(key, width, cx));
             }
+            let tab = self.tabs[&key].read(cx);
             let reload = history.needs_latest_read(self.submissions.read(cx).online);
             if reload
                 || !tab
@@ -483,8 +496,7 @@ impl Desktop {
                                     if !this.visible_conversation(key, cx)
                                         || (this.state(cx).covered() && !this.visible_find(cx))
                                         || this
-                                            .tabs
-                                            .get(&key)
+                                            .tab(key, cx)
                                             .is_none_or(|t| t.generation != generation)
                                     {
                                         return;
@@ -492,11 +504,14 @@ impl Desktop {
                                     this.yield_find(key, cx);
                                     if reload {
                                         this.load(key, None, w, cx);
-                                    } else if let Some(tab) = this.tabs.get_mut(&key) {
-                                        tab.cancel_turn_jump();
-                                        tab.conversation.navigator.begin(false);
-                                        tab.list.set_follow_mode(FollowMode::Tail);
-                                        tab.list.scroll_to_end();
+                                    } else if let Some(view) = this.tabs.get(&key) {
+                                        view.update(cx, |tab, _| {
+                                            tab.cancel_turn_jump();
+                                            tab.conversation.navigator.begin(false);
+                                            tab.list.set_follow_mode(FollowMode::Tail);
+                                            tab.list.scroll_to_end();
+                                        });
+
                                         cx.notify();
                                     }
                                 },
@@ -536,6 +551,7 @@ impl Desktop {
         if let Some(request) = request {
             foot = foot.child(request);
         }
+        let tab = self.tabs[&key].read(cx);
         if let Some(control) = tab.history.as_ref().map(|h| &h.control) {
             if control.extension_proposal.is_some() {
                 foot = foot.child(button(
@@ -580,7 +596,7 @@ impl Desktop {
         let mut pane = column().size_full().min_h_0().items_center();
         // Empty forks and controls-only reads have no first list row.
         if tab.history.as_ref().is_none_or(|h| h.turns.is_empty())
-            && let Some(notice) = self.workspace_notice(key, transcript(p))
+            && let Some(notice) = self.workspace_notice(key, transcript(p), cx)
         {
             pane = pane.child(
                 column()
@@ -596,8 +612,8 @@ impl Desktop {
         pane.child(area).child(foot)
     }
 
-    fn workspace_notice(&self, key: TabId, p: Palette) -> Option<Div> {
-        let tab = self.tabs.get(&key)?;
+    fn workspace_notice(&self, key: TabId, p: Palette, cx: &App) -> Option<Div> {
+        let tab = self.tab(key, cx)?;
         let control = tab.control()?;
         let session = &control.summary;
         if !choices::workspace::managed()
@@ -649,12 +665,13 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return div().into_any_element();
         };
-        let Some(h) = tab.history.as_ref() else {
+        let Some(h) = tab.history.clone() else {
             return div().into_any_element();
         };
+        let h = h.as_ref();
         let Some(turn) = h.turns.get(index) else {
             return div().into_any_element();
         };
@@ -680,7 +697,7 @@ impl Desktop {
         }
         // Scroll with the loaded window, after its paging control and before lineage.
         if index == 0
-            && let Some(notice) = self.workspace_notice(key, p)
+            && let Some(notice) = self.workspace_notice(key, p, cx)
         {
             body = body.child(notice.mb(px(12.)));
         }
@@ -693,7 +710,7 @@ impl Desktop {
         }
         if turn.origin == bytebite_code_contracts::TurnOrigin::Provider
             && let Some(task_id) = turn.background_task_id.clone()
-            && let Some(session_id) = tab.session.clone()
+            && let Some(session_id) = self.tabs[&key].read(cx).session.clone()
             && session_id == h.control.summary.id
         {
             if let Some(task) = h.tasks.headers().iter().find(|t| t.id == task_id) {
@@ -707,7 +724,7 @@ impl Desktop {
                         cx,
                         move |this, w, cx| {
                             if this.state(cx).on_remote_tab()
-                                || this.tabs.get(&key).and_then(|t| t.session.as_ref())
+                                || this.tab(key, cx).and_then(|t| t.session.as_ref())
                                     != Some(&session_id)
                             {
                                 return;
@@ -767,7 +784,7 @@ impl Desktop {
         let pref = SessionViewPreferences::from_setting(self.model.read(cx).setting("sessionView"));
         let live = turn.status.is_active();
         let fold = disclosure(key, &turn.id);
-        let expanded = tab.expanded.contains(&fold);
+        let expanded = self.tabs[&key].read(cx).expanded.contains(&fold);
         let final_message = answer(turn, items);
         let automatic =
             turn.compaction.is_some_and(|c| c.is_automatic()) && turn.opening_notice.is_some();
@@ -1031,7 +1048,7 @@ impl Desktop {
         item: &HistoryItem,
         cx: &App,
     ) -> Option<std::rc::Rc<message::Find>> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         if key != self.state(cx).active
             || tab.opening.is_some()
             || !self.visible_find(cx)
@@ -1060,7 +1077,7 @@ impl Desktop {
         let long = item.text.preview.lines().count() > 7
             || item.text.preview.chars().take(601).count() > 600;
         let hit = self.find_message(key, item, cx);
-        let collapsed = long && !self.tabs[&key].expanded.contains(&uid);
+        let collapsed = long && !self.tabs[&key].read(cx).expanded.contains(&uid);
         let mut root = column()
             .group("user-message")
             .w_full()
@@ -1167,7 +1184,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Option<AnyElement> {
         let p = transcript(Palette::current(cx));
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let id = format!("item-{key}-{}", item.id);
         let mut body = column().w_full().gap(px(5.));
         match item.kind {
@@ -1226,12 +1243,14 @@ impl Desktop {
                 }
                 let selection = self.passage_handler(key, item, cx);
                 if text.contains(']') {
+                    let generation = tab.generation;
+                    let media = tab.media.clone();
                     let workspace = self.summary(key, cx)?.workspace.clone();
                     let workspace = workspace.as_str();
                     for (index, block) in links::blocks(text, workspace).into_iter().enumerate() {
                         let node = format!(
                             "{id}-{}-{}-{index}",
-                            tab.generation, item.text.text_ref.revision
+                            generation, item.text.text_ref.revision
                         );
                         let audio = matches!(&block, Block::Audio { .. });
                         body = body.child(match block {
@@ -1254,7 +1273,7 @@ impl Desktop {
                             Block::Page { label, path } => self.page_link(
                                 pages::Page {
                                     tab: key,
-                                    generation: tab.generation,
+                                    generation: generation,
                                     origin: pages::Origin::Reply {
                                         turn: item.turn_id.clone(),
                                         item: item.id.clone(),
@@ -1271,8 +1290,8 @@ impl Desktop {
                                 cx,
                             ),
                             Block::Audio { label, path } | Block::Image { label, path } => {
-                                let session = tab.session.as_deref()?;
-                                let card = tab.media.update(cx, |media, cx| {
+                                let session = &item.session_id;
+                                let card = media.update(cx, |media, cx| {
                                     media.render_item(
                                         session,
                                         &path,
@@ -1426,18 +1445,23 @@ impl Desktop {
 
     fn toggle_detail(&mut self, key: TabId, id: &str, fold: DetailFold, cx: &mut Cx) {
         self.yield_find(key, cx);
-        if let Some(tab) = self.tabs.get_mut(&key) {
-            tab.conversation.toggle_detail(id, fold);
+        if let Some(view) = self.tabs.get(&key) {
+            view.update(cx, |tab, _| {
+                tab.conversation.toggle_detail(id, fold);
+            });
             cx.notify();
         }
     }
 
     fn fold(&mut self, key: TabId, id: &str, cx: &mut Cx) {
         self.yield_find(key, cx);
-        if let Some(tab) = self.tabs.get_mut(&key) {
-            if !tab.expanded.remove(id) {
-                tab.expanded.insert(id.to_owned());
-            }
+        if let Some(view) = self.tabs.get(&key) {
+            view.update(cx, |tab, _| {
+                if !tab.expanded.remove(id) {
+                    tab.expanded.insert(id.to_owned());
+                }
+            });
+
             if id.starts_with("turn-work-") {
                 self.prune_pages(key, cx);
             }
@@ -1455,8 +1479,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let Some(turn) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|tab| tab.history.as_ref())
             .and_then(|history| {
                 history
@@ -1472,7 +1495,7 @@ impl Desktop {
             value.text_ref.clone(),
             value.byte_length.clone(),
         );
-        let Some(scope) = history_page::Scope::new(self, key, turn, revision) else {
+        let Some(scope) = history_page::Scope::new(self, key, turn, revision, cx) else {
             return preview;
         };
         scope.message(self, value, preview, window, cx)

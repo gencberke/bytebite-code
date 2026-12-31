@@ -60,7 +60,7 @@ impl CopyJob {
     }
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn cancel_message_copies(&mut self) -> bool {
         let interrupted = self
             .conversation

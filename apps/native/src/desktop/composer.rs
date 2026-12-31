@@ -18,7 +18,7 @@ impl Desktop {
         if target == self.state(cx).active
             && self.suggestions.read(cx).is_open()
             && !self.state(cx).covered()
-            && self.tabs.get(&target).is_some_and(|t| {
+            && self.tab(target, cx).is_some_and(|t| {
                 t.input.focus_handle(cx).is_focused(window) && !t.input.read(cx).is_composing()
             })
             && self.suggestions.update(cx, |v, cx| v.key(key, window, cx))
@@ -79,18 +79,23 @@ impl Desktop {
 
     pub(super) fn composer_read_only(&self, key: TabId, cx: &App) -> bool {
         self.storage_unavailable(cx)
-            || self.tabs.get(&key).is_none_or(|tab| !tab.editor.loaded())
+            || self.tab(key, cx).is_none_or(|tab| !tab.editor.loaded())
             || self.continuation_block(key, cx).is_some()
-            || self.editing_saved_comment(key)
-            || self.editing_queue(key)
+            || self.editing_saved_comment(key, cx)
+            || self.editing_queue(key, cx)
     }
 
-    pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette, cx: &App) -> Option<Div> {
+    pub(super) fn offline_stop_hint(
+        &self,
+        tab: &Conversation,
+        p: Palette,
+        cx: &App,
+    ) -> Option<Div> {
         (!self.submissions.read(cx).online
             && tab
                 .history
                 .as_ref()
-                .is_some_and(History::latest_outside_page))
+                .is_some_and(|h| h.latest_outside_page()))
         .then(|| {
             caption(
                 "Stop applies to a newer turn. Jump to latest to view it.",
@@ -106,7 +111,7 @@ impl Desktop {
     }
 
     pub(super) fn sync_composer_hint(&self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         if self.is_side(key, cx) || tab.archive.is_some() {
             return;
         }
@@ -119,6 +124,7 @@ impl Desktop {
         // set_placeholder notifies the view. Only a transition needs an update.
         if tab.input.read(cx).presentation().placeholder().as_str() != hint {
             tab.input
+                .clone()
                 .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         }
     }
@@ -148,7 +154,7 @@ impl Desktop {
         if let Some(side) = self.side_composer(key, p, cx) {
             return side;
         }
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let mut body = self
             .composer_frame(cx)
             .children(self.conversation_editor_notice(key, cx));
@@ -226,10 +232,10 @@ impl Desktop {
                             p,
                             cx,
                             move |this, _, cx| {
-                                if let Some(tab) = this.tabs.get_mut(&key)
+                                if let Some(tab) = this.tab(key, cx)
                                     && index < tab.draft.skills.len()
                                 {
-                                    tab.draft.skills.remove(index);
+                                    this.tabs[&key].as_mut(cx).draft.skills.remove(index);
                                     this.persist(key, cx);
                                     cx.notify();
                                 }
@@ -432,7 +438,7 @@ impl Desktop {
         let disabled_ink = self.composer_surface(cx).blend(p.accent_text.opacity(0.5));
         // Keep Stop mounted, but leave the Session draft and all its controls
         // out of the edit. The queue field owns Enter until the edit ends.
-        let editing_queue = self.editing_queue(key);
+        let editing_queue = self.editing_queue(key, cx);
         if editing_queue {
             tools = row()
                 .w_full()
@@ -461,7 +467,7 @@ impl Desktop {
                 move |this, w, cx| {
                     if !stopping {
                         this.interrupt(key, &turn_id, cx);
-                        if this.state(cx).active == key && !this.editing_queue(key) {
+                        if this.state(cx).active == key && !this.editing_queue(key, cx) {
                             this.focus_editor(w, cx);
                         }
                     }
@@ -586,7 +592,7 @@ impl Desktop {
                         p,
                         cx,
                         move |this, _, cx| {
-                            if let Some(t) = this.tabs.get_mut(&key) {
+                            if let Some(mut t) = this.tabs.get(&key).map(|view| view.as_mut(cx)) {
                                 t.fault = None;
                             }
                             cx.notify();
@@ -769,6 +775,7 @@ impl Desktop {
                     _ => (
                         " on ",
                         self.tabs[&key]
+                            .read(cx)
                             .pending_branch
                             .as_ref()
                             .map_or(&checkout.label, |v| &v.branch)

@@ -107,7 +107,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn restore_project(&mut self, initial: bool, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&self.state(cx).active).filter(|t| {
+        let Some(tab) = self.tab(self.state(cx).active, cx).filter(|t| {
             t.session.is_none() && t.sending.is_none() && !t.intake.busy() && !t.uncertain
         }) else {
             return;
@@ -250,7 +250,11 @@ impl Desktop {
         }) {
             return;
         }
-        for tab in self.tabs.values_mut().filter(|tab| tab.session.is_none()) {
+        for view in self.tabs.values() {
+            if view.read(cx).session.is_some() {
+                continue;
+            }
+            let mut tab = view.as_mut(cx);
             if let Some(request) = &mut tab.pending_branch
                 && !request.confirmed
                 && request.target == BranchTarget::Draft
@@ -288,14 +292,14 @@ impl Desktop {
                 mut request,
                 checkout_revision,
             }) => {
-                if let Some(tab) = self.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
+                if self.tab(key, cx).is_some_and(|tab| tab.session.is_none())
                     && snapshot
                         .draft
                         .as_ref()
                         .is_some_and(|d| Some(&d.work_mode_revision) == checkout_revision.as_ref())
                 {
                     request.expected_draft_revision = checkout_revision;
-                    tab.pending_branch = Some(request);
+                    self.tabs[&key].as_mut(cx).pending_branch = Some(request);
                 }
             }
             None => {}
@@ -491,8 +495,7 @@ impl Desktop {
             return;
         };
         if self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .is_none_or(|t| t.session.is_some() || t.sending.is_some() || t.intake.busy())
             || !self.dismiss(cx)
         {

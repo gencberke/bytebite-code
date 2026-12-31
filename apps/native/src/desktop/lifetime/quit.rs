@@ -85,6 +85,7 @@ impl Desktop {
         let failed = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .filter(|(_, t)| t.saving.pending())
             .map(|(&key, t)| (key, t.draft.clone()))
             .collect();
@@ -95,6 +96,7 @@ impl Desktop {
                 || self
                     .tabs
                     .values()
+                    .map(|view| view.read(cx))
                     .any(|t| t.sending.is_some() || t.intake.busy()),
             remote: self.has_remote_work(cx),
             access: self

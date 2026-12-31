@@ -18,8 +18,7 @@ impl Origin {
             && self.revision == desktop.navigation.revision
             && self.epoch == desktop.model.read(cx).snapshot.epoch
             && desktop
-                .tabs
-                .get(&self.key)
+                .tab(self.key, cx)
                 .is_some_and(|tab| tab.generation == self.generation && tab.session == self.session)
     }
 }
@@ -100,7 +99,7 @@ impl MenuFork {
 
 impl Desktop {
     pub(super) fn branch_origin(&self, cx: &App) -> Option<Origin> {
-        let tab = self.tabs.get(&self.state(cx).active)?;
+        let tab = self.tab(self.state(cx).active, cx)?;
         Some(Origin {
             key: self.state(cx).active,
             session: tab.session.clone(),
@@ -140,8 +139,9 @@ impl Desktop {
         let known_turn = self
             .tabs
             .values()
+            .map(|view| view.read(cx))
             .find(|tab| tab.session.as_ref() == Some(&row.id))
-            .and_then(Tab::control)
+            .and_then(Conversation::control)
             .filter(|control| {
                 matches_control(control, row, &self.model.read(cx).snapshot.epoch, None)
             })

@@ -47,14 +47,14 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let Some(history) = &tab.history else {
             return div();
         };
         let Some(sequence) = history.request_sequence(&turn.id) else {
             return div();
         };
-        let Some(scope) = Scope::new(self, key, turn, Revision::Requests(sequence)) else {
+        let Some(scope) = Scope::new(self, key, turn, Revision::Requests(sequence), cx) else {
             return div();
         };
         // Live updates can insert sparse rows beyond the opening page. Only

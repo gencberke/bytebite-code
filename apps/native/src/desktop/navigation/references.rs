@@ -45,7 +45,7 @@ impl Desktop {
         {
             return;
         }
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         let input = tab.input.read(cx);
@@ -76,7 +76,7 @@ impl Desktop {
             None
         };
         if let Some(text) = text {
-            self.tabs.get_mut(&key).unwrap().draft.text = text;
+            self.tabs[&key].as_mut(cx).draft.text = text;
             self.persist(key, cx);
             cx.notify();
         }
@@ -84,7 +84,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn reference_target(&self, key: TabId, body: Div, cx: &Cx) -> Div {
         let p = Palette::current(cx);
-        let (_, ids) = split_session_references(&self.tabs[&key].draft.text);
+        let (_, ids) = split_session_references(&self.tabs[&key].read(cx).draft.text);
         let enabled = !self.is_side(key, cx);
         let mut content = column()
             .w_full()

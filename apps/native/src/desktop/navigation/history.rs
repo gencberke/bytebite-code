@@ -98,10 +98,14 @@ impl Desktop {
                 }) {
                     return false;
                 }
-                !self.tabs.iter().any(|(&key, tab)| {
-                    tab.session == *session
-                        && (tab.archive.is_some() || self.state(cx).layout.pane(key).is_none())
-                })
+                !self
+                    .tabs
+                    .iter()
+                    .map(|(key, view)| (key, view.read(cx)))
+                    .any(|(&key, tab)| {
+                        tab.session == *session
+                            && (tab.archive.is_some() || self.state(cx).layout.pane(key).is_none())
+                    })
             }
             Some(Place::Reader(r)) => {
                 self.remote.readable(&r.peer)
@@ -131,8 +135,7 @@ impl Desktop {
                 Place::Local(id) => {
                     !self.state(cx).on_remote_tab()
                         && self
-                            .tabs
-                            .get(&self.state(cx).active)
+                            .tab(self.state(cx).active, cx)
                             .is_some_and(|t| t.session == *id)
                 }
                 Place::Reader(r) => {

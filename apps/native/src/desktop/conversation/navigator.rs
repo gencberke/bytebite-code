@@ -28,7 +28,7 @@ impl State {
     }
 }
 
-fn current(tab: &Tab, history: &History, last: u32) -> u32 {
+fn current(tab: &Conversation, history: &History, last: u32) -> u32 {
     if let Some(position) = tab.conversation.navigator.chosen {
         return position.min(last);
     }
@@ -100,7 +100,7 @@ impl Destination {
                     && row.archive.is_none()
                     && row.side_chat_expires_at_ms.is_none()
             })
-            && desktop.tabs.get(&key).is_some_and(|tab| {
+            && desktop.tab(key, cx).is_some_and(|tab| {
                 tab.generation == generation
                     && tab.archive.is_none()
                     && tab.session.as_ref() == Some(&self.session)
@@ -222,7 +222,7 @@ struct Hover {
     result: Option<Option<Preview>>,
 }
 
-impl Tab {
+impl Conversation {
     pub(super) fn cancel_turn_jump(&mut self) -> bool {
         // Only scrolling a resident page can cancel a jump. A queued jump
         // can still own the first transcript read when the list is empty.
@@ -238,13 +238,17 @@ impl Tab {
 impl Desktop {
     pub(in crate::desktop) fn reader_scrolled(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
         self.yield_find(key, cx);
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
-        tab.conversation.navigator.task = None;
-        if tab.cancel_turn_jump() {
+        if view.update(cx, |tab, _| {
+            tab.conversation.navigator.task = None;
+            tab.cancel_turn_jump()
+        }) {
             cx.notify();
         }
+        let tab = view.read(cx);
+
         let Some(h) = tab.history.as_ref().filter(|h| !h.turns.is_empty()) else {
             return;
         };
@@ -252,19 +256,25 @@ impl Desktop {
             return;
         };
         let frozen = current(tab, h, last.position);
-        let state = &mut tab.conversation.navigator;
-        state.choose(frozen);
-        state.scrolling = Some(cx.spawn_in(window, async move |this, cx| {
+
+        let scrolling = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(140))
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(tab) = this.tabs.get_mut(&key) {
-                    tab.conversation.navigator.chosen = None;
+                if let Some(view) = this.tabs.get(&key) {
+                    view.update(cx, |tab, _| {
+                        tab.conversation.navigator.chosen = None;
+                    });
                     cx.notify();
                 }
             });
-        }));
+        });
+        view.update(cx, |tab, _| {
+            let state = &mut tab.conversation.navigator;
+            state.choose(frozen);
+            state.scrolling = Some(scrolling);
+        });
     }
 
     fn scroll_marks(
@@ -278,13 +288,13 @@ impl Desktop {
         if self.state(cx).covered() || !self.visible_conversation(key, cx) || delta == px(0.) {
             return;
         }
-        let Some(tab) = self.tabs.get(&key).filter(|t| t.generation == generation) else {
+        let Some(tab) = self.tab(key, cx).filter(|t| t.generation == generation) else {
             return;
         };
         let older = delta < px(0.) && tab.list.logical_scroll_top().item_ix <= 2;
         self.reader_scrolled(key, window, cx);
         self.clear_selection_bar(key, cx);
-        self.tabs[&key].list.scroll_by(delta);
+        self.tabs[&key].read(cx).list.scroll_by(delta);
         if older {
             self.older(key, window, cx);
         }
@@ -303,7 +313,7 @@ impl Desktop {
         if !target.valid(self, key, generation, cx) || !self.allow_passage_close(key, cx) {
             return;
         }
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tab(key, cx).unwrap();
         let history = tab.history.as_ref().unwrap();
         let index = history
             .turns
@@ -313,14 +323,17 @@ impl Desktop {
             if !target.matches(&history.turns[index]) {
                 return;
             }
-            tab.cancel_turn_jump();
-            tab.conversation.navigator.begin(false);
-            tab.conversation.navigator.choose(target.position);
-            tab.list.set_follow_mode(FollowMode::Normal);
-            tab.list.scroll_to(ListOffset {
-                item_ix: index,
-                offset_in_item: px(0.),
+            self.tabs[&key].update(cx, |tab, _| {
+                tab.cancel_turn_jump();
+                tab.conversation.navigator.begin(false);
+                tab.conversation.navigator.choose(target.position);
+                tab.list.set_follow_mode(FollowMode::Normal);
+                tab.list.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
             });
+
             self.clear_selection_bar(key, cx);
             cx.notify();
         } else {
@@ -405,7 +418,7 @@ impl Desktop {
         if last == 0 || h.turns.is_empty() {
             return None;
         }
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let generation = tab.generation;
         let reading = current(tab, h, last);
         let left = ((width - COLUMN) / 2. - 48.).max(0.);
@@ -425,7 +438,7 @@ impl Desktop {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                let Some(tab) = this.tabs.get(&key) else {
+                let Some(tab) = this.tab(key, cx) else {
                     return;
                 };
                 let delta = match event.keystroke.key.as_str() {

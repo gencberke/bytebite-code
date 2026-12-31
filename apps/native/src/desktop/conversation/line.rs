@@ -161,6 +161,7 @@ impl Desktop {
         }
         .to_owned();
         let current = self.tabs[&key]
+            .read(cx)
             .active_turn()
             .is_some_and(|t| t.id == turn.id);
         if live && current && turn.settled_at_ms.is_none() {

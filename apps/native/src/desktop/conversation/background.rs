@@ -23,6 +23,7 @@ impl Address {
     }
 }
 
+#[derive(Clone)]
 pub(in crate::desktop) struct Origin {
     pub(in crate::desktop) address: Address,
     revision: u64,
@@ -75,7 +76,7 @@ pub(super) fn standalone(item: &HistoryItem) -> bool {
     item.child_item_id.is_none() && item.subagent.is_none() && item.kind != ItemKind::Subagent
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn reveal_task(&mut self, key: TabId, origin: Origin, position: u32) {
         self.expanded.insert(disclosure(key, &origin.address.turn));
         self.conversation.navigator.choose(position);
@@ -128,7 +129,7 @@ impl Desktop {
             return;
         }
         self.clear_selection_bar(key, cx);
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tab(key, cx).unwrap();
         if let Some((position, index)) = tab
             .history
             .as_ref()
@@ -141,13 +142,16 @@ impl Desktop {
                 ))
             })
         {
-            tab.cancel_loading();
-            tab.reveal_task(key, origin, position);
-            tab.list.set_follow_mode(FollowMode::Normal);
-            tab.list.scroll_to(ListOffset {
-                item_ix: index,
-                offset_in_item: px(0.),
+            self.tabs[&key].update(cx, |tab, _| {
+                tab.cancel_loading();
+                tab.reveal_task(key, origin, position);
+                tab.list.set_follow_mode(FollowMode::Normal);
+                tab.list.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
             });
+
             cx.notify();
         } else {
             self.load_destination(
@@ -161,10 +165,13 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_focused_task(&self, w: &Window, cx: &App) -> Option<&str> {
+    pub(in crate::desktop) fn driver_focused_task<'a>(
+        &self,
+        w: &Window,
+        cx: &'a App,
+    ) -> Option<&'a str> {
         let task = self
-            .tabs
-            .get(&self.state(cx).active)?
+            .tab(self.state(cx).active, cx)?
             .conversation
             .navigator
             .task
@@ -180,7 +187,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return;
         };
         let Some(target) = tab
@@ -189,16 +196,19 @@ impl Desktop {
             .task
             .as_ref()
             .filter(|t| !t.located && t.focus == *focus)
+            .cloned()
         else {
             return;
         };
-        if !target.valid(self, key, w, cx)
+        let valid = target.valid(self, key, w, cx);
+        let tab = self.tabs[&key].read(cx);
+        if !valid
             || !tab
                 .history
                 .as_ref()
                 .is_some_and(|h| target.position(h).is_some())
         {
-            self.tabs.get_mut(&key).unwrap().conversation.navigator.task = None;
+            self.tabs[&key].as_mut(cx).conversation.navigator.task = None;
             return;
         }
         let viewport = tab.list.viewport_bounds();
@@ -208,9 +218,8 @@ impl Desktop {
         let center = viewport.top() + viewport.size.height / 2.;
         tab.list
             .scroll_by(bounds.top() + bounds.size.height / 2. - center);
-        self.tabs
-            .get_mut(&key)
-            .unwrap()
+        self.tabs[&key]
+            .as_mut(cx)
             .conversation
             .navigator
             .task
@@ -229,6 +238,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Stateful<Div> {
         let Some(origin) = self.tabs[&key]
+            .read(cx)
             .conversation
             .navigator
             .task
@@ -294,8 +304,7 @@ impl Desktop {
                 .summary(key, cx)
                 .is_some_and(|s| s.id == address.session && s.archive.is_none())
             || !self
-                .tabs
-                .get(&key)
+                .tab(key, cx)
                 .filter(|tab| !tab.loading.behind)
                 .and_then(|t| t.history.as_ref())
                 .is_some_and(|h| {
@@ -325,8 +334,8 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let tab = &self.tabs[&key];
-        let h = tab.history.as_ref().unwrap();
+        let tab = self.tabs[&key].read(cx);
+        let h = tab.history.clone().unwrap();
         let session = &h.control.session_id;
         let p = transcript(Palette::current(cx));
         let fold = format!("task-disclosure-{key}-{}", task.id);
@@ -380,10 +389,13 @@ impl Desktop {
             p,
             cx,
             move |this, _, cx| {
-                if let Some(tab) = this.tabs.get_mut(&key) {
-                    if !tab.expanded.remove(&fold) {
-                        tab.expanded.insert(fold.clone());
-                    }
+                if let Some(view) = this.tabs.get(&key) {
+                    view.update(cx, |tab, _| {
+                        if !tab.expanded.remove(&fold) {
+                            tab.expanded.insert(fold.clone());
+                        }
+                    });
+
                     cx.notify();
                 }
             },

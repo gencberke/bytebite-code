@@ -152,8 +152,7 @@ pub(super) fn details(
 ) -> Div {
     let p = transcript(Palette::current(cx));
     let Some(tab) = d
-        .tabs
-        .get(&key)
+        .tab(key, cx)
         .filter(|t| t.session.as_deref() == Some(session))
     else {
         return div();
@@ -316,7 +315,7 @@ pub(super) fn details(
                     || !w.is_visible()
                     || !s.can_copy_conversation(key, cx)
                     || s.model.read(cx).snapshot.epoch != epoch
-                    || !s.tabs.get(&key).is_some_and(|t| {
+                    || !s.tab(key, cx).is_some_and(|t| {
                         t.generation == generation
                             && t.session.as_ref() == Some(&session)
                             && t.opening.is_none()

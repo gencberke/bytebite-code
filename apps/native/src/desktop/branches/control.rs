@@ -97,7 +97,7 @@ impl RetainedStop {
     }
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn current_fallback(&self) -> Option<&SessionControl> {
         let control = self.fallback_control.as_deref()?;
         let turn = control.latest_turn.as_ref()?;
@@ -117,7 +117,7 @@ impl Tab {
         }
         self.retained_stop = None;
         self.fallback_control = None;
-        self.history = Some(history);
+        self.history = Some(history.into());
     }
 
     pub(in crate::desktop) fn retain_stop(
@@ -210,18 +210,22 @@ impl Tab {
 }
 
 impl Desktop {
-    pub(super) fn side_turn(&self, key: TabId, cx: &App) -> Option<&TurnOverview> {
+    pub(super) fn side_turn<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a TurnOverview> {
         // Closing a side chat also needs a fresh background-task and approval state.
-        if !self.submissions.read(cx).online || self.tabs.get(&key)?.control().is_none() {
+        if !self.submissions.read(cx).online || self.tab(key, cx)?.control().is_none() {
             return None;
         }
         self.side_stop_turn(key, cx)
     }
 
-    pub(in crate::desktop) fn side_stop_turn(&self, key: TabId, cx: &App) -> Option<&TurnOverview> {
+    pub(in crate::desktop) fn side_stop_turn<'a>(
+        &self,
+        key: TabId,
+        cx: &'a App,
+    ) -> Option<&'a TurnOverview> {
         let row = self.summary(key, cx)?;
         let parent = row.side_chat_parent_id.as_deref()?;
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         if let Some(control) = tab.control() {
             if !matches_control(
                 control,
@@ -263,21 +267,23 @@ impl Desktop {
         }
         let session = row.id.clone();
         let epoch = self.model.read(cx).snapshot.epoch.clone();
-        let tab = self.tabs.get_mut(&key).unwrap();
+        let tab = self.tabs[&key].read(cx);
         if tab.control_reading || tab.history.is_some() || tab.archive.is_some() {
             return;
         }
-        tab.control_reading = true;
         let generation = tab.generation;
+        self.tabs[&key].update(cx, |tab, _| tab.control_reading = true);
+
         let engine = self.host.workspace.clone();
         let read = tokio::task::spawn_blocking(move || engine.read_session_activity(&session));
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, w, cx| {
-                let Some(tab) = this.tabs.get_mut(&key) else {
+                let Some(view) = this.tabs.get(&key) else {
                     return;
                 };
-                tab.control_reading = false;
+                view.update(cx, |tab, _| tab.control_reading = false);
+                let tab = view.read(cx);
                 if tab.history.is_some() || tab.archive.is_some() {
                     return;
                 }
@@ -317,8 +323,11 @@ impl Desktop {
                 {
                     return;
                 }
-                tab.retained_stop = None;
-                tab.fallback_control = Some(Box::new(control));
+                view.update(cx, |tab, _| {
+                    tab.retained_stop = None;
+                    tab.fallback_control = Some(Box::new(control));
+                });
+
                 if this.submissions.read(cx).online && parent.is_some() {
                     this.sync_close(w, cx);
                 }

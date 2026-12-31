@@ -26,7 +26,7 @@ impl State {
     }
 }
 
-impl Tab {
+impl Conversation {
     pub(in crate::desktop) fn retry_preparing(&self) -> bool {
         self.conversation.retry.preparing.is_some()
     }
@@ -84,20 +84,21 @@ impl Desktop {
                 cx,
             );
         }
-        let tab = self.tabs.get_mut(&key).unwrap();
-        if sent {
-            tab.sending = Some(pending.token().to_owned());
-            tab.fault = None;
-            tab.list.scroll_to_end();
-        }
-        if sent || repeating {
-            tab.conversation.retry.pending = Some(pending);
-        }
+        self.tabs[&key].update(cx, |tab, _| {
+            if sent {
+                tab.sending = Some(pending.token().to_owned());
+                tab.fault = None;
+                tab.list.scroll_to_end();
+            }
+            if sent || repeating {
+                tab.conversation.retry.pending = Some(pending);
+            }
+        });
         cx.notify();
     }
 
     fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let row = self.summary(key, cx)?;
         let snapshot = &self.model.read(cx).snapshot;
         if !self.submissions.read(cx).online
@@ -153,7 +154,12 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
         if turn.status != TurnStatus::Failed
-            || self.tabs[&key].conversation.retry.preparing.is_some()
+            || self.tabs[&key]
+                .read(cx)
+                .conversation
+                .retry
+                .preparing
+                .is_some()
         {
             return None;
         }
@@ -174,7 +180,7 @@ impl Desktop {
         {
             return None;
         }
-        let generation = self.tabs[&key].generation;
+        let generation = self.tabs[&key].read(cx).generation;
         let button = button(
             format!("retry-turn-{key}-{}", turn.id),
             "Try again",
@@ -200,23 +206,21 @@ impl Desktop {
     ) {
         if self.retry_target(key, cx).as_ref() != Some(target)
             || window.has_active_dialog(cx)
-            || self.tabs[&key].generation != generation
-            || self.tabs[&key].conversation.retry.preparing.is_some()
+            || self.tabs[&key].read(cx).generation != generation
+            || self.tabs[&key]
+                .read(cx)
+                .conversation
+                .retry
+                .preparing
+                .is_some()
         {
             return;
         }
-        if self.tabs[&key].saving.pending() && !self.persist(key, cx) {
+        if self.tabs[&key].read(cx).saving.pending() && !self.persist(key, cx) {
             cx.notify();
             return;
         }
-        let previous = self
-            .tabs
-            .get_mut(&key)
-            .unwrap()
-            .conversation
-            .retry
-            .pending
-            .take();
+        let previous = self.tabs[&key].as_mut(cx).conversation.retry.pending.take();
         if let Some(pending) = previous.filter(|p| p.turn() == target.message.turn_id) {
             self.dispatch_retry(key, pending, true, cx);
             return;
@@ -229,11 +233,14 @@ impl Desktop {
             cx,
             move |cancelled| source.prepare(engine, cancelled),
             move |this, result, w, cx| {
-                let Some(tab) = this.tabs.get_mut(&key) else {
+                let Some(view) = this.tabs.get(&key) else {
                     return;
                 };
-                tab.conversation.retry.preparing = None;
+                view.update(cx, |tab, _| tab.conversation.retry.preparing = None);
+                let _ = view.read(cx);
                 cx.notify();
+                let tab = view.read(cx);
+
                 if tab.generation != generation
                     || tab.session.as_ref() != Some(&target.message.session_id)
                     || this.model.read(cx).snapshot.epoch != target.epoch
@@ -243,33 +250,30 @@ impl Desktop {
                 if this.retry_target(key, cx).as_ref() != Some(target.as_ref())
                     || w.has_active_dialog(cx)
                 {
-                    let tab = this.tabs.get_mut(&key).unwrap();
-                    if tab
-                        .history
-                        .as_ref()
-                        .and_then(|h| h.control.latest_turn.as_ref())
-                        .is_some_and(|turn| {
-                            turn.id == target.message.turn_id && turn.status == TurnStatus::Failed
-                        })
-                    {
-                        tab.fault.get_or_insert_with(|| {
-                            "Message not sent. Review the conversation and try again.".into()
-                        });
-                    }
+                    this.tabs[&key].update(cx, |tab, _| {
+                        if tab
+                            .history
+                            .as_ref()
+                            .and_then(|h| h.control.latest_turn.as_ref())
+                            .is_some_and(|turn| {
+                                turn.id == target.message.turn_id
+                                    && turn.status == TurnStatus::Failed
+                            })
+                        {
+                            tab.fault.get_or_insert_with(|| {
+                                "Message not sent. Review the conversation and try again.".into()
+                            });
+                        }
+                    });
                     return;
                 }
                 match result {
                     Ok(prepared) => this.dispatch_retry(key, Box::new(prepared), false, cx),
-                    Err(error) => this.tabs.get_mut(&key).unwrap().fault = Some(error),
+                    Err(error) => this.tabs[&key].as_mut(cx).fault = Some(error),
                 }
             },
         );
-        self.tabs
-            .get_mut(&key)
-            .unwrap()
-            .conversation
-            .retry
-            .preparing = Some(job);
+        self.tabs[&key].as_mut(cx).conversation.retry.preparing = Some(job);
         cx.notify();
     }
 }

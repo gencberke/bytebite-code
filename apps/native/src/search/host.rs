@@ -58,14 +58,14 @@ impl Desktop {
         // While reading a peer, active is only the parked local cursor.
         let origin = self.state(cx).focused_tab();
         let revision = self.navigation.revision;
-        let local = self.tabs.get(&origin).filter(|_| !from_peer);
+        let local = self.tab(origin, cx).filter(|_| !from_peer);
         let active = local.and_then(|t| t.session.clone());
         if current && active.is_none() {
             return;
         }
         let epoch = self.model.read(cx).snapshot.epoch.clone();
         let turn = local
-            .and_then(Tab::active_turn)
+            .and_then(Conversation::active_turn)
             .filter(|turn| turn.status == TurnStatus::Working)
             .map(|turn| turn.id.clone());
         let mut context = SearchContext::new(
@@ -104,8 +104,7 @@ impl Desktop {
                 let focused = this.state(cx).focused_tab();
                 let peer = this.state(cx).on_remote_tab();
                 let selected = this
-                    .tabs
-                    .get(&focused)
+                    .tab(focused, cx)
                     .filter(|_| !peer)
                     .and_then(|t| t.session.as_deref());
                 let finding = source.read(cx).find_session();
@@ -245,7 +244,9 @@ impl Desktop {
         let focused = self.state(cx).focused_tab();
         if !accepted
             || self.state(cx).on_remote_tab()
-            || self.tabs.get(&focused).and_then(Tab::ordinary_session)
+            || self
+                .tab(focused, cx)
+                .and_then(Conversation::ordinary_session)
                 != Some(choice.session.as_str())
         {
             source.update(cx, |view, cx| view.selection_refused(cx));
@@ -285,8 +286,7 @@ impl Desktop {
                 };
                 self.open(None, false, window, cx);
                 if self
-                    .tabs
-                    .get(&self.state(cx).active)
+                    .tab(self.state(cx).active, cx)
                     .is_some_and(|t| t.session.is_none() && t.sending.is_none() && !t.intake.busy())
                 {
                     self.configure_workspace(root, Some(project.clone()), cx);

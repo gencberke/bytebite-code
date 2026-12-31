@@ -54,7 +54,7 @@ impl WindowState {
         &self,
         key: TabId,
         replaced: bool,
-        tabs: &HashMap<TabId, Tab>,
+        tabs: &HashMap<TabId, Entity<Conversation>>,
         side_parent: Option<TabId>,
     ) -> bool {
         self.visible_tabs(tabs)
@@ -85,7 +85,10 @@ impl WindowState {
         self.conversation_replaced() || self.searching
     }
 
-    pub fn visible_tabs(&self, tabs: &HashMap<TabId, Tab>) -> impl Iterator<Item = TabId> + use<> {
+    pub fn visible_tabs(
+        &self,
+        tabs: &HashMap<TabId, Entity<Conversation>>,
+    ) -> impl Iterator<Item = TabId> + use<> {
         // A split has at most two panes. Release the state before updating a view.
         [self.layout.panes.first(), self.layout.panes.get(1)]
             .map(|p| {
@@ -96,7 +99,7 @@ impl WindowState {
             .flatten()
     }
 
-    pub fn other_tab(&self, tabs: &HashMap<TabId, Tab>) -> Option<TabId> {
+    pub fn other_tab(&self, tabs: &HashMap<TabId, Entity<Conversation>>) -> Option<TabId> {
         self.visible_tabs(tabs).find(|k| *k != self.active)
     }
 }

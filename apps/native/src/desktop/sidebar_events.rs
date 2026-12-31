@@ -71,8 +71,7 @@ impl Desktop {
                 };
                 self.open(None, false, w, cx);
                 if self
-                    .tabs
-                    .get(&self.state(cx).active)
+                    .tab(self.state(cx).active, cx)
                     .is_some_and(|t| t.session.is_none() && t.sending.is_none() && !t.intake.busy())
                 {
                     self.configure_workspace(root, project.clone(), cx);
@@ -172,7 +171,7 @@ impl Desktop {
     }
     pub(super) fn sync_selection(&self, cx: &mut App) {
         let state = self.state(cx);
-        let tab = self.tabs.get(&state.active);
+        let tab = self.tab(state.active, cx);
         let peer_selection = self
             .readers
             .selected(state.remote)
@@ -182,18 +181,22 @@ impl Desktop {
         let expanded = self.expanded_preview(cx);
         let gallery = state
             .visible_tabs(&self.tabs)
-            .any(|key| self.tabs[&key].media.read(cx).gallery_open());
+            .any(|key| self.tabs[&key].read(cx).media.read(cx).gallery_open());
         let find = self.visible_find(cx);
+        let session = tab.and_then(|t| t.session.clone());
+        let draft = tab.is_some_and(|t| t.session.is_none());
+        let archive =
+            tab.and_then(|t| t.archive.as_ref())
+                .map(|a| window_state::ArchiveSelection {
+                    epoch: a.epoch.clone(),
+                    observed: a.observed,
+                    archived_at_ms: a.details.archived_at_ms,
+                });
         self.window_state.update(cx, |s, _| {
-            s.session = tab.and_then(|t| t.session.clone());
-            s.draft = tab.is_some_and(|t| t.session.is_none());
-            s.archive =
-                tab.and_then(|t| t.archive.as_ref())
-                    .map(|a| window_state::ArchiveSelection {
-                        epoch: a.epoch.clone(),
-                        observed: a.observed,
-                        archived_at_ms: a.details.archived_at_ms,
-                    });
+            s.session = session;
+            s.draft = draft;
+            s.archive = archive;
+
             s.peer_selection = peer_selection;
             s.reader = reader;
             s.navigation_revision = self.navigation.revision;

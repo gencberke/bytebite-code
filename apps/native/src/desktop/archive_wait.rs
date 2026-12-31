@@ -11,7 +11,7 @@ impl Desktop {
         index: Option<usize>,
         cx: &Cx,
     ) -> Option<Div> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let history = tab.history.as_ref()?;
         let session = self.summary(key, cx)?;
         let wait = session.archive_wait.as_deref()?;
@@ -140,7 +140,7 @@ impl Desktop {
             || pane.is_some_and(|(key, generation)| {
                 !self.visible_conversation(key, cx)
                     || (self.state(cx).covered() && !self.visible_find(cx))
-                    || self.tabs.get(&key).is_none_or(|tab| {
+                    || self.tab(key, cx).is_none_or(|tab| {
                         tab.generation != generation
                             || tab.opening.is_some()
                             || tab.archive.is_some()

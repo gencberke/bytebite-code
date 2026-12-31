@@ -15,7 +15,7 @@ impl Page {
         matches!(self.origin, Origin::File(_))
     }
 
-    pub(super) fn current_file(&self, tab: &Tab) -> bool {
+    pub(super) fn current_file(&self, tab: &Conversation) -> bool {
         let Origin::File(file) = &self.origin else {
             return false;
         };
@@ -93,7 +93,7 @@ impl Desktop {
         {
             return;
         }
-        let Some(tab) = self.tabs.get(&self.state(cx).active) else {
+        let Some(tab) = self.tab(self.state(cx).active, cx) else {
             return;
         };
         let page = Page {

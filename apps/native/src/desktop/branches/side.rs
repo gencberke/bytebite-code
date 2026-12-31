@@ -40,6 +40,7 @@ impl Desktop {
         let followups = self
             .tabs
             .iter()
+            .map(|(key, view)| (key, view.read(cx)))
             .filter(|(key, tab)| {
                 tab.archive.is_none()
                     && self.is_side(**key, cx)
@@ -83,8 +84,7 @@ impl Desktop {
         }
         if let Some(side) = self.side_of(key, cx) {
             return self
-                .tabs
-                .get(&side)
+                .tab(side, cx)
                 .is_some_and(|tab| tab.input.focus_handle(cx).is_focused(w));
         }
         self.summary(key, cx)
@@ -139,7 +139,7 @@ impl Desktop {
         let Some(parent) = &chat.side_chat_parent_id else {
             return false;
         };
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         if let Some(block) = self
             .submissions
             .read(cx)
@@ -169,7 +169,7 @@ impl Desktop {
         let chat = self.summary(key, cx)?;
         let parent = chat.side_chat_parent_id.as_deref()?;
         let pending = self.branches.pending(parent, false).is_some();
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let mut body = panel(p).w_full().p(px(10.)).gap(px(6.));
         if chat.side_chat_expires_at_ms.is_some() {
             return Some(body.child(caption(
@@ -200,12 +200,12 @@ impl Desktop {
                         cx,
                         move |this, _, cx| {
                             if this.active_conversation(key, cx)
-                                && let Some(tab) = this.tabs.get_mut(&key)
+                                && let Some(tab) = this.tab(key, cx)
                                 && !tab.uncertain
                                 && tab.sending.is_none()
                                 && tab.draft.comments.get(index) == Some(&expected)
                             {
-                                tab.draft.comments.remove(index);
+                                this.tabs[&key].as_mut(cx).draft.comments.remove(index);
                                 cx.notify();
                             }
                         },
@@ -336,10 +336,14 @@ impl Desktop {
         if chat.archive.is_some() {
             return None;
         }
-        self.tabs.iter().find_map(|(&key, tab)| {
-            (tab.session.as_ref() == Some(&chat.id) && self.state(cx).layout.pane(key).is_none())
+        self.tabs
+            .iter()
+            .map(|(key, view)| (key, view.read(cx)))
+            .find_map(|(&key, tab)| {
+                (tab.session.as_ref() == Some(&chat.id)
+                    && self.state(cx).layout.pane(key).is_none())
                 .then_some(key)
-        })
+            })
     }
 
     pub(in crate::desktop) fn side_of(&self, key: TabId, cx: &App) -> Option<TabId> {
@@ -420,9 +424,11 @@ impl Desktop {
         if self.active_conversation(key, cx)
             && !self.state(cx).covered()
             && !self.pages.is_expanded()
-            && let Some(tab) = self.tabs.get(&key)
+            && let Some(tab) = self.tab(key, cx)
         {
-            tab.input.update(cx, |editor, cx| editor.focus(w, cx));
+            tab.input
+                .clone()
+                .update(cx, |editor, cx| editor.focus(w, cx));
         }
     }
 
@@ -586,6 +592,7 @@ impl Desktop {
         if self
             .tabs
             .values()
+            .map(|view| view.read(cx))
             .any(|t| t.session.as_ref() == Some(&chat))
         {
             self.notices
@@ -598,7 +605,9 @@ impl Desktop {
         };
         self.branches.cards.bound.insert(parent.to_owned(), chat);
         self.tabs[&id]
+            .read(cx)
             .input
+            .clone()
             .update(cx, |f, cx| f.set_placeholder("Ask a follow-up", w, cx));
         self.load(id, None, w, cx);
         true

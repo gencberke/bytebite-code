@@ -104,8 +104,7 @@ impl Desktop {
                 .summary(key, cx)
                 .is_some_and(|s| s.id == session && s.archive.is_none() && s.remote_fork.is_none())
             && self
-                .tabs
-                .get(&key)
+                .tab(key, cx)
                 .is_some_and(|tab| tab.archive.is_none() && tab.session.as_deref() == Some(session))
     }
 
@@ -127,7 +126,7 @@ impl Desktop {
         let local = item.kind == ItemKind::UserMessage
             && item.child_item_id.is_none()
             && self.local_attachment_session(key, &item.session_id, cx)
-            && self.tabs[&key].history.as_ref().is_some_and(|h| {
+            && self.tabs[&key].read(cx).history.as_ref().is_some_and(|h| {
                 h.control.session_id == item.session_id
                     && h.control.epoch == self.model.read(cx).snapshot.epoch
             });
@@ -142,7 +141,7 @@ impl Desktop {
                 file: file.clone(),
             };
             let epoch = self.model.read(cx).snapshot.epoch.clone();
-            let generation = self.tabs[&key].generation;
+            let generation = self.tabs[&key].read(cx).generation;
             let name = format!("sent-{key}-{generation}-{}-{}", item.id, file.id);
             let detail = format!("{} · {}", file.name, size_label(file.size_bytes));
             let open = target.clone();
@@ -154,8 +153,7 @@ impl Desktop {
                 move |this, w, cx| {
                     if this.model.read(cx).snapshot.epoch == epoch
                         && this
-                            .tabs
-                            .get(&key)
+                            .tab(key, cx)
                             .is_some_and(|t| t.generation == generation)
                     {
                         this.inspect_attachment(key, &open.session, &open.item, &open.file, w, cx);
@@ -249,10 +247,10 @@ impl Desktop {
     }
 
     fn load_attachment(&mut self, key: TabId, target: Target, w: &mut Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(view) = self.tabs.get(&key) else {
             return;
         };
-        let (previous, focus) = match tab.conversation.attachment.take() {
+        let (previous, focus) = match view.update(cx, |tab, _| tab.conversation.attachment.take()) {
             Some(view) => (view.previous, view.focus),
             None => (w.focused(cx), cx.focus_handle()),
         };
@@ -264,30 +262,30 @@ impl Desktop {
         });
         let observe = cx.observe(&sample, |_, _, cx| cx.notify());
         focus.focus(w, cx);
-        tab.conversation.attachment = Some(Viewer {
-            epoch: self.model.read(cx).snapshot.epoch.clone(),
-            generation: tab.generation,
-            target,
-            sample,
-            _observe: observe,
-            focus,
-            previous,
-            picture: Default::default(),
-            copied: false,
+        view.update(cx, |tab, cx| {
+            tab.conversation.attachment = Some(Viewer {
+                epoch: self.model.read(cx).snapshot.epoch.clone(),
+                generation: tab.generation,
+                target,
+                sample,
+                _observe: observe,
+                focus,
+                previous,
+                picture: Default::default(),
+                copied: false,
+            });
         });
+
         cx.notify();
     }
 
-    fn viewing(&self, cx: &App) -> Option<(TabId, &Viewer)> {
-        let main = self.tabs.get(&self.state(cx).active)?;
+    fn viewing<'a>(&self, cx: &'a App) -> Option<(TabId, &'a Viewer)> {
+        let main = self.tab(self.state(cx).active, cx)?;
         if let Some(view) = main.conversation.attachment.as_ref() {
             return Some((self.state(cx).active, view));
         }
         let side = self.side_of(self.state(cx).active, cx)?;
-        Some((
-            side,
-            self.tabs.get(&side)?.conversation.attachment.as_ref()?,
-        ))
+        Some((side, self.tab(side, cx)?.conversation.attachment.as_ref()?))
     }
 
     pub(in crate::desktop) fn attachment_open(&self, cx: &App) -> bool {
@@ -312,8 +310,7 @@ impl Desktop {
             return;
         };
         let Some(item) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|t| t.control())
             .and_then(|c| c.latest_turn.as_ref())
             .and_then(|t| t.user_message.as_ref())
@@ -347,26 +344,31 @@ impl Desktop {
             && self.active_conversation(key, cx)
             && self.model.read(cx).snapshot.epoch == view.epoch
             && self
-                .tabs
-                .get(&key)
+                .tab(key, cx)
                 .is_some_and(|tab| tab.generation == view.generation)
             && self.local_attachment_session(key, &view.target.session, cx)
     }
 
     pub(in crate::desktop) fn sync_attachments(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.tabs.iter().any(|(&key, tab)| {
-            tab.conversation.attachment.as_ref().is_some_and(|view| {
-                w.visibility() != WindowVisibility::Visible
-                    || !self.current_attachment(key, view, cx)
+        if self
+            .tabs
+            .iter()
+            .map(|(key, view)| (key, view.read(cx)))
+            .any(|(&key, tab)| {
+                tab.conversation.attachment.as_ref().is_some_and(|view| {
+                    w.visibility() != WindowVisibility::Visible
+                        || !self.current_attachment(key, view, cx)
+                })
             })
-        }) {
+        {
             self.dismiss_attachment(cx);
         }
     }
 
     pub(in crate::desktop) fn dismiss_attachment(&mut self, cx: &mut Cx) -> bool {
         let mut closed = false;
-        for tab in self.tabs.values_mut() {
+        for view in self.tabs.values() {
+            let mut tab = view.as_mut(cx);
             closed |= tab.conversation.attachment.take().is_some();
         }
         if closed {
@@ -395,6 +397,7 @@ impl Desktop {
             }
             "left" | "right" => {
                 if let Some(next) = self.tabs[&tab]
+                    .read(cx)
                     .history
                     .as_ref()
                     .and_then(|h| adjacent(h, &view.target, key == "right"))
@@ -406,14 +409,11 @@ impl Desktop {
             "copy" => {
                 if let Content::Text(text) = &view.sample.read(cx).content {
                     crate::clipboard::write(text.to_string(), cx);
-                    if let Some(view) = self
-                        .tabs
-                        .get_mut(&tab)
-                        .and_then(|tab| tab.conversation.attachment.as_mut())
+                    if let Some(view) = self.tabs[&tab].as_mut(cx).conversation.attachment.as_mut()
                     {
                         view.copied = true;
-                        cx.notify();
                     }
+                    cx.notify();
                 }
             }
             "+" | "=" | "-" | "0" => {

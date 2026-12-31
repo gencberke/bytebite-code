@@ -240,7 +240,7 @@ impl Desktop {
                 self.detail_menu(p, width, height, window, cx)
             }
             Popover::Model(key) | Popover::Permissions(key) | Popover::Workspace(key) => {
-                self.tabs.get(key)?;
+                self.tab(*key, cx)?;
                 attachment = Some(if matches!(which, Popover::Workspace(_)) {
                     (Anchor::BottomCenter, Anchor::TopCenter, 6.)
                 } else {

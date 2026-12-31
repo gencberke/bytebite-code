@@ -10,12 +10,13 @@ impl Desktop {
         let catalog = check.and_then(|c| c.work_mode_catalog.as_ref());
         let modes = if active {
             self.tabs[&key]
+                .read(cx)
                 .active_turn()
                 .and_then(|t| t.work_modes.as_ref())
         } else {
             s.next_work_modes.as_ref()
         };
-        let label = if active && self.tabs[&key].active_turn().is_none() {
+        let label = if active && self.tabs[&key].read(cx).active_turn().is_none() {
             "Checking permissions…".into()
         } else {
             modes
@@ -185,6 +186,7 @@ impl Desktop {
         let draft = if let Some(chat) = child {
             self.tabs
                 .values()
+                .map(|view| view.read(cx))
                 .find(|t| t.session.as_ref() == Some(&chat.id))
                 .map(|t| &t.draft)
         } else {
@@ -215,6 +217,7 @@ impl Desktop {
         let draft = if let Some(chat) = child {
             self.tabs
                 .values()
+                .map(|view| view.read(cx))
                 .find(|t| t.session.as_ref() == Some(&chat.id))
                 .map(|t| &t.draft)
         } else {

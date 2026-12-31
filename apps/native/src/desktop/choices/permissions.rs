@@ -41,7 +41,7 @@ struct Target {
 
 impl Target {
     fn read(desktop: &Desktop, key: TabId, cx: &App) -> Option<Self> {
-        let tab = desktop.tabs.get(&key)?;
+        let tab = desktop.tab(key, cx)?;
         let check = desktop.check(key, cx)?;
         let catalog = check.work_mode_catalog.as_ref()?;
         if catalog.runtime_modes.is_empty() || tab.archive.is_some() {

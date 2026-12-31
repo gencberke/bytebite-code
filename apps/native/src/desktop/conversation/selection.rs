@@ -16,7 +16,7 @@ struct Source {
 
 impl Source {
     fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
-        let Some(tab) = desktop.tabs.get(&key) else {
+        let Some(tab) = desktop.tab(key, cx) else {
             return false;
         };
         let Some(summary) = desktop.summary(key, cx) else {
@@ -125,18 +125,18 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<message::selection::Handler> {
         if self.composer_read_only(key, cx)
-            || self.editing_queue(key)
+            || self.editing_queue(key, cx)
             || !item.completed
             || !item.text.complete
             || item.child_item_id.is_some()
-            || self.tabs[&key].session.as_ref() != Some(&item.session_id)
+            || self.tabs[&key].read(cx).session.as_ref() != Some(&item.session_id)
         {
             return None;
         }
         let source = Source {
             session: item.session_id.clone(),
             parent: self.summary(key, cx)?.side_chat_parent_id.clone(),
-            generation: self.tabs[&key].generation,
+            generation: self.tabs[&key].read(cx).generation,
             item: item.id.clone(),
             turn: item.turn_id.clone(),
             revision: item.text.text_ref.clone(),
@@ -146,22 +146,22 @@ impl Desktop {
             let _ = weak.update(cx, |this, cx| {
                 if !this.passage_ready(key, cx)
                     || this.composer_read_only(key, cx)
-                    || this.editing_queue(key)
+                    || this.editing_queue(key, cx)
                     || !source.current(this, key, cx)
                 {
                     return;
                 }
-                let slot = &mut this.tabs.get_mut(&key).unwrap().conversation.passage;
+                let slot = &this.tabs[&key].read(cx).conversation.passage;
                 if slot.as_ref().is_some_and(|s| s.editor.is_some()) {
                     return;
                 }
                 if let Some(text) = text.map(str::trim).filter(|s| !s.is_empty()) {
                     if text.encode_utf16().take(32001).count() > 32000 {
-                        *slot = None;
+                        this.tabs[&key].as_mut(cx).conversation.passage = None;
                         this.notices
                             .show("Select a passage of up to 32,000 characters.".into(), cx);
                     } else {
-                        *slot = Some(Passage {
+                        this.tabs[&key].as_mut(cx).conversation.passage = Some(Passage {
                             source: Origin::Selection(source.clone(), node.into()),
                             text: text.into(),
                             token: id(),
@@ -172,7 +172,7 @@ impl Desktop {
                     matches!(&s.source,
                         Origin::Selection(reply, id) if reply == &source && id == node)
                 }) {
-                    *slot = None;
+                    this.tabs[&key].as_mut(cx).conversation.passage = None;
                 } else {
                     return;
                 }
@@ -182,22 +182,21 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn clear_selection_bar(&mut self, key: TabId, cx: &mut Cx) {
-        if let Some(tab) = self.tabs.get_mut(&key)
+        if let Some(tab) = self.tab(key, cx)
             && tab
                 .conversation
                 .passage
                 .as_ref()
                 .is_some_and(|s| s.editor.is_none())
         {
-            tab.conversation.passage = None;
+            self.tabs[&key].as_mut(cx).conversation.passage = None;
             cx.notify();
         }
     }
 
     pub(in crate::desktop) fn allow_passage_close(&mut self, key: TabId, cx: &mut Cx) -> bool {
         if self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|t| t.conversation.passage.as_ref())
             .is_some_and(|s| {
                 s.editor.as_ref().is_some_and(|e| {
@@ -224,8 +223,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn escape_passage(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
         let Some(s) = self
-            .tabs
-            .get(&self.state(cx).active)
+            .tab(self.state(cx).active, cx)
             .and_then(|t| t.conversation.passage.as_ref())
         else {
             return false;
@@ -236,7 +234,8 @@ impl Desktop {
             .is_some_and(|e| e.input.read(cx).is_composing())
         {
             self.tabs
-                .get_mut(&self.state(cx).active)
+                .get(&self.state(cx).active)
+                .map(|view| view.as_mut(cx))
                 .unwrap()
                 .conversation
                 .passage = None;
@@ -250,10 +249,10 @@ impl Desktop {
         if !self.active_conversation(key, cx) {
             return None;
         }
-        let s = self.tabs.get(&key)?.conversation.passage.as_ref()?;
+        let s = self.tab(key, cx)?.conversation.passage.as_ref()?;
         let current = s.source.current(self, key, cx);
         if s.editor.is_none()
-            && (!current || self.composer_read_only(key, cx) || self.editing_queue(key))
+            && (!current || self.composer_read_only(key, cx) || self.editing_queue(key, cx))
         {
             return None;
         }
@@ -327,16 +326,14 @@ impl Desktop {
         Some(bar.child(actions.child(control("Cancel", Choice::Cancel))))
     }
 
-    pub(super) fn editing_passage(&self, key: TabId) -> bool {
-        self.tabs
-            .get(&key)
+    pub(super) fn editing_passage(&self, key: TabId, cx: &App) -> bool {
+        self.tab(key, cx)
             .and_then(|tab| tab.conversation.passage.as_ref())
             .is_some_and(|s| s.editor.is_some())
     }
 
-    pub(in crate::desktop) fn editing_saved_comment(&self, key: TabId) -> bool {
-        self.tabs
-            .get(&key)
+    pub(in crate::desktop) fn editing_saved_comment(&self, key: TabId, cx: &App) -> bool {
+        self.tab(key, cx)
             .and_then(|tab| tab.conversation.passage.as_ref())
             .is_some_and(|s| matches!(&s.source, Origin::Saved(_)))
     }
@@ -348,8 +345,7 @@ impl Desktop {
         cx: &App,
     ) -> Option<usize> {
         let passage = self
-            .tabs
-            .get(&self.state(cx).active)?
+            .tab(self.state(cx).active, cx)?
             .conversation
             .passage
             .as_ref()?;
@@ -371,7 +367,7 @@ impl Desktop {
     ) {
         if !self.passage_ready(key, cx)
             || self.composer_read_only(key, cx)
-            || self.editing_passage(key)
+            || self.editing_passage(key, cx)
             || !saved.current(self, key, cx)
         {
             return;
@@ -384,14 +380,16 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.editing_queue(key) || self.tabs[&key].sending.is_some() || self.tabs[&key].uncertain
+        if self.editing_queue(key, cx)
+            || self.tabs[&key].read(cx).sending.is_some()
+            || self.tabs[&key].read(cx).uncertain
         {
             return;
         }
         let token = id();
         let editor = Self::comment_editor(key, token.clone(), saved.comment(), w, cx);
         let input = editor.input.clone();
-        self.tabs.get_mut(&key).unwrap().conversation.passage = Some(Passage {
+        self.tabs[&key].as_mut(cx).conversation.passage = Some(Passage {
             text: saved.label().into_owned(),
             source: Origin::Saved(saved),
             token,
@@ -438,8 +436,7 @@ impl Desktop {
             return;
         }
         let Some(s) = self
-            .tabs
-            .get(&key)
+            .tab(key, cx)
             .and_then(|t| t.conversation.passage.as_ref())
             .filter(|s| s.token == token)
         else {
@@ -456,7 +453,7 @@ impl Desktop {
         if !self.passage_ready(key, cx)
             || !s.source.current(self, key, cx)
             || (matches!(&s.source, Origin::Selection(..))
-                && (self.composer_read_only(key, cx) || self.editing_queue(key)))
+                && (self.composer_read_only(key, cx) || self.editing_queue(key, cx)))
         {
             return;
         }
@@ -466,9 +463,8 @@ impl Desktop {
             Choice::Edit if s.editor.is_none() && s.source.parent().is_none() => {
                 let editor = Self::comment_editor(key, token.to_owned(), "", w, cx);
                 let input = editor.input.clone();
-                self.tabs
-                    .get_mut(&key)
-                    .unwrap()
+                self.tabs[&key]
+                    .as_mut(cx)
                     .conversation
                     .passage
                     .as_mut()
@@ -520,14 +516,13 @@ impl Desktop {
                 if let Some(&existing) = self
                     .tabs
                     .keys()
-                    .find(|&&id| self.tabs[&id].session.as_ref() == Some(&destination))
+                    .find(|&&id| self.tabs[&id].read(cx).session.as_ref() == Some(&destination))
                 {
                     target = existing;
                 } else {
                     self.open(Some(destination.clone()), true, w, cx);
                     if self
-                        .tabs
-                        .get(&self.state(cx).active)
+                        .tab(self.state(cx).active, cx)
                         .and_then(|tab| tab.session.as_ref())
                         != Some(&destination)
                     {
@@ -542,7 +537,7 @@ impl Desktop {
         if let Err(err) = result {
             self.notices.show(err, cx);
         } else {
-            self.tabs.get_mut(&key).unwrap().conversation.passage = None;
+            self.tabs[&key].as_mut(cx).conversation.passage = None;
             self.focus_main_after_quote(target, w, cx);
         }
         cx.notify();

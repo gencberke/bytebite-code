@@ -111,7 +111,7 @@ impl Desktop {
     }
 
     fn select_instance(&mut self, key: TabId, instance: &str, window: &mut Window, cx: &mut Cx) {
-        if self.tabs.get(&key).is_none_or(|tab| tab.session.is_some()) {
+        if self.tab(key, cx).is_none_or(|tab| tab.session.is_some()) {
             return;
         }
         let Some(check) = self.model.read(cx).check(instance) else {

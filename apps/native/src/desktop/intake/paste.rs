@@ -50,17 +50,17 @@ impl Desktop {
             return false;
         }
         let Some(target) = self.intake_target(key, window, cx) else {
-            if let Some(tab) = self
-                .tabs
-                .get_mut(&key)
+            if let Some(_) = self
+                .tab(key, cx)
                 .filter(|t| t.sending.is_some() || t.intake.busy() || t.uncertain)
             {
-                tab.fault = Some("Wait for this message to finish before attaching files.".into());
+                self.tabs[&key].as_mut(cx).fault =
+                    Some("Wait for this message to finish before attaching files.".into());
                 cx.notify();
             }
             return true;
         };
-        let Some(tab) = self.tabs.get_mut(&key) else {
+        let Some(tab) = self.tab(key, cx) else {
             return true;
         };
         let mut names = tab
@@ -79,8 +79,12 @@ impl Desktop {
                 match entry {
                     ClipboardEntry::Image(image) => {
                         if image.bytes.len() > MAX_BYTES || sources.len() >= 100 {
-                            tab.fault =
-                                Some("Paste up to 100 files, each no larger than 50 MiB.".into());
+                            self.tabs[&key].update(cx, |tab, _| {
+                                tab.fault = Some(
+                                    "Paste up to 100 files, each no larger than 50 MiB.".into(),
+                                );
+                            });
+
                             cx.notify();
                             return true;
                         }

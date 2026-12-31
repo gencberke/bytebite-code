@@ -91,7 +91,7 @@ impl Desktop {
                 spoken.push_str(&format!(", {} removed", count(*deletions)));
             }
             let session = turn.session_id.clone();
-            let generation = self.tabs[&key].generation;
+            let generation = self.tabs[&key].read(cx).generation;
             body = body.child(
                 action(
                     format!("show-changes-{key}-{}", turn.id),
@@ -102,7 +102,7 @@ impl Desktop {
                         if !this.visible_conversation(key, cx)
                             || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
-                            || !this.tabs.get(&key).is_some_and(|tab| {
+                            || !this.tab(key, cx).is_some_and(|tab| {
                                 tab.generation == generation
                                     && tab.session.as_ref() == Some(&session)
                             })
@@ -154,7 +154,7 @@ impl Desktop {
         width: f32,
         cx: &Cx,
     ) -> Div {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let p = transcript(Palette::current(cx));
         let generation = tab.generation;
         let fold = format!("turn-files-{key}-{generation}-{}", turn.id);
@@ -207,8 +207,7 @@ impl Desktop {
                             return;
                         }
                         let Some(history) = this
-                            .tabs
-                            .get(&key)
+                            .tab(key, cx)
                             .filter(|tab| tab.generation == generation)
                             .and_then(|tab| tab.history.as_ref())
                             .filter(|h| {
@@ -269,7 +268,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        if this.tabs.get(&key).is_some_and(|tab| {
+                        if this.tab(key, cx).is_some_and(|tab| {
                             tab.generation == generation && !tab.expanded.contains(&fold)
                         }) {
                             this.fold(key, &fold, cx);

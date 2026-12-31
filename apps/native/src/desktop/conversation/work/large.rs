@@ -116,8 +116,8 @@ pub(super) fn mounted_copy(
 
 impl Desktop {
     // Use one navigation key on both sides of the inline-to-paged transition.
-    pub(super) fn output_id(&self, key: TabId, item: &HistoryItem) -> String {
-        let tab = &self.tabs[&key];
+    pub(super) fn output_id(&self, key: TabId, item: &HistoryItem, cx: &App) -> String {
+        let tab = self.tabs[&key].read(cx);
         let h = tab.history.as_ref();
         let field = (
             key,
@@ -170,7 +170,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let id = self.output_id(key, item);
+        let id = self.output_id(key, item, cx);
         let count = value
             .complete
             .then(|| History::text_pages(value).unwrap_or(1));
@@ -204,7 +204,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> (Div, bool) {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let Some(history) = tab.history.as_ref() else {
             return (div(), false);
         };
@@ -212,11 +212,11 @@ impl Desktop {
             return (div(), false);
         };
         let id = if dropped.is_some() {
-            self.output_id(key, item)
+            self.output_id(key, item, cx)
         } else {
             format!(
                 "large-{:?}",
-                (self.output_id(key, item), &value.text_ref.id)
+                (self.output_id(key, item, cx), &value.text_ref.id)
             )
         };
         let sequence = history.item_sequence(&item.turn_id, &item.id);

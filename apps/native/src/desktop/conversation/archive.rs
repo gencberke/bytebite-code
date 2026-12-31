@@ -4,7 +4,7 @@ use super::*;
 
 impl Desktop {
     pub(super) fn archive_timeline(&self, key: TabId, cx: &Cx) -> Div {
-        let tab = &self.tabs[&key];
+        let tab = self.tabs[&key].read(cx);
         let p = transcript(Palette::current(cx));
         let weak = cx.weak_entity();
         let mut body = column().size_full().min_w_0().overflow_hidden();
@@ -61,7 +61,7 @@ impl Desktop {
                         {
                             return;
                         }
-                        let Some(tab) = this.tabs.get(&key).filter(|t| {
+                        let Some(tab) = this.tab(key, cx).filter(|t| {
                             t.generation == generation
                                 && t.opening.is_none()
                                 && t.archive_restore.is_none()
@@ -98,9 +98,10 @@ impl Desktop {
                             this.archive.update(cx, |archive, cx| {
                                 archive.track_external_restore(token.clone(), &session, cx)
                             });
-                            let tab = this.tabs.get_mut(&key).unwrap();
-                            tab.archive_restore = Some(token);
-                            tab.fault = None;
+                            this.tabs[&key].update(cx, |tab, _| {
+                                tab.archive_restore = Some(token);
+                                tab.fault = None;
+                            });
                             this.focus.focus(window, cx);
                         }
                     },
@@ -123,8 +124,7 @@ impl Desktop {
                     cx,
                     move |this, w, cx| {
                         if this
-                            .tabs
-                            .get(&key)
+                            .tab(key, cx)
                             .is_some_and(|t| t.archive.is_some() && t.generation == generation)
                         {
                             this.load(key, None, w, cx)
@@ -161,9 +161,10 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Option<AnyElement> {
-        let tab = self.tabs.get(&key)?;
+        let tab = self.tab(key, cx)?;
         let row_id = &tab.archive.as_ref()?.details.session_id;
-        let history = tab.history.as_ref()?;
+        let history = tab.history.clone()?;
+        let history = history.as_ref();
         let turn = history
             .turns
             .get(index)
