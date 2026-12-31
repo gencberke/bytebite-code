@@ -80,6 +80,7 @@ function replay() {
       power: 'AC',
       thermal: 0,
       active: true,
+      unlocked: true,
       complete: true,
       rows: [
         { role: 'host', pid: 11, startUs: 1, cpuMs: at / 10, footprintBytes: 32 * 1024 ** 2 },
@@ -99,6 +100,14 @@ test('concurrent streams can share a provider and Turn ID but Stop reaches only 
   const events = journal()
   events.find((e) => e.stage === 'interrupt').value.threadId = 'a'
   assert.throws(() => verifyPanePeer(events), /Stop must target B/)
+})
+
+test('a missing console observation during late recovery excludes a two-pane run', () => {
+  const run = replay()
+  delete run.samples.find((s) => s.at === 60000).unlocked
+  analyze(run)
+  assert.equal(run.status, 'excluded')
+  assert.ok(run.reasons.includes('screen asleep, locked or off console'))
 })
 
 test('hidden, stale, swapped or stalled replies cannot establish two active panes', () => {
