@@ -1,7 +1,7 @@
 //! SQLite persistence and reads for Session-owned background tasks.
 use super::{
     State,
-    background_tasks::{ended, update_output, updated},
+    background_tasks::{ended, update_stored_output, updated},
     history_store::HistoryStore,
     prepared_statements::PreparedStatements,
 };
@@ -132,9 +132,9 @@ fn with_added_output(
         added.push_str(row.get_ref(2)?.as_str()?);
     }
     if let Some(revision) = revision {
-        update_output(&mut record, added, false, 0);
-        record.output.revision.clone_from(&revision);
-        record.task.output_revision = revision;
+        // Parts are saved already redacted; only trim and adopt the stored
+        // part revision without allocating a throwaway one.
+        update_stored_output(&mut record, added, &revision);
     }
     Ok(record)
 }
@@ -350,12 +350,15 @@ impl HistoryStore {
     ) -> Result<Option<BackgroundTask>, String> {
         #[cfg(feature = "measure")]
         let _timer = super::measurement::CommitTimer::start();
+        // Defense in depth: callers redact whole frames, and a part never
+        // stores a complete credential even if a caller missed one.
+        let text = bytebite_code_provider::redact_agent_credentials(text);
         let _wait = self.write_wait()?;
         let tx = self
             .connection
             .unchecked_transaction()
             .map_err(|error| error.to_string())?;
-        let Some(task) = add_output(&tx, session, generation, provider_id, text)? else {
+        let Some(task) = add_output(&tx, session, generation, provider_id, text.as_ref())? else {
             return Ok(None);
         };
         tx.execute_prepared("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
@@ -392,6 +395,22 @@ impl HistoryStore {
                 .collect::<Result<Vec<_>, _>>()?,
         );
         Ok(tasks)
+    }
+
+    /// One task's header with the revision of its latest output, without
+    /// reading the saved output or its parts.
+    pub(super) fn background_task_header(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> rusqlite::Result<Option<BackgroundTask>> {
+        self.connection
+            .query_row_prepared(
+                select_header!("AND t.id=?2"),
+                params![session_id, task_id],
+                decode_header,
+            )
+            .optional()
     }
 
     /// The task's header and native address when its output still has

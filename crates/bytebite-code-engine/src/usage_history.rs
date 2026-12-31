@@ -58,8 +58,23 @@ struct ScanCache {
     files: HashMap<PathBuf, CachedTranscript>,
     databases: HashMap<PathBuf, databases::Cached>,
     last: Vec<(UsagePeriod, Window, Vec<ScannedSource>, UsageHistory)>,
+    /// Parsed Antigravity/OpenCode prompt reports by requested period, reused
+    /// while the store, window and covered native conversations are unchanged.
+    prompts: Vec<CachedPromptReports>,
     /// When the last read began, while a release waits.
     used: Option<tokio::time::Instant>,
+    #[cfg(test)]
+    prompt_scans: usize,
+}
+
+struct CachedPromptReports {
+    period: UsagePeriod,
+    path: PathBuf,
+    since_ms: i64,
+    until_ms: i64,
+    store_changes: u64,
+    covered: HashSet<(String, String)>,
+    sources: Vec<ScannedSource>,
 }
 
 impl TranscriptCache {
@@ -190,7 +205,38 @@ impl Engine {
             })
             .collect();
         if let Some(path) = store {
-            local.extend(self.prompt_reports(path, &window, &covered)?);
+            let before = self.store_changes()?;
+            let cached = scan.prompts.iter().find(|cached| {
+                cached.period == query.period
+                    && cached.path == path
+                    && cached.since_ms == window.since_ms
+                    && cached.until_ms == window.until_ms
+                    && cached.store_changes == before
+                    && cached.covered == covered
+            });
+            if let Some(cached) = cached {
+                local.extend(cached.sources.iter().cloned());
+            } else {
+                #[cfg(test)]
+                {
+                    scan.prompt_scans += 1;
+                }
+                let reports = self.prompt_reports(path.clone(), &window, &covered)?;
+                let after = self.store_changes()?;
+                scan.prompts.retain(|cached| cached.period != query.period);
+                if after == before {
+                    scan.prompts.push(CachedPromptReports {
+                        period: query.period,
+                        path,
+                        since_ms: window.since_ms,
+                        until_ms: window.until_ms,
+                        store_changes: before,
+                        covered: covered.clone(),
+                        sources: reports.clone(),
+                    });
+                }
+                local.extend(reports);
+            }
         }
         Ok(read_sources_locked(
             sources,
@@ -297,6 +343,7 @@ impl Window {
 type ReadTranscript = (PathBuf, Arc<Vec<UsageRecord>>);
 
 /// One history directory after its scan.
+#[derive(Clone)]
 struct ScannedSource {
     skipped_prompt_turns: u32,
     provider: String,
@@ -326,6 +373,17 @@ impl ScannedSource {
                             || (self.directory.is_none() && records == other_records))
                 },
             )
+    }
+}
+
+impl Engine {
+    /// A conservative stamp of any write to the engine's history store.
+    fn store_changes(&self) -> Result<u64, String> {
+        let state = self.0.lock_state()?;
+        Ok(state
+            .store
+            .as_ref()
+            .map_or(0, |store| store.connection.total_changes()))
     }
 }
 

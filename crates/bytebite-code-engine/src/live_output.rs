@@ -11,12 +11,17 @@ pub(super) struct LiveOutputTail {
 impl LiveOutputTail {
     /// Keep the live item's metadata and move its only output copy into the ring.
     pub(super) fn split_item(item: &Item) -> (Item, Option<Self>) {
-        let mut copy = item.clone();
-        let output = copy
+        Self::split_item_owned(item.clone())
+    }
+
+    /// Take an owned item, keeping its metadata and moving its output into the
+    /// ring without cloning the retained bytes.
+    pub(super) fn split_item_owned(mut item: Item) -> (Item, Option<Self>) {
+        let output = item
             .work
             .as_mut()
             .map(|work| Self::from_string(std::mem::take(&mut work.output)));
-        (copy, output)
+        (item, output)
     }
 
     pub(super) fn from_string(output: String) -> Self {
@@ -155,6 +160,45 @@ mod tests {
             tail.slice(mid_start, mid_end),
             &expected[mid_start..mid_end]
         );
+    }
+
+    #[test]
+    fn owned_split_moves_the_output_without_copying_it() {
+        use bytebite_code_contracts::{Item, ItemKind, WorkItem, WorkStatus};
+        let output = "x".repeat(256 * 1024);
+        let address = output.as_ptr();
+        let item = Item {
+            delegated_task_ids: None,
+            child_request: None,
+            skills: None,
+            attachments: None,
+            id: "item".into(),
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            position: 0,
+            completed: false,
+            kind: ItemKind::CommandExecution,
+            text: String::new(),
+            created_at_ms: 0.0,
+            provider_reference: None,
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Running,
+                output,
+                output_dropped_bytes: 0,
+                action: None,
+                changes: vec![],
+            }),
+            subagent: None,
+            child_item_id: None,
+            sender_session_id: None,
+            compaction: None,
+        };
+        let (item, tail) = LiveOutputTail::split_item_owned(item);
+        assert!(item.work.unwrap().output.is_empty());
+        let tail = tail.unwrap();
+        assert_eq!(tail.len(), 256 * 1024);
+        assert_eq!(tail.byte_address(0), address);
     }
 
     #[test]

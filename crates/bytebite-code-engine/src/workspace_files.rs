@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -16,6 +16,7 @@ use bytebite_code_checkpoint::workspace_tree::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
+const CONTINUATION_TTL: Duration = Duration::from_secs(60);
 
 /// Why a Files read returned no result of its own.
 enum ReadFailure {
@@ -31,7 +32,7 @@ pub(super) struct WorkspaceReads {
     /// folder swapped under that Session is refused while a new Session at a
     /// rebuilt folder of the same path starts with the folder it finds.
     roots: Mutex<HashMap<(String, String), WorkspaceIdentity>>,
-    continuations: Mutex<VecDeque<Continuation>>,
+    continuations: Arc<Mutex<ContinuationStore>>,
 }
 
 impl Default for WorkspaceReads {
@@ -39,9 +40,28 @@ impl Default for WorkspaceReads {
         Self {
             permits: Arc::new(tokio::sync::Semaphore::new(4)),
             roots: Mutex::default(),
-            continuations: Mutex::default(),
+            continuations: Arc::default(),
         }
     }
+}
+
+impl Drop for WorkspaceReads {
+    fn drop(&mut self) {
+        let mut cache = self
+            .continuations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(timer) = cache.timer.take() {
+            timer.abort();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ContinuationStore {
+    entries: VecDeque<Continuation>,
+    /// One coalesced cleanup timer, woken at the earliest expiry, while entries remain.
+    timer: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -69,7 +89,7 @@ struct Continuation {
     token: String,
     identity: ReadIdentity,
     revision: EntryRevision,
-    expires: Instant,
+    expires: tokio::time::Instant,
     next: Next,
 }
 
@@ -108,7 +128,14 @@ impl WorkspaceReads {
             roots.retain(|(owner, _), _| owner != session);
         }
         if let Ok(mut cache) = self.continuations.lock() {
-            cache.retain(|item| item.identity.session != session);
+            cache
+                .entries
+                .retain(|item| item.identity.session != session);
+            if cache.entries.is_empty()
+                && let Some(timer) = cache.timer.take()
+            {
+                timer.abort();
+            }
         }
     }
 
@@ -119,8 +146,15 @@ impl WorkspaceReads {
         revision: EntryRevision,
     ) -> Option<Next> {
         let mut cache = self.continuations.lock().ok()?;
-        cache.retain(|item| item.expires > Instant::now());
+        let now = tokio::time::Instant::now();
+        cache.entries.retain(|item| item.expires > now);
+        if cache.entries.is_empty()
+            && let Some(timer) = cache.timer.take()
+        {
+            timer.abort();
+        }
         cache
+            .entries
             .iter()
             .find(|item| {
                 item.token == token && item.identity == *identity && item.revision == revision
@@ -129,15 +163,26 @@ impl WorkspaceReads {
     }
 
     fn remember(&self, identity: &ReadIdentity, revision: EntryRevision, next: Next) -> String {
+        self.remember_for(identity, revision, next, CONTINUATION_TTL)
+    }
+
+    fn remember_for(
+        &self,
+        identity: &ReadIdentity,
+        revision: EntryRevision,
+        next: Next,
+        ttl: Duration,
+    ) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         let mut cache = self
             .continuations
             .lock()
             .expect("workspace continuation lock");
-        cache.retain(|item| item.expires > Instant::now());
+        let now = tokio::time::Instant::now();
+        cache.entries.retain(|item| item.expires > now);
         if let Next::Directory { revision, .. } = &next {
             let mut snapshots = Vec::new();
-            for previous in &*cache {
+            for previous in &cache.entries {
                 if let Next::Directory { revision, .. } = &previous.next
                     && !snapshots.contains(&revision)
                 {
@@ -146,23 +191,60 @@ impl WorkspaceReads {
             }
             if snapshots.len() >= 4 && !snapshots.contains(&revision) {
                 let oldest = snapshots[0].clone();
-                cache.retain(|item| {
+                cache.entries.retain(|item| {
                     !matches!(&item.next, Next::Directory { revision, .. } if *revision == oldest)
                 });
             }
         }
-        if cache.len() >= 128 {
-            cache.pop_front();
+        if cache.entries.len() >= 128 {
+            cache.entries.pop_front();
         }
-        cache.push_back(Continuation {
+        cache.entries.push_back(Continuation {
             token: token.clone(),
             identity: identity.clone(),
             revision,
             next,
-            expires: Instant::now() + Duration::from_secs(60),
+            expires: now + ttl,
         });
+        let store = &self.continuations;
+        arm_cleanup(&mut cache, store);
         token
     }
+}
+
+/// Arm the single coalesced cleanup timer for the earliest continuation expiry.
+fn arm_cleanup(cache: &mut ContinuationStore, store: &Arc<Mutex<ContinuationStore>>) {
+    if cache.timer.is_some() {
+        return;
+    }
+    let Some(_) = cache.entries.iter().map(|item| item.expires).min() else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let weak: Weak<Mutex<ContinuationStore>> = Arc::downgrade(store);
+    cache.timer = Some(runtime.spawn(async move {
+        loop {
+            let Some(store) = weak.upgrade() else {
+                return;
+            };
+            let next = {
+                let mut cache = match store.lock() {
+                    Ok(cache) => cache,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                let now = tokio::time::Instant::now();
+                cache.entries.retain(|item| item.expires > now);
+                let Some(next) = cache.entries.iter().map(|item| item.expires).min() else {
+                    cache.timer = None;
+                    return;
+                };
+                next
+            };
+            tokio::time::sleep_until(next).await;
+        }
+    }));
 }
 
 impl Engine {
@@ -501,4 +583,79 @@ fn revision_token(identity: &ReadIdentity, revision: EntryRevision) -> String {
     identity.path.hash(&mut hash);
     revision.hash(&mut hash);
     format!("{:016x}", hash.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn directory_continuations_expire_when_the_files_panel_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let workspace = OpenWorkspace::open(&root).unwrap();
+        let entry = workspace.entry(Path::new(""), true).unwrap();
+        let reads = WorkspaceReads::default();
+        let identity = ReadIdentity {
+            session: "session".into(),
+            binding: "workspace".into(),
+            path: String::new(),
+        };
+        let token = reads.remember_for(
+            &identity,
+            entry.revision,
+            Next::Directory {
+                revision: "listing".into(),
+                entries: Arc::new(Vec::new()),
+                offset: 0,
+            },
+            Duration::from_secs(60),
+        );
+        assert!(
+            reads
+                .continuation(&token, &identity, entry.revision)
+                .is_some()
+        );
+        assert!(reads.continuations.lock().unwrap().timer.is_some());
+        tokio::time::advance(Duration::from_secs(61)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let cache = reads.continuations.lock().unwrap();
+        assert!(
+            cache.entries.is_empty(),
+            "the idle continuation listing was not released"
+        );
+        assert!(
+            cache.timer.is_none(),
+            "the cleanup timer should stop once empty"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_workspace_reads_aborts_the_cleanup_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let workspace = OpenWorkspace::open(&root).unwrap();
+        let entry = workspace.entry(Path::new(""), true).unwrap();
+        let reads = WorkspaceReads::default();
+        let identity = ReadIdentity {
+            session: "session".into(),
+            binding: "workspace".into(),
+            path: String::new(),
+        };
+        reads.remember_for(
+            &identity,
+            entry.revision,
+            Next::Directory {
+                revision: "listing".into(),
+                entries: Arc::new(Vec::new()),
+                offset: 0,
+            },
+            Duration::from_secs(60),
+        );
+        let weak = Arc::downgrade(&reads.continuations);
+        drop(reads);
+        assert_eq!(weak.strong_count(), 0);
+    }
 }

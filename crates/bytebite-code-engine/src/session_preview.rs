@@ -4,15 +4,20 @@ use rusqlite::{Connection, OptionalExtension};
 
 pub(super) const PREFIX_BYTES: usize = 512;
 
-pub(super) fn line(text: &str) -> Option<String> {
+fn prefix(text: &str) -> &str {
     // The same bounded prefix is available for both live and saved Items.
     let mut end = text.len().min(PREFIX_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
+    &text[..end]
+}
+
+pub(super) fn line(text: &str) -> Option<String> {
+    let prefix = prefix(text);
     let mut preview = String::new();
     let mut space = false;
-    for ch in text[..end].chars() {
+    for ch in prefix.chars() {
         if ch.is_whitespace() {
             space = !preview.is_empty();
         } else if !ch.is_control() {
@@ -27,6 +32,49 @@ pub(super) fn line(text: &str) -> Option<String> {
         }
     }
     (!preview.is_empty()).then_some(preview)
+}
+
+/// Whether [`line`] already broke at its 160-byte cap for `text`, so appending
+/// more text cannot change the preview line. Avoids allocating the line.
+pub(super) fn saturated(text: &str) -> bool {
+    let mut length = 0_usize;
+    let mut nonempty = false;
+    let mut space = false;
+    for ch in prefix(text).chars() {
+        if ch.is_whitespace() {
+            space = nonempty;
+        } else if !ch.is_control() {
+            let added = ch.len_utf8() + usize::from(space);
+            if length + added > 160 {
+                return true;
+            }
+            if space {
+                length += 1;
+                space = false;
+            }
+            length += ch.len_utf8();
+            nonempty = true;
+        }
+    }
+    length == 160
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{line, saturated};
+
+    #[test]
+    fn saturated_tracks_line_cap_without_allocation() {
+        let exact = "a".repeat(160);
+        assert_eq!(line(&exact).unwrap().len(), 160);
+        assert!(saturated(&exact));
+        assert!(!saturated(&"a".repeat(159)));
+        // The line breaks before a multibyte scalar that would pass 160 bytes.
+        let over = format!("{}🙂", "a".repeat(159));
+        assert_eq!(line(&over).unwrap(), "a".repeat(159));
+        assert!(saturated(&over));
+        assert!(!saturated("short reply"));
+    }
 }
 
 pub(super) fn request(request: &ApprovalRequest) -> String {

@@ -708,3 +708,76 @@ fn several_large_requests_do_not_wrap_the_usage_report() {
     assert_eq!(totals.tokens.total_tokens, 2.0 * u64::MAX as f64);
     assert_eq!(totals.unpriced_tokens, totals.tokens.total_tokens);
 }
+
+#[tokio::test]
+async fn warm_usage_history_reuses_prompt_reports_without_rescanning_turn_headers() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path().to_owned(),
+        Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+            root.path().join("unused"),
+        )),
+        root.path().join("store"),
+    );
+    let header = json!({
+        "modelProvider":{"preview":"OpenCode"}, "modelId":{"preview":"local"},
+        "settledAtMs": now() - 120_000.0,
+        "progress":{"usage":{"source":"openCodePromptResult","scope":"mainAgent",
+            "coverage":"complete","counts":{"inputTokens":40,"outputTokens":2}}}
+    })
+    .to_string();
+    {
+        let state = engine.0.lock_state().unwrap();
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .execute(
+                "INSERT INTO paging_turns(id,session_id,position,status,header)
+                 VALUES ('usage-1','saved',1,'completed',?1)",
+                [&header],
+            )
+            .unwrap();
+    }
+    let prompt_scans = || {
+        let state = engine.0.lock_state().unwrap();
+        let cache = state.usage_history.clone();
+        cache.0.lock().unwrap().prompt_scans
+    };
+    let query = || UsageHistoryQuery {
+        period: UsagePeriod::Past7Days,
+    };
+    let first = engine.read_usage_history(query()).unwrap();
+    assert_eq!(first.totals.tokens.total_tokens, 42.0);
+    assert_eq!(prompt_scans(), 1);
+    let second = engine.read_usage_history(query()).unwrap();
+    assert_eq!(second.totals.tokens.total_tokens, 42.0);
+    assert_eq!(
+        prompt_scans(),
+        1,
+        "a warm report must not query and parse Antigravity/OpenCode headers again"
+    );
+    {
+        let state = engine.0.lock_state().unwrap();
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .execute(
+                "INSERT INTO paging_turns(id,session_id,position,status,header)
+                 VALUES ('usage-2','saved-two',1,'completed',?1)",
+                [&header],
+            )
+            .unwrap();
+    }
+    let third = engine.read_usage_history(query()).unwrap();
+    assert_eq!(third.totals.tokens.total_tokens, 84.0);
+    assert_eq!(
+        prompt_scans(),
+        2,
+        "a changed history store must refresh prompt reports"
+    );
+    engine.shutdown().await;
+}

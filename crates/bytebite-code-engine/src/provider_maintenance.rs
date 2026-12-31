@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 pub(super) const CHECKS_SETTING: &str = "providers.checkForUpdates";
@@ -1329,6 +1329,21 @@ impl Engine {
             for instance in passive {
                 self.cancel_installation_probe(state, &instance);
             }
+            // Keep the last verified executable as the local watch baseline so
+            // a CLI replaced just as automatic checks are disabled is still
+            // detected by the next focus or readiness scan.
+            let baselines: Vec<_> = state
+                .maintenance
+                .probes
+                .iter()
+                .map(|(instance, probe)| (instance.clone(), probe.checked.clone()))
+                .collect();
+            for (instance, checked) in baselines {
+                state
+                    .maintenance
+                    .watched_executables
+                    .insert(instance, checked);
+            }
             // Manual offers remain visible. Keep their executable identity so
             // a later readiness check can retire a command for a replaced CLI.
             let installations = &state.maintenance.installations;
@@ -1648,7 +1663,6 @@ impl Engine {
 
         let Some(inner) = weak.upgrade() else { return };
         let engine = Engine(inner);
-        let mut events = engine.0.updates.subscribe();
         let (verification_instances, mut cancelled) = {
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
@@ -1672,6 +1686,9 @@ impl Engine {
 
         let _ = tokio::time::timeout(VERIFY_TIMEOUT, async {
             loop {
+                let notified = engine.0.maintenance_checks.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 {
                     let Ok(state) = engine.0.lock_state() else {
                         break;
@@ -1690,11 +1707,7 @@ impl Engine {
                 }
                 tokio::select! {
                     _ = cancelled.changed() => break,
-                    event = events.recv() => {
-                        if matches!(event, Err(broadcast::error::RecvError::Closed)) {
-                            break;
-                        }
-                    }
+                    _ = notified => {}
                 }
             }
         })
@@ -1945,19 +1958,37 @@ fn update_may_start(weak: &Weak<Inner>) -> Result<(), String> {
     }
 }
 
+struct LaunchWaiter<'a>(&'a std::sync::atomic::AtomicUsize);
+impl Drop for LaunchWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> {
     tokio::time::timeout(LAUNCH_GRACE, async {
         loop {
             update_may_start(weak)?;
-            let ready = weak
-                .upgrade()
-                .ok_or(CLOSING_MESSAGE)?
-                .lock_state()?
-                .installer_turns_ready(kind);
+            let inner = weak.upgrade().ok_or(CLOSING_MESSAGE)?;
+            inner
+                .maintenance_launch_waiters
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            let _waiter = LaunchWaiter(&inner.maintenance_launch_waiters);
+            // Register before reading readiness, so no change in between is lost.
+            let notified = inner.maintenance_launch.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let ready = {
+                let state = inner.lock_state()?;
+                if let Some(refusal) = update_start_refusal(&state) {
+                    return Err(refusal.to_owned());
+                }
+                state.installer_turns_ready(kind)
+            };
             if ready {
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            notified.await;
         }
     })
     .await
@@ -1967,6 +1998,8 @@ async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::Setting;
+    use bytebite_code_provider::RuntimeGeneration;
 
     #[tokio::test(start_paused = true)]
     async fn sleep_expires_the_focus_floor_even_when_monotonic_time_stops() {
@@ -1975,5 +2008,121 @@ mod tests {
         assert!(!maintenance.begin_focus_check());
         maintenance.last_focus_check.as_mut().unwrap().1 -= Duration::from_secs(3600);
         assert!(maintenance.begin_focus_check());
+    }
+
+    fn test_engine() -> (tempfile::TempDir, Engine) {
+        let root = tempfile::tempdir().unwrap();
+        let engine = Engine::new(
+            root.path().to_path_buf(),
+            Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+                root.path().join("unused"),
+            )),
+        );
+        (root, engine)
+    }
+
+    #[tokio::test]
+    async fn disabling_checks_keeps_the_verified_executable_as_the_local_baseline() {
+        let (_root, engine) = test_engine();
+        let checked = CheckedExecutable {
+            generation: Some(7),
+            path: "/bin/codex".into(),
+            launcher: None,
+            canonical: None,
+            file: None,
+        };
+        let mut state = engine.0.lock_state().unwrap();
+        state.settings.insert(
+            CHECKS_SETTING.into(),
+            Setting {
+                key: CHECKS_SETTING.into(),
+                value: false.into(),
+            },
+        );
+        state.maintenance.probes.insert(
+            "default".into(),
+            ProbeStamp {
+                checked: checked.clone(),
+                refresh_at: tokio::time::Instant::now() + FOUND_TTL,
+                refresh_wall: SystemTime::now() + FOUND_TTL,
+                retry: None,
+            },
+        );
+        engine.update_checks_changed(&mut state);
+        assert!(state.maintenance.probes.is_empty());
+        assert!(
+            state.maintenance.watched_executables.get("default") == Some(&checked),
+            "the last verified executable must remain the comparison baseline"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_launches_wakes_when_the_turn_starts_without_polling() {
+        let (_root, engine) = test_engine();
+        let summary: bytebite_code_contracts::SessionSummary =
+            serde_json::from_value(serde_json::json!({
+                "id": "session",
+                "title": "test",
+                "workspace": "/tmp",
+                "provider": "Codex",
+                "providerInstance": "default",
+                "createdAtMs": 0.0,
+                "lastActivityAtMs": 0.0,
+                "latestTurnStatus": "working",
+                "latestModelSelection": {"provider": "Codex", "model": "model"},
+                "pendingRequests": 0
+            }))
+            .unwrap();
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            state.sessions.insert(
+                "session".into(),
+                crate::session_state::SessionState::new(summary),
+            );
+            state.live_mut("session").runtime = Some(crate::Runtime {
+                generation: RuntimeGeneration::next(),
+                shutdown: None,
+                task: None,
+                check_generation: 0,
+                provider_instance: "default".into(),
+                turn: Some(crate::RuntimeTurn {
+                    offered_results: Default::default(),
+                    controls: tokio::sync::mpsc::unbounded_channel().0,
+                    id: "turn".into(),
+                    native_boundary: None,
+                    final_usage: None,
+                    confirmed_work: false,
+                    started: false,
+                }),
+                attachment: None,
+            });
+        }
+        let weak = Arc::downgrade(&engine.0);
+        let handle = tokio::spawn(async move { timeout_launches(&weak, "Codex").await });
+        for _ in 0..100 {
+            if engine
+                .0
+                .maintenance_launch_waiters
+                .load(std::sync::atomic::Ordering::Acquire)
+                > 0
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!handle.is_finished());
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            state.runtime_turn_mut("session").unwrap().started = true;
+        }
+        crate::wake_launch_waiters(&engine.0);
+        let result = tokio::time::timeout(Duration::from_millis(10), handle)
+            .await
+            .expect("timeout_launches woke on the turn start instead of polling")
+            .unwrap();
+        assert!(result.is_ok(), "{result:?}");
     }
 }

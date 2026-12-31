@@ -134,7 +134,10 @@ fn join(last: &mut ProviderEvent, next: ProviderEvent) -> Option<ProviderEvent> 
                         provider_dropped: 0,
                     },
             },
-        ) if *id == other => {
+        ) if *id == other
+            && text.len() + more.len() <= PIECE_BYTES
+            && !completes_credential(text, &more) =>
+        {
             // A plain addition continues the text before it, however that
             // text itself arrived.
             text.push_str(&more);
@@ -210,6 +213,32 @@ mod tests {
         ];
         // The protocol type has no equality of its own.
         assert_eq!(format!("{events:?}"), format!("{expected:?}"));
+    }
+
+    #[test]
+    fn a_split_credential_in_background_output_is_not_merged() {
+        let secret = format!("{AGENT_TOKEN_PREFIX}{}", "k".repeat(AGENT_TOKEN_BODY_LEN));
+        for at in 1..secret.len() {
+            let events = vec![
+                ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::Output {
+                        id: "job".into(),
+                        text: format!("before {}", &secret[..at]),
+                        replace: false,
+                        provider_dropped: 0,
+                    },
+                },
+                ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::Output {
+                        id: "job".into(),
+                        text: format!("{} after", &secret[at..]),
+                        replace: false,
+                        provider_dropped: 0,
+                    },
+                },
+            ];
+            assert_eq!(merged(events).len(), 2, "split at {at}");
+        }
     }
 
     #[test]

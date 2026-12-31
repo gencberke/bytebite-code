@@ -216,7 +216,7 @@ impl SessionState {
         self.detail.turns.clear();
         self.detail.turns.push(turn);
     }
-    pub fn item(&mut self, item: &Item) {
+    pub fn item(&mut self, item: Item) {
         if u64::from(item.position) >= self.next_item
             && item.child_item_id.is_none()
             && self.turns.contains_key(&item.turn_id)
@@ -244,47 +244,44 @@ impl SessionState {
             && item.kind == ItemKind::AssistantMessage
             && item.work.is_some()
             && item.provider_reference.as_deref().is_none_or(str::is_empty);
+        let existing = self
+            .items
+            .get(&item.id)
+            .copied()
+            .filter(|index| *index < self.detail.items.len());
         let live_copy = if item.completed {
             self.live_headers.remove(&item.id);
             self.live_revisions.remove(&item.id);
             self.live_outputs.remove(&item.id);
-            preserve_work.then(|| item.clone())
+            preserve_work.then_some(item)
         } else {
-            let mut revisions = LiveRevisions::new(item);
+            let mut revisions = LiveRevisions::new(&item);
             // A file list keeps its revision, and so stays loaded, until its
             // own changes move.
             if let Some(current) = self.live_revisions.get(&item.id)
-                && let Some(previous) = self
-                    .items
-                    .get(&item.id)
-                    .and_then(|index| self.detail.items.get(*index))
+                && let Some(previous) = existing.and_then(|index| self.detail.items.get(index))
                 && previous.work.as_ref().map(|work| &work.changes)
                     == item.work.as_ref().map(|work| &work.changes)
             {
                 revisions.files = current.files.clone();
             }
             self.live_revisions.insert(item.id.clone(), revisions);
-            let (copy, output) = LiveOutputTail::split_item(item);
+            let (copy, output) = LiveOutputTail::split_item_owned(item);
             if let Some(output) = output {
-                self.live_outputs.insert(item.id.clone(), output);
+                self.live_outputs.insert(copy.id.clone(), output);
             } else {
-                self.live_outputs.remove(&item.id);
+                self.live_outputs.remove(&copy.id);
             }
             Some(copy)
         };
-        if let Some(index) = self
-            .items
-            .get(&item.id)
-            .copied()
-            .filter(|index| *index < self.detail.items.len())
-        {
+        if let Some(index) = existing {
             if let Some(copy) = live_copy {
                 let previous = &self.detail.items[index];
                 // The indexes key an Item by its id, Turn, reference and
                 // kind; an Item replaced in place with the same ones keeps them.
-                let same_keys = previous.turn_id == item.turn_id
-                    && previous.provider_reference == item.provider_reference
-                    && previous.kind == item.kind;
+                let same_keys = previous.turn_id == copy.turn_id
+                    && previous.provider_reference == copy.provider_reference
+                    && previous.kind == copy.kind;
                 self.detail.items[index] = copy;
                 if same_keys {
                     return;

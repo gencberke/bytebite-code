@@ -51,7 +51,7 @@ impl PreparedEvent {
             .checked_add(1)
             .ok_or("History sequence exhausted")?;
         if let Some(change) = self.change {
-            state.apply(&change)?;
+            state.apply_owned(change)?;
         }
         if let EngineUpdate::SessionChanged { session } = &self.update {
             let id = session.id.clone();

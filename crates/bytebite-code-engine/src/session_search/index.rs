@@ -92,17 +92,20 @@ impl MessageIndex {
         let missing: Vec<_> = sessions.difference(&index.sessions).cloned().collect();
         let mut stopped = Ok(());
         for session in missing {
-            // Stop only between Sessions. The finished ones are complete, so
-            // the next query continues from here instead of starting over.
+            // Stop only between pages. Finished Sessions are complete, so the
+            // next query continues instead of starting over. A Session stopped
+            // mid-way drops its partial rows and stays unindexed.
             stopped = proceed(cancelled);
             if stopped.is_err() {
                 break;
             }
             let mut after = -1;
+            let mut complete = false;
             loop {
                 let (rows_len, last_position, revision, headers) =
                     engine.search_message_header_page(&session, after)?;
                 let Some(last) = last_position else {
+                    complete = true;
                     break;
                 };
                 after = last;
@@ -113,10 +116,27 @@ impl MessageIndex {
                     index.apply_resolved(row, &id, &session, resolved)?;
                 }
                 if rows_len < BATCH_SIZE {
+                    complete = true;
+                    break;
+                }
+                stopped = proceed(cancelled);
+                if stopped.is_err() {
                     break;
                 }
             }
-            index.sessions.insert(session);
+            if complete {
+                index.sessions.insert(session);
+            } else {
+                tx.execute(
+                    "DELETE FROM messages WHERE rowid IN
+                     (SELECT rowid FROM owners WHERE session_id=?1)",
+                    [&session],
+                )
+                .map_err(|_| INDEX_ERROR)?;
+                tx.execute("DELETE FROM owners WHERE session_id=?1", [&session])
+                    .map_err(|_| INDEX_ERROR)?;
+                break;
+            }
         }
         tx.commit().map_err(|_| INDEX_ERROR)?;
         if let Err(error) = stopped {
@@ -416,5 +436,78 @@ impl Engine {
             };
         }
         Ok(matching::visible(&body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::HistoryStore;
+    use crate::history_paging_tests::{item, populated};
+    use bytebite_code_contracts::{EntityUpdate, ItemKind, SessionSearchQuery};
+    use std::{path::PathBuf, sync::Arc};
+
+    fn open(dir: &tempfile::TempDir) -> Engine {
+        Engine::open(
+            dir.path().into(),
+            Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+                PathBuf::from("/missing-unused"),
+            )),
+            dir.path().into(),
+        )
+    }
+
+    #[test]
+    fn cancelled_cold_search_drops_the_partial_session_and_resumes_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let updates: Vec<_> = (0..70_u32)
+            .map(|n| EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: item(
+                    &session,
+                    "turn-4",
+                    200 + n,
+                    ItemKind::UserMessage,
+                    format!("needle {n}"),
+                ),
+            })
+            .collect();
+        store.commit(2, &updates, None).unwrap();
+        drop(store);
+        let engine = open(&dir);
+        let query = || SessionSearchQuery {
+            query: "needle".into(),
+            active_session_id: Some(session.clone()),
+            picked_session_id: None,
+        };
+        // Calls: search start, index start, before the Session, after its
+        // first 32-message page. Cancel there, mid-Session.
+        let checks = std::cell::Cell::new(0);
+        let cancelled = engine.search_sessions_until_cancelled(query(), &|| {
+            checks.set(checks.get() + 1);
+            checks.get() >= 4
+        });
+        assert!(cancelled.is_err(), "search should stop mid-Session");
+        {
+            let _state = engine.0.lock_state().unwrap();
+            let cache = engine.0.search_index.0.lock().unwrap();
+            let index = cache.as_ref().expect("finished index state is kept");
+            assert!(index.sessions.is_empty());
+            let owners: i64 = index
+                .db
+                .query_row("SELECT count(*) FROM owners", [], |row| row.get(0))
+                .unwrap();
+            let messages: i64 = index
+                .db
+                .query_row("SELECT count(*) FROM messages", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!((owners, messages), (0, 0));
+        }
+        let results = engine
+            .search_sessions_until_cancelled(query(), &|| false)
+            .unwrap();
+        assert!(!results.messages.is_empty());
     }
 }

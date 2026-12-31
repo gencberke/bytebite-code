@@ -20,8 +20,8 @@ use super::{
     now, session_title,
 };
 use bytebite_code_contracts::agent_calls::{
-    AgentAdmissionReason, AgentCallError, AgentCallFailure, AgentDelegate, AgentErrorCode,
-    AgentStart, StartSessionCall,
+    AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentAdmissionReason, AgentCallError,
+    AgentCallFailure, AgentDelegate, AgentErrorCode, AgentStart, StartSessionCall,
 };
 use bytebite_code_contracts::{
     EntityUpdate, InteractionMode, MessageQueue, ModelInfo, ModelSelection, SessionSummary,
@@ -101,13 +101,18 @@ impl Engine {
         if start.message.trim().is_empty() {
             return Err(invalid("Give the new Session a message to start with."));
         }
+        if start.message.chars().count() > AGENT_MESSAGE_CHARACTERS {
+            return Err(invalid(format!(
+                "A message is at most {AGENT_MESSAGE_CHARACTERS} characters."
+            )));
+        }
         caller_request_id(start.request_id.as_deref())?;
-        if start
-            .title
-            .as_ref()
-            .is_some_and(|title| title.trim().is_empty())
+        if let Some(title) = &start.title
+            && (title.trim().is_empty() || title.chars().count() > AGENT_TITLE_CHARACTERS)
         {
-            return Err(invalid("Leave `title` out or give it some text."));
+            return Err(invalid(format!(
+                "Leave `title` out or give it 1 to {AGENT_TITLE_CHARACTERS} characters."
+            )));
         }
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
         let digest = digest(&start);

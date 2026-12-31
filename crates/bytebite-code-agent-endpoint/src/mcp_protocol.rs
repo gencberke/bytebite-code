@@ -4,8 +4,8 @@
 use crate::AgentCallHandler;
 use crate::request_checks::{Reply, closing, json_reply, status, unauthorized};
 use bytebite_code_contracts::agent_calls::{
-    AGENT_READ_MAX_LIMIT, AGENT_WAITED_TASKS, AgentCall, AgentCallError, AgentCallFailure,
-    AgentErrorCode,
+    AGENT_MESSAGE_CHARACTERS, AGENT_READ_MAX_LIMIT, AGENT_TITLE_CHARACTERS, AGENT_WAITED_TASKS,
+    AgentCall, AgentCallError, AgentCallFailure, AgentErrorCode,
 };
 use bytes::Bytes;
 use hyper::StatusCode;
@@ -246,12 +246,12 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "message": { "type": "string" },
+                    "message": { "type": "string", "maxLength": AGENT_MESSAGE_CHARACTERS },
                     "provider_instance": { "type": "string" },
                     "model": { "type": "string" },
                     "effort": { "type": "string", "description": "Optional. See capabilities with provider_instance for choices." },
                     "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
-                    "title": { "type": "string" },
+                    "title": { "type": "string", "maxLength": AGENT_TITLE_CHARACTERS },
                     "request_id": { "type": "string", "description": "Reuse the same ID for retries. Omit it to deduplicate identical calls only within this Turn." },
                 },
                 "required": ["message"],
@@ -410,4 +410,29 @@ fn rpc(code: StatusCode, id: Value, result: Result<Value, (i64, &str)>) -> Reply
         }),
     };
     json_reply(code, Bytes::from(body.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_session_schema_matches_agent_message_limits() {
+        let tools = tools();
+        let start = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "start_session")
+            .unwrap();
+        let properties = &start["inputSchema"]["properties"];
+        assert_eq!(
+            properties["message"]["maxLength"],
+            json!(AGENT_MESSAGE_CHARACTERS)
+        );
+        assert_eq!(
+            properties["title"]["maxLength"],
+            json!(AGENT_TITLE_CHARACTERS)
+        );
+    }
 }

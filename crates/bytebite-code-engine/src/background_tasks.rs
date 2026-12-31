@@ -1,6 +1,7 @@
 //! Durable task records are independent of the history page and provider Turn.
 use super::background_task_store::{NativeTask, finish, live_records, native_record};
 use super::command_decision::{Decision, Refused};
+use super::provider_ingest::{CREDENTIAL_SPAN, completes_credential, without_credentials};
 use super::{Effect, Engine, EngineUpdate, State, history_store::HistoryStore, id, now};
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutput,
@@ -38,6 +39,10 @@ pub(super) struct RuntimeTasks {
     pub continued: HashSet<String>,
     stop_requested: HashSet<String>,
     missing: HashMap<String, String>,
+    /// Last bytes of each live task's retained output, enough to notice a
+    /// credential split across consecutive Output events without reading
+    /// the stored tail again.
+    output_suffixes: HashMap<String, String>,
 }
 
 impl RuntimeTasks {
@@ -53,8 +58,44 @@ impl RuntimeTasks {
             stop_attempts: HashSet::new(),
             stop_requested: HashSet::new(),
             missing: HashMap::new(),
+            output_suffixes: HashMap::new(),
         }
     }
+
+    fn output_suffix(&self, provider_id: &str) -> &str {
+        self.output_suffixes
+            .get(provider_id)
+            .map_or("", String::as_str)
+    }
+
+    fn set_output_suffix(&mut self, provider_id: &str, tail: &str) {
+        let suffix = suffix_of_tail(tail);
+        if suffix.is_empty() {
+            self.output_suffixes.remove(provider_id);
+        } else {
+            self.output_suffixes.insert(provider_id.into(), suffix);
+        }
+    }
+
+    fn append_output_suffix(&mut self, provider_id: &str, text: &str) {
+        let suffix = self.output_suffixes.entry(provider_id.into()).or_default();
+        suffix.push_str(text);
+        let mut start = suffix.len().saturating_sub(CREDENTIAL_SPAN);
+        while !suffix.is_char_boundary(start) {
+            start -= 1;
+        }
+        if start > 0 {
+            suffix.drain(..start);
+        }
+    }
+}
+
+fn suffix_of_tail(tail: &str) -> String {
+    let mut start = tail.len().saturating_sub(CREDENTIAL_SPAN);
+    while !tail.is_char_boundary(start) {
+        start -= 1;
+    }
+    tail[start..].to_owned()
 }
 
 pub(super) fn ended(reason: BackgroundTaskEnd, exit_code: Option<i32>) -> BackgroundTaskState {
@@ -133,8 +174,8 @@ impl Engine {
             }
             let mut tasks = match task_id {
                 Some(task_id) => store
-                    .background_task_record(session_id, task_id)
-                    .map(|record| record.into_iter().map(|record| record.task).collect()),
+                    .background_task_header(session_id, task_id)
+                    .map(|task| task.into_iter().collect()),
                 None => store.background_task_headers(session_id, item_id),
             }
             .map_err(|_| HistoryStore::storage_error(session_id, None))?;
@@ -363,21 +404,50 @@ impl Engine {
                 replace,
                 provider_dropped,
             } => {
-                if !replace
-                    && provider_dropped == 0
-                    && self.add_background_output(
+                let text = without_credentials(text);
+                if !replace && provider_dropped == 0 {
+                    // A credential split across two Output events has only a
+                    // partial token in the stored tail. Notice the completion
+                    // before appending, so the whole retained tail is rewritten
+                    // redacted instead of persisting or publishing the token.
+                    let split = completes_credential(attachment.tasks.output_suffix(&id), &text);
+                    if !split
+                        && self.add_background_output(
+                            &mut state,
+                            session,
+                            &durable_generation,
+                            &id,
+                            &text,
+                        )
+                    {
+                        self.note_appended_background_output(
+                            &mut state, session, generation, &id, &text,
+                        );
+                        return;
+                    }
+                }
+                let result = self.change_background_record(
+                    &state,
+                    session,
+                    &durable_generation,
+                    &id,
+                    |record| {
+                        update_output(record, text, replace, provider_dropped);
+                    },
+                );
+                if let Ok(updates) = &result
+                    && let Some(EntityUpdate::BackgroundTaskChanged { record, .. }) =
+                        updates.first()
+                {
+                    self.set_background_output_suffix(
                         &mut state,
                         session,
-                        &durable_generation,
+                        generation,
                         &id,
-                        &text,
-                    )
-                {
-                    return;
+                        &record.output.tail,
+                    );
                 }
-                self.change_background_record(&state, session, &durable_generation, &id, |record| {
-                    update_output(record, text, replace, provider_dropped);
-                })
+                result
             }
         };
         let result = result.map(|mut updates| {
@@ -390,6 +460,40 @@ impl Engine {
             updates
         });
         self.commit_background_updates(&mut state, session, result);
+    }
+
+    fn note_appended_background_output(
+        &self,
+        state: &mut State,
+        session: &str,
+        generation: RuntimeGeneration,
+        provider_id: &str,
+        text: &str,
+    ) {
+        if let Some(attachment) = state
+            .runtime_mut(session)
+            .filter(|runtime| runtime.generation == generation && runtime.shutdown.is_some())
+            .and_then(|runtime| runtime.attachment.as_mut())
+        {
+            attachment.tasks.append_output_suffix(provider_id, text);
+        }
+    }
+
+    fn set_background_output_suffix(
+        &self,
+        state: &mut State,
+        session: &str,
+        generation: RuntimeGeneration,
+        provider_id: &str,
+        tail: &str,
+    ) {
+        if let Some(attachment) = state
+            .runtime_mut(session)
+            .filter(|runtime| runtime.generation == generation && runtime.shutdown.is_some())
+            .and_then(|runtime| runtime.attachment.as_mut())
+        {
+            attachment.tasks.set_output_suffix(provider_id, tail);
+        }
     }
 
     /// Save and publish more output of a live task without touching the rest of
@@ -623,6 +727,7 @@ impl Engine {
         {
             for (task, provider_id) in ended_tasks {
                 attachment.tasks.output_requests.remove(&provider_id);
+                attachment.tasks.output_suffixes.remove(&provider_id);
                 attachment.tasks.stop_attempts.remove(&task);
                 attachment.tasks.stop_all.remove(&task);
                 attachment.tasks.missing.remove(&provider_id);
@@ -1009,12 +1114,42 @@ pub(super) fn update_output(
     replace: bool,
     provider_dropped: u64,
 ) {
-    let previous = record.output.tail.as_str();
+    update_output_tail(record, text, replace, provider_dropped, None, true);
+}
+
+/// Complete a record with parts that were already redacted when saved,
+/// adopting the stored part revision without generating a throwaway id.
+pub(super) fn update_stored_output(
+    record: &mut BackgroundTaskRecord,
+    text: String,
+    revision: &str,
+) {
+    update_output_tail(record, text, false, 0, Some(revision), false);
+}
+
+fn update_output_tail(
+    record: &mut BackgroundTaskRecord,
+    mut text: String,
+    replace: bool,
+    provider_dropped: u64,
+    revision: Option<&str>,
+    redact: bool,
+) {
     let already_dropped = record
         .output
         .dropped_bytes
         .parse::<u64>()
         .expect("validated stored byte count");
+    if redact {
+        text = without_credentials(text);
+        if !replace && provider_dropped == 0 && completes_credential(&record.output.tail, &text) {
+            let combined = format!("{}{text}", record.output.tail);
+            let redacted = without_credentials(combined);
+            update_output_tail(record, redacted, true, already_dropped, revision, false);
+            return;
+        }
+    }
+    let previous = record.output.tail.as_str();
     let (previous, dropped) = if replace {
         ("", provider_dropped)
     } else if provider_dropped != 0 {
@@ -1044,12 +1179,279 @@ pub(super) fn update_output(
     };
     let tail = [first, second].concat();
     let dropped_bytes = dropped.to_string();
-    if tail != record.output.tail || dropped_bytes != record.output.dropped_bytes {
+    let changed = tail != record.output.tail || dropped_bytes != record.output.dropped_bytes;
+    if changed {
+        let revision = revision.map(str::to_owned).unwrap_or_else(id);
         record.output = BackgroundTaskOutput {
             tail,
             dropped_bytes,
-            revision: id(),
+            revision: revision.clone(),
         };
-        record.task.output_revision = record.output.revision.clone();
+        record.task.output_revision = revision;
+    } else if let Some(revision) = revision {
+        record.output.revision = revision.to_owned();
+        record.task.output_revision = revision.to_owned();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use bytebite_code_contracts::Command;
+    use bytebite_code_provider::protocol::ProviderEvent;
+    use bytebite_code_provider::{
+        Provider, ProviderControl, ProviderRuntime, RuntimeLaunch, TurnEnd, TurnRequest,
+        agent_endpoint::AGENT_TOKEN_BODY_LEN,
+    };
+    use std::{path::Path, sync::Arc};
+
+    struct Script {
+        prompts: std::sync::Mutex<Vec<(RuntimeGeneration, String)>>,
+    }
+
+    struct Peer(Arc<Script>);
+
+    #[async_trait]
+    impl Provider for Peer {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(Peer(self.0.clone()))
+        }
+
+        fn runtime_reuse_key(
+            &self,
+            _: &RuntimeLaunch,
+        ) -> Option<bytebite_code_provider::execution::RuntimeReuseKey> {
+            Some(Default::default())
+        }
+
+        async fn open_runtime(
+            &self,
+            launch: RuntimeLaunch,
+            events: &mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            if launch.conversation_reference.is_none() {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: crate::id(),
+                    })
+                    .unwrap();
+            }
+            Ok(Box::new(Connection {
+                generation: launch.generation,
+                script: self.0.clone(),
+            }))
+        }
+    }
+
+    struct Connection {
+        generation: RuntimeGeneration,
+        script: Arc<Script>,
+    }
+
+    #[async_trait]
+    impl ProviderRuntime for Connection {
+        async fn send_turn(
+            &mut self,
+            request: TurnRequest,
+            controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+            _events: &mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<Option<TurnEnd>, String> {
+            self.script
+                .prompts
+                .lock()
+                .unwrap()
+                .push((self.generation, request.text.clone()));
+            while let Some(control) = controls.recv().await {
+                if matches!(control, ProviderControl::Shutdown) {
+                    return Ok(None);
+                }
+            }
+            Ok(None)
+        }
+
+        async fn wait_for_exit(&mut self) -> String {
+            std::future::pending().await
+        }
+
+        async fn close(self: Box<Self>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    async fn until(mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "peer did not start");
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn jobs(path: &Path) -> (Engine, String, RuntimeGeneration) {
+        let script = Arc::new(Script {
+            prompts: std::sync::Mutex::new(Vec::new()),
+        });
+        let engine = Engine::open(
+            path.into(),
+            Arc::new(Peer(script.clone())),
+            path.join("store"),
+        );
+        let receipt = engine.dispatch(Command::StartSession {
+            command_id: "start-bg".into(),
+            text: "background".into(),
+            expected_draft_revision: None,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        let session = receipt.session_id.unwrap();
+        until(|| {
+            script
+                .prompts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, text)| text == "background")
+        })
+        .await;
+        let generation = script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|(generation, text)| (text == "background").then_some(*generation))
+            .unwrap();
+        (engine, session, generation)
+    }
+
+    fn observe(engine: &Engine, session: &str, generation: RuntimeGeneration) -> String {
+        engine.ingest_background_task(
+            session,
+            None,
+            generation,
+            BackgroundEvent::Observed(DescribedTask {
+                id: "server".into(),
+                item_reference: None,
+                kind: BackgroundTaskKind::Command,
+                label: "server".into(),
+                output_while_running: false,
+            }),
+        );
+        engine
+            .read_background_tasks(session)
+            .unwrap()
+            .tasks
+            .into_iter()
+            .find(|task| task.label == "server")
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn split_credential_in_background_output_is_redacted_batched_and_sequential() {
+        use bytebite_code_provider::AGENT_TOKEN_PREFIX;
+        for batched in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (engine, session, generation) = jobs(dir.path()).await;
+            let task = observe(&engine, &session, generation);
+            let secret = format!("{AGENT_TOKEN_PREFIX}{}", "k".repeat(AGENT_TOKEN_BODY_LEN));
+            let chunks = [
+                format!("before {}", &secret[..12]),
+                format!("{} after", &secret[12..]),
+            ];
+            let events: Vec<_> = chunks
+                .iter()
+                .map(|text| ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::Output {
+                        id: "server".into(),
+                        text: text.clone(),
+                        replace: false,
+                        provider_dropped: 0,
+                    },
+                })
+                .collect();
+            let events = if batched {
+                crate::provider_event_batch::merged(events)
+            } else {
+                events
+            };
+            if batched {
+                assert_eq!(events.len(), 2, "a split credential must not merge");
+            }
+            for event in events {
+                let ProviderEvent::BackgroundTask { event } = event else {
+                    panic!("expected background task event");
+                };
+                engine.ingest_background_task(&session, None, generation, event);
+            }
+            let saved = engine.read_background_task_output(&session, &task).unwrap();
+            assert_eq!(saved.tail, "before bbc_[redacted] after");
+            assert!(!saved.tail.contains(&secret));
+            let persisted = {
+                let state = engine.0.lock_state().unwrap();
+                let db = &state.store.as_ref().unwrap().connection;
+                let mut text = String::new();
+                let mut header = db
+                    .prepare("SELECT header||' '||output FROM background_tasks WHERE session_id=?1")
+                    .unwrap();
+                for row in header
+                    .query_map([&session], |row| row.get::<_, String>(0))
+                    .unwrap()
+                {
+                    text.push_str(&row.unwrap());
+                }
+                let mut parts = db
+                    .prepare(
+                        "SELECT content FROM background_task_output_parts
+                         WHERE session_id=?1 ORDER BY task_id,position",
+                    )
+                    .unwrap();
+                for row in parts
+                    .query_map([&session], |row| row.get::<_, String>(0))
+                    .unwrap()
+                {
+                    text.push_str(&row.unwrap());
+                }
+                text
+            };
+            assert!(!persisted.contains(&secret), "{persisted}");
+            engine.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_a_task_header_does_not_decode_saved_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, session, generation) = jobs(dir.path()).await;
+        let task = observe(&engine, &session, generation);
+        engine.ingest_background_task(
+            &session,
+            None,
+            generation,
+            BackgroundEvent::Output {
+                id: "server".into(),
+                text: "saved output".into(),
+                replace: false,
+                provider_dropped: 0,
+            },
+        );
+        {
+            let state = engine.0.lock_state().unwrap();
+            let store = state.store.as_ref().unwrap();
+            assert_eq!(
+                store
+                    .connection
+                    .execute(
+                        "UPDATE background_tasks SET output='not-json' WHERE session_id=?1 AND id=?2",
+                        rusqlite::params![session, task],
+                    )
+                    .unwrap(),
+                1
+            );
+        }
+        let snapshot = engine
+            .read_background_tasks_for_task(&session, &task)
+            .unwrap();
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert_eq!(snapshot.tasks[0].id, task);
+        engine.shutdown().await;
     }
 }

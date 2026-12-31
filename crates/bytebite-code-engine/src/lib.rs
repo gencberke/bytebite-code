@@ -124,7 +124,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicUsize, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -519,7 +519,7 @@ impl State {
                 .sessions
                 .get_mut(session_id)
                 .ok_or("Session is missing")?
-                .item(item),
+                .item(item.clone()),
             EntityUpdate::RequestChanged {
                 session_id,
                 request,
@@ -582,6 +582,25 @@ impl State {
         }
         Ok(())
     }
+    fn apply_owned(&mut self, update: EntityUpdate) -> Result<(), String> {
+        match update {
+            EntityUpdate::ItemChanged { session_id, item } => {
+                let change = EntityUpdate::ItemChanged { session_id, item };
+                self.search.changed(&change, &self.sessions, self.sequence);
+                let EntityUpdate::ItemChanged { session_id, item } = change else {
+                    unreachable!();
+                };
+                let session = self
+                    .sessions
+                    .get_mut(&session_id)
+                    .ok_or("Session is missing")?;
+                session.content_sequence = self.sequence;
+                session.item(item);
+                Ok(())
+            }
+            other => self.apply(&other),
+        }
+    }
 }
 /// The refusal for every command once a panic under the engine lock has left
 /// state that can no longer be trusted (GEN-157).
@@ -624,6 +643,13 @@ struct Inner {
     /// The updates of [`ends_waits`] alone, for the held agent calls: they
     /// would otherwise wake for every streamed fragment of every Session.
     waited: broadcast::Sender<EngineEvent>,
+    /// Wakes an update that waits for a provider Turn to finish launching.
+    maintenance_launch: tokio::sync::Notify,
+    /// Waiters registered on `maintenance_launch`, so the broadcast hot path
+    /// does no work when no update is waiting.
+    maintenance_launch_waiters: AtomicUsize,
+    /// Wakes update verification on provider-check, closing or storage changes.
+    maintenance_checks: tokio::sync::Notify,
     /// The last sequence of the change being published, so a subscriber can
     /// tell that more of one commit follows.
     batch_end: AtomicU32,
@@ -943,6 +969,220 @@ fn ends_waits(update: &EngineUpdate) -> bool {
             | EngineUpdate::TurnChanged { .. }
             | EngineUpdate::RequestChanged { .. }
     )
+}
+
+/// A Session update that only moved `last_activity_at_ms` cannot end a held
+/// agent wait; both `task_wait` and `turn wait` read only lifecycle state.
+fn session_changed_only_activity(previous: &SessionSummary, next: &SessionSummary) -> bool {
+    previous.last_activity_at_ms != next.last_activity_at_ms
+        && previous.remote_fork == next.remote_fork
+        && previous.side_chat_parent_id == next.side_chat_parent_id
+        && previous.side_chat_expires_at_ms == next.side_chat_expires_at_ms
+        && previous.fork == next.fork
+        && previous.fork_markers == next.fork_markers
+        && previous.earlier_fork_point == next.earlier_fork_point
+        && previous.external_origin == next.external_origin
+        && previous.provider_config_home == next.provider_config_home
+        && previous.next_model_selection == next.next_model_selection
+        && previous.steerable_turn_id == next.steerable_turn_id
+        && previous.steering_unavailable == next.steering_unavailable
+        && previous.latest_steer == next.latest_steer
+        && previous.next_work_modes == next.next_work_modes
+        && previous.queue == next.queue
+        && previous.project_id == next.project_id
+        && previous.pinned == next.pinned
+        && previous.unread == next.unread
+        && previous.id == next.id
+        && previous.title == next.title
+        && previous.workspace == next.workspace
+        && previous.provider == next.provider
+        && previous.provider_instance == next.provider_instance
+        && previous.provider_conversation_reference == next.provider_conversation_reference
+        && previous.created_at_ms == next.created_at_ms
+        && previous.continuation_unavailable_reason == next.continuation_unavailable_reason
+        && previous.latest_turn_status == next.latest_turn_status
+        && previous.latest_turn_started_at_ms == next.latest_turn_started_at_ms
+        && previous.latest_turn_compaction == next.latest_turn_compaction
+        && previous.latest_turn_preview == next.latest_turn_preview
+        && previous.latest_model_selection == next.latest_model_selection
+        && previous.pending_requests == next.pending_requests
+        && previous.pending_questions == next.pending_questions
+        && previous.archive == next.archive
+        && previous.restored_at_ms == next.restored_at_ms
+        && previous.limit == next.limit
+        && previous.worktree == next.worktree
+        && previous.created_by_session_id == next.created_by_session_id
+        && previous.delegated_by == next.delegated_by
+        && previous.child_requests == next.child_requests
+        && previous.archive_wait == next.archive_wait
+        && previous.running_delegated_tasks == next.running_delegated_tasks
+}
+
+/// The compact lifecycle update a held wait needs, never a Session summary
+/// clone with its queue text, preview or attachments.
+fn compact_wait_update(update: &EngineUpdate) -> Option<EngineUpdate> {
+    Some(match update {
+        EngineUpdate::SessionChanged { session } => EngineUpdate::SessionChanged {
+            session: wait_session_summary(session),
+        },
+        EngineUpdate::SessionArchived { session_id } => EngineUpdate::SessionArchived {
+            session_id: session_id.clone(),
+        },
+        EngineUpdate::SessionRemoved { session_id } => EngineUpdate::SessionRemoved {
+            session_id: session_id.clone(),
+        },
+        EngineUpdate::TurnChanged { session_id, turn } => EngineUpdate::TurnChanged {
+            session_id: session_id.clone(),
+            turn: Box::new(wait_turn_overview(turn)),
+        },
+        EngineUpdate::RequestChanged { session_id, .. } => EngineUpdate::RequestChanged {
+            session_id: session_id.clone(),
+            request: None,
+            history: Box::new(wait_history_request()),
+        },
+        _ => return None,
+    })
+}
+
+fn wait_session_summary(summary: &SessionSummary) -> SessionSummary {
+    SessionSummary {
+        remote_fork: None,
+        side_chat_parent_id: None,
+        side_chat_expires_at_ms: None,
+        fork: None,
+        fork_markers: None,
+        earlier_fork_point: None,
+        external_origin: None,
+        provider_config_home: None,
+        next_model_selection: None,
+        steerable_turn_id: None,
+        steering_unavailable: None,
+        latest_steer: summary.latest_steer.as_ref().map(|steer| {
+            Box::new(SteerReceipt {
+                command_id: String::new(),
+                turn_id: String::new(),
+                item_id: steer.item_id.clone(),
+                queue_message_id: None,
+                text: String::new(),
+                status: steer.status,
+                reason: steer.reason.clone(),
+            })
+        }),
+        next_work_modes: None,
+        queue: MessageQueue::default(),
+        project_id: None,
+        pinned: false,
+        unread: false,
+        id: summary.id.clone(),
+        title: String::new(),
+        workspace: String::new(),
+        provider: String::new(),
+        provider_instance: String::new(),
+        provider_conversation_reference: None,
+        created_at_ms: 0.0,
+        last_activity_at_ms: summary.last_activity_at_ms,
+        continuation_unavailable_reason: None,
+        latest_turn_status: summary.latest_turn_status,
+        latest_turn_started_at_ms: None,
+        latest_turn_compaction: None,
+        latest_turn_preview: None,
+        latest_model_selection: ModelSelection {
+            provider: String::new(),
+            model: String::new(),
+            effort: None,
+        },
+        pending_requests: summary.pending_requests,
+        pending_questions: summary.pending_questions,
+        archive: None,
+        restored_at_ms: None,
+        limit: None,
+        worktree: None,
+        created_by_session_id: None,
+        delegated_by: None,
+        child_requests: None,
+        archive_wait: None,
+        running_delegated_tasks: None,
+    }
+}
+
+fn wait_history_text() -> HistoryTextValue {
+    HistoryTextValue {
+        preview: String::new(),
+        complete: true,
+        byte_length: "0".into(),
+        text_ref: HistoryTextRef {
+            id: String::new(),
+            revision: String::new(),
+        },
+    }
+}
+
+fn wait_turn_overview(turn: &TurnOverview) -> TurnOverview {
+    TurnOverview {
+        text_only_retry: None,
+        native_boundary: None,
+        has_native_boundary: None,
+        changes: None,
+        background_task_id: None,
+        delegated_task_ids: None,
+        origin: turn.origin,
+        compaction: None,
+        progress: None,
+        id: turn.id.clone(),
+        session_id: turn.session_id.clone(),
+        position: turn.position,
+        status: turn.status,
+        started_at_ms: turn.started_at_ms,
+        settled_at_ms: turn.settled_at_ms,
+        model_provider: wait_history_text(),
+        model_id: wait_history_text(),
+        model_effort: None,
+        resolved_model: None,
+        runtime_mode: wait_history_text(),
+        work_modes: None,
+        error: None,
+        failure_detail: None,
+        limit: None,
+        limit_continuation: None,
+        user_message: None,
+        opening_notice: None,
+        final_assistant_message: None,
+        item_count: 0,
+        request_count: 0,
+        notice_count: 0,
+        plan_count: 0,
+        has_unfinished_content: false,
+        has_unfinished_message_content: false,
+    }
+}
+
+fn wait_history_request() -> HistoryRequest {
+    HistoryRequest {
+        id: String::new(),
+        turn_id: String::new(),
+        item_id: None,
+        position: 0,
+        status: RequestStatus::Pending,
+        is_question: false,
+        has_selected_option: false,
+        response_submitted: false,
+        uncertain: false,
+        title: wait_history_text(),
+        subject: wait_history_text(),
+        selected_option_label: None,
+        question_count: 0,
+        has_answers: false,
+        child_item_id: None,
+        child_title: None,
+    }
+}
+
+/// Wake an update waiting for a provider Turn to finish launching without
+/// doing any work on the common path where none is waiting.
+pub(crate) fn wake_launch_waiters(inner: &Inner) {
+    if inner.maintenance_launch_waiters.load(Ordering::Acquire) > 0 {
+        inner.maintenance_launch.notify_waiters();
+    }
 }
 
 impl Engine {
@@ -1277,6 +1517,9 @@ impl Engine {
             panic_under_lock: std::sync::atomic::AtomicBool::new(false),
             updates,
             waited,
+            maintenance_launch: tokio::sync::Notify::new(),
+            maintenance_launch_waiters: AtomicUsize::new(0),
+            maintenance_checks: tokio::sync::Notify::new(),
             batch_end: AtomicU32::new(0),
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
@@ -1539,6 +1782,8 @@ impl Engine {
             fault: Some(fault),
         };
         state.stop_live_work();
+        wake_launch_waiters(&self.0);
+        self.0.maintenance_checks.notify_waiters();
         self.publish(state, EntityUpdate::StorageChanged { storage });
         let checking: Vec<_> = state
             .provider_checks
@@ -1572,6 +1817,15 @@ impl Engine {
     }
     /// Durable and live history use the same sequence for local and remote readers.
     fn broadcast_update(&self, state: &mut State, update: EngineUpdate) {
+        self.broadcast_update_with_wait(state, update, true);
+    }
+
+    fn broadcast_update_with_wait(
+        &self,
+        state: &mut State,
+        update: EngineUpdate,
+        wait_relevant: bool,
+    ) {
         if let Some(local) = &state.local_sessions {
             local.observe(state, &update);
         }
@@ -1581,10 +1835,28 @@ impl Engine {
             .observe(sequence, &update, &state.sessions);
         let event = EngineEvent { sequence, update };
         // A wait subscribes before its first read under the lock held here,
-        // so one that subscribes later reads this change itself.
-        if self.0.waited.receiver_count() > 0 && ends_waits(&event.update) {
-            let _ = self.0.waited.send(event.clone());
+        // so one that subscribes later reads this change itself. It only
+        // needs the compact lifecycle part: never clone a Session's summary,
+        // queued text or preview, and skip last-activity-only bumps.
+        if wait_relevant
+            && self.0.waited.receiver_count() > 0
+            && ends_waits(&event.update)
+            && let Some(signal) = compact_wait_update(&event.update)
+        {
+            let _ = self.0.waited.send(EngineEvent {
+                sequence,
+                update: signal,
+            });
         }
+        if matches!(
+            event.update,
+            EngineUpdate::ProviderCheckChanged { .. }
+                | EngineUpdate::ProviderCheckRemoved { .. }
+                | EngineUpdate::StorageChanged { .. }
+        ) {
+            self.0.maintenance_checks.notify_waiters();
+        }
+        wake_launch_waiters(&self.0);
         let _ = self.0.updates.send(event);
     }
     /// Publish an unsaved engine-wide projection: no entity row, no receipt.
@@ -1602,54 +1874,36 @@ impl Engine {
             return;
         };
         state.sequence = sequence;
-        let applied = state.apply(&update);
-        let wire = applied.and_then(|()| -> Result<EngineUpdate, String> {
-            Ok(match update {
-                EntityUpdate::ProviderProfilesChanged {
-                    profiles: active, ..
-                } => EngineUpdate::ProviderProfilesChanged { profiles: active },
-                EntityUpdate::RemovedProvidersChanged { removed } => {
-                    EngineUpdate::RemovedProvidersChanged { removed }
-                }
-                EntityUpdate::ProviderCheckRemoved { provider_instance } => {
-                    EngineUpdate::ProviderCheckRemoved { provider_instance }
-                }
-                EntityUpdate::ProviderCheckChanged { check } => {
-                    EngineUpdate::ProviderCheckChanged { check }
-                }
-                EntityUpdate::SettingChanged { setting } => {
-                    EngineUpdate::SettingChanged { setting }
-                }
-                EntityUpdate::SettingRemoved { key } => EngineUpdate::SettingRemoved { key },
-                EntityUpdate::ProjectChanged { project } => {
-                    EngineUpdate::ProjectChanged { project }
-                }
-                EntityUpdate::ProjectRemoved { project_id } => {
-                    EngineUpdate::ProjectRemoved { project_id }
-                }
-                EntityUpdate::SessionRemoved { session_id } => {
-                    EngineUpdate::SessionRemoved { session_id }
-                }
-                EntityUpdate::SessionChanged { session } => state.session_update(&session.id)?,
-                EntityUpdate::TurnChanged { session_id, turn } => {
-                    let store = state.store.as_ref().ok_or("History is unavailable")?;
-                    let projected = store
-                        .read_one_turn(&session_id, &turn.id)
-                        .map_err(|e| e.message)?;
-                    EngineUpdate::TurnChanged {
-                        session_id,
-                        turn: Box::new(projected),
-                    }
-                }
-                EntityUpdate::ItemChanged { session_id, item } => {
+        let wait_relevant = match &update {
+            EntityUpdate::SessionChanged { session } => {
+                session.archive.is_some()
+                    || state.sessions.get(&session.id).is_none_or(|previous| {
+                        !session_changed_only_activity(&previous.summary, session)
+                    })
+            }
+            _ => true,
+        };
+        let wire = match update {
+            EntityUpdate::ItemChanged { .. } => {
+                let (session_id, item_id, turn_id, kind, completed) = match &update {
+                    EntityUpdate::ItemChanged { session_id, item } => (
+                        session_id.clone(),
+                        item.id.clone(),
+                        item.turn_id.clone(),
+                        item.kind,
+                        item.completed,
+                    ),
+                    _ => unreachable!(),
+                };
+                state.apply_owned(update).and_then(|()| {
                     // An unsaved change leaves the saved row as the running
                     // Item's live header was projected from, so a live-only
                     // change (a child's progress) reads no history.
                     let cached = state
                         .sessions
                         .get(&session_id)
-                        .filter(|_| !item.completed)
-                        .and_then(|session| session.live_headers.get(&item.id))
+                        .filter(|_| !completed)
+                        .and_then(|session| session.live_headers.get(&item_id))
                         .cloned();
                     let projected = match cached {
                         Some(header) => header,
@@ -1657,86 +1911,134 @@ impl Engine {
                             .store
                             .as_ref()
                             .ok_or("History is unavailable")?
-                            .stored_item(
-                                &session_id,
-                                &item.turn_id,
-                                &item.id,
-                                item.kind,
-                                item.completed,
-                            )
+                            .stored_item(&session_id, &turn_id, &item_id, kind, completed)
                             .map_err(|e| e.message)?,
                     };
                     let projected = history_live::live_item(state, &session_id, projected)
                         .map_err(|e| e.message)?;
-                    if !item.completed {
+                    if !completed {
                         state
                             .sessions
                             .get_mut(&session_id)
                             .ok_or("Session is missing")?
                             .live_headers
-                            .insert(item.id, projected.clone());
+                            .insert(item_id, projected.clone());
                     }
-                    EngineUpdate::ItemChanged {
+                    Ok(EngineUpdate::ItemChanged {
                         session_id,
                         item: Box::new(projected),
-                    }
-                }
-                EntityUpdate::RequestChanged {
-                    session_id,
-                    request,
-                } => {
-                    let store = state.store.as_ref().ok_or("History is unavailable")?;
-                    let history = store
-                        .read_one_request(&session_id, &request.turn_id, &request.id)
-                        .map_err(|e| e.message)?;
-                    EngineUpdate::RequestChanged {
-                        session_id,
-                        request: (request.status == RequestStatus::Pending)
-                            .then(|| Box::new(request)),
-                        history: Box::new(history),
-                    }
-                }
-                EntityUpdate::ContentAppended {
-                    session_id,
-                    item_id,
-                    field,
-                    fragment,
-                    trim_start_bytes,
-                } => {
-                    let session = state
-                        .sessions
-                        .get_mut(&session_id)
-                        .ok_or("Session is missing")?;
-                    let (previous_revision, value, output_dropped_bytes) =
-                        history_live::project_live_append(session, &item_id, &state.epoch, field)?;
-                    EngineUpdate::ContentAppended {
-                        session_id,
-                        item_id,
-                        field,
-                        previous_revision,
-                        value,
-                        fragment,
-                        trim_start_bytes,
-                        output_dropped_bytes,
-                    }
-                }
-                EntityUpdate::BackgroundTaskChanged { session_id, record } => {
-                    EngineUpdate::BackgroundTaskChanged {
-                        session_id,
-                        task: Box::new(record.task),
-                    }
-                }
-                EntityUpdate::DraftChanged { draft } => EngineUpdate::DraftChanged { draft },
-                EntityUpdate::StorageChanged { storage } => {
-                    EngineUpdate::StorageChanged { storage }
-                }
-                EntityUpdate::RuntimeRecoveryChanged { error } => {
-                    EngineUpdate::RuntimeRecoveryChanged { error }
-                }
-            })
-        });
+                    })
+                })
+            }
+            update => state
+                .apply(&update)
+                .and_then(|()| -> Result<EngineUpdate, String> {
+                    Ok(match update {
+                        EntityUpdate::ProviderProfilesChanged {
+                            profiles: active, ..
+                        } => EngineUpdate::ProviderProfilesChanged { profiles: active },
+                        EntityUpdate::RemovedProvidersChanged { removed } => {
+                            EngineUpdate::RemovedProvidersChanged { removed }
+                        }
+                        EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                            EngineUpdate::ProviderCheckRemoved { provider_instance }
+                        }
+                        EntityUpdate::ProviderCheckChanged { check } => {
+                            EngineUpdate::ProviderCheckChanged { check }
+                        }
+                        EntityUpdate::SettingChanged { setting } => {
+                            EngineUpdate::SettingChanged { setting }
+                        }
+                        EntityUpdate::SettingRemoved { key } => {
+                            EngineUpdate::SettingRemoved { key }
+                        }
+                        EntityUpdate::ProjectChanged { project } => {
+                            EngineUpdate::ProjectChanged { project }
+                        }
+                        EntityUpdate::ProjectRemoved { project_id } => {
+                            EngineUpdate::ProjectRemoved { project_id }
+                        }
+                        EntityUpdate::SessionRemoved { session_id } => {
+                            EngineUpdate::SessionRemoved { session_id }
+                        }
+                        EntityUpdate::SessionChanged { session } => {
+                            state.session_update(&session.id)?
+                        }
+                        EntityUpdate::TurnChanged { session_id, turn } => {
+                            let store = state.store.as_ref().ok_or("History is unavailable")?;
+                            let projected = store
+                                .read_one_turn(&session_id, &turn.id)
+                                .map_err(|e| e.message)?;
+                            EngineUpdate::TurnChanged {
+                                session_id,
+                                turn: Box::new(projected),
+                            }
+                        }
+                        EntityUpdate::ItemChanged { .. } => unreachable!(),
+                        EntityUpdate::RequestChanged {
+                            session_id,
+                            request,
+                        } => {
+                            let store = state.store.as_ref().ok_or("History is unavailable")?;
+                            let history = store
+                                .read_one_request(&session_id, &request.turn_id, &request.id)
+                                .map_err(|e| e.message)?;
+                            EngineUpdate::RequestChanged {
+                                session_id,
+                                request: (request.status == RequestStatus::Pending)
+                                    .then(|| Box::new(request)),
+                                history: Box::new(history),
+                            }
+                        }
+                        EntityUpdate::ContentAppended {
+                            session_id,
+                            item_id,
+                            field,
+                            fragment,
+                            trim_start_bytes,
+                        } => {
+                            let session = state
+                                .sessions
+                                .get_mut(&session_id)
+                                .ok_or("Session is missing")?;
+                            let (previous_revision, value, output_dropped_bytes) =
+                                history_live::project_live_append(
+                                    session,
+                                    &item_id,
+                                    &state.epoch,
+                                    field,
+                                )?;
+                            EngineUpdate::ContentAppended {
+                                session_id,
+                                item_id,
+                                field,
+                                previous_revision,
+                                value,
+                                fragment,
+                                trim_start_bytes,
+                                output_dropped_bytes,
+                            }
+                        }
+                        EntityUpdate::BackgroundTaskChanged { session_id, record } => {
+                            EngineUpdate::BackgroundTaskChanged {
+                                session_id,
+                                task: Box::new(record.task),
+                            }
+                        }
+                        EntityUpdate::DraftChanged { draft } => {
+                            EngineUpdate::DraftChanged { draft }
+                        }
+                        EntityUpdate::StorageChanged { storage } => {
+                            EngineUpdate::StorageChanged { storage }
+                        }
+                        EntityUpdate::RuntimeRecoveryChanged { error } => {
+                            EngineUpdate::RuntimeRecoveryChanged { error }
+                        }
+                    })
+                }),
+        };
         match wire {
-            Ok(update) => self.broadcast_update(state, update),
+            Ok(update) => self.broadcast_update_with_wait(state, update, wait_relevant),
             Err(error) if !Self::storage_failed(state) => self.fail_storage_read(state, &error),
             Err(_) => {}
         }
@@ -1756,6 +2058,7 @@ impl Engine {
                 runtime_present,
             },
         });
+        wake_launch_waiters(&self.0);
     }
     fn publish_overview(&self, state: &mut State, session_id: String, turn_id: String) -> bool {
         let result = state
@@ -2154,19 +2457,21 @@ impl Engine {
         // and Quit detach a stalled read instead of waiting on it.
         let check_workspace = workspace.clone();
         let check_target = Arc::new(move || {
-            let (providers, instance, expected_home) = saved_target.as_ref()?;
             #[cfg(test)]
             if let Some(hook) = &folder_hook {
                 hook();
             }
-            if providers
-                .for_saved_binding(instance, &check_workspace, expected_home)
-                .is_none()
+            if let Some((providers, instance, expected_home)) = saved_target.as_ref()
+                && providers
+                    .for_saved_binding(instance, &check_workspace, expected_home)
+                    .is_none()
             {
                 return Some(AdmissionResult::SavedTargetUnavailable(
                     Obstacle::ProviderInstanceUnavailable.refusal(),
                 ));
             }
+            // A new Session has no saved binding to check, but its workspace
+            // still has to exist unchanged before and after the version probe.
             if directory_identity::directory_unchanged(&check_workspace) {
                 return None;
             }
@@ -3044,6 +3349,8 @@ impl Engine {
             // Under the engine lock, so no call or issue lands in between.
             self.0.agent_credentials.close();
         }
+        wake_launch_waiters(&self.0);
+        self.0.maintenance_checks.notify_waiters();
         let engine = self.clone();
         async move {
             let shutdown = engine.shutdown();
@@ -3169,6 +3476,8 @@ impl Engine {
                 worktree_launches,
             )
         };
+        wake_launch_waiters(&self.0);
+        self.0.maintenance_checks.notify_waiters();
         // Git, sign-ins and slash menu reads were asked to stop above. They
         // wind down alongside the rest within one Quit (GEN-309).
         let git = async move {
@@ -3490,3 +3799,278 @@ mod organization_tests;
 mod queue_shutdown_tests;
 #[cfg(test)]
 mod session_archive_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use bytebite_code_contracts::agent_calls::{
+        AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentCallFailure, AgentErrorCode,
+        StartSessionCall,
+    };
+    use bytebite_code_provider::ProviderRuntime;
+
+    struct TestProvider;
+
+    #[async_trait]
+    impl Provider for TestProvider {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(TestProvider)
+        }
+
+        async fn open_runtime(
+            &self,
+            _launch: RuntimeLaunch,
+            _events: &mpsc::UnboundedSender<bytebite_code_provider::protocol::ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            Err("not used in this test".into())
+        }
+    }
+
+    struct RemovingProvider;
+
+    #[async_trait]
+    impl Provider for RemovingProvider {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(RemovingProvider)
+        }
+
+        async fn prepare_version_owned(
+            self: Arc<Self>,
+            workspace: PathBuf,
+            _registry: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<Option<ProviderVersion>, String> {
+            std::fs::remove_dir_all(&workspace).unwrap();
+            Ok(None)
+        }
+
+        async fn open_runtime(
+            &self,
+            _launch: RuntimeLaunch,
+            _events: &mpsc::UnboundedSender<bytebite_code_provider::protocol::ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            Err("not used in this test".into())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn first_message_admission_rechecks_a_new_session_workspace() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().canonicalize().unwrap();
+        let provider: Arc<dyn Provider> = Arc::new(RemovingProvider);
+        let engine = Engine::new(root.clone(), provider.clone());
+        let mut state = engine.0.lock_state().unwrap();
+        let (guard, worker) = Engine::begin_admission(
+            &mut state,
+            Arc::downgrade(&engine.0),
+            provider,
+            root.clone(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        drop(state);
+        let result = Engine::finish_admission(worker);
+        drop(guard);
+        match result {
+            AdmissionResult::SavedTargetUnavailable(message) => {
+                assert!(
+                    message.contains("The session workspace no longer exists or has changed"),
+                    "{message}"
+                );
+                assert!(message.contains(&root.display().to_string()), "{message}");
+            }
+            AdmissionResult::Completed(Err(_)) => panic!("the version check must not run"),
+            AdmissionResult::Cancelled | AdmissionResult::Unavailable(_) => {
+                panic!("unexpected admission result")
+            }
+            AdmissionResult::Completed(Ok(_)) => {
+                panic!("a workspace removed during the version check must refuse admission")
+            }
+        }
+    }
+
+    fn start_session_call(message: String, title: Option<String>) -> StartSessionCall {
+        StartSessionCall {
+            message,
+            provider_instance: None,
+            model: None,
+            effort: None,
+            permission_level: None,
+            title,
+            request_id: None,
+        }
+    }
+
+    #[test]
+    fn start_session_enforces_agent_message_and_title_character_limits() {
+        let workspace = tempfile::tempdir().unwrap();
+        let engine = Engine::new(workspace.path().to_path_buf(), Arc::new(TestProvider));
+        let scope = agent_credentials::CallerScope {
+            progress_turn: None,
+            session_id: "caller".into(),
+            provider_instance: "default".into(),
+            generation: bytebite_code_provider::RuntimeGeneration::next(),
+        };
+        let hash = [0u8; 32];
+        let message = "a".repeat(AGENT_MESSAGE_CHARACTERS + 1);
+        let failure = engine
+            .agent_start_session(&scope, &hash, start_session_call(message, None))
+            .err()
+            .expect("oversized message is refused");
+        match failure {
+            AgentCallFailure::Refused(error) => {
+                assert_eq!(error.code, AgentErrorCode::InvalidRequest)
+            }
+            other => panic!("unexpected failure: {other:?}"),
+        }
+        let title = "t".repeat(AGENT_TITLE_CHARACTERS + 1);
+        let failure = engine
+            .agent_start_session(
+                &scope,
+                &hash,
+                start_session_call("hello".into(), Some(title)),
+            )
+            .err()
+            .expect("oversized title is refused");
+        match failure {
+            AgentCallFailure::Refused(error) => {
+                assert_eq!(error.code, AgentErrorCode::InvalidRequest)
+            }
+            other => panic!("unexpected failure: {other:?}"),
+        }
+    }
+
+    fn wait_summary(id: &str, queue_text: &str) -> SessionSummary {
+        SessionSummary {
+            remote_fork: None,
+            side_chat_parent_id: None,
+            side_chat_expires_at_ms: None,
+            fork: None,
+            fork_markers: None,
+            earlier_fork_point: None,
+            external_origin: None,
+            provider_config_home: None,
+            next_model_selection: None,
+            steerable_turn_id: None,
+            steering_unavailable: None,
+            latest_steer: None,
+            next_work_modes: None,
+            queue: MessageQueue {
+                entries: vec![QueuedMessage {
+                    skills: None,
+                    background_task_id: None,
+                    sender_session_id: None,
+                    delegated_task_ids: None,
+                    child_request_id: None,
+                    child_request: None,
+                    delivery_turn_id: None,
+                    possible_repeat: None,
+                    attachments: None,
+                    work_modes: None,
+                    id: "queued".into(),
+                    text: queue_text.into(),
+                    model_selection: ModelSelection {
+                        provider: "Provider".into(),
+                        model: "model".into(),
+                        effort: None,
+                    },
+                    runtime_mode: "Provider-defined".into(),
+                }],
+                paused: false,
+                pause_reason: None,
+            },
+            project_id: None,
+            pinned: false,
+            unread: false,
+            id: id.into(),
+            title: "title".into(),
+            workspace: String::new(),
+            provider: "Provider".into(),
+            provider_instance: "default".into(),
+            provider_conversation_reference: None,
+            created_at_ms: 0.0,
+            last_activity_at_ms: 1.0,
+            continuation_unavailable_reason: None,
+            latest_turn_status: TurnStatus::Working,
+            latest_turn_started_at_ms: None,
+            latest_turn_compaction: None,
+            latest_turn_preview: None,
+            latest_model_selection: ModelSelection {
+                provider: "Provider".into(),
+                model: "model".into(),
+                effort: None,
+            },
+            pending_requests: 0,
+            pending_questions: 0,
+            archive: None,
+            restored_at_ms: None,
+            limit: None,
+            worktree: None,
+            created_by_session_id: None,
+            delegated_by: None,
+            child_requests: None,
+            archive_wait: None,
+            running_delegated_tasks: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn waits_skip_activity_only_bumps_and_receive_compact_session_changes() {
+        let workspace = tempfile::tempdir().unwrap();
+        let engine = Engine::new(workspace.path().to_path_buf(), Arc::new(TestProvider));
+        let original = wait_summary("target", &"queued text ".repeat(500));
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            state
+                .sessions
+                .insert(original.id.clone(), SessionState::new(original.clone()));
+        }
+        let mut waited = engine.0.waited.subscribe();
+        let mut activity = original.clone();
+        activity.last_activity_at_ms += 5_000.0;
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            engine.publish(
+                &mut state,
+                EntityUpdate::SessionChanged { session: activity },
+            );
+        }
+        assert!(matches!(
+            waited.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        let mut changed = original.clone();
+        changed.title = "renamed".into();
+        changed.latest_steer = Some(Box::new(SteerReceipt {
+            command_id: "command".into(),
+            turn_id: "turn".into(),
+            item_id: "item".into(),
+            queue_message_id: None,
+            text: "steer".into(),
+            status: SteerStatus::Applied,
+            reason: None,
+        }));
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            engine.publish(
+                &mut state,
+                EntityUpdate::SessionChanged { session: changed },
+            );
+        }
+        let event = waited.try_recv().expect("a wait-relevant change is sent");
+        match event.update {
+            EngineUpdate::SessionChanged { session } => {
+                assert_eq!(session.id, "target");
+                assert_eq!(
+                    session.latest_steer.as_deref().unwrap().status,
+                    SteerStatus::Applied
+                );
+                assert!(session.queue.entries.is_empty(), "queued text was cloned");
+                assert!(session.title.is_empty(), "the full summary was cloned");
+            }
+            other => panic!("unexpected waited update: {other:?}"),
+        }
+    }
+}

@@ -190,64 +190,51 @@ impl Engine {
         generation: RuntimeGeneration,
         events: Vec<ProviderEvent>,
     ) -> Vec<ProviderEvent> {
-        let shown = {
-            let Some(mut state) = self.0.try_lock_state() else {
-                return events;
-            };
-            events
-                .iter()
-                .take_while(|event| {
-                    self.show_delta(&mut state, session_id, turn_id, generation, event)
-                })
-                .count()
+        let Some(mut state) = self.0.try_lock_state() else {
+            return events;
         };
-        let mut events = events;
-        events.drain(..shown);
-        events
+        let mut iter = events.into_iter();
+        for event in iter.by_ref() {
+            if let Some(event) = self.show_delta(&mut state, session_id, turn_id, generation, event)
+            {
+                let mut rest = Vec::new();
+                rest.push(event);
+                rest.extend(iter);
+                return rest;
+            }
+        }
+        Vec::new()
     }
 
     /// Append to an Item that is already live in this confirmed, running Turn.
-    /// Returns false, with nothing changed, for anything else.
+    /// Returns the event, with nothing changed, for anything else.
     fn show_delta(
         &self,
         state: &mut State,
         session_id: &str,
         turn_id: &str,
         generation: RuntimeGeneration,
-        event: &ProviderEvent,
-    ) -> bool {
+        event: ProviderEvent,
+    ) -> Option<ProviderEvent> {
         use super::provider_runtime::DeliveryWindow;
-        let (reference, kind, text, field, trim) = match event {
-            ProviderEvent::Text { text } => (
-                None,
-                ItemKind::AssistantMessage,
-                text,
-                ContentField::Text,
-                0,
-            ),
+        let (reference, kind, field, trim) = match &event {
+            ProviderEvent::Text { .. } => (None, ItemKind::AssistantMessage, ContentField::Text, 0),
             ProviderEvent::ItemDelta {
                 reference,
                 item_kind,
-                text,
-            } => (
-                Some(reference.as_str()),
-                *item_kind,
-                text,
-                ContentField::Text,
-                0,
-            ),
+                ..
+            } => (Some(reference.as_str()), *item_kind, ContentField::Text, 0),
             ProviderEvent::OutputDelta {
                 reference,
-                text,
                 trim_start_bytes,
+                ..
             } => (
                 Some(reference.as_str()),
                 ItemKind::CommandExecution,
-                text,
                 ContentField::Output,
                 *trim_start_bytes,
             ),
-            _ => return false,
+            _ => return Some(event),
         };
         let confirmed = state.runtime(session_id).is_some_and(|runtime| {
             runtime.generation == generation
@@ -260,10 +247,10 @@ impl Engine {
                     .is_some_and(|turn| turn.id == turn_id && turn.started && turn.confirmed_work)
         });
         if !confirmed || state.closing || Self::storage_failed(state) {
-            return false;
+            return Some(event);
         }
         let Some(session) = state.sessions.get(session_id) else {
-            return false;
+            return Some(event);
         };
         let active = session
             .turns
@@ -281,58 +268,99 @@ impl Engine {
             || unproven
             || existing_item(session, turn_id, reference).is_none_or(|item| item.completed)
         {
-            return false;
+            return Some(event);
         }
+        let quiet = session
+            .turns
+            .get(turn_id)
+            .and_then(|index| session.detail.turns.get(*index))
+            .is_some_and(super::compaction::quiet);
+        let (reference, text) = match event {
+            ProviderEvent::Text { text } => (None, text),
+            ProviderEvent::ItemDelta {
+                reference, text, ..
+            } => (Some(reference), text),
+            ProviderEvent::OutputDelta {
+                reference, text, ..
+            } => (Some(reference), text),
+            _ => unreachable!("variant checked above"),
+        };
         let mut changes = vec![];
-        if !matches!(
-            append(
-                session,
-                turn_id,
-                (reference, None),
-                kind,
-                text,
-                (field, trim),
-                &mut changes,
-            ),
-            Ok(false)
+        match append(
+            session,
+            turn_id,
+            (reference.as_deref(), None),
+            kind,
+            text,
+            (field, trim),
+            &mut changes,
         ) {
-            return false;
+            Ok(AppendOutcome::Live) => {
+                if !changes.is_empty() {
+                    self.show_live(state, session_id, changes, quiet);
+                }
+                None
+            }
+            Ok(AppendOutcome::New) => {
+                unreachable!("show_delta requires an existing live Item")
+            }
+            Ok(AppendOutcome::Rewritten(fragment)) => {
+                Some(rebuild_delta(reference, kind, field, trim, fragment))
+            }
+            Err(AppendError { fragment, .. }) => {
+                Some(rebuild_delta(reference, kind, field, trim, fragment))
+            }
         }
-        if !changes.is_empty() {
-            self.show_live(state, session_id, changes);
-        }
-        true
     }
 
     /// Publish changes that memory alone holds, with the Session's preview line
     /// when they moved it.
-    fn show_live(&self, state: &mut State, session_id: &str, changes: Vec<EntityUpdate>) {
-        let Some(session) = state.sessions.get(session_id) else {
-            return;
+    fn show_live(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        mut changes: Vec<EntityUpdate>,
+        quiet: bool,
+    ) {
+        let previous = {
+            let Some(session) = state.sessions.get(session_id) else {
+                return;
+            };
+            let reply = |item: &Item| {
+                item.kind == ItemKind::AssistantMessage
+                    && !item.completed
+                    && item.child_item_id.is_none()
+            };
+            let may_change = session.summary.pending_requests == 0
+                && changes.iter().any(|change| match change {
+                    EntityUpdate::ItemChanged { item, .. } => reply(item),
+                    // Appending beyond a saturated preview cannot change it.
+                    EntityUpdate::ContentAppended {
+                        item_id,
+                        field: ContentField::Text,
+                        ..
+                    } => session
+                        .items
+                        .get(item_id)
+                        .and_then(|index| session.detail.items.get(*index))
+                        .is_some_and(|item| {
+                            reply(item)
+                                && item.text.len() < session_preview::PREFIX_BYTES
+                                && !session_preview::saturated(&item.text)
+                        }),
+                    _ => false,
+                });
+            may_change.then(|| session.visible_preview())
         };
-        let reply = |item: &Item| {
-            item.kind == ItemKind::AssistantMessage
-                && !item.completed
-                && item.child_item_id.is_none()
-        };
-        let may_change = session.summary.pending_requests == 0
-            && changes.iter().any(|change| match change {
-                EntityUpdate::ItemChanged { item, .. } => reply(item),
-                // Appending beyond the preview's byte prefix cannot change it.
-                EntityUpdate::ContentAppended {
-                    item_id,
-                    field: ContentField::Text,
-                    ..
-                } => session
-                    .items
-                    .get(item_id)
-                    .and_then(|index| session.detail.items.get(*index))
-                    .is_some_and(|item| {
-                        reply(item) && item.text.len() < session_preview::PREFIX_BYTES
-                    }),
-                _ => false,
-            });
-        let previous = may_change.then(|| session.visible_preview());
+        // Live progress is activity too, but throttled so streaming costs no
+        // more than a SessionChanged update every few seconds and no SQLite write.
+        if !changes
+            .iter()
+            .any(|change| matches!(change, EntityUpdate::SessionChanged { .. }))
+            && let Some(session) = state.sessions.get(session_id)
+        {
+            bump_live_activity(session, &mut changes, quiet);
+        }
         if self.transition(state, changes, None, false)
             && let Some(previous) = previous
             && let Some(session) = state.sessions.get(session_id)
@@ -757,65 +785,62 @@ impl Engine {
                 );
                 return;
             }
-            ProviderEvent::Text { text } => {
-                durable = match append(
-                    session,
-                    turn_id,
-                    (None, saved_item.as_ref()),
-                    ItemKind::AssistantMessage,
-                    &text,
-                    (ContentField::Text, 0),
-                    &mut changes,
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        self.fail_storage(&mut state, &error);
-                        return;
-                    }
-                };
-            }
+            ProviderEvent::Text { text } => match append(
+                session,
+                turn_id,
+                (None, saved_item.as_ref()),
+                ItemKind::AssistantMessage,
+                text,
+                (ContentField::Text, 0),
+                &mut changes,
+            ) {
+                Ok(AppendOutcome::Live) => durable = false,
+                Ok(AppendOutcome::New | AppendOutcome::Rewritten(_)) => durable = true,
+                Err(AppendError { message, .. }) => {
+                    self.fail_storage(&mut state, &message);
+                    return;
+                }
+            },
             ProviderEvent::ItemDelta {
                 reference,
                 item_kind,
                 text,
-            } => {
-                durable = match append(
-                    session,
-                    turn_id,
-                    (Some(&reference), saved_item.as_ref()),
-                    item_kind,
-                    &text,
-                    (ContentField::Text, 0),
-                    &mut changes,
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        self.fail_storage(&mut state, &error);
-                        return;
-                    }
-                };
-            }
+            } => match append(
+                session,
+                turn_id,
+                (Some(&reference), saved_item.as_ref()),
+                item_kind,
+                text,
+                (ContentField::Text, 0),
+                &mut changes,
+            ) {
+                Ok(AppendOutcome::Live) => durable = false,
+                Ok(AppendOutcome::New | AppendOutcome::Rewritten(_)) => durable = true,
+                Err(AppendError { message, .. }) => {
+                    self.fail_storage(&mut state, &message);
+                    return;
+                }
+            },
             ProviderEvent::OutputDelta {
                 reference,
                 text,
                 trim_start_bytes,
-            } => {
-                durable = match append(
-                    session,
-                    turn_id,
-                    (Some(&reference), saved_item.as_ref()),
-                    ItemKind::CommandExecution,
-                    &text,
-                    (ContentField::Output, trim_start_bytes),
-                    &mut changes,
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        self.fail_storage(&mut state, &error);
-                        return;
-                    }
-                };
-            }
+            } => match append(
+                session,
+                turn_id,
+                (Some(&reference), saved_item.as_ref()),
+                ItemKind::CommandExecution,
+                text,
+                (ContentField::Output, trim_start_bytes),
+                &mut changes,
+            ) {
+                Ok(AppendOutcome::Live) => durable = false,
+                Ok(AppendOutcome::New | AppendOutcome::Rewritten(_)) => durable = true,
+                Err(AppendError { message, .. }) => {
+                    self.fail_storage(&mut state, &message);
+                    return;
+                }
+            },
             ProviderEvent::TextCompleted { text } => {
                 let item = referenced_item(session, turn_id, None, saved_item.as_ref(), true)
                     .and_then(|item| {
@@ -880,10 +905,6 @@ impl Engine {
                     work.output = without_credentials(std::mem::take(&mut work.output));
                     work
                 });
-                // An unfinished Item is saved without its text, output and
-                // diffs, so progress in those alone would commit the row it
-                // already has. A crash keeps exactly as much either way.
-                let mut active = None;
                 let mut repeated = false;
                 if !item.completed
                     && let Some(live) = existing_item(session, turn_id, item.provider_reference.as_deref())
@@ -893,11 +914,8 @@ impl Engine {
                     repeated = same_live_body(session, live, &item);
                     // It is still a sign of work, for the lists and for a
                     // parent that reads how long its child has been quiet.
-                    let at = now();
-                    if !quiet && at - summary.last_activity_at_ms >= LIVE_ACTIVITY_STEP_MS {
-                        let mut session = session.summary.clone();
-                        session.last_activity_at_ms = at;
-                        active = Some(session);
+                    if repeated {
+                        bump_live_activity(session, &mut changes, quiet);
                     }
                 }
                 if !repeated {
@@ -906,7 +924,6 @@ impl Engine {
                         item,
                     });
                 }
-                changes.extend(active.map(|session| EntityUpdate::SessionChanged { session }));
             }
             ProviderEvent::Approval {
                 reference,
@@ -1227,7 +1244,7 @@ impl Engine {
             super::subagents::attribute_changes(&mut changes, child, title.as_deref());
         }
         if !durable {
-            self.show_live(&mut state, session_id, changes);
+            self.show_live(&mut state, session_id, changes, quiet);
             return;
         }
         if child.is_none()
@@ -1479,16 +1496,30 @@ fn referenced_item(
 /// progress can arrive many times a second, and ages are shown in minutes.
 const LIVE_ACTIVITY_STEP_MS: f64 = 5_000.0;
 
+/// Record live progress as Session activity at most once per step, in memory
+/// alone, so lists and parent waits see the Session as still working.
+fn bump_live_activity(session: &SessionState, changes: &mut Vec<EntityUpdate>, quiet: bool) {
+    if quiet {
+        return;
+    }
+    let at = now();
+    if at - session.summary.last_activity_at_ms >= LIVE_ACTIVITY_STEP_MS {
+        let mut summary = session.summary.clone();
+        summary.last_activity_at_ms = at;
+        changes.push(EntityUpdate::SessionChanged { session: summary });
+    }
+}
+
 /// The most of an Item's live content a credential completed by the next
 /// delta can start in: the prefix and all but one character of a body.
-const CREDENTIAL_SPAN: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
+pub(super) const CREDENTIAL_SPAN: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
 
 /// Room for the live content's window, which a character boundary can move
 /// back by three bytes, and the head of a fragment that can end a credential.
 const BOUNDARY_BYTES: usize = 2 * CREDENTIAL_SPAN + 4;
 
 /// `text` without any agent credential, kept as it is when it holds none.
-fn without_credentials(text: String) -> String {
+pub(super) fn without_credentials(text: String) -> String {
     let scrubbed = match redact_agent_credentials(&text) {
         Cow::Owned(scrubbed) => Some(scrubbed),
         Cow::Borrowed(_) => None,
@@ -1521,6 +1552,44 @@ pub(super) fn completes_credential(text: &str, more: &str) -> bool {
     )
 }
 
+enum AppendOutcome {
+    /// The live Item grew in memory alone.
+    Live,
+    /// A new Item changed memory and its metadata is history.
+    New,
+    /// A credential was removed by rewriting the Item; the original fragment
+    /// is returned so the live fast path can leave the event for its caller.
+    Rewritten(String),
+}
+
+struct AppendError {
+    message: String,
+    fragment: String,
+}
+
+fn rebuild_delta(
+    reference: Option<String>,
+    item_kind: ItemKind,
+    field: ContentField,
+    trim_start_bytes: u32,
+    fragment: String,
+) -> ProviderEvent {
+    match (reference, field) {
+        (None, ContentField::Text) => ProviderEvent::Text { text: fragment },
+        (Some(reference), ContentField::Text) => ProviderEvent::ItemDelta {
+            reference,
+            item_kind,
+            text: fragment,
+        },
+        (Some(reference), ContentField::Output) => ProviderEvent::OutputDelta {
+            reference,
+            text: fragment,
+            trim_start_bytes,
+        },
+        (None, ContentField::Output) => unreachable!("output deltas have a reference"),
+    }
+}
+
 /// Returns whether the changes must be committed: a new Item's metadata, or a
 /// live Item rewritten to remove a credential. Other deltas do no SQL.
 fn append(
@@ -1528,34 +1597,40 @@ fn append(
     turn_id: &str,
     (reference, saved): (Option<&str>, Option<&HistoryItem>),
     kind: ItemKind,
-    fragment: &str,
+    fragment: String,
     (field, trim_start_bytes): (ContentField, u32),
     changes: &mut Vec<EntityUpdate>,
-) -> Result<bool, String> {
+) -> Result<AppendOutcome, AppendError> {
     if fragment.is_empty() && trim_start_bytes == 0 {
-        return Ok(false);
+        return Ok(AppendOutcome::Live);
     }
     let existing = existing_item(session, turn_id, reference);
     if existing.is_some_and(|i| i.completed) {
-        return Ok(false);
+        return Ok(AppendOutcome::Live);
     }
     if let Some(saved) = saved {
         return if saved.completed {
-            Ok(false)
+            Ok(AppendOutcome::Live)
         } else {
-            Err("An unfinished provider Item is missing from live state".into())
+            Err(AppendError {
+                message: "An unfinished provider Item is missing from live state".into(),
+                fragment,
+            })
         };
     }
     if field == ContentField::Output && trim_start_bytes > 0 {
         let valid = match existing.and_then(|item| session.live_outputs.get(&item.id)) {
-            Some(tail) => tail.valid_trim(fragment, trim_start_bytes),
+            Some(tail) => tail.valid_trim(&fragment, trim_start_bytes),
             None => {
                 let trim = trim_start_bytes as usize;
                 trim <= fragment.len() && fragment.is_char_boundary(trim)
             }
         };
         if !valid {
-            return Err("Invalid provider output trim".into());
+            return Err(AppendError {
+                message: "Invalid provider output trim".into(),
+                fragment,
+            });
         }
     }
     // Adapters remove credentials from each provider frame, but one an agent
@@ -1564,7 +1639,7 @@ fn append(
     // and only the fragment's head its end, so only those bytes are read,
     // copied to the stack; the rare delta that completes one rewrites the
     // live Item (GEN-300).
-    let mut fragment = fragment.to_owned();
+    let mut fragment = fragment;
     if let Some(item) = existing {
         let (start, window, length) = match field {
             ContentField::Text => {
@@ -1586,7 +1661,15 @@ fn append(
         joined[window.len()..size].copy_from_slice(&fragment.as_bytes()[..head]);
         if let Cow::Owned(scrubbed) = redact_agent_credential_bytes(&joined[..size]) {
             // Both parts end on character boundaries, and only ASCII changed.
-            let scrubbed = String::from_utf8(scrubbed).map_err(|_| "Invalid provider text")?;
+            let scrubbed = match String::from_utf8(scrubbed) {
+                Ok(scrubbed) => scrubbed,
+                Err(_) => {
+                    return Err(AppendError {
+                        message: "Invalid provider text".into(),
+                        fragment,
+                    });
+                }
+            };
             let rest = &fragment[head..];
             // A trim reaching into the fragment counts its original bytes.
             match scrubbed.strip_prefix(window.as_ref()) {
@@ -1594,7 +1677,7 @@ fn append(
                     fragment = format!("{scrubbed_head}{rest}");
                 }
                 _ => {
-                    let rewritten = without_credential(
+                    let rewritten = match without_credential(
                         session,
                         turn_id,
                         (reference, item),
@@ -1602,12 +1685,17 @@ fn append(
                         start,
                         &format!("{scrubbed}{rest}"),
                         &fragment,
-                    )?;
+                    ) {
+                        Ok(rewritten) => rewritten,
+                        Err(message) => {
+                            return Err(AppendError { message, fragment });
+                        }
+                    };
                     changes.push(EntityUpdate::ItemChanged {
                         session_id: session.summary.id.clone(),
                         item: rewritten,
                     });
-                    return Ok(true);
+                    return Ok(AppendOutcome::Rewritten(fragment));
                 }
             }
         }
@@ -1615,7 +1703,12 @@ fn append(
     let item_id = if let Some(item) = existing {
         item.id.clone()
     } else {
-        let mut item = new_item(session, turn_id, kind, reference.map(str::to_owned))?;
+        let mut item = match new_item(session, turn_id, kind, reference.map(str::to_owned)) {
+            Ok(item) => item,
+            Err(message) => {
+                return Err(AppendError { message, fragment });
+            }
+        };
         if field == ContentField::Output {
             item.work = Some(WorkItem {
                 title: "Command".into(),
@@ -1640,7 +1733,11 @@ fn append(
         fragment,
         trim_start_bytes,
     });
-    Ok(existing.is_none())
+    Ok(if existing.is_none() {
+        AppendOutcome::New
+    } else {
+        AppendOutcome::Live
+    })
 }
 /// The live Item with `fragment` appended and the credential it completed
 /// removed. Text keeps everything before the window, which held no whole
@@ -1701,4 +1798,100 @@ fn new_item(
         sender_session_id: None,
         compaction: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytebite_code_provider::protocol::ProviderEvent;
+
+    #[test]
+    fn continuous_live_fragments_advance_activity_without_commits() {
+        let (_dir, engine, session, turn_id) = crate::history_paging_tests::live_engine_fixture();
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Text {
+                text: "start".into(),
+            },
+        );
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::OutputDelta {
+                reference: "cmd".into(),
+                text: "one".into(),
+                trim_start_bytes: 0,
+            },
+        );
+        let set_activity = |at: f64| {
+            let mut state = engine.0.lock_state().unwrap();
+            state
+                .sessions
+                .get_mut(&session)
+                .unwrap()
+                .summary
+                .last_activity_at_ms = at;
+        };
+        let activity = || -> f64 {
+            let state = engine.0.lock_state().unwrap();
+            state.sessions[&session].summary.last_activity_at_ms
+        };
+        let stream = |n: usize| {
+            engine.ingest(
+                &session,
+                &turn_id,
+                ProviderEvent::Text {
+                    text: format!(" t{n}"),
+                },
+            );
+            engine.ingest(
+                &session,
+                &turn_id,
+                ProviderEvent::OutputDelta {
+                    reference: "cmd".into(),
+                    text: format!(" o{n}"),
+                    trim_start_bytes: 0,
+                },
+            );
+        };
+
+        // Within the throttle window live deltas update memory but not activity.
+        let recent = crate::now() - 100.0;
+        set_activity(recent);
+        let mut events = engine.subscribe().events;
+        let meter = crate::commit_meter::CommitMeter::start(&engine);
+        for n in 0..20 {
+            stream(n);
+        }
+        assert_eq!(activity(), recent);
+        assert!(
+            !std::iter::from_fn(|| events.try_recv().ok())
+                .any(|event| matches!(event.update, EngineUpdate::SessionChanged { .. }))
+        );
+
+        // Once five seconds have passed, a later fragment advances activity
+        // in memory only, so no SQLite commit happens.
+        let old = crate::now() - 2.0 * super::LIVE_ACTIVITY_STEP_MS;
+        set_activity(old);
+        for n in 20..40 {
+            stream(n);
+        }
+        let work = meter.take();
+        drop(meter);
+        let after = activity();
+        assert!(after > old + super::LIVE_ACTIVITY_STEP_MS);
+        let bumps: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event.update {
+                EngineUpdate::SessionChanged { session: summary }
+                    if summary.id == session && summary.last_activity_at_ms == after =>
+                {
+                    Some(())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bumps.len(), 1, "one throttled activity update per window");
+        assert_eq!(work.commits, 0, "{work:?}");
+    }
 }
