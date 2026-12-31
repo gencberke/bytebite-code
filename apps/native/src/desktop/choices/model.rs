@@ -1,8 +1,9 @@
-//! Keep the picker scoped to its tab. Only show an effort control for the
-//! model and provider instance confirmed by the engine.
+//! The model and options popover of one conversation. It lives while the
+//! popover is open. Only show an effort control for the model and provider
+//! instance confirmed by the engine.
 use super::*;
 use bytebite_code_contracts::ModelInfo;
-use gpui_component::input::{Input, InputState, MoveDown, MoveUp};
+use gpui_component::input::{Escape, Input, InputState, MoveDown, MoveUp};
 
 mod effort;
 mod providers;
@@ -11,7 +12,11 @@ use providers::unavailable;
 
 pub(in crate::desktop) use effort::effort_label;
 
+type Cx<'a> = Context<'a, Picker>;
+
 pub(in crate::desktop) struct Picker {
+    services: Services,
+    conversation: Entity<Conversation>,
     search: Entity<InputState>,
     _listen: Subscription,
     cursor: usize,
@@ -20,6 +25,17 @@ pub(in crate::desktop) struct Picker {
     target: Option<Target>,
     effort: Option<Effort>,
 }
+
+/// What the popover cannot do itself, because it leads out of it.
+enum PickerEvent {
+    // The chosen model has no options left to set.
+    Finished,
+    // An explicit provider choice ends the automatic one.
+    ProviderPicked,
+    ManageProviders,
+}
+
+impl EventEmitter<PickerEvent> for Picker {}
 
 fn matches_model(model: &ModelInfo, query: &str) -> bool {
     let name = format!("{} {}", model.label, model.id).to_lowercase();
@@ -69,51 +85,108 @@ impl Target {
     }
 }
 
+impl Desktop {
+    pub(in crate::desktop) fn open_model_picker(
+        &mut self,
+        key: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation = self.tabs[&key].clone();
+        let picker = cx.new(|cx| Picker::new(conversation, &self.focus, window, cx));
+        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
+            PickerEvent::Finished => {
+                if this.dismiss(cx) {
+                    this.focus_editor(window, cx);
+                }
+            }
+            PickerEvent::ProviderPicked => this.initial_provider.picked(),
+            PickerEvent::ManageProviders => this.show_settings(true, window, cx),
+        })
+        .detach();
+        self.model_picker = Some(picker);
+    }
+}
+
 impl Picker {
-    fn new(key: TabId, window: &mut Window, cx: &mut Cx) -> Self {
+    fn new(
+        conversation: Entity<Conversation>,
+        desktop: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
-        let listen = cx.subscribe_in(
-            &search,
-            window,
-            move |this, input, event: &InputEvent, w, cx| {
-                if this.state(cx).popover != Some(Popover::Model(key)) {
-                    return;
+        let listen = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
+            let key = this.conversation.read(cx).key;
+            if this.services.window_state.read(cx).popover != Some(Popover::Model(key)) {
+                return;
+            }
+            match event {
+                InputEvent::Change => {
+                    this.cursor = 0;
+                    this.scroll.scroll_to_item(0);
+                    cx.notify();
                 }
-                let Some(picker) = this.model_picker.as_mut().filter(|p| &p.search == input) else {
-                    return;
-                };
-                match event {
-                    InputEvent::Change => {
-                        picker.cursor = 0;
-                        picker.scroll.scroll_to_item(0);
-                        cx.notify();
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if let Some(check) = this.check(cx)
+                        && let Some(model) = this.results(check, cx).get(this.cursor)
+                    {
+                        let target = Target {
+                            instance: check.provider_instance.clone(),
+                            model: model.id.clone(),
+                        };
+                        this.pick_model(&target, cx);
                     }
-                    InputEvent::PressEnter { shift: false, .. } => {
-                        let index = picker.cursor;
-                        if let Some(check) = this.check(key, cx)
-                            && let Some(picker) = this.model_picker.as_ref()
-                            && let Some(model) = picker.results(check, cx).get(index)
-                        {
-                            let target = Target {
-                                instance: check.provider_instance.clone(),
-                                model: model.id.clone(),
-                            };
-                            this.pick_model(key, &target, w, cx);
-                        }
-                    }
-                    _ => {}
                 }
-            },
-        );
+                _ => {}
+            }
+        });
+        let tab = conversation.read(cx);
+        let searchable = tab.check(cx).filter(|check| {
+            unavailable(check).is_none()
+                && (tab.session.is_none()
+                    || (check.catalog_revision.is_some()
+                        && tab.summary(cx).is_none_or(|s| s.archive.is_none())))
+        });
+        let mut target = None;
+        if let (Some(check), Some(selection)) = (searchable, tab.selection(cx))
+            && check.availability.as_ref().is_some_and(|a| {
+                a.models
+                    .iter()
+                    .any(|model| model.id == selection.model && model.efforts.len() > 1)
+            })
+        {
+            target = Some(Target {
+                instance: check.provider_instance.clone(),
+                model: selection.model.clone(),
+            });
+        } else if searchable.is_some() {
+            search.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            // A notice has no search field. Keep Escape on the rendered
+            // desktop while the user inspects an unavailable account.
+            desktop.focus(window, cx);
+        }
         Self {
+            services: conversation.read(cx).services.clone(),
+            conversation,
             search,
             _listen: listen,
             cursor: 0,
             scroll: ScrollHandle::new(),
             preview: None,
-            target: None,
+            target,
             effort: None,
         }
+    }
+
+    fn check<'a>(&self, cx: &'a App) -> Option<&'a ProviderCheck> {
+        self.conversation.read(cx).check(cx)
+    }
+
+    fn selection<'a>(&self, cx: &'a App) -> Option<&'a ModelSelection> {
+        self.conversation.read(cx).selection(cx)
     }
 
     fn show_models(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -129,7 +202,7 @@ impl Picker {
         cx.notify();
     }
 
-    fn results<'a>(&self, check: &'a ProviderCheck, cx: &Cx) -> Vec<&'a ModelInfo> {
+    fn results<'a>(&self, check: &'a ProviderCheck, cx: &App) -> Vec<&'a ModelInfo> {
         let query = self.search.read(cx).value().to_lowercase();
         check
             .availability
@@ -138,80 +211,38 @@ impl Picker {
             .filter(|m| matches_model(m, &query))
             .collect()
     }
-}
 
-impl Desktop {
-    pub(in crate::desktop) fn sync_model_picker(&mut self, window: &mut Window, cx: &mut Cx) {
-        let Some(Popover::Model(key)) = self.state(cx).popover else {
-            return;
-        };
-        let mut picker = self.model_picker.take().unwrap_or_else(|| {
-            let mut picker = Picker::new(key, window, cx);
-            let searchable = self.check(key, cx).filter(|check| {
-                unavailable(check).is_none()
-                    && self.tab(key, cx).is_some_and(|tab| {
-                        tab.session.is_none()
-                            || (check.catalog_revision.is_some()
-                                && self.summary(key, cx).is_none_or(|s| s.archive.is_none()))
-                    })
-            });
-            if let (Some(check), Some(selection)) =
-                (searchable, self.tab(key, cx).and_then(|t| t.selection(cx)))
-                && check.availability.as_ref().is_some_and(|a| {
-                    a.models
-                        .iter()
-                        .any(|model| model.id == selection.model && model.efforts.len() > 1)
-                })
-            {
-                picker.target = Some(Target {
-                    instance: check.provider_instance.clone(),
-                    model: selection.model.clone(),
-                });
-            } else if searchable.is_some() {
-                picker
-                    .search
-                    .update(cx, |input, cx| input.focus(window, cx));
-            } else {
-                // A notice has no search field. Keep Escape on the rendered
-                // desktop while the user inspects an unavailable account.
-                self.focus.focus(window, cx);
-            }
-            picker
-        });
-        if let Some(instance) = &picker.preview
+    /// Runs while the popover is drawn, not on each change. A message receipt
+    /// can bind the Session before its summary arrives, and a recheck can
+    /// settle between two frames. Following every step would close the effort
+    /// control and move focus for a state that is never on screen.
+    fn sync(&mut self, window: &mut Window, cx: &mut Cx) {
+        if let Some(instance) = &self.preview
             && self
+                .services
                 .model
                 .read(cx)
                 .check(instance)
                 .is_none_or(|check| unavailable(check).is_none())
         {
-            picker.show_models(window, cx);
+            self.show_models(window, cx);
         }
-        if let (Some(target), Some(check), Some(selection)) = (
-            &picker.target,
-            self.check(key, cx),
-            self.tab(key, cx).and_then(|t| t.selection(cx)),
-        ) && let Some(model) = target.settings(check, selection)
+        if let (Some(target), Some(check), Some(selection)) =
+            (&self.target, self.check(cx), self.selection(cx))
+            && let Some(model) = target.settings(check, selection)
         {
-            Effort::sync(
-                &mut picker.effort,
-                key,
-                &model.clone(),
-                &selection.clone(),
-                window,
-                cx,
-            );
-        } else if picker.effort.is_some() {
-            picker.show_models(window, cx);
+            let (model, selection) = (model.clone(), selection.clone());
+            Effort::sync(&mut self.effort, &model, &selection, window, cx);
+        } else if self.effort.is_some() {
+            self.show_models(window, cx);
         }
-        self.model_picker = Some(picker);
     }
 
-    fn pick_model(&mut self, key: TabId, target: &Target, window: &mut Window, cx: &mut Cx) {
-        let (Some(check), Some(picker)) = (self.check(key, cx), self.model_picker.as_ref()) else {
+    fn pick_model(&mut self, target: &Target, cx: &mut Cx) {
+        let Some(check) = self.check(cx) else {
             return;
         };
-        if unavailable(check).is_some() || picker.preview.is_some() || picker.effort.is_some() {
+        if unavailable(check).is_some() || self.preview.is_some() || self.effort.is_some() {
             return;
         }
         let Some(model) = check
@@ -222,15 +253,14 @@ impl Desktop {
             return;
         };
         let settings = model.efforts.len() > 1;
-        if !self
-            .tab(key, cx)
-            .and_then(|t| t.selection(cx))
-            .is_some_and(|s| s.model == model.id)
+        let tab = self.conversation.read(cx);
+        if !tab.selection(cx).is_some_and(|s| s.model == model.id)
             || self
+                .services
                 .submissions
                 .read(cx)
                 .configuration
-                .blocked(self.tabs[&key].read(cx).session.as_deref())
+                .blocked(tab.session.as_deref())
                 .is_some()
         {
             // A model change without an effort restores the model's own last effort.
@@ -239,53 +269,50 @@ impl Desktop {
                 model: model.id.clone(),
                 effort: None,
             };
-            let Some(command) = self.selection_command(key, selection, cx) else {
+            let Some(command) = tab.selection_command(selection, cx) else {
                 return;
             };
-            if !self.submissions.send(Purpose::WorkSettings, command, cx) {
+            if !self
+                .services
+                .submissions
+                .send(Purpose::WorkSettings, command, cx)
+            {
                 return;
             }
         }
         if settings {
-            if let Some(picker) = self.model_picker.as_mut() {
-                picker.target = Some(target.clone());
-            }
+            self.target = Some(target.clone());
             cx.notify();
-        } else if self.dismiss(cx) {
-            self.focus_editor(window, cx);
+        } else {
+            cx.emit(PickerEvent::Finished);
         }
     }
 
     fn move_model(&mut self, count: usize, previous: bool, cx: &mut Cx) {
-        if let Some(picker) = self.model_picker.as_mut()
-            && !picker.search.read(cx).is_composing()
-        {
-            picker.cursor = navigate(picker.cursor, count, previous);
-            picker.scroll.scroll_to_item(if picker.cursor == 0 {
-                0
-            } else {
-                picker.cursor + 1
-            });
-            cx.stop_propagation();
-            cx.notify();
+        if self.search.read(cx).is_composing() {
+            return;
         }
+        self.cursor = navigate(self.cursor, count, previous);
+        self.scroll
+            .scroll_to_item(if self.cursor == 0 { 0 } else { self.cursor + 1 });
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn model_list(
         &self,
-        key: TabId,
-        picker: &Picker,
         check: &ProviderCheck,
+        escape: impl Fn(&Escape, &mut Window, &mut App) + 'static,
         p: Palette,
         cx: &Cx,
     ) -> Div {
-        let models = picker.results(check, cx);
+        let models = self.results(check, cx);
         let count = models.len();
         let mut list = column()
             .id("model-list")
             .max_h(px(300.))
             .overflow_y_scroll()
-            .track_scroll(&picker.scroll)
+            .track_scroll(&self.scroll)
             .p(px(4.));
         if models.is_empty() {
             let empty = if check
@@ -308,7 +335,7 @@ impl Desktop {
                     .flex_shrink_0(),
             );
         }
-        let selected = self.tab(key, cx).and_then(|t| t.selection(cx));
+        let selected = self.selection(cx);
         for (index, model) in models.into_iter().enumerate() {
             let target = Target {
                 instance: check.provider_instance.clone(),
@@ -321,20 +348,18 @@ impl Desktop {
                     model.label.clone(),
                     p,
                     cx,
-                    move |this, w, cx| this.pick_model(key, &target, w, cx),
+                    move |this, _, cx| this.pick_model(&target, cx),
                 )
                 .px(px(8.))
                 .w_full()
                 .gap(px(8.))
                 .rounded(px(8.))
-                .when(index == picker.cursor.min(count.saturating_sub(1)), |el| {
+                .when(index == self.cursor.min(count.saturating_sub(1)), |el| {
                     el.bg(p.hover)
                 })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if let Some(picker) = this.model_picker.as_mut()
-                        && picker.cursor != index
-                    {
-                        picker.cursor = index;
+                    if this.cursor != index {
+                        this.cursor = index;
                         cx.notify();
                     }
                 }))
@@ -365,12 +390,12 @@ impl Desktop {
             .capture_action(
                 cx.listener(move |this, _: &MoveDown, _, cx| this.move_model(count, false, cx)),
             )
-            .capture_action(cx.listener(Self::dismiss_picker))
+            .capture_action(escape)
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
             .child(mark("search", 16., p.muted))
             .child(
                 div().flex_1().min_w_0().child(
-                    Input::new(&picker.search)
+                    Input::new(&self.search)
                         .aria_label("Search models")
                         .appearance(false)
                         .px_0()
@@ -384,40 +409,42 @@ impl Desktop {
         column().child(field).child(list)
     }
 
-    pub(in crate::desktop) fn model_picker(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
-        let panel = panel(p)
-            .w(px(368.))
-            .p_0()
-            .gap_0()
-            .flex_row()
-            .overflow_hidden();
-        let Some(picker) = &self.model_picker else {
-            return panel;
-        };
-        let locked = self.tabs[&key].read(cx).session.is_some();
+    /// The window owns Escape, which can also end text composition or a
+    /// repeated press, and the default of the draft's project.
+    pub(in crate::desktop) fn contents(
+        &mut self,
+        project_default: Option<Div>,
+        escape: impl Fn(&Escape, &mut Window, &mut App) + 'static,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        self.sync(window, cx);
+        let tab = self.conversation.read(cx);
+        let locked = tab.session.is_some();
         let mut content = column().flex_1();
-        let preview = picker
+        let preview = self
             .preview
             .as_deref()
-            .and_then(|id| self.model.read(cx).check(id));
-        if let Some(check) = preview.or_else(|| self.check(key, cx)) {
+            .and_then(|id| self.services.model.read(cx).check(id));
+        if let Some(check) = preview.or_else(|| tab.check(cx)) {
             if let Some(reason) = unavailable(check) {
                 content = content
                     .p(px(12.))
                     .gap(px(4.))
                     .child(self.instance_label(check, cx))
                     .child(caption(reason.to_owned(), p));
-            } else if self.summary(key, cx).is_some_and(|s| s.archive.is_some()) {
+            } else if tab.summary(cx).is_some_and(|s| s.archive.is_some()) {
                 content = content
                     .child(caption("Restore this session to change its model.", p).p(px(12.)));
             } else if locked && check.catalog_revision.is_none() {
                 content = content.child(
                     caption("Check provider availability before changing models.", p).p(px(12.)),
                 );
-            } else if let Some(effort) = &picker.effort {
-                content = content.child(effort.panel(key, check, p, cx));
+            } else if let Some(effort) = &self.effort {
+                content = content.child(effort.panel(check, p, cx));
             } else {
-                content = content.child(self.model_list(key, picker, check, p, cx));
+                content = content.child(self.model_list(check, escape, p, cx));
                 if locked {
                     content = content.child(
                         row()
@@ -435,10 +462,15 @@ impl Desktop {
             content = content.child(caption("No models available yet.", p).p(px(12.)));
         }
         if !locked && preview.is_none() {
-            content = content.children(self.project_default(p, cx));
+            content = content.children(project_default);
         }
-        panel
-            .child(self.instance_rail(key, locked, p, cx))
+        panel(p)
+            .w(px(368.))
+            .p_0()
+            .gap_0()
+            .flex_row()
+            .overflow_hidden()
+            .child(self.instance_rail(locked, p, cx))
             .child(content)
     }
 }

@@ -93,7 +93,6 @@ impl Desktop {
     }
 
     pub(super) fn menu(&mut self, window: &mut Window, cx: &mut Cx) -> Option<Div> {
-        self.sync_model_picker(window, cx);
         let which = &self.state(cx).popover.clone()?;
         let p = Palette::current(cx);
         let target = self.state(cx).menu_anchor;
@@ -247,7 +246,13 @@ impl Desktop {
                     (Anchor::TopLeft, Anchor::BottomLeft, -6.)
                 });
                 match which {
-                    Popover::Model(_) => self.model_picker(*key, p, cx),
+                    Popover::Model(_) => {
+                        let default = self.project_default(p, cx);
+                        let escape = cx.listener(Self::dismiss_picker);
+                        self.model_picker.clone()?.update(cx, |picker, cx| {
+                            picker.contents(default, escape, p, window, cx)
+                        })
+                    }
                     Popover::Permissions(_) => self.permission_picker(*key, p, window, cx),
                     _ => self.workspace_picker(p, cx),
                 }

@@ -30,7 +30,6 @@ pub(super) struct Effort {
 impl Effort {
     pub(super) fn sync(
         current: &mut Option<Self>,
-        key: TabId,
         model: &ModelInfo,
         selection: &ModelSelection,
         window: &mut Window,
@@ -54,18 +53,13 @@ impl Effort {
                 .step(1.)
                 .default_value(selected)
         });
-        let listen = cx.subscribe(&slider, move |this, source, event: &SliderEvent, cx| {
-            let Some(control) = this
-                .model_picker
-                .as_mut()
-                .and_then(|p| p.effort.as_mut())
-                .filter(|e| e.slider == source)
-            else {
+        let listen = cx.subscribe(&slider, |this, source, event: &SliderEvent, cx| {
+            let Some(control) = this.effort.as_mut().filter(|e| e.slider == source) else {
                 return;
             };
             control.dragging = matches!(event, SliderEvent::Change(_));
             if let SliderEvent::Release(value) = event {
-                this.set_effort(key, value.end() as usize, cx);
+                this.set_effort(value.end() as usize, cx);
             }
             cx.notify();
         });
@@ -80,7 +74,7 @@ impl Effort {
         });
     }
 
-    pub(super) fn panel(&self, key: TabId, check: &ProviderCheck, p: Palette, cx: &Cx) -> Div {
+    pub(super) fn panel(&self, check: &ProviderCheck, p: Palette, cx: &Cx) -> Div {
         let model = &self.model;
         let index = self.slider.read(cx).value().end() as usize;
         let title = effort_label(&model.efforts[index]);
@@ -89,11 +83,7 @@ impl Effort {
             format!("Change model, {}", model.label),
             p,
             cx,
-            |this, w, cx| {
-                if let Some(picker) = this.model_picker.as_mut() {
-                    picker.show_models(w, cx);
-                }
-            },
+            |this, w, cx| this.show_models(w, cx),
         )
         .h(px(24.))
         .max_w_full()
@@ -130,7 +120,7 @@ impl Effort {
                 "rotate-ccw",
                 p,
                 cx,
-                move |this, _, cx| this.set_effort(key, default, cx),
+                move |this, _, cx| this.set_effort(default, cx),
             ));
         } else {
             header = header.child(
@@ -204,16 +194,12 @@ impl Effort {
     }
 }
 
-impl Desktop {
-    fn set_effort(&mut self, key: TabId, index: usize, cx: &mut Cx) {
-        let (Some(picker), Some(check), Some(selection)) = (
-            self.model_picker.as_ref(),
-            self.check(key, cx),
-            self.tab(key, cx).and_then(|t| t.selection(cx)),
-        ) else {
+impl Picker {
+    fn set_effort(&mut self, index: usize, cx: &mut Cx) {
+        let (Some(check), Some(selection)) = (self.check(cx), self.selection(cx)) else {
             return;
         };
-        let (Some(control), Some(target)) = (&picker.effort, &picker.target) else {
+        let (Some(control), Some(target)) = (&self.effort, &self.target) else {
             return;
         };
         if target.settings(check, selection) != Some(&control.model)
@@ -228,8 +214,10 @@ impl Desktop {
             effort: Some(effort.clone()),
             ..selection.clone()
         };
-        if let Some(command) = self.selection_command(key, next, cx) {
-            self.submissions.send(Purpose::WorkSettings, command, cx);
+        if let Some(command) = self.conversation.read(cx).selection_command(next, cx) {
+            self.services
+                .submissions
+                .send(Purpose::WorkSettings, command, cx);
         }
     }
 }

@@ -114,6 +114,7 @@ impl Desktop {
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         match which {
             Popover::Detail => self.read_details(cx),
+            Popover::Model(key) => self.open_model_picker(key, window, cx),
             Popover::Workspace(_) => self.open_workspace_picker(window, cx),
             _ => {}
         }

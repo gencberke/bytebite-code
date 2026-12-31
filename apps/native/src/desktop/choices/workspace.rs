@@ -307,7 +307,7 @@ impl Desktop {
         self.sync_initial_provider(cx);
     }
 
-    pub(super) fn project_default(&self, p: Palette, cx: &Cx) -> Option<Div> {
+    pub(in crate::desktop) fn project_default(&self, p: Palette, cx: &Cx) -> Option<Div> {
         if self
             .submissions
             .read(cx)

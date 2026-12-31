@@ -13,9 +13,9 @@ pub(super) fn unavailable(check: &ProviderCheck) -> Option<&str> {
     }
 }
 
-impl Desktop {
+impl Picker {
     pub(super) fn instance_label(&self, check: &ProviderCheck, cx: &App) -> String {
-        let snapshot = &self.model.read(cx).snapshot;
+        let snapshot = &self.services.model.read(cx).snapshot;
         let name = provider_label(&check.provider);
         if snapshot.provider_checks.iter().any(|other| {
             other.provider == check.provider && other.provider_instance != check.provider_instance
@@ -31,8 +31,8 @@ impl Desktop {
         }
     }
 
-    pub(super) fn instance_rail(&self, key: TabId, locked: bool, p: Palette, cx: &Cx) -> Div {
-        let current = self.check(key, cx);
+    pub(super) fn instance_rail(&self, locked: bool, p: Palette, cx: &Cx) -> Div {
+        let current = self.check(cx);
         let mut rail = column()
             .w(px(44.))
             .flex_shrink_0()
@@ -41,6 +41,7 @@ impl Desktop {
             .py(px(4.))
             .gap(px(4.));
         let mut instances = self
+            .services
             .model
             .read(cx)
             .snapshot
@@ -84,7 +85,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, w, cx| {
-                        this.select_instance(key, &id, w, cx);
+                        this.select_instance(&id, w, cx);
                     },
                 )
                 .size(px(28.))
@@ -104,51 +105,48 @@ impl Desktop {
                 "settings-2",
                 p,
                 cx,
-                |this, w, cx| this.show_settings(true, w, cx),
+                |_, _, cx| cx.emit(PickerEvent::ManageProviders),
             ));
         }
         rail
     }
 
-    fn select_instance(&mut self, key: TabId, instance: &str, window: &mut Window, cx: &mut Cx) {
-        if self.tab(key, cx).is_none_or(|tab| tab.session.is_some()) {
+    fn select_instance(&mut self, instance: &str, window: &mut Window, cx: &mut Cx) {
+        if self.conversation.read(cx).session.is_some() {
             return;
         }
-        let Some(check) = self.model.read(cx).check(instance) else {
+        let Some(check) = self.services.model.read(cx).check(instance) else {
             return;
         };
-        self.initial_provider.picked();
-        if unavailable(check).is_some() {
-            if let Some(picker) = self.model_picker.as_mut() {
-                picker.preview = Some(instance.into());
-                picker.target = None;
-                picker.effort = None;
-                cx.notify();
-            }
+        let missing = unavailable(check).is_some();
+        cx.emit(PickerEvent::ProviderPicked);
+        if missing {
+            self.preview = Some(instance.into());
+            self.target = None;
+            self.effort = None;
+            cx.notify();
             return;
         }
+        let submissions = &self.services.submissions;
         if self
-            .check(key, cx)
+            .check(cx)
             .is_some_and(|c| c.provider_instance == instance)
-            && !self.submissions.read(cx).configuration.retry_provider()
+            && !submissions.read(cx).configuration.retry_provider()
         {
-            if let Some(picker) = self.model_picker.as_mut()
-                && picker.preview.take().is_some()
-            {
-                picker.show_models(window, cx);
+            if self.preview.take().is_some() {
+                self.show_models(window, cx);
             }
             return;
         }
-        if self.submissions.send(
+        if submissions.send(
             Purpose::WorkSettings,
             Command::SelectProvider {
                 command_id: id(),
                 provider_instance: instance.into(),
             },
             cx,
-        ) && let Some(picker) = self.model_picker.as_mut()
-        {
-            picker.show_models(window, cx);
+        ) {
+            self.show_models(window, cx);
         }
     }
 }

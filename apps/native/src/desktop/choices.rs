@@ -164,33 +164,6 @@ impl Desktop {
         })
         .detach();
     }
-
-    fn selection_command(
-        &self,
-        key: TabId,
-        selection: ModelSelection,
-        cx: &App,
-    ) -> Option<Command> {
-        if let Some(session_id) = self.tabs[&key].read(cx).session.clone() {
-            let check = self.check(key, cx)?;
-            Some(Command::ConfigureSessionModel {
-                command_id: id(),
-                session_id,
-                expected_provider_instance: check.provider_instance.clone(),
-                expected_catalog_revision: check.catalog_revision.clone()?,
-                model_selection: selection,
-            })
-        } else {
-            let d = self.model.read(cx).snapshot.draft.as_ref()?;
-            Some(Command::Configure {
-                command_id: id(),
-                workspace: d.workspace.clone(),
-                project_id: d.project_id.clone(),
-                model: Some(selection.model),
-                effort: selection.effort,
-            })
-        }
-    }
 }
 
 #[derive(Default)]
@@ -364,6 +337,28 @@ impl Conversation {
         }
         let draft = self.services.model.read(cx).snapshot.draft.as_ref()?;
         draft.selection.as_ref()
+    }
+
+    fn selection_command(&self, selection: ModelSelection, cx: &App) -> Option<Command> {
+        if let Some(session_id) = self.session.clone() {
+            let check = self.check(cx)?;
+            Some(Command::ConfigureSessionModel {
+                command_id: id(),
+                session_id,
+                expected_provider_instance: check.provider_instance.clone(),
+                expected_catalog_revision: check.catalog_revision.clone()?,
+                model_selection: selection,
+            })
+        } else {
+            let d = self.services.model.read(cx).snapshot.draft.as_ref()?;
+            Some(Command::Configure {
+                command_id: id(),
+                workspace: d.workspace.clone(),
+                project_id: d.project_id.clone(),
+                model: Some(selection.model),
+                effort: selection.effort,
+            })
+        }
     }
 
     pub(super) fn work_modes(&self, cx: &App) -> Option<WorkModes> {

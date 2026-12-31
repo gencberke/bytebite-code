@@ -247,7 +247,7 @@ pub struct Desktop {
     responses: Entity<requests::Responses>,
     initial_provider: choices::accounts::InitialProvider,
     focus_checks: choices::accounts::FocusChecks,
-    model_picker: Option<choices::model::Picker>,
+    model_picker: Option<Entity<choices::model::Picker>>,
     projects: choices::workspace::Preferences,
 
     environment: choices::Environment,
