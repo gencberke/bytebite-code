@@ -595,19 +595,29 @@ slice's files and run `pnpm check --quick`. Run a journey with
 
 ## Review stops
 
-Stop and hand over after each of these. Later slices repeat their shape, so a
-wrong turn is cheapest to fix here.
+The owner reduced these on 31 December. Slice 1 is reviewed. Continue from one
+slice to the next without waiting, and hand over only here:
 
-| Stop | The reviewer checks first |
-| --- | --- |
-| Slice 1 | The receipt table against the old chain, and the comparison run |
-| Slice 3 | That leaves are leaves, and that no caller gained or lost a gate |
-| Slice 4 | Events instead of reach-back, focus return, order after a batch |
-| Slice 5, commit 2 | Entity lifetime, invalidation, the stream measurement |
-| Slice 5, end | Send, late result, closed tab, draft failure |
-| Slice 7, family 1 | The shape of `Decision` before seven families copy it |
-| Slice 7, end | Permits, early returns, one transaction, follow-up order |
-| Slices 6, 8 and 9 | Deleted paths, wire compatibility, lost test promises |
+| Stop | Covers | The reviewer checks first |
+| --- | --- | --- |
+| Slice 5, commit 2 | Slices 2 to 4 and the first conversation view | Submission gates, leaves that stay leaves, order after a batch, focus return, entity lifetime, the stream measurement |
+| Slice 6, end | The rest of the native work | Send, late result, closed tab, draft failure, deleted paths |
+| Slice 9, end | Engine commands, refusals and adapters | Permits, early returns, one transaction, follow-up order, wire compatibility, lost test promises |
+
+Between stops, check your own work against the **Keep** list and the rejection
+rules below, and commit each slice separately with its evidence so it can be
+reviewed or reverted alone. In slice 7, compare the `Decision` shape after
+family 1 with the traps listed there before moving the other families.
+
+Stop early only if:
+
+- the code contradicts the plan in a way that changes the design or behavior;
+- a named journey or test fails and the cause is not understood;
+- work, a draft, a Stop or a receipt could be lost or sent twice;
+- the next step needs the owner's authority or a scope decision.
+
+Passing the line limit is not a reason to stop. Record the count and the
+cause, and continue. Slice 5 must still recover it.
 
 Bring for each stop: the commit range, the structure output before and after,
 net production lines, the journeys and tests run with results, what was
@@ -631,7 +641,7 @@ weakened to make a number fit.
 
 ## Next step
 
-Apply slices 2 and 3. Stop for independent review after Submissions.
+Continue from slice 2 through commit 2 of slice 5, then stop for review.
 
 ## Implementation review
 
