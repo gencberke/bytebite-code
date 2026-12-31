@@ -2720,6 +2720,8 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
         .find(|item| item.kind == ItemKind::Tool && item.child_item_id.as_deref() == Some(&pong))
         .expect("the background child's tool in the next Turn is its activity");
     assert_eq!(grep.turn_id, first_turn);
+    assert!(grep.text.contains("flaky"), "{grep:?}");
+    assert_eq!(grep.work.as_ref().unwrap().output, "pause.rs:12");
 
     let ping_child = subagent("Ping").unwrap();
     assert_eq!(ping_child.state, SubagentState::Completed);

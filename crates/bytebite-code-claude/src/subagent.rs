@@ -11,7 +11,9 @@ use std::path::Path;
 
 /// Tool calls a background child has open between Turns, bounded so a child that never
 /// returns its results cannot grow the map without end.
-const IDLE_TOOLS: usize = 256;
+const CHILD_TOOLS: usize = 256;
+
+type Tool = (String, String, Option<ToolAction>);
 
 /// Launching tool names: `Agent`, and `Task` in older releases.
 fn launches_child(name: &str) -> bool {
@@ -29,7 +31,7 @@ pub(crate) struct Subagents {
     terminal: HashSet<String>,
     /// A background child's open tool calls between Turns: input, title and action for the
     /// result, which carries none of them.
-    idle_tools: HashMap<String, (String, String, Option<ToolAction>)>,
+    tools: HashMap<(String, String), Tool>,
     // A task update can report the child ended before its last hosted result arrives.
     hosted_tools: HostedTools,
 }
@@ -64,9 +66,21 @@ fn non_empty(value: &Value) -> Option<String> {
 }
 
 impl Subagents {
+    // Both the Turn reader and the idle reader can receive either half.
+    // Never borrow metadata from a root tool or a different child.
+    pub(super) fn remember_tool(&mut self, child: &str, id: &str, tool: Tool) {
+        if self.tools.len() < CHILD_TOOLS {
+            self.tools.entry((child.into(), id.into())).or_insert(tool);
+        }
+    }
+
+    pub(super) fn finish_tool(&mut self, child: &str, id: &str) -> Option<Tool> {
+        self.tools.remove(&(child.into(), id.into()))
+    }
+
     /// Hosted calls can finish between Turns, under the same child that started them.
     pub(super) fn hosted_tool(&mut self, child: &str, block: &Value) -> Option<ProviderEvent> {
-        self.hosted_tools.observe(Some(child), block, IDLE_TOOLS)
+        self.hosted_tools.observe(Some(child), block, CHILD_TOOLS)
     }
 
     /// The launching call a child frame belongs to, when it names a known launch.
@@ -244,12 +258,11 @@ impl Subagents {
                             let (title, action) =
                                 super::tool_action::describe(name, input, workspace);
                             let text = input.to_string();
-                            if self.idle_tools.len() < IDLE_TOOLS {
-                                self.idle_tools.insert(
-                                    tool_id.into(),
-                                    (text.clone(), title.clone(), action.clone()),
-                                );
-                            }
+                            self.remember_tool(
+                                &child,
+                                tool_id,
+                                (title.clone(), text.clone(), action.clone()),
+                            );
                             events.push(tool_event(
                                 tool_id,
                                 text,
@@ -280,10 +293,9 @@ impl Subagents {
                     } else {
                         WorkStatus::Succeeded
                     };
-                    let (text, title, action) = self
-                        .idle_tools
-                        .remove(tool_id)
-                        .unwrap_or_else(|| (String::new(), "Tool".into(), None));
+                    let (title, text, action) = self
+                        .finish_tool(&child, tool_id)
+                        .unwrap_or_else(|| ("Tool".into(), String::new(), None));
                     let output = bytebite_code_provider::tool_output::readable(&block["content"]);
                     events.push(tool_event(tool_id, text, (title, action), status, &output));
                 }

@@ -2213,7 +2213,7 @@ async fn read_turn_frames(
                                 child_requests.insert(id.clone());
                             }
                             if let Some(tool_id) = p.tool_id() {
-                                tools.entry(tool_id.to_owned()).or_insert_with(|| {
+                                let describe = || {
                                     let name = native["tool_name"].as_str().unwrap_or("Tool");
                                     let (title, action) = tool_action::describe(
                                         name,
@@ -2221,7 +2221,12 @@ async fn read_turn_frames(
                                         &launch.workspace,
                                     );
                                     (title, native["input"].to_string(), action)
-                                });
+                                };
+                                if let Some(child) = &child {
+                                    rt.subagents.remember_tool(child, tool_id, describe());
+                                } else {
+                                    tools.entry(tool_id.to_owned()).or_insert_with(describe);
+                                }
                             }
                             pending.insert(id, p);
                             let _ = events.send(event);
@@ -2318,10 +2323,12 @@ async fn read_turn_frames(
                                             &block["input"],
                                             &launch.workspace,
                                         );
-                                        tools.insert(
-                                            tool_id.clone(),
-                                            (title.clone(), text.clone(), action.clone()),
-                                        );
+                                        let tool = (title.clone(), text.clone(), action.clone());
+                                        if let Some(child) = &child {
+                                            rt.subagents.remember_tool(child, &tool_id, tool);
+                                        } else {
+                                            tools.insert(tool_id.clone(), tool);
+                                        }
                                         let _ = events.send(ProviderEvent::ItemUpdated {
                                             completed: false,
                                             reference: tool_id,
@@ -2400,10 +2407,12 @@ async fn read_turn_frames(
                                             let _ = events.send(event);
                                         }
                                         {
-                                            let fallback =
-                                                ("Tool result".to_string(), String::new(), None);
-                                            let (name, text, action) =
-                                                tools.get(id).unwrap_or(&fallback);
+                                            let tool = match &child {
+                                                Some(child) => rt.subagents.finish_tool(child, id),
+                                                None => tools.remove(id),
+                                            };
+                                            let (name, text, action) = tool.unwrap_or_else(||
+                                                ("Tool result".into(), String::new(), None));
                                             let status = match (block["is_error"] == true, denied) {
                                                 (true, true) => WorkStatus::Declined,
                                                 (true, false) => WorkStatus::Failed,
@@ -2418,15 +2427,15 @@ async fn read_turn_frames(
                                                 completed: true,
                                                 reference: id.into(),
                                                 item_kind: ItemKind::Tool,
-                                                text: text.clone(),
+                                                text,
                                                 work: Some(WorkItem {
                                                     title: name.clone(),
                                                     status,
                                                     output_dropped_bytes: 0,
                                                     action: tool_action::completed_action(
-                                                        name,
+                                                        &name,
                                                         tool_action::with_exit(
-                                                            action.clone(),
+                                                            action,
                                                             &output,
                                                             status,
                                                         ),

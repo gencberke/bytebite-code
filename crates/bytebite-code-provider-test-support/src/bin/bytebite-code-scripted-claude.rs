@@ -2380,6 +2380,8 @@ impl Peer {
                 {"type":"tool_result","tool_use_id":"agent-b","content":"Async agent launched"},
             ]}}),
         )?;
+        // The background child starts a tool before its parent settles.
+        self.child_frame("agent-b", json!({"type":"assistant","uuid":"next-tool-use","message":{"id":"next-tool-message","role":"assistant","model":self.options.model,"content":[{"type":"tool_use","id":"b-grep","name":"Grep","input":{"pattern":"flaky"}}]}}))?;
         text_start(&self.session)?;
         finish_text(&self.session, &self.options.model)?;
         self.finished = true;
@@ -2436,7 +2438,6 @@ impl Peer {
             "agent-b",
             json!({"type":"stream_event","uuid":"cross-stop","event":{"type":"message_stop"}}),
         )?;
-        self.child_frame("agent-b", json!({"type":"assistant","uuid":"next-tool-use","message":{"id":"next-tool-message","role":"assistant","model":self.options.model,"content":[{"type":"tool_use","id":"b-grep","name":"Grep","input":{"pattern":"flaky"}}]}}))?;
         self.child_frame("agent-b", json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b-grep","content":"pause.rs:12"}]}}))?;
         self.task("task_notification", json!({"task_id":"task-b","tool_use_id":"agent-b","status":"completed","summary":"Two pause tests are flaky."}))?;
         text_start(&self.session)?;
