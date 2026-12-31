@@ -4,19 +4,22 @@
 //!
 //! A frame is made in two steps. [`Surface::frame`] turns the scene's time into a list of placed
 //! glyphs and needs no window, only the grid that the last layout measured. Painting hands that
-//! list to GPUI. A redraw for another reason replays the painted view and does neither. A place that
-//! only moved, as in a scrolled page, puts the characters it already has at their new position.
+//! list to GPUI as a live layer, which a tick of the clock replaces in the window's last frame: no
+//! view is drawn for it. A redraw for another reason replays the painted view with its newest
+//! glyphs. A place that only moved, as in a scrolled page, puts the characters it already has at
+//! their new position.
 
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FontId, FontWeight, GlyphId, Hsla, IntoElement,
-    ParentElement, Pixels, Point, Render, RenderOnce, Rgba, SharedString, Size, StyleRefinement,
-    Styled, Subscription, TextRun, Window, canvas, div, font, point, px,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FontId, FontWeight, GlyphId,
+    GlyphPainter, Hsla, IntoElement, LiveLayer, ParentElement, Pixels, Point, Render, RenderOnce,
+    Rgba, SharedString, Size, StyleRefinement, Styled, Subscription, TextRun, Window, canvas, div,
+    font, point, px, size,
 };
 
 use super::{
-    Picture, Scene, Shown,
+    Picture, Scene, Shown, Ticked,
     frame::{self, CellMetrics, FONT_SIZE, Grid, Mark, QUIET_MARGIN, QuietRect, SceneQuiet},
     shapes, worm_road,
 };
@@ -168,20 +171,26 @@ pub struct Surface {
     /// The time `marks` were computed for in this layout.
     computed: Option<f64>,
     drawn: Option<Drawn>,
+    /// Where the last frame was painted.
+    painted: Option<(AnyWindowHandle, LiveLayer)>,
     /// Whether the window knows that the painted view is out of date.
     told: bool,
     #[cfg(test)]
     computations: usize,
     _scene_changed: Subscription,
+    _ticked: Subscription,
 }
 
 impl Surface {
     fn new(scene: Entity<Scene>, place: Place, in_use: bool, cx: &mut Context<Self>) -> Self {
-        // Every tick of the clock and every change of the look comes through here.
         let changed = cx.observe(&scene, |surface, _, cx| {
             if !surface.current(cx) {
-                surface.told = true;
-                cx.notify();
+                surface.draw_again(cx);
+            }
+        });
+        let ticked = cx.subscribe(&scene, |surface, _, _: &Ticked, cx| {
+            if !surface.current(cx) && !surface.show_next(cx) {
+                surface.draw_again(cx);
             }
         });
         let moving = Rc::new(Cell::new(false));
@@ -204,11 +213,48 @@ impl Surface {
             marks: Vec::new(),
             computed: None,
             drawn: None,
+            painted: None,
             told: true,
             #[cfg(test)]
             computations: 0,
             _scene_changed: changed,
+            _ticked: ticked,
         }
+    }
+
+    fn draw_again(&mut self, cx: &mut Context<Self>) {
+        self.told = true;
+        cx.notify();
+    }
+
+    /// Puts the frame for the scene's present time into the last frame of the window. Returns
+    /// whether the window could take it.
+    fn show_next(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((window, layer)) = self.painted.clone() else {
+            return false;
+        };
+        window
+            .update(cx, |_, window, cx| {
+                #[cfg(feature = "driver")]
+                let start = std::time::Instant::now();
+                let Some(frame) = self.frame(cx) else {
+                    return false;
+                };
+                #[cfg(feature = "driver")]
+                let listed = start.elapsed();
+                let shown = window.repaint_live_layer(&layer, |painter| frame.paint(painter));
+                #[cfg(feature = "driver")]
+                if shown {
+                    self.scene.update(cx, |scene, _| {
+                        scene.work.frames += 1;
+                        scene.work.live_frames += 1;
+                        scene.work.layouts_ns += listed.as_nanos() as u64;
+                        scene.work.paints_ns += (start.elapsed() - listed).as_nanos() as u64;
+                    });
+                }
+                shown
+            })
+            .unwrap_or(false)
     }
 
     /// Whether the last frame is still what the scene looks like here.
@@ -470,6 +516,22 @@ impl Surface {
         Some(frame)
     }
 
+    /// Everything the characters can cover, in the window. The last column and row may reach past
+    /// the place, and a character a little past its cell.
+    fn extent(&self) -> Bounds<Pixels> {
+        self.layout.as_ref().map_or_else(Bounds::default, |layout| {
+            let metrics = &layout.metrics;
+            Bounds {
+                origin: layout.origin,
+                size: size(
+                    px(metrics.cols as f32 * metrics.cell_w),
+                    px(metrics.rows as f32 * metrics.cell_h),
+                ),
+            }
+            .dilate(px(metrics.cell_h))
+        })
+    }
+
     /// Where the scene stays quiet, in pixels from its top left corner.
     fn zone(&self, preview: Option<bool>, width: f32, height: f32) -> Option<QuietRect> {
         match self.place {
@@ -552,22 +614,17 @@ impl Layout {
 }
 
 impl SceneFrame {
-    /// Paints the frame as ordinary glyphs, without any element or layout node for a cell.
-    fn paint(&self, window: &mut Window) {
-        // Like GPUI text runs, the backdrop's glyphs share a draw order.
-        // Insert one layer into the window's bounds tree instead of one entry per cell.
-        window.paint_layer(|window| {
-            for glyph in &self.glyphs {
-                let face = &self.faces[glyph.face as usize];
-                let _ = window.paint_glyph(
-                    glyph.origin,
-                    face.font_id,
-                    face.glyph_id,
-                    self.font_size,
-                    glyph.color,
-                );
-            }
-        });
+    fn paint(&self, painter: &mut GlyphPainter) {
+        for glyph in &self.glyphs {
+            let face = &self.faces[glyph.face as usize];
+            let _ = painter.paint_glyph(
+                glyph.origin,
+                face.font_id,
+                face.glyph_id,
+                self.font_size,
+                glyph.color,
+            );
+        }
     }
 }
 
@@ -579,8 +636,7 @@ impl Render for Surface {
             scene.update_motion(cx);
         });
         let surface = cx.entity();
-        #[cfg(feature = "driver")]
-        let scene = self.scene.clone();
+        let painted = surface.clone();
         canvas(
             move |bounds, window, cx| {
                 #[cfg(feature = "driver")]
@@ -597,17 +653,23 @@ impl Render for Surface {
                 });
                 frame
             },
-            move |_, frame, window, _cx| {
-                if let Some(frame) = frame {
+            move |_, frame, window, cx| {
+                painted.update(cx, |surface, _cx| {
                     #[cfg(feature = "driver")]
                     let start = std::time::Instant::now();
-                    frame.paint(window);
-                    #[cfg(feature = "driver")]
-                    scene.update(_cx, |scene, _| {
-                        scene.work.frames += 1;
-                        scene.work.paints_ns += start.elapsed().as_nanos() as u64;
+                    surface.painted = frame.map(|frame| {
+                        let extent = surface.extent();
+                        let layer = window.paint_live_layer(extent, |painter| frame.paint(painter));
+                        (window.window_handle(), layer)
                     });
-                }
+                    #[cfg(feature = "driver")]
+                    if surface.painted.is_some() {
+                        surface.scene.update(_cx, |scene, _| {
+                            scene.work.frames += 1;
+                            scene.work.paints_ns += start.elapsed().as_nanos() as u64;
+                        });
+                    }
+                });
             },
         )
         .size_full()
@@ -626,10 +688,12 @@ mod tests {
         scene: Entity<Scene>,
         left: Option<Place>,
         right: Option<Place>,
+        renders: usize,
     }
 
     impl Render for Split {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
             let pane = |id: &'static str, width, place| {
                 div()
                     .id(id)
@@ -667,6 +731,7 @@ mod tests {
                 scene: shown,
                 left,
                 right,
+                renders: 0,
             }
         });
         cx.simulate_resize(size(px(1500.), px(900.)));
@@ -734,6 +799,250 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(125));
         cx.run_until_parked();
         assert_eq!(frames(cx), before + 1);
+    }
+
+    #[gpui::test]
+    fn a_tick_draws_no_view(cx: &mut TestAppContext) {
+        let (split, scene, cx) = open(Some(Place::Open), Some(Place::Launch), cx);
+        assert!(moves(&scene, cx));
+        let count = |cx: &mut VisualTestContext| {
+            let work = scene.read_with(cx, |scene, _| (scene.work.frames, scene.work.live_frames));
+            (split.read_with(cx, |split, _| split.renders), work)
+        };
+        let (renders, (frames, live)) = count(cx);
+        for _ in 0..8 {
+            cx.executor().advance_clock(Duration::from_millis(125));
+            cx.run_until_parked();
+        }
+        // Both panes follow the one clock.
+        assert_eq!(count(cx), (renders, (frames + 16, live + 16)));
+    }
+
+    /// Characters that need no font from the system, which only the main thread can open. Each has
+    /// its own raster, which also follows where it stands between pixels and how light it is, and
+    /// reaches into the neighboring cells.
+    #[cfg(target_os = "macos")]
+    struct Blocks(gpui::NoopTextSystem);
+
+    #[cfg(target_os = "macos")]
+    impl gpui::PlatformTextSystem for Blocks {
+        fn add_fonts(&self, _: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
+            Ok(())
+        }
+        fn all_font_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn font_id(&self, font: &gpui::Font) -> gpui::Result<FontId> {
+            self.0.font_id(font)
+        }
+        fn font_metrics(&self, font_id: FontId) -> gpui::FontMetrics {
+            self.0.font_metrics(font_id)
+        }
+        fn typographic_bounds(
+            &self,
+            font_id: FontId,
+            glyph_id: GlyphId,
+        ) -> gpui::Result<Bounds<f32>> {
+            self.0.typographic_bounds(font_id, glyph_id)
+        }
+        fn advance(&self, _: FontId, _: GlyphId) -> gpui::Result<Size<f32>> {
+            Ok(size(610., 0.))
+        }
+        fn glyph_for_char(&self, _: FontId, character: char) -> Option<GlyphId> {
+            Some(GlyphId(character as u32))
+        }
+        fn glyph_raster_bounds(
+            &self,
+            params: &gpui::RenderGlyphParams,
+        ) -> gpui::Result<Bounds<gpui::DevicePixels>> {
+            let em = (f32::from(params.font_size) * params.scale_factor) as i32;
+            Ok(Bounds {
+                origin: point((-1).into(), (-em).into()),
+                size: size((em + 2).into(), (em + 3).into()),
+            })
+        }
+        fn rasterize_glyph(
+            &self,
+            params: &gpui::RenderGlyphParams,
+            bounds: Bounds<gpui::DevicePixels>,
+        ) -> gpui::Result<(Size<gpui::DevicePixels>, Vec<u8>)> {
+            let area = i32::from(bounds.size.width) * i32::from(bounds.size.height);
+            let look = params.glyph_id.0 * 31
+                + u32::from(params.subpixel_variant.x) * 7
+                + u32::from(params.dilation) * 13;
+            Ok((
+                bounds.size,
+                (0..area as u32).map(|at| (at * look) as u8).collect(),
+            ))
+        }
+        fn layout_line(
+            &self,
+            text: &str,
+            font_size: Pixels,
+            runs: &[gpui::FontRun],
+        ) -> gpui::LineLayout {
+            let mut line = self.0.layout_line(text, font_size, runs);
+            let mut characters = text.chars();
+            for run in &mut line.runs {
+                for glyph in std::mem::take(&mut run.glyphs).iter() {
+                    let mut glyph = glyph.clone();
+                    glyph.id = GlyphId(characters.next().unwrap() as u32);
+                    run.glyphs.push(glyph);
+                }
+            }
+            line
+        }
+        fn recommended_rendering_mode(&self, _: FontId, _: Pixels) -> gpui::TextRenderingMode {
+            gpui::TextRenderingMode::Grayscale
+        }
+        fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
+            (color.l * 4.) as u8
+        }
+    }
+
+    /// Two panes on one clock under a sheet, as the real renderer draws them.
+    #[cfg(target_os = "macos")]
+    struct Pictured {
+        surfaces: [Entity<Surface>; 2],
+        /// Paints the same characters without a live layer.
+        plain: bool,
+        opacity: f32,
+        renders: usize,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Render for Pictured {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            let plain = self.plain;
+            let panes = self.surfaces.clone().map(|surface| {
+                let pane = div().relative().w(px(403.)).h(px(500.));
+                if !plain {
+                    return pane.child(surface.cached(StyleRefinement::default().size_full()));
+                }
+                pane.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, cx| {
+                            let frame = surface.update(cx, |surface, cx| surface.frame(cx));
+                            let frame = frame.unwrap();
+                            window.paint_layer(|window| {
+                                for glyph in &frame.glyphs {
+                                    let face = &frame.faces[glyph.face as usize];
+                                    window
+                                        .paint_glyph(
+                                            glyph.origin,
+                                            face.font_id,
+                                            face.glyph_id,
+                                            frame.font_size,
+                                            glyph.color,
+                                        )
+                                        .unwrap();
+                                }
+                            });
+                        },
+                    )
+                    .size_full(),
+                )
+            });
+            div()
+                .size_full()
+                .bg(gpui::white())
+                .flex()
+                .gap(px(5.))
+                .opacity(self.opacity)
+                .children(panes)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(120.))
+                        .left(px(250.))
+                        .w(px(300.))
+                        .h(px(90.))
+                        .bg(gpui::hsla(0.6, 0.5, 0.5, 0.4))
+                        .child("A sheet in front of both"),
+                )
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tick_shows_what_a_full_drawing_shows() {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            std::sync::Arc::new(Blocks(gpui::NoopTextSystem::new())),
+            std::sync::Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let scene = cx.new(|cx| {
+            let mut scene = Scene::new("scenes".into(), cx);
+            let settings = SettingsSnapshot {
+                sequence: 0,
+                settings: Vec::new(),
+            };
+            scene.configure(&settings, false, true, cx);
+            scene
+        });
+        let window = cx
+            .open_window(size(px(811.), px(500.)), |window, cx| {
+                window.activate_window();
+                let surfaces = [Place::Open, Place::Launch]
+                    .map(|place| cx.new(|cx| Surface::new(scene.clone(), place, true, cx)));
+                cx.new(|_| Pictured {
+                    surfaces,
+                    plain: false,
+                    opacity: 1.,
+                    renders: 0,
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let any = window.into();
+        for (scale, opacity) in [(2., 1.), (1., 0.7)] {
+            cx.simulate_window_scale_factor_change(any, scale);
+            cx.update(|cx| {
+                window.update(cx, |root, _, cx| {
+                    root.opacity = opacity;
+                    cx.notify();
+                })
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let renders = |cx: &mut gpui::HeadlessAppContext| {
+                cx.update(|cx| window.read(cx).unwrap().renders)
+            };
+            let before = (renders(&mut cx), cx.capture_screenshot(any).unwrap());
+            for _ in 0..4 {
+                cx.advance_clock(Duration::from_millis(125));
+                cx.run_until_parked();
+            }
+            let ticked = cx.capture_screenshot(any).unwrap();
+            assert_eq!(renders(&mut cx), before.0);
+            assert!(ticked != before.1, "the scene did not move");
+            // The panes replayed around a changed view, then everything drawn afresh.
+            cx.update(|cx| window.update(cx, |_, _, cx| cx.notify()))
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(renders(&mut cx), before.0 + 1);
+            assert!(cx.capture_screenshot(any).unwrap() == ticked, "replayed");
+            cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))
+                .unwrap();
+            cx.run_until_parked();
+            assert!(cx.capture_screenshot(any).unwrap() == ticked, "refreshed");
+            // And as ordinary glyphs in one layer.
+            let mut plain = |plain| {
+                cx.update(|cx| {
+                    window.update(cx, |root, _, cx| {
+                        root.plain = plain;
+                        cx.notify();
+                    })
+                })
+                .unwrap();
+                cx.run_until_parked();
+                cx.capture_screenshot(any).unwrap()
+            };
+            assert!(plain(true) == ticked, "plain");
+            assert!(plain(false) == ticked, "live again");
+        }
     }
 
     #[gpui::test]

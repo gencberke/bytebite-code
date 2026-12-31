@@ -67,6 +67,11 @@ pub use frame::FONT_SIZE;
 pub struct SceneCatalogChanged;
 impl EventEmitter<SceneCatalogChanged> for Scene {}
 
+/// The clock moved on. Each place then shows its next frame without a notification, which would
+/// draw the whole window again.
+struct Ticked;
+impl EventEmitter<Ticked> for Scene {}
+
 #[derive(Clone)]
 enum Picture {
     BuiltIn(SceneId),
@@ -110,6 +115,8 @@ struct Shown {
 #[derive(Default)]
 struct Work {
     frames: u64,
+    /// The frames among them that were shown without drawing the window.
+    live_frames: u64,
     layouts_ns: u64,
     paints_ns: u64,
 }
@@ -452,7 +459,7 @@ impl Scene {
     #[cfg(feature = "driver")]
     pub fn measurements(&self) -> serde_json::Value {
         serde_json::json!({
-            "seconds":self.time, "moving":self.animation_active(), "frames":self.work.frames,
+            "seconds":self.time, "moving":self.animation_active(), "frames":self.work.frames, "live_frames":self.work.live_frames,
             "layout_ns":self.work.layouts_ns, "paint_ns":self.work.paints_ns
         })
     }
@@ -508,7 +515,7 @@ impl Scene {
                         return false;
                     }
                     scene.advance(Instant::now());
-                    cx.notify();
+                    cx.emit(Ticked);
                     true
                 });
                 if !matches!(ticked, Ok(true)) {

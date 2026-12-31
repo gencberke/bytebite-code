@@ -31,6 +31,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## GPUI
+
+- Source: [gpui 0.3.0](https://crates.io/crates/gpui/0.3.0), Copyright 2022 - 2025 Zed Industries, Inc., Apache License 2.0.
+- `vendor/gpui` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/scene.rs` and `src/window.rs` and added `src/scene/live_layer.rs` and `src/window/live_layer.rs`. `vendor/gpui-live-layer.patch` holds every change.
+
 ## Orca
 
 - Source: https://github.com/stablyai/orca at `668089d638c0b72ddf43384696438f61b3b72193`

@@ -1,0 +1,783 @@
+Our change to gpui 0.3.0. `vendor/gpui` is the published crate with this patch
+applied. `Window::paint_live_layer` paints glyphs as one flat layer, and
+`Window::repaint_live_layer` replaces them in the last frame and presents it
+again without drawing a view. To upgrade, unpack the new crate over
+`vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
+result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
+refuses the space that marks an empty line.
+
+diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
+--- a/src/scene/live_layer.rs
++++ b/src/scene/live_layer.rs
+@@ -0,0 +1,466 @@
++use super::{
++    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
++    SubpixelSprite, sort_in_place,
++};
++use crate::LiveLayer;
++use std::{mem, ops::Range};
++
++/// A live layer in a scene. Its sprites are only in the scene's sprite lists,
++/// marked with the layer's index, so replacing them there is all it takes.
++pub(super) struct PlacedLiveLayer {
++    layer: LiveLayer,
++    order: DrawOrder,
++}
++
++/// The glyphs a live layer is being given, in the sprite lists of its scene.
++pub(crate) struct LiveGlyphs {
++    pub(crate) monochrome: LiveSprites<MonochromeSprite>,
++    pub(crate) subpixel: LiveSprites<SubpixelSprite>,
++}
++
++impl LiveGlyphs {
++    /// Glyphs for the lists of no scene and of no layer.
++    fn unplaced() -> Self {
++        Self {
++            monochrome: LiveSprites::append(Vec::new(), 0, MonochromeSprite::UNMARKED),
++            subpixel: LiveSprites::append(Vec::new(), 0, SubpixelSprite::UNMARKED),
++        }
++    }
++}
++
++/// A sprite list whose sprites of one layer are being replaced. A moving
++/// picture has nearly as many glyphs as a moment ago, so they are written over
++/// the old ones.
++pub(crate) struct LiveSprites<T> {
++    list: Vec<T>,
++    /// The old sprites that are not replaced yet.
++    old: Range<usize>,
++    /// What belongs right behind them.
++    rest: Vec<T>,
++    order: DrawOrder,
++    mark: u32,
++    /// The one texture of the old and the new sprites. The list stays sorted
++    /// then. Text fills several over time.
++    texture: Option<u32>,
++}
++
++impl<T: LayerSprite> LiveSprites<T> {
++    /// Starts adding sprites at the end of `list`.
++    fn append(list: Vec<T>, order: DrawOrder, mark: u32) -> Self {
++        Self {
++            old: list.len()..list.len(),
++            list,
++            rest: Vec::new(),
++            order,
++            mark,
++            texture: None,
++        }
++    }
++
++    /// Starts replacing the marked sprites of the sorted `list`.
++    fn replace(list: Vec<T>, order: DrawOrder, mark: u32) -> Self {
++        let of_order = of_order(&list, order);
++        let sprites = &list[of_order.clone()];
++        let marked = |sprite: &T| sprite.mark() == mark;
++        let mut replacing = Self {
++            old: of_order.end..of_order.end,
++            rest: Vec::new(),
++            order,
++            mark,
++            texture: None,
++            list: Vec::new(),
++        };
++        if let Some(first) = sprites.iter().position(marked)
++            && let Some(last) = sprites.iter().rposition(marked)
++        {
++            replacing.old = of_order.start + first..of_order.start + last + 1;
++            if sprites[first].texture() == sprites[last].texture() {
++                replacing.texture = Some(sprites[first].texture());
++            }
++            // Others of the same order can be in between, even in one texture:
++            // an earlier replacement puts what it adds behind them.
++            let between = sprites[first..=last].iter();
++            replacing.rest = between.filter(|sprite| !marked(sprite)).copied().collect();
++        }
++        replacing.list = list;
++        replacing
++    }
++
++    pub(crate) fn push(&mut self, mut sprite: T) {
++        sprite.place(self.order, self.mark);
++        if self.texture != Some(sprite.texture()) {
++            self.texture = None;
++        }
++        if let Some(index) = self.old.next() {
++            self.list[index] = sprite;
++        } else if self.old.end == self.list.len() {
++            self.list.push(sprite);
++            self.old = self.list.len()..self.list.len();
++        } else {
++            self.rest.push(sprite);
++        }
++    }
++
++    fn into_sprites(self) -> Vec<T> {
++        self.list
++    }
++
++    /// Returns the list, sorted as [`Scene::finish`] sorts it. Others of the
++    /// same order do not overlap the layer, so whether they come before or
++    /// after it shows nowhere.
++    fn replaced(mut self) -> Vec<T> {
++        self.list.splice(self.old, self.rest);
++        if self.texture.is_none() {
++            let of_order = of_order(&self.list, self.order);
++            sort_in_place(&mut self.list[of_order], &mut Vec::new(), |sprite| {
++                (sprite.texture(), 0)
++            });
++        }
++        self.list
++    }
++}
++
++/// A sprite that can be marked as part of a live layer.
++pub(crate) trait LayerSprite: Copy {
++    const UNMARKED: u32;
++    fn place(&mut self, order: DrawOrder, mark: u32);
++    fn mark(&self) -> u32;
++    fn order(&self) -> DrawOrder;
++    fn texture(&self) -> u32;
++}
++
++/// The mark of a live layer. Sprites carry it in a field that aligns them and
++/// that renderers ignore. The high bit tells it from the ids of animations.
++fn mark(layer: usize) -> u32 {
++    1 << 31 | layer as u32
++}
++
++impl LayerSprite for MonochromeSprite {
++    const UNMARKED: u32 = SpriteAnimationId::NONE.0;
++    fn place(&mut self, order: DrawOrder, mark: u32) {
++        self.order = order;
++        self.animation = SpriteAnimationId(mark);
++    }
++    fn mark(&self) -> u32 {
++        self.animation.0
++    }
++    fn order(&self) -> DrawOrder {
++        self.order
++    }
++    fn texture(&self) -> u32 {
++        self.tile.texture_id.index
++    }
++}
++
++impl LayerSprite for SubpixelSprite {
++    const UNMARKED: u32 = 0;
++    fn place(&mut self, order: DrawOrder, mark: u32) {
++        self.order = order;
++        self.pad = mark;
++    }
++    fn mark(&self) -> u32 {
++        self.pad
++    }
++    fn order(&self) -> DrawOrder {
++        self.order
++    }
++    fn texture(&self) -> u32 {
++        self.tile.texture_id.index
++    }
++}
++
++impl Scene {
++    /// Starts a live layer on top of what is painted so far.
++    pub(crate) fn begin_live_layer(&mut self, layer: &LiveLayer) -> LiveGlyphs {
++        if !self.layer_stack.is_empty() {
++            // The layer around it orders its sprites by what was painted, so
++            // these become ordinary ones, which can't be replaced.
++            return LiveGlyphs::unplaced();
++        }
++        // Whichever kind of glyphs the layer shows, now or later.
++        let order = self.primitive_bounds.insert(
++            layer.bounds(),
++            PrimitiveKind::SubpixelSprite,
++            PrimitiveKind::MonochromeSprite.max_shared_kind(),
++        );
++        let index = self.live_layers.len();
++        self.live_layers.push(PlacedLiveLayer {
++            layer: layer.clone(),
++            order,
++        });
++        self.paint_operations.push(PaintOperation::LiveLayer(index));
++        LiveGlyphs {
++            monochrome: LiveSprites::append(
++                mem::take(&mut self.monochrome_sprites),
++                order,
++                mark(index),
++            ),
++            subpixel: LiveSprites::append(
++                mem::take(&mut self.subpixel_sprites),
++                order,
++                mark(index),
++            ),
++        }
++    }
++
++    pub(crate) fn end_live_layer(&mut self, glyphs: LiveGlyphs) {
++        if !self.layer_stack.is_empty() {
++            for sprite in glyphs.monochrome.into_sprites() {
++                self.insert_primitive(sprite);
++            }
++            for sprite in glyphs.subpixel.into_sprites() {
++                self.insert_primitive(sprite);
++            }
++            return;
++        }
++        self.monochrome_sprites = glyphs.monochrome.into_sprites();
++        self.subpixel_sprites = glyphs.subpixel.into_sprites();
++    }
++
++    pub(super) fn replay_live_layer(&mut self, index: usize, prev_scene: &Scene) {
++        let PlacedLiveLayer { layer, order } = &prev_scene.live_layers[index];
++        let monochrome = marked(&prev_scene.monochrome_sprites, *order, index);
++        let subpixel = marked(&prev_scene.subpixel_sprites, *order, index);
++        let mut glyphs = self.begin_live_layer(layer);
++        monochrome.for_each(|sprite| glyphs.monochrome.push(sprite));
++        subpixel.for_each(|sprite| glyphs.subpixel.push(sprite));
++        self.end_live_layer(glyphs);
++    }
++
++    pub(crate) fn shows_live_layer(&self, layer: &LiveLayer) -> bool {
++        self.live_layers.iter().any(|placed| placed.layer.is(layer))
++    }
++
++    /// Starts replacing the glyphs of a layer in this finished scene, or
++    /// returns `None` when it does not show the layer.
++    pub(crate) fn begin_replacing_live_layer(&mut self, layer: &LiveLayer) -> Option<LiveGlyphs> {
++        let index = self
++            .live_layers
++            .iter()
++            .position(|placed| placed.layer.is(layer))?;
++        let order = self.live_layers[index].order;
++        Some(LiveGlyphs {
++            monochrome: LiveSprites::replace(
++                mem::take(&mut self.monochrome_sprites),
++                order,
++                mark(index),
++            ),
++            subpixel: LiveSprites::replace(
++                mem::take(&mut self.subpixel_sprites),
++                order,
++                mark(index),
++            ),
++        })
++    }
++
++    pub(crate) fn end_replacing_live_layer(&mut self, glyphs: LiveGlyphs) {
++        self.monochrome_sprites = glyphs.monochrome.replaced();
++        self.subpixel_sprites = glyphs.subpixel.replaced();
++        self.find_animated_sprites();
++    }
++}
++
++/// Where the sprites of an order are in a sorted list.
++fn of_order<T: LayerSprite>(sprites: &[T], order: DrawOrder) -> Range<usize> {
++    let start = sprites.partition_point(|sprite| sprite.order() < order);
++    let end = sprites.partition_point(|sprite| sprite.order() <= order);
++    start..end
++}
++
++fn marked<T: LayerSprite>(
++    sprites: &[T],
++    order: DrawOrder,
++    layer: usize,
++) -> impl Iterator<Item = T> {
++    sprites[of_order(sprites, order)]
++        .iter()
++        .filter(move |sprite| sprite.mark() == mark(layer))
++        .copied()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{
++        AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, PrimitiveBatch,
++        Quad, ScaledPixels, TileId, TransformationMatrix, point, size,
++    };
++
++    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
++        Bounds {
++            origin: point(ScaledPixels(x), ScaledPixels(y)),
++            size: size(ScaledPixels(width), ScaledPixels(height)),
++        }
++    }
++
++    fn quad(bounds: Bounds<ScaledPixels>) -> Quad {
++        Quad {
++            order: 0,
++            border_style: Default::default(),
++            bounds,
++            content_mask: ContentMask { bounds },
++            background: Default::default(),
++            border_color: Default::default(),
++            corner_radii: Default::default(),
++            border_widths: Default::default(),
++        }
++    }
++
++    fn tile(texture: u32, kind: AtlasTextureKind) -> AtlasTile {
++        AtlasTile {
++            texture_id: AtlasTextureId {
++                index: texture,
++                kind,
++            },
++            tile_id: TileId(texture),
++            padding: 0,
++            bounds: Default::default(),
++        }
++    }
++
++    fn monochrome(bounds: Bounds<ScaledPixels>, texture: u32) -> MonochromeSprite {
++        MonochromeSprite {
++            order: 0,
++            animation: SpriteAnimationId::NONE,
++            tile: tile(texture, AtlasTextureKind::Monochrome),
++            bounds,
++            content_mask: ContentMask { bounds },
++            color: Hsla::default(),
++            transformation: TransformationMatrix::unit(),
++        }
++    }
++
++    fn subpixel(bounds: Bounds<ScaledPixels>, texture: u32) -> SubpixelSprite {
++        SubpixelSprite {
++            order: 0,
++            pad: 0,
++            tile: tile(texture, AtlasTextureKind::Subpixel),
++            bounds,
++            content_mask: ContentMask { bounds },
++            color: Hsla::default(),
++            transformation: TransformationMatrix::unit(),
++        }
++    }
++
++    /// The glyphs of a pane at `x`: how many, in how many textures.
++    fn fill(glyphs: &mut LiveGlyphs, x: f32, count: usize, textures: u32) {
++        for index in 0..count {
++            let bounds = area(x + index as f32, 5., 3., 3.);
++            let texture = index as u32 % textures;
++            glyphs.monochrome.push(monochrome(bounds, texture));
++            glyphs.subpixel.push(subpixel(bounds, texture));
++        }
++    }
++
++    /// Two panes side by side with text beside, over and under them.
++    fn scene(panes: &[LiveLayer; 2], counts: [usize; 2], textures: u32) -> Scene {
++        let mut scene = Scene::default();
++        scene.insert_primitive(quad(area(0., 0., 300., 50.)));
++        scene.insert_primitive(monochrome(area(210., 5., 3., 3.), 0));
++        for (index, pane) in panes.iter().enumerate() {
++            let mut glyphs = scene.begin_live_layer(pane);
++            fill(&mut glyphs, index as f32 * 100., counts[index], textures);
++            scene.end_live_layer(glyphs);
++        }
++        scene.insert_primitive(monochrome(area(220., 5., 3., 3.), 1));
++        scene.insert_primitive(subpixel(area(230., 5., 3., 3.), 1));
++        scene.insert_primitive(quad(area(20., 0., 150., 20.)));
++        scene.insert_primitive(monochrome(area(30., 5., 3., 3.), 0));
++        scene.insert_primitive(subpixel(area(40., 5., 3., 3.), 0));
++        scene.finish();
++        scene
++    }
++
++    /// What is drawn, batch by batch. Glyphs of one batch keep their order
++    /// within a pane; beside each other they do not overlap.
++    fn drawn(scene: &Scene) -> Vec<String> {
++        let pane = |bounds: &Bounds<ScaledPixels>| (bounds.origin.x.0 / 100.) as u32;
++        scene
++            .batches()
++            .map(|batch| {
++                let mut shown = match &batch {
++                    PrimitiveBatch::MonochromeSprites { range, .. } => scene.monochrome_sprites
++                        [range.clone()]
++                    .iter()
++                    .map(|sprite| (sprite.bounds, sprite.texture()))
++                    .collect(),
++                    PrimitiveBatch::SubpixelSprites { range, .. } => scene.subpixel_sprites
++                        [range.clone()]
++                    .iter()
++                    .map(|sprite| (sprite.bounds, sprite.texture()))
++                    .collect(),
++                    _ => Vec::new(),
++                };
++                shown.sort_by_key(|(bounds, _)| pane(bounds));
++                format!("{batch:?} {shown:?}")
++            })
++            .collect()
++    }
++
++    #[test]
++    fn replaced_glyphs_are_drawn_as_if_painted() {
++        let panes = [
++            LiveLayer::new(area(0., 0., 100., 50.), 1.),
++            LiveLayer::new(area(100., 0., 100., 50.), 1.),
++        ];
++        for textures in [1, 3] {
++            for (from, to) in [([9, 7], [4, 12]), ([0, 5], [6, 0]), ([8, 8], [8, 8])] {
++                let mut replaced = scene(&panes, from, textures);
++                for (index, pane) in panes.iter().enumerate() {
++                    let mut glyphs = replaced.begin_replacing_live_layer(pane).unwrap();
++                    fill(&mut glyphs, index as f32 * 100., to[index], textures);
++                    replaced.end_replacing_live_layer(glyphs);
++                }
++                let painted = drawn(&scene(&panes, to, textures));
++                assert_eq!(drawn(&replaced), painted, "{from:?} to {to:?}");
++                // A view drawn again replays them too.
++                let mut replayed = Scene::default();
++                replayed.replay(0..replaced.len(), &replaced);
++                replayed.finish();
++                assert_eq!(drawn(&replayed), painted, "{from:?} to {to:?}, replayed");
++            }
++        }
++    }
++
++    /// Glyphs added in one texture end up behind others of the same order. The
++    /// next replacement must leave those alone.
++    #[test]
++    fn replacing_again_keeps_the_sprites_of_others() {
++        let panes = [
++            LiveLayer::new(area(0., 0., 100., 50.), 1.),
++            LiveLayer::new(area(100., 0., 100., 50.), 1.),
++        ];
++        let mut replaced = scene(&panes, [9, 7], 2);
++        for count in [30, 30, 12] {
++            let mut glyphs = replaced.begin_replacing_live_layer(&panes[0]).unwrap();
++            fill(&mut glyphs, 0., count, 1);
++            replaced.end_replacing_live_layer(glyphs);
++            let others = |scene: &Scene| {
++                let monochrome = scene.monochrome_sprites.iter();
++                let subpixel = scene.subpixel_sprites.iter();
++                (
++                    monochrome.filter(|sprite| sprite.mark() != mark(0)).count(),
++                    subpixel.filter(|sprite| sprite.mark() != mark(0)).count(),
++                )
++            };
++            assert_eq!(others(&replaced), (7 + 3, 7 + 2));
++            assert_eq!(replaced.monochrome_sprites.len(), count + 7 + 3);
++            assert_eq!(replaced.subpixel_sprites.len(), count + 7 + 2);
++        }
++    }
++
++    #[test]
++    fn a_live_layer_inside_a_layer_is_ordinary() {
++        let pane = LiveLayer::new(area(0., 0., 100., 50.), 1.);
++        let mut scene = Scene::default();
++        scene.push_layer();
++        let mut glyphs = scene.begin_live_layer(&pane);
++        fill(&mut glyphs, 0., 5, 1);
++        scene.end_live_layer(glyphs);
++        scene.pop_layer();
++        scene.finish();
++        assert_eq!(scene.monochrome_sprites.len(), 5);
++        assert!(!scene.shows_live_layer(&pane));
++        assert!(scene.begin_replacing_live_layer(&pane).is_none());
++    }
++}
+diff -ruN a/src/scene.rs b/src/scene.rs
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -9,11 +9,15 @@
+     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
+     bounds_tree::BoundsTree,
+ };
++pub(crate) use live_layer::LiveGlyphs;
++use live_layer::PlacedLiveLayer;
+ use smallvec::SmallVec;
+ use std::{
+     collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
+ };
+
++mod live_layer;
++
+ #[expect(missing_docs)]
+ pub type DrawOrder = u32;
+
+@@ -65,6 +69,7 @@
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    live_layers: Vec<PlacedLiveLayer>,
+ }
+
+ #[expect(missing_docs)]
+@@ -84,6 +89,7 @@
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.live_layers.clear();
+     }
+
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+@@ -299,6 +305,7 @@
+                 }
+                 PaintOperation::StartLayer => self.push_layer(),
+                 PaintOperation::EndLayer => self.pop_layer(),
++                PaintOperation::LiveLayer(index) => self.replay_live_layer(*index, prev_scene),
+             }
+         }
+     }
+@@ -324,7 +331,11 @@
+             .sort_by_key(|native_view| native_view.order);
+         self.keep_first_painted_native_views();
+
+-        // Sorting moved the sprites, so animations learn where theirs ended up.
++        self.find_animated_sprites();
++    }
++
++    /// Sorting moved the sprites, so animations learn where theirs ended up.
++    fn find_animated_sprites(&mut self) {
+         if !self.animations.is_empty() {
+             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
+                 if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
+@@ -486,6 +497,8 @@
+     Primitive(Primitive),
+     StartLayer,
+     EndLayer,
++    /// An index into the live layers of the scene.
++    LiveLayer(usize),
+ }
+
+ #[derive(Clone)]
+diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
+--- a/src/window/live_layer.rs
++++ b/src/window/live_layer.rs
+@@ -0,0 +1,219 @@
++use super::round_half_toward_zero;
++use crate::{
++    AtlasTile, Bounds, ContentMask, DevicePixels, DrawOrder, FontId, GlyphId, Hsla,
++    MonochromeSprite, Pixels, Point, RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X,
++    SUBPIXEL_VARIANTS_Y, ScaledPixels, SubpixelSprite, TransformationMatrix, Window,
++    scene::{LiveGlyphs, SpriteAnimationId},
++};
++use std::rc::Rc;
++
++/// Glyphs painted as one flat layer that can be replaced between frames.
++///
++/// The window presents its last scene again with the new glyphs. No view is
++/// rendered, laid out or painted, so a small animation costs only what it
++/// paints itself. A cached view drawn again later replays the newest glyphs.
++#[derive(Clone)]
++pub struct LiveLayer(Rc<Area>);
++
++struct Area {
++    /// What the layer may cover. Its place in the drawing order follows from
++    /// this and not from the glyphs of one moment, so it holds for all of them.
++    bounds: Bounds<ScaledPixels>,
++    opacity: f32,
++}
++
++impl LiveLayer {
++    pub(crate) fn new(bounds: Bounds<ScaledPixels>, opacity: f32) -> Self {
++        Self(Rc::new(Area { bounds, opacity }))
++    }
++
++    pub(crate) fn bounds(&self) -> Bounds<ScaledPixels> {
++        self.0.bounds
++    }
++
++    pub(crate) fn is(&self, other: &Self) -> bool {
++        Rc::ptr_eq(&self.0, &other.0)
++    }
++}
++
++impl Window {
++    /// Paints the glyphs `paint` paints as a layer that
++    /// [`Self::repaint_live_layer`] can replace. They are clipped to `bounds`.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_live_layer(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        paint: impl FnOnce(&mut GlyphPainter),
++    ) -> LiveLayer {
++        self.invalidator.debug_assert_paint();
++        let bounds = bounds.intersect(&self.content_mask().bounds);
++        let layer = LiveLayer::new(self.cover_bounds(bounds), self.element_opacity());
++        let glyphs = self.next_frame.scene.begin_live_layer(&layer);
++        let glyphs = self.paint_live_glyphs(&layer, glyphs, paint);
++        self.next_frame.scene.end_live_layer(glyphs);
++        layer
++    }
++
++    /// Replaces the glyphs of a layer in the last frame and presents that frame
++    /// again. Returns false, having changed nothing, when the last frame does
++    /// not show the layer or can't be shown again. Notify its view instead.
++    pub fn repaint_live_layer(
++        &mut self,
++        layer: &LiveLayer,
++        paint: impl FnOnce(&mut GlyphPainter),
++    ) -> bool {
++        // A pending refresh paints every view again, perhaps at another scale.
++        // A window that is only dirty is fine: views that did not change replay
++        // the last frame, and with it the glyphs put there now.
++        if !self.invalidator.not_drawing()
++            || self.refreshing
++            || !self.rendered_frame.scene.shows_live_layer(layer)
++        {
++            return false;
++        }
++        if self.sprite_atlas.take_glyphs_invalidated() {
++            // The tiles of all text in the last frame may be gone.
++            self.glyph_cache.clear();
++            self.refresh();
++            return false;
++        }
++        let Some(glyphs) = self.rendered_frame.scene.begin_replacing_live_layer(layer) else {
++            return false;
++        };
++        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
++        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
++        self.needs_present.set(true);
++        self.platform_window.schedule_frame();
++        // Presenting again does not dirty the window, so the platform's frame
++        // source must be woken explicitly.
++        self.invalidator.wake_platform();
++        true
++    }
++
++    fn paint_live_glyphs(
++        &mut self,
++        layer: &LiveLayer,
++        glyphs: LiveGlyphs,
++        paint: impl FnOnce(&mut GlyphPainter),
++    ) -> LiveGlyphs {
++        let mut painter = GlyphPainter {
++            window: self,
++            content_mask: ContentMask {
++                bounds: layer.bounds(),
++            },
++            opacity: layer.0.opacity,
++            tiles: [const { None }; TILES],
++            dilation: None,
++            glyphs,
++        };
++        paint(&mut painter);
++        painter.glyphs
++    }
++}
++
++const TILES: usize = 32;
++
++/// Paints the glyphs of a [`LiveLayer`]. A moving picture consists of a few
++/// glyphs shown thousands of times, so what was found out for one is kept.
++pub struct GlyphPainter<'a> {
++    window: &'a mut Window,
++    content_mask: ContentMask<ScaledPixels>,
++    opacity: f32,
++    /// The tile last used for a glyph, by the low bits of the glyph's id.
++    tiles: [Option<(RenderGlyphParams, Option<(Bounds<DevicePixels>, AtlasTile)>)>; TILES],
++    /// The dilation of the last color. It follows how light a color is and
++    /// not its alpha, in which most neighboring glyphs differ.
++    dilation: Option<([f32; 3], u8)>,
++    glyphs: LiveGlyphs,
++}
++
++impl GlyphPainter<'_> {
++    /// Paints a monochrome glyph exactly as [`Window::paint_glyph`] does.
++    pub fn paint_glyph(
++        &mut self,
++        origin: Point<Pixels>,
++        font_id: FontId,
++        glyph_id: GlyphId,
++        font_size: Pixels,
++        color: Hsla,
++    ) -> Result<()> {
++        let window = &mut *self.window;
++        let scale_factor = window.scale_factor();
++        let glyph_origin = origin.scale(scale_factor);
++        let quantized_origin = Point::new(
++            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
++                / SUBPIXEL_VARIANTS_X as f32,
++            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
++                / SUBPIXEL_VARIANTS_Y as f32,
++        );
++        let subpixel_rendering = window.should_use_subpixel_rendering(font_id, font_size);
++        let shade = [color.h, color.s, color.l];
++        let dilation = match self.dilation {
++            Some((known, dilation)) if known == shade => dilation,
++            _ => window.text_system().glyph_dilation_for_color(color),
++        };
++        self.dilation = Some((shade, dilation));
++        let params = RenderGlyphParams {
++            font_id,
++            glyph_id,
++            font_size,
++            subpixel_variant: Point::new(
++                (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
++                (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
++            ),
++            scale_factor,
++            is_emoji: false,
++            subpixel_rendering,
++            dilation,
++        };
++        let kept = &mut self.tiles[glyph_id.0 as usize % TILES];
++        let tile = match kept {
++            Some((known, tile)) if *known == params => *tile,
++            _ => {
++                let (raster_bounds, tile) = window.glyph_cache.resolve_glyph(
++                    params.clone(),
++                    &window.text_system,
++                    &window.sprite_atlas,
++                )?;
++                let tile = tile.map(|tile| (raster_bounds, tile));
++                *kept = Some((params, tile));
++                tile
++            }
++        };
++        let Some((raster_bounds, tile)) = tile else {
++            return Ok(());
++        };
++        let bounds = Bounds {
++            origin: quantized_origin.map(|c| ScaledPixels(c.trunc()))
++                + raster_bounds.origin.map(Into::into),
++            size: tile.bounds.size.map(Into::into),
++        };
++        if bounds.intersect(&self.content_mask.bounds).is_empty() {
++            return Ok(());
++        }
++        // The scene fills in the order and the layer.
++        if subpixel_rendering {
++            self.glyphs.subpixel.push(SubpixelSprite {
++                order: DrawOrder::default(),
++                pad: 0,
++                bounds,
++                content_mask: self.content_mask,
++                color: color.opacity(self.opacity),
++                tile,
++                transformation: TransformationMatrix::unit(),
++            });
++        } else {
++            self.glyphs.monochrome.push(MonochromeSprite {
++                order: DrawOrder::default(),
++                animation: SpriteAnimationId::NONE,
++                bounds,
++                content_mask: self.content_mask,
++                color: color.opacity(self.opacity),
++                tile,
++                transformation: TransformationMatrix::unit(),
++            });
++        }
++        Ok(())
++    }
++}
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -71,11 +71,13 @@
+ use uuid::Uuid;
+
+ pub(crate) mod a11y;
++mod live_layer;
+ mod native_view;
+ mod prompts;
+
+ pub use a11y::A11ySubtreeBuilder;
+ use native_view::NativeViewState;
++pub use live_layer::{GlyphPainter, LiveLayer};
+ pub use native_view::{NativeView, NativeViewId};
+
+ use self::a11y::A11y;
