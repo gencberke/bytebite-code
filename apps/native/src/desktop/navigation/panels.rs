@@ -313,8 +313,9 @@ impl Desktop {
                     let _ = tx.try_send(());
                 }
                 if failed {
-                    this.notice = Some(
+                    this.notices.show(
                         "Could not save the panel layout. Your open tabs have not changed.".into(),
+                        cx,
                     );
                     cx.notify();
                 }

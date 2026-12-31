@@ -80,7 +80,7 @@ impl Desktop {
                     ResultState::Unknown => "Archive could not be confirmed. Check the remote computer before trying again.",
                     ResultState::Stale => "The session or its access changed. Check Activity and try again.",
                 };
-                this.notice=Some(message.into());
+                this.notices.show(message.into(), cx);
                 cx.notify();
             });
         }).detach();

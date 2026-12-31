@@ -473,7 +473,7 @@ impl Desktop {
         if let Some(message) = message
             && (!inline || refresh)
         {
-            self.notice = Some(message.into());
+            self.notices.show(message.into(), cx);
         }
         if refresh
             && let Some(section) = self

@@ -160,8 +160,10 @@ impl Desktop {
             self.fork_point(key, None, cx)
         };
         if now.as_deref() != Some(point) {
-            self.notice =
-                Some("This response changed. Choose a completed response to fork.".into());
+            self.notices.show(
+                "This response changed. Choose a completed response to fork.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -180,8 +182,8 @@ impl Desktop {
     }
 
     fn check_launch(&mut self, key: TabId, token: &str, cx: &mut Cx) {
-        if self.notice.as_deref() == Some(UNCONFIRMED) {
-            self.notice = None;
+        if self.notices.read(cx).text.as_deref() == Some(UNCONFIRMED) {
+            self.notices.clear(cx);
         }
         self.dispatch_launch(key, token, None, cx);
     }
@@ -218,7 +220,7 @@ impl Desktop {
                 return;
             }
             if let Err(reason) = authorize(parent, &self.configuration) {
-                self.notice = Some(reason.into());
+                self.notices.show(reason.into(), cx);
                 cx.notify();
                 return;
             }
@@ -227,7 +229,8 @@ impl Desktop {
                     .as_ref()
                     .is_some_and(|row| row.details.session_id == parent)
             }) {
-                self.notice = Some("This session is archived. Restore it first.".into());
+                self.notices
+                    .show("This session is archived. Restore it first.".into(), cx);
                 cx.notify();
                 return;
             }
@@ -244,7 +247,7 @@ impl Desktop {
                     self.branches.origins.insert(token, origin);
                 }
             }
-            Err(error) => self.notice = Some(error),
+            Err(error) => self.notices.show(error, cx),
         }
         cx.notify();
     }
@@ -291,11 +294,14 @@ impl Desktop {
             }
             Err(error) => {
                 self.branches.origins.remove(token);
-                self.notice = Some(if missing_editor {
-                    STORAGE.into()
-                } else {
-                    error
-                });
+                self.notices.show(
+                    if missing_editor {
+                        STORAGE.into()
+                    } else {
+                        error
+                    },
+                    cx,
+                );
             }
         }
         self.sync_branches(window, cx);
@@ -334,7 +340,8 @@ impl Desktop {
                 .session(dest)
                 .is_some_and(|row| !op.matches(row))
             {
-                self.notice = Some("The created session does not match its source.".into());
+                self.notices
+                    .show("The created session does not match its source.".into(), cx);
                 continue;
             }
             let token = op.token().to_owned();
@@ -348,7 +355,7 @@ impl Desktop {
             {
                 Ok(job) => job,
                 Err(error) => {
-                    self.notice = Some(error);
+                    self.notices.show(error, cx);
                     continue;
                 }
             };
@@ -365,13 +372,13 @@ impl Desktop {
                         }
                         // A later model update can retry verification. Never spin
                         // if the connection still reports an older epoch.
-                        Ok(Ok(_)) => {
-                            this.notice = Some("Could not verify the created session.".into())
-                        }
-                        Ok(Err(error)) => this.notice = Some(error),
-                        Err(_) => {
-                            this.notice = Some("Could not verify the created session.".into())
-                        }
+                        Ok(Ok(_)) => this
+                            .notices
+                            .show("Could not verify the created session.".into(), cx),
+                        Ok(Err(error)) => this.notices.show(error, cx),
+                        Err(_) => this
+                            .notices
+                            .show("Could not verify the created session.".into(), cx),
                     }
                     cx.notify();
                 });
@@ -401,10 +408,13 @@ impl Desktop {
                 .client_mut()
                 .and_then(|client| client.reconcile(checked));
             self.branches.origins.remove(token);
-            self.notice = Some(match result {
-                Ok(_) => "The session was created but is no longer available.".into(),
-                Err(error) => error,
-            });
+            self.notices.show(
+                match result {
+                    Ok(_) => "The session was created but is no longer available.".into(),
+                    Err(error) => error,
+                },
+                cx,
+            );
             return;
         }
         let Some(row) = op
@@ -414,7 +424,8 @@ impl Desktop {
             return;
         };
         if !op.matches(row) {
-            self.notice = Some("The created session does not match its source.".into());
+            self.notices
+                .show("The created session does not match its source.".into(), cx);
             return;
         }
         let open = self
@@ -438,7 +449,7 @@ impl Desktop {
         {
             Ok(op) => op,
             Err(error) => {
-                self.notice = Some(error);
+                self.notices.show(error, cx);
                 return;
             }
         };

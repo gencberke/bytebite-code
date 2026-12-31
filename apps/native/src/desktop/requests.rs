@@ -164,14 +164,16 @@ impl Desktop {
 
     fn answer(&mut self, key: TabId, expected: &Target, option: Option<String>, cx: &mut Cx) {
         if !self.current(key, expected, cx) {
-            self.notice =
-                Some("This request changed. Review the current request before answering.".into());
+            self.notices.show(
+                "This request changed. Review the current request before answering.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
         let answers = self.responses.forms[&expected.key].answers(cx);
         let Some(command) = expected.command(id(), option, answers) else {
-            self.notice=Some("Review each required question. For single choice, pick one option or enter your own answer.".into());
+            self.notices.show("Review each required question. For single choice, pick one option or enter your own answer.".into(), cx);
             cx.notify();
             return;
         };

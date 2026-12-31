@@ -1,6 +1,7 @@
 //! Connect palette choices to the same guarded actions used by the window.
 use super::*;
 use crate::search::{PaletteAction, SearchContext};
+use bytebite_code_native::notices::NoticeSink;
 
 /// The palette can outlive a request, change query, or be replaced entirely.
 /// Keep only the identity and the checked hit until selection is confirmed.
@@ -295,8 +296,10 @@ impl Desktop {
                         .preferences
                         .update(cx, |prefs, cx| prefs.choose_theme(&self.model, *mode, cx))
                 {
-                    self.notice =
-                        Some("The engine is busy or disconnected. Nothing was sent.".into());
+                    self.notices.show(
+                        "The engine is busy or disconnected. Nothing was sent.".into(),
+                        cx,
+                    );
                 }
                 cx.notify();
             }

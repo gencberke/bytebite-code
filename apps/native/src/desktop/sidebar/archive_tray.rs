@@ -207,7 +207,10 @@ impl Desktop {
                 ArchiveTarget::Local(id, stamp) => this.read_from_tray(id, stamp, w, cx),
                 ArchiveTarget::Peer(row) if readable => this.read_peer_archive(row, w, cx),
                 _ => {
-                    this.notice = Some("Reconnect this computer to open archived sessions.".into());
+                    this.notices.show(
+                        "Reconnect this computer to open archived sessions.".into(),
+                        cx,
+                    );
                     cx.notify();
                 }
             },
@@ -274,7 +277,8 @@ impl Desktop {
                 cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
                     if !readable {
-                        this.notice = Some("Reconnect this computer to copy session IDs.".into());
+                        this.notices
+                            .show("Reconnect this computer to copy session IDs.".into(), cx);
                         cx.notify();
                     } else if this.tray_details(&target, cx).is_some() {
                         this.toggle(Popover::ArchiveIds(target.clone()), w, cx);
@@ -671,7 +675,7 @@ impl Desktop {
                     .write(value.clone(), cx)
                     .is_err()
                 {
-                    this.notice = Some(format!("Could not copy. {value}"));
+                    this.notices.show(format!("Could not copy. {value}"), cx);
                 }
             }));
         }

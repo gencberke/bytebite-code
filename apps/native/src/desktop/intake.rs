@@ -74,12 +74,12 @@ pub(super) struct Drag {
 }
 
 impl Desktop {
-    fn take_intake(&mut self, key: TabId) -> Option<Intake> {
+    fn take_intake(&mut self, key: TabId, cx: &mut App) -> Option<Intake> {
         let previous = std::mem::take(&mut self.tabs.get_mut(&key)?.intake);
-        if self.notice.as_deref() == Some(QUIT_NOTICE)
+        if self.notices.read(cx).text.as_deref() == Some(QUIT_NOTICE)
             && !self.tabs.values().any(|tab| tab.intake.busy())
         {
-            self.notice = None;
+            self.notices.clear(cx);
         }
         Some(previous)
     }
@@ -260,7 +260,7 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let selection = picker.await;
             let _ = this.update_in(cx, |this, w, cx| {
-                if this.take_intake(key).is_none() {
+                if this.take_intake(key, cx).is_none() {
                     return;
                 }
                 cx.notify();
@@ -433,7 +433,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let key = target.key;
-        let waiting = self.take_intake(key);
+        let waiting = self.take_intake(key, cx);
         cx.notify();
         if !matches!(waiting, Some(Intake::Preparing(_)))
             || self.model.read(cx).snapshot.epoch != target.epoch

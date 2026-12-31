@@ -158,7 +158,8 @@ impl Desktop {
                 if let Some(text) = text.map(str::trim).filter(|s| !s.is_empty()) {
                     if text.encode_utf16().take(32001).count() > 32000 {
                         *slot = None;
-                        this.notice = Some("Select a passage of up to 32,000 characters.".into());
+                        this.notices
+                            .show("Select a passage of up to 32,000 characters.".into(), cx);
                     } else {
                         *slot = Some(Passage {
                             source: Origin::Selection(source.clone(), node.into()),
@@ -211,9 +212,10 @@ impl Desktop {
             let title = self
                 .summary(key, cx)
                 .map_or("this session", |s| s.title.as_str());
-            self.notice = Some(format!(
-                "Save or cancel your comment in {title} before closing."
-            ));
+            self.notices.show(
+                format!("Save or cancel your comment in {title} before closing."),
+                cx,
+            );
             cx.notify();
             return false;
         }
@@ -372,7 +374,7 @@ impl Desktop {
         if remove {
             match self.edit_comments(key, cx, |draft| saved.apply(draft, None)) {
                 Ok(()) => self.focus_editor(w, cx),
-                Err(error) => self.notice = Some(error),
+                Err(error) => self.notices.show(error, cx),
             }
             cx.notify();
             return;
@@ -533,7 +535,7 @@ impl Desktop {
             _ => return,
         };
         if let Err(err) = result {
-            self.notice = Some(err);
+            self.notices.show(err, cx);
         } else {
             self.tabs.get_mut(&key).unwrap().conversation.passage = None;
             self.focus_main_after_quote(target, w, cx);

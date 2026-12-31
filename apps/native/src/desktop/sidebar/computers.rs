@@ -442,14 +442,15 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let Some(owner) = self.project_owner(peer, epoch, project) else {
-            self.notice = Some("This remote project is no longer available.".into());
+            self.notices
+                .show("This remote project is no longer available.".into(), cx);
             cx.notify();
             return;
         };
         let start = match self.sidebar_state.project_starts.target(owner, project) {
             Ok(start) => start,
             Err(message) => {
-                self.notice = Some(message.into());
+                self.notices.show(message.into(), cx);
                 cx.notify();
                 return;
             }
@@ -472,7 +473,8 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !self.listed_peer(peer, epoch, session, cx) {
-            self.notice = Some("This remote session is no longer available.".into());
+            self.notices
+                .show("This remote session is no longer available.".into(), cx);
             cx.notify();
             return;
         }

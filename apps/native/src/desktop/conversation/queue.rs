@@ -137,9 +137,9 @@ impl Desktop {
         let title = self
             .summary(key, cx)
             .map_or("this session", |s| s.title.as_str());
-        self.notice = Some(format!(
+        self.notices.show(format!(
             "Finish the queued edit in {title} before closing. Save, keep it in the draft or cancel."
-        ));
+        ), cx);
         cx.notify();
         false
     }
@@ -217,8 +217,10 @@ impl Desktop {
             _ => false,
         };
         if !current || self.model.read(cx).queue_target(&session.id) != Some(observed) {
-            self.notice =
-                Some("The queue changed. Review the current message before trying again.".into());
+            self.notices.show(
+                "The queue changed. Review the current message before trying again.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -293,11 +295,12 @@ impl Desktop {
                 {
                     self.keep_queue_edit(key, true, window, cx);
                 } else {
-                    self.notice = Some(
+                    self.notices.show(
                         receipt
                             .error
                             .clone()
                             .unwrap_or_else(|| "The queue action was declined.".into()),
+                        cx,
                     );
                 }
             }
@@ -305,8 +308,9 @@ impl Desktop {
                 if editing && let Some(edit) = tray.edit.as_mut() {
                     edit.save = EditSave::Unconfirmed;
                 }
-                self.notice = Some(
+                self.notices.show(
                     "Queue change unconfirmed. Check the current queue before trying again.".into(),
+                    cx,
                 );
             }
         }
@@ -329,7 +333,10 @@ impl Desktop {
         // A lost send receipt pins the command to the existing draft prefix.
         // Merging a queue edit now would make Send replay only that prefix.
         if tab.uncertain {
-            self.notice = Some("Resolve the unconfirmed send before editing the queue.".into());
+            self.notices.show(
+                "Resolve the unconfirmed send before editing the queue.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -340,7 +347,10 @@ impl Desktop {
             || tab.input.read(cx).is_composing()
             || self.editing_passage(key)
         {
-            self.notice = Some("Finish the current draft action before editing the queue.".into());
+            self.notices.show(
+                "Finish the current draft action before editing the queue.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -490,14 +500,18 @@ impl Desktop {
         }
         let text = edit.input.read(cx).value().to_string();
         if text.trim().is_empty() && edit.attachments.is_empty() && edit.skills.is_empty() {
-            self.notice =
-                Some("Keep some text, a Skill or an attachment in the queued message.".into());
+            self.notices.show(
+                "Keep some text, a Skill or an attachment in the queued message.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }
         let Some(observed) = self.model.read(cx).queue_target(&edit.session).cloned() else {
-            self.notice =
-                Some("The queue changed. Check the current message before trying again.".into());
+            self.notices.show(
+                "The queue changed. Check the current message before trying again.".into(),
+                cx,
+            );
             cx.notify();
             return;
         };
@@ -578,7 +592,8 @@ impl Desktop {
         }
         let text = edit.input.read(cx).value().to_string();
         if text.trim().is_empty() && edit.skills.is_empty() {
-            self.notice = Some("The queued edit had no text or Skills to keep.".into());
+            self.notices
+                .show("The queued edit had no text or Skills to keep.".into(), cx);
             cx.notify();
             return;
         }
@@ -588,8 +603,7 @@ impl Desktop {
             input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
         });
         if self.persist(key, cx) {
-            self.notice = Some(
-                if edit.save == EditSave::Unconfirmed {
+            self.notices.show(if edit.save == EditSave::Unconfirmed {
                     "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
                 } else if edit.save == EditSave::Accepted {
                     "Edit saved. The message left the queue. Check history before resending."
@@ -598,8 +612,7 @@ impl Desktop {
                 } else {
                     "Kept the text and Skills in the draft. Attachments stay with the queued message."
                 }
-                .into(),
-            );
+                .into(), cx);
         }
         cx.notify();
     }

@@ -297,7 +297,7 @@ impl Desktop {
             title,
             selected.then_some((self.active, self.navigation.revision)),
         ) else {
-            self.notice = Some(BUSY.into());
+            self.notices.show(BUSY.into(), cx);
             cx.notify();
             return false;
         };
@@ -391,7 +391,7 @@ impl Desktop {
             return;
         }
         if undo.busy() {
-            self.notice = Some(BUSY.into());
+            self.notices.show(BUSY.into(), cx);
             cx.notify();
             return;
         }

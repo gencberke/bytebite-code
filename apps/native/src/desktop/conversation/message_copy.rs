@@ -121,8 +121,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn copy_cancelled(&mut self, cx: &mut Cx) {
-        self.notice
-            .get_or_insert_with(|| "Copy cancelled. Try again.".into());
+        self.notices.first("Copy cancelled. Try again.".into(), cx);
         cx.notify();
     }
 
@@ -275,7 +274,7 @@ impl Desktop {
         }
         let result = result.and_then(|text| intent.write(text, cx));
         if let Err(error) = &result {
-            self.notice.get_or_insert_with(|| error.clone());
+            self.notices.first(error.clone(), cx);
         }
         let at = Instant::now();
         tab.conversation.copied = Some((name, at, result));

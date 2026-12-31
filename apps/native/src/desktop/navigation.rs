@@ -144,7 +144,8 @@ impl Desktop {
                     .as_deref()
                     .and_then(|id| self.composers.active_controls(id, self.model.read(cx)))
                 else {
-                    self.notice = Some(format!("Could not open the saved draft. {error}"));
+                    self.notices
+                        .show(format!("Could not open the saved draft. {error}"), cx);
                     cx.notify();
                     return None;
                 };
@@ -322,7 +323,8 @@ impl Desktop {
         {
             Ok(state) => state,
             Err(error) => {
-                self.notice = Some(format!("Could not open the saved draft. {error}"));
+                self.notices
+                    .show(format!("Could not open the saved draft. {error}"), cx);
                 cx.notify();
                 return;
             }
@@ -403,7 +405,8 @@ impl Desktop {
         }
         if self.model.read(cx).session(&session).is_some() {
             self.archive.update(cx, |archive, cx| archive.refresh(cx));
-            self.notice = Some("This session has already been restored.".into());
+            self.notices
+                .show("This session has already been restored.".into(), cx);
             self.sync_surface(w, cx);
             cx.notify();
             return;
@@ -414,7 +417,8 @@ impl Desktop {
             .find_map(|(&k, t)| (t.session.as_ref() == Some(&session)).then_some(k));
         let key = if let Some(key) = existing {
             if self.tabs[&key].archive.is_none() {
-                self.notice = Some("Finish closing the previous session tab first.".into());
+                self.notices
+                    .show("Finish closing the previous session tab first.".into(), cx);
                 self.sync_surface(w, cx);
                 cx.notify();
                 return;
@@ -455,7 +459,8 @@ impl Desktop {
             self.open(Some(session), false, window, cx);
         } else {
             self.open(None, false, window, cx);
-            self.notice = Some("This session no longer exists.".into());
+            self.notices
+                .show("This session no longer exists.".into(), cx);
             cx.notify();
         }
     }
@@ -531,7 +536,8 @@ impl Desktop {
                 .session(s)
                 .is_none_or(|row| row.archive.is_some())
         }) {
-            self.notice = Some("This session is no longer available.".into());
+            self.notices
+                .show("This session is no longer available.".into(), cx);
             cx.notify();
             return;
         }
@@ -910,13 +916,16 @@ impl Desktop {
             return false;
         };
         if tab.input.read(cx).is_composing() {
-            self.notice = Some("Finish composing the draft before closing.".into());
+            self.notices
+                .show("Finish composing the draft before closing.".into(), cx);
             cx.notify();
             return false;
         }
         if tab.sending.is_some() || tab.intake.busy() {
-            self.notice =
-                Some("Waiting for delivery confirmation. You can switch tabs meanwhile.".into());
+            self.notices.show(
+                "Waiting for delivery confirmation. You can switch tabs meanwhile.".into(),
+                cx,
+            );
             cx.notify();
             return false;
         }

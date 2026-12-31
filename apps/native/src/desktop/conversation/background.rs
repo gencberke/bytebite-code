@@ -94,7 +94,8 @@ impl Desktop {
         let (Some(turn), Some(item), Some(row)) =
             (&task.turn_id, &task.item_id, self.summary(key, cx))
         else {
-            self.notice = Some("The original task activity is unavailable.".into());
+            self.notices
+                .show("The original task activity is unavailable.".into(), cx);
             cx.notify();
             return;
         };

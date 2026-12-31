@@ -130,7 +130,9 @@ impl Desktop {
                 tab.draft = draft;
                 tab.draft_files.remove(file);
             }
-            Err(error) => self.notice = Some(format!("Could not save draft changes. {error}")),
+            Err(error) => self
+                .notices
+                .show(format!("Could not save draft changes. {error}"), cx),
         }
         cx.notify();
     }

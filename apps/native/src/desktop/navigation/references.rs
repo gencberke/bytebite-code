@@ -52,8 +52,9 @@ impl Desktop {
             || input.is_composing()
             || input.value().as_ref() != split_session_references(&tab.draft.text).0
         {
-            self.notice = Some(
+            self.notices.show(
                 "Finish editing or confirming delivery before changing session references.".into(),
+                cx,
             );
             cx.notify();
             return;

@@ -140,7 +140,7 @@ impl Desktop {
         };
         let tab = &self.tabs[&key];
         if let Some(block) = self.configuration.blocked(Some(parent)) {
-            self.notice = Some(block.into());
+            self.notices.show(block.into(), cx);
             cx.notify();
             return true;
         }
@@ -153,7 +153,7 @@ impl Desktop {
             && tab.pending_branch.is_none()
             && can_follow_up(chat, &tab.draft);
         if !allowed {
-            self.notice=Some("Wait for Side chat to finish and resolve any requests. Only text and quoted replies are supported.".into());
+            self.notices.show("Wait for Side chat to finish and resolve any requests. Only text and quoted replies are supported.".into(), cx);
             cx.notify();
         }
         !allowed
@@ -429,7 +429,8 @@ impl Desktop {
                 }
             } else if !self.branches.cards.drafts.contains_key(&parent) {
                 if !self.can_side(key, cx) {
-                    self.notice = Some("Side chat is unavailable for this session.".into());
+                    self.notices
+                        .show("Side chat is unavailable for this session.".into(), cx);
                     cx.notify();
                     return;
                 }
@@ -506,7 +507,7 @@ impl Desktop {
         self.sync_surface(w, cx);
     }
 
-    pub(in crate::desktop) fn forget_side(&mut self, session: &str, cx: &App) {
+    pub(in crate::desktop) fn forget_side(&mut self, session: &str, cx: &mut App) {
         let cards = &mut self.branches.cards;
         cards
             .sent
@@ -534,7 +535,7 @@ impl Desktop {
         if let Some(client) = &self.branches.client
             && client.discard_initial_question(session).is_err()
         {
-            self.notice = Some(STORAGE.into());
+            self.notices.show(STORAGE.into(), cx);
         }
     }
 }
@@ -567,7 +568,8 @@ impl Desktop {
             .values()
             .any(|t| t.session.as_ref() == Some(&chat))
         {
-            self.notice = Some("Side chat is already open in another view.".into());
+            self.notices
+                .show("Side chat is already open in another view.".into(), cx);
             cx.notify();
             return false;
         }

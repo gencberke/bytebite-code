@@ -177,8 +177,9 @@ impl Desktop {
             .save_filters(&state.filters)
             .is_err()
         {
-            self.notice = Some(
+            self.notices.show(
                 "Filters changed for this window, but could not be saved on this computer.".into(),
+                cx,
             );
         }
         self.collapsed.retain(|key| !key.starts_with("activity:"));

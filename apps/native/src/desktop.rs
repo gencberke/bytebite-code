@@ -18,6 +18,7 @@ mod intake;
 mod lifetime;
 mod menus;
 mod navigation;
+use bytebite_code_native::notices::{NoticeSink, Notices};
 mod pages;
 mod primitives;
 mod readers;
@@ -249,7 +250,7 @@ pub struct Desktop {
     upgrade_notice: bool,
     #[cfg(feature = "driver")]
     editor_probe: Option<acceptance::EditorProbe>,
-    notice: Option<String>,
+    notices: Entity<Notices>,
 
     tabs: HashMap<TabId, Tab>,
     layout: navigation::Layout,
@@ -307,7 +308,7 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    pub(crate) fn prepare_for_quit(&mut self, cx: &App) {
+    pub(crate) fn prepare_for_quit(&mut self, cx: &mut App) {
         if self.close_phase == lifetime::Phase::Restarting {
             // The history and application locks may already belong to the new process.
             return;
@@ -550,6 +551,8 @@ impl Desktop {
                 .setting("firstRun.completed")
                 .and_then(|v| v.as_bool())
                 != Some(true);
+        let notices = cx.new(|_| Notices::default());
+        cx.observe(&notices, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             external: None,
             responses: Default::default(),
@@ -598,7 +601,7 @@ impl Desktop {
             start_pending: true,
             #[cfg(feature = "driver")]
             editor_probe: None,
-            notice: None,
+            notices,
 
             tabs: HashMap::new(),
             layout: Default::default(),
@@ -805,7 +808,7 @@ impl Desktop {
                         source.update(cx, |view, cx| view.comment_result(result.is_ok(), cx));
                         match result {
                             Ok(()) => this.focus_editor(window, cx),
-                            Err(error) => this.notice = Some(error),
+                            Err(error) => this.notices.show(error, cx),
                         }
                     }
                     InspectorEvent::OpenEditor {
@@ -845,7 +848,8 @@ impl Desktop {
                         if valid {
                             this.open(Some(child.clone()), false, window, cx);
                         } else {
-                            this.notice = Some("The child session is unavailable.".into());
+                            this.notices
+                                .show("The child session is unavailable.".into(), cx);
                         }
                     }
                     InspectorEvent::OpenSession(session) => {
@@ -866,7 +870,7 @@ impl Desktop {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
-                self.notice = Some(error);
+                self.notices.show(error, cx);
                 return;
             }
         }
@@ -894,7 +898,7 @@ impl Desktop {
         // A busy draft writer must not resurrect this tab. A failed write
         // leaves the removal pending for the next subscription.
         if let Err(error) = self.composers.session_removed(session_id) {
-            self.notice = Some(error);
+            self.notices.show(error, cx);
         }
     }
 
@@ -942,11 +946,14 @@ impl Desktop {
                     }
                 }
                 WorktreeRemoval { outcome } if !outcome.removed => {
-                    self.notice = Some(format!(
-                        "Worktree “{}” kept. {}",
-                        outcome.name,
-                        outcome.message.as_deref().unwrap_or("Removal failed.")
-                    ));
+                    self.notices.show(
+                        format!(
+                            "Worktree “{}” kept. {}",
+                            outcome.name,
+                            outcome.message.as_deref().unwrap_or("Removal failed.")
+                        ),
+                        cx,
+                    );
                 }
                 TurnChanged { session_id, turn } => {
                     self.stops.observe(session_id, turn);
@@ -1362,7 +1369,7 @@ impl Desktop {
         if let Err(message) = result {
             self.task_stops.refused(&token);
             self.configuration.rejected(&token);
-            self.notice = Some(message.into());
+            self.notices.show(message.into(), cx);
         }
         cx.notify();
         result.is_ok()

@@ -1053,7 +1053,7 @@ impl Desktop {
                     tools::output_prefix(dropped) + &value.preview
                 };
                 if let Err(error) = intent.write(literal, cx) {
-                    s.notice.get_or_insert(error);
+                    s.notices.first(error, cx);
                     cx.notify();
                 }
             },

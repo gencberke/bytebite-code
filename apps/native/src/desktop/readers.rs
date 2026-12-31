@@ -225,7 +225,10 @@ impl Desktop {
         if !view.update(cx, |reader, cx| {
             reader.park_into(&mut self.remote_drafts, sibling, cx)
         }) {
-            self.notice = Some("Finish the pending operation before hiding this tab.".into());
+            self.notices.show(
+                "Finish the pending operation before hiding this tab.".into(),
+                cx,
+            );
             cx.notify();
             return false;
         }
@@ -270,8 +273,10 @@ impl Desktop {
                 && let Some(view) = &tab.view
             {
                 if !view.read(cx).can_park(cx) {
-                    self.notice =
-                        Some("Finish the pending operation before hiding this tab.".into());
+                    self.notices.show(
+                        "Finish the pending operation before hiding this tab.".into(),
+                        cx,
+                    );
                     cx.notify();
                     return false;
                 }
@@ -285,7 +290,10 @@ impl Desktop {
         });
         let mount = if let Some((key, tab)) = incoming.next() {
             if incoming.next().is_some() || !self.remote.readable(&tab.peer) {
-                self.notice = Some("Check the connection before opening this computer.".into());
+                self.notices.show(
+                    "Check the connection before opening this computer.".into(),
+                    cx,
+                );
                 cx.notify();
                 return false;
             }
@@ -309,8 +317,10 @@ impl Desktop {
                 )
             };
             if !ready {
-                self.notice =
-                    Some("Reopen this computer from the sidebar to review unsaved work.".into());
+                self.notices.show(
+                    "Reopen this computer from the sidebar to review unsaved work.".into(),
+                    cx,
+                );
                 cx.notify();
                 return false;
             }
@@ -347,7 +357,10 @@ impl Desktop {
                 destination.epoch.as_deref(),
                 &self.readers.live(),
             ) else {
-                self.notice = Some("Review unsaved work before opening this computer.".into());
+                self.notices.show(
+                    "Review unsaved work before opening this computer.".into(),
+                    cx,
+                );
                 cx.notify();
                 return false;
             };

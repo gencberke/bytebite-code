@@ -22,6 +22,7 @@ pub mod external;
 pub mod inspector;
 pub mod links;
 pub mod media;
+pub mod notices;
 pub mod notifications;
 pub mod peer;
 pub mod preferences;

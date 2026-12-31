@@ -62,17 +62,20 @@ impl Desktop {
             .is_some_and(|state| state.dialog.busy())
     }
 
-    pub(super) fn disconnect_import(&mut self) {
+    pub(super) fn disconnect_import(&mut self, cx: &mut App) {
         let Some(import) = self.external.take() else {
             return;
         };
         if import.opening.is_some() {
-            self.notice = Some(
+            self.notices.show(
                 "Session imported. Open it from the original project once reconnected.".into(),
+                cx,
             );
         } else if import.dialog.busy() {
-            self.notice =
-                Some("Import unconfirmed. Check the original project before trying again.".into());
+            self.notices.show(
+                "Import unconfirmed. Check the original project before trying again.".into(),
+                cx,
+            );
         }
     }
 
@@ -316,7 +319,7 @@ impl Desktop {
                     cx.background_executor().timer(Duration::from_secs(8)).await;
                     let _ = this.update_in(cx, |s, w, cx| {
                         if s.external.as_ref().is_some_and(|v| v.generation == generation && v.opening.is_some()) {
-                            s.notice = Some("Session imported. Open it from the project when the session list refreshes.".into());
+                            s.notices.show("Session imported. Open it from the project when the session list refreshes.".into(), cx);
                             s.end_import(w, cx);
                             cx.notify();
                         }
@@ -339,7 +342,7 @@ impl Desktop {
             } else {
                 "Project or profiles changed. Reopen Import session to review the current history."
             };
-            self.notice = Some(message.into());
+            self.notices.show(message.into(), cx);
             self.end_import(w, cx);
             cx.notify();
             return;
@@ -364,8 +367,10 @@ impl Desktop {
             self.external = None;
             self.open(Some(id), true, w, cx);
         } else {
-            self.notice =
-                Some("The imported session changed. Check the project before opening it.".into());
+            self.notices.show(
+                "The imported session changed. Check the project before opening it.".into(),
+                cx,
+            );
             self.end_import(w, cx);
         }
         cx.notify();

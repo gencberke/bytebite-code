@@ -240,9 +240,10 @@ impl Desktop {
                     return;
                 }
                 if !valid {
-                    this.notice = Some(
+                    this.notices.show(
                         "This remote session is unavailable. Check the connection and try again."
                             .into(),
+                        cx,
                     );
                     return;
                 }

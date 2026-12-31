@@ -172,7 +172,10 @@ impl Desktop {
                 self.remote_drafts.reconcile(directory);
             }
             if !directory.as_ref().is_some_and(|d| d.lists(&peer)) {
-                self.notice = Some("Check the connection before opening this computer.".into());
+                self.notices.show(
+                    "Check the connection before opening this computer.".into(),
+                    cx,
+                );
                 cx.notify();
                 return;
             }
@@ -262,7 +265,7 @@ impl Desktop {
                             .collect::<Vec<_>>();
                         if choices.is_empty() {
                             let _ = this.update_in(cx, |desktop, _, cx| {
-                                desktop.notice = Some("Close a computer or finish its unsaved work. No saved visit can be safely discarded.".into());
+                                desktop.notices.show("Close a computer or finish its unsaved work. No saved visit can be safely discarded.".into(), cx);
                                 cx.notify();
                             });
                             return Ok(None);
@@ -353,8 +356,7 @@ impl Desktop {
                         }
                     }
                 }
-                desktop.notice =
-                    Some("The connection or selection changed. Choose the computer again.".into());
+                desktop.notices.show("The connection or selection changed. Choose the computer again.".into(), cx);
                 cx.notify();
             });
         })
@@ -464,7 +466,10 @@ impl Desktop {
                     v.share_with(&owner, outgoing, cx)
                 })
             {
-                self.notice = Some("The other pane changed. Open this session again.".into());
+                self.notices.show(
+                    "The other pane changed. Open this session again.".into(),
+                    cx,
+                );
                 cx.notify();
                 return false;
             }

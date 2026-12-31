@@ -229,7 +229,7 @@ impl Desktop {
                 self.dismiss(cx);
             }
         } else if let Some(edit) = &mut self.sidebar_state.session_edit {
-            edit.error = self.notice.clone();
+            edit.error = self.notices.read(cx).text.clone();
         }
     }
 
@@ -514,7 +514,7 @@ impl Desktop {
                     && !this.preferences.read(cx).signing_out()
                     && let Err(message) = row.copy_id(this, w, cx)
                 {
-                    this.notice = Some(message);
+                    this.notices.show(message, cx);
                 }
             },
         )
@@ -688,8 +688,8 @@ impl Desktop {
                                 cx,
                             );
                         } else {
-                            this.notice =
-                                Some("The session’s project changed. Reopen its menu.".into());
+                            this.notices
+                                .show("The session’s project changed. Reopen its menu.".into(), cx);
                         }
                     },
                 )

@@ -1741,14 +1741,14 @@ impl Render for Desktop {
         }
         if let Some(problem) = self.storage_notice(cx) {
             root = root.child(problem.when(!self.online, |el| el.top(px(42. + BAR))));
-        } else if let Some(notice) = self.notice.as_deref().or_else(|| {
+        } else if let Some(notice) = self.notices.read(cx).text.as_deref().or_else(|| {
             if self.preferences.read(cx).showing_notifications() {
                 None
             } else {
                 self.notifications.save_feedback()
             }
         }) {
-            let notification = self.notice.is_none();
+            let notification = self.notices.read(cx).text.is_none();
             let find_open = self
                 .search
                 .as_ref()
@@ -1783,7 +1783,7 @@ impl Render for Desktop {
                             if notification {
                                 s.notifications.dismiss_save_feedback();
                             } else {
-                                s.notice = None;
+                                s.notices.clear(cx);
                             }
                             cx.notify();
                         },

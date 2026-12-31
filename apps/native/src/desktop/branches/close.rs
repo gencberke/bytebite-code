@@ -63,7 +63,8 @@ impl Desktop {
             return;
         };
         if self.branches.closing.contains_key(&parent) {
-            self.notice = Some("Finish the previous side chat action first.".into());
+            self.notices
+                .show("Finish the previous side chat action first.".into(), cx);
             cx.notify();
             return;
         }
@@ -77,7 +78,10 @@ impl Desktop {
         }
         let Some(turn) = self.side_turn(key, cx) else {
             self.read_fallback_control(key, window, cx);
-            self.notice = Some("Checking this side chat. Review its status before closing.".into());
+            self.notices.show(
+                "Checking this side chat. Review its status before closing.".into(),
+                cx,
+            );
             cx.notify();
             return;
         };
@@ -199,14 +203,16 @@ impl Desktop {
             || tab.uncertain
             || (row.latest_turn_status == TurnStatus::Failed && !job.failed)
         {
-            self.notice = Some("Side chat changed. Review it before closing.".into());
+            self.notices
+                .show("Side chat changed. Review it before closing.".into(), cx);
             cx.notify();
             return;
         }
         if let Some(turn) = current.filter(|t| t.status == TurnStatus::Working) {
             if self.stops.stopping_turn_id(&job.chat, turn).is_some() {
-                self.notice = Some(
+                self.notices.show(
                     "Stop is already in progress. Close the side chat when it finishes.".into(),
+                    cx,
                 );
                 cx.notify();
                 return;
@@ -298,9 +304,10 @@ impl Desktop {
                     .is_some_and(|job| job.ticket == ticket)
                 {
                     this.branches.closing.remove(&parent);
-                    this.notice = Some(
+                    this.notices.show(
                         "Side chat did not finish updating. Check its status before trying again."
                             .into(),
+                        cx,
                     );
                     cx.notify();
                 }
@@ -332,7 +339,7 @@ impl Desktop {
         } else {
             let parent = job.parent.clone();
             self.branches.closing.remove(&parent);
-            self.notice = Some(
+            self.notices.show(
                 result
                     .as_ref()
                     .ok()
@@ -340,6 +347,7 @@ impl Desktop {
                     .unwrap_or_else(|| {
                         "Could not confirm the side chat action. Check its status.".into()
                     }),
+                cx,
             );
         }
         cx.notify();
@@ -387,8 +395,10 @@ impl Desktop {
                     || row.side_chat_expires_at_ms.is_some()
                     || (!job.background && self.side_background(&job.chat, cx))
                 {
-                    self.notice =
-                        Some("Side chat changed while stopping. Check it before closing.".into());
+                    self.notices.show(
+                        "Side chat changed while stopping. Check it before closing.".into(),
+                        cx,
+                    );
                     return;
                 }
                 if !row.latest_turn_status.is_active()

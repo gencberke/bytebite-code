@@ -406,8 +406,9 @@ impl Desktop {
             .is_some_and(|card| card.error.is_none())
         {
             if self.pages.live() >= 2 {
-                self.notice = Some(
+                self.notices.show(
                     "Two pages are already open. Scroll one out of view or open the source.".into(),
+                    cx,
                 );
                 cx.notify();
                 return;

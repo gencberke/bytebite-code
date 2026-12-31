@@ -30,7 +30,7 @@ impl Reading {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn forget_inherited_source(&mut self, session: &str, cx: &App) {
+    pub(in crate::desktop) fn forget_inherited_source(&mut self, session: &str, cx: &mut App) {
         if self
             .branches
             .lookup
@@ -42,7 +42,7 @@ impl Desktop {
                 self.model.read(cx).snapshot.epoch.clone(),
                 session.to_owned(),
             ));
-            self.notice = Some("This session was deleted.".into());
+            self.notices.show("This session was deleted.".into(), cx);
         }
         self.branches
             .inherited
@@ -345,7 +345,8 @@ impl Desktop {
                         if source.accepts(source.anchor(), &control.summary) {
                             s.open_archived_relative(&control, w, cx);
                         } else {
-                            s.notice = Some("Could not verify the original session.".into());
+                            s.notices
+                                .show("Could not verify the original session.".into(), cx);
                         }
                     });
                 },

@@ -25,7 +25,7 @@ impl Desktop {
         {
             Ok(value) => value,
             Err(error) => {
-                self.notice = Some(error);
+                self.notices.show(error, cx);
                 cx.notify();
                 return false;
             }
@@ -129,7 +129,7 @@ impl Desktop {
                 .map_err(str::to_owned)
         };
         if let Err(e) = result {
-            self.notice = Some(e);
+            self.notices.show(e, cx);
             cx.notify();
             return false;
         }
@@ -200,7 +200,7 @@ impl Desktop {
             .and_then(|client| client.discard_initial_question(&parent))
             .is_err()
         {
-            self.notice = Some(STORAGE.into());
+            self.notices.show(STORAGE.into(), cx);
             cx.notify();
             return;
         }

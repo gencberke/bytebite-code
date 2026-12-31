@@ -76,7 +76,10 @@ impl Target {
             || !desktop.visible_conversation(key, cx)
             || Self::read(desktop, key, cx).as_ref() != Some(self)
         {
-            desktop.notice = Some("Work settings changed. Choose permissions again.".into());
+            desktop.notices.show(
+                "Work settings changed. Choose permissions again.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }

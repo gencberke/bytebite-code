@@ -101,9 +101,10 @@ impl Desktop {
                     Ok(edits::CheckStatus::Unclaimed { remaining }) => {
                         tab.sending = None;
                         tab.set_uncertain(remaining, &this.composers);
-                        this.notice = Some(
+                        this.notices.show(
                             "The earlier message was not sent. Review your draft before sending."
                                 .into(),
+                            cx,
                         );
                     }
                     Err(error) => {

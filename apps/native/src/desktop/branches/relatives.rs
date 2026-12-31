@@ -66,7 +66,8 @@ impl Desktop {
             .find(|p| Some(&p.id) == row.project_id.as_ref())
             .map(|p| p.name.clone());
         let Some(entry) = archive_entry(row, project_name) else {
-            self.notice = Some("Could not verify this archived session.".into());
+            self.notices
+                .show("Could not verify this archived session.".into(), cx);
             return;
         };
         self.open_archived(
@@ -155,7 +156,7 @@ impl Desktop {
                         {
                             s.open_archived_relative(&control, w, cx);
                         } else {
-                            s.notice = Some("Could not verify this fork.".into());
+                            s.notices.show("Could not verify this fork.".into(), cx);
                         }
                     });
                 },

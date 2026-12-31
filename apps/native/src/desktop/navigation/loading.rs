@@ -322,8 +322,10 @@ impl Desktop {
         let missed_task = task && replay.incomplete;
         if current && (abandoned || !destination_valid || missed_task) {
             if missed_task && destination_valid {
-                self.notice =
-                    Some("Activity changed while opening this task. Select it again.".into());
+                self.notices.show(
+                    "Activity changed while opening this task. Select it again.".into(),
+                    cx,
+                );
             }
             // Both search and task navigation can supersede the first read.
             // A newer edit cancels the jump, not the Session's transcript.

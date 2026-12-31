@@ -158,6 +158,7 @@ impl Desktop {
             self.projects.saved.remember_draft(project_id.as_deref());
             return;
         }
+        let active = draft.map(|d| d.provider_instance.clone());
         let mut choice = None;
         if !same && let Some(project) = &project_id {
             if let Some(pinned) = self.projects.saved.project_default(project) {
@@ -165,7 +166,7 @@ impl Desktop {
                 if self.model.read(cx).check(&pinned.instance).is_some() {
                     choice = Some(pinned.clone());
                 } else {
-                    self.notice=Some("Project provider unavailable. Clear the project default or choose another provider.".into());
+                    self.notices.show("Project provider unavailable. Clear the project default or choose another provider.".into(), cx);
                 }
             } else if let Some(last) = latest(&self.model.read(cx).snapshot.sessions, project)
                 && self
@@ -177,7 +178,6 @@ impl Desktop {
                 choice = Some(last);
             }
         }
-        let active = draft.map(|d| d.provider_instance.clone());
         let target = Target {
             workspace,
             project_id,
@@ -320,7 +320,8 @@ impl Desktop {
                         return;
                     }
                     if !this.projects.saved.save_default(&project, choice.clone()) {
-                        this.notice = Some("Could not save the project default.".into());
+                        this.notices
+                            .show("Could not save the project default.".into(), cx);
                     }
                     cx.notify();
                 })
@@ -466,9 +467,9 @@ impl Desktop {
             Place::Project(p) if self.model.read(cx).snapshot.projects.contains(p) => {
                 self.configure_workspace(p.root.clone(), Some(p.id.clone()), cx)
             }
-            Place::Project(_) => {
-                self.notice = Some("The project changed. Choose the project again.".into())
-            }
+            Place::Project(_) => self
+                .notices
+                .show("The project changed. Choose the project again.".into(), cx),
             Place::Recent(path) => self.configure_workspace(path.clone(), None, cx),
             Place::Without if managed() => self.configure_workspace(String::new(), None, cx),
             Place::Without => self.choose_folder(false, window, cx),

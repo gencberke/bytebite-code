@@ -338,7 +338,7 @@ pub(super) fn details(
                 let literal = tools::output_prefix(value.dropped) + &value.output.tail;
                 let intent = crate::clipboard::CopyIntent::begin(cx);
                 if let Err(error) = intent.write(literal, cx) {
-                    s.notice.get_or_insert(error);
+                    s.notices.first(error, cx);
                     cx.notify();
                 }
             },

@@ -128,7 +128,10 @@ impl Desktop {
             return;
         }
         if self.pages.live() >= 2 {
-            self.notice = Some("Two pages are already open. Scroll one out of view first.".into());
+            self.notices.show(
+                "Two pages are already open. Scroll one out of view first.".into(),
+                cx,
+            );
             cx.notify();
             return;
         }

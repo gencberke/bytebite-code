@@ -139,9 +139,10 @@ impl Desktop {
                 } else if this.active_conversation(key, cx)
                     && this.tabs[&key].draft == Draft::default()
                 {
-                    this.notice = Some(
+                    this.notices.show(
                         "The session changed. Review the latest message before trying again."
                             .into(),
+                        cx,
                     );
                 }
             },
@@ -166,12 +167,15 @@ impl Desktop {
         let mut copies = match result {
             Ok(copies) => copies,
             Err(error) => {
-                self.notice = Some(error);
+                self.notices.show(error, cx);
                 return;
             }
         };
         if review_comments(&copies.text) {
-            self.notice = Some("A message with review comments cannot be edited again.".into());
+            self.notices.show(
+                "A message with review comments cannot be edited again.".into(),
+                cx,
+            );
             return;
         }
         let tab = self.tabs.get_mut(&key).unwrap();
@@ -189,7 +193,8 @@ impl Desktop {
         };
         // Transfer every handle together, only after the draft is durable.
         if let Err(error) = self.composers.edit(&tab.editor, &draft) {
-            self.notice = Some(format!("Draft could not be saved. {error}"));
+            self.notices
+                .show(format!("Draft could not be saved. {error}"), cx);
             return;
         }
         tab.draft_files.extend(

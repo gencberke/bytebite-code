@@ -341,18 +341,20 @@ impl Desktop {
                     let Some(main) = this.tabs.iter().find_map(|(&id, t)| {
                         (t.session.as_ref() == Some(&target.id)).then_some(id)
                     }) else {
-                        this.notice = Some("Open the main session before adding a quote.".into());
+                        this.notices
+                            .show("Open the main session before adding a quote.".into(), cx);
                         cx.notify();
                         return;
                     };
                     let text = reply.text.preview.clone();
                     if this.tabs[&main].opening.is_some() {
-                        this.notice = Some("Wait for the main session to finish opening.".into());
+                        this.notices
+                            .show("Wait for the main session to finish opening.".into(), cx);
                         cx.notify();
                         return;
                     }
                     if let Err(error) = this.save_quote(main, &text, "", cx) {
-                        this.notice = Some(error);
+                        this.notices.show(error, cx);
                         cx.notify();
                         return;
                     }

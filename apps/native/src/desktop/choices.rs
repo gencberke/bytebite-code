@@ -211,7 +211,9 @@ impl Desktop {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.notice = Some("Could not open the folder picker.".into()),
+                    _ => this
+                        .notices
+                        .show("Could not open the folder picker.".into(), cx),
                 }
                 cx.notify();
             });

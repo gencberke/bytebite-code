@@ -283,7 +283,8 @@ impl Desktop {
             return;
         };
         if tab.session.is_none() && self.configuration.changing_draft() {
-            self.notice = Some("Wait for the previous selection to finish.".into());
+            self.notices
+                .show("Wait for the previous selection to finish.".into(), cx);
             cx.notify();
             return;
         }
@@ -348,7 +349,7 @@ impl Desktop {
                                 .after_checkout(command.id(), key, request.clone());
                         }
                     }
-                    CheckoutEvent::Notice(message) => this.notice = Some(message.clone()),
+                    CheckoutEvent::Notice(message) => this.notices.show(message.clone(), cx),
                     CheckoutEvent::Pending(request) => {
                         if !this.configuration.changing_draft()
                             && this
@@ -367,8 +368,8 @@ impl Desktop {
                             this.configuration.chose_current_checkout();
                             tab.pending_branch = request.clone();
                         } else {
-                            this.notice =
-                                Some("The workspace changed. Choose the branch again.".into());
+                            this.notices
+                                .show("The workspace changed. Choose the branch again.".into(), cx);
                         }
                     }
                     CheckoutEvent::Ready => {
@@ -392,8 +393,10 @@ impl Desktop {
                         }) {
                             this.submit(key, false, window, cx);
                         } else {
-                            this.notice =
-                                Some("The draft changed. Check the branch and send again.".into());
+                            this.notices.show(
+                                "The draft changed. Check the branch and send again.".into(),
+                                cx,
+                            );
                         }
                     }
                 }

@@ -2894,8 +2894,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "turn_id":turn.map(|t| &t.id),
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
         "closing":d.closing(),
-        "notice":d.notice,
-        "fault":d.notice.is_some() || tab.is_some_and(|t| t.fault.is_some()),
+        "notice":d.notices.read(cx).text,
+        "fault":d.notices.read(cx).text.is_some() || tab.is_some_and(|t| t.fault.is_some()),
     });
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);

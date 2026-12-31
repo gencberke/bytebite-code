@@ -75,11 +75,14 @@ impl Desktop {
     ) {
         let sent = self.online && !self.closing() && pending.submit(&self.dispatch);
         if !sent {
-            self.notice = Some(if repeating {
-                "The engine is busy or disconnected. Could not check delivery.".into()
-            } else {
-                "The engine is busy or disconnected. Nothing was sent.".into()
-            });
+            self.notices.show(
+                if repeating {
+                    "The engine is busy or disconnected. Could not check delivery.".into()
+                } else {
+                    "The engine is busy or disconnected. Nothing was sent.".into()
+                },
+                cx,
+            );
         }
         let tab = self.tabs.get_mut(&key).unwrap();
         if sent {

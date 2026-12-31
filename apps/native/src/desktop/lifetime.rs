@@ -83,7 +83,8 @@ impl Desktop {
     // waiting for a panel receipt, even with all editors off screen.
     pub(super) fn can_finish_close(&mut self, hide: bool, cx: &mut Cx) -> bool {
         if !hide && self.preferences.read(cx).signing_out() {
-            self.notice = Some("Wait for sign-out to finish before quitting.".into());
+            self.notices
+                .show("Wait for sign-out to finish before quitting.".into(), cx);
             cx.notify();
             return false;
         }
@@ -96,14 +97,17 @@ impl Desktop {
                 .any(|tab| tab.input.read(cx).is_composing())
                 || self.composing_initial_side(cx))
         {
-            self.notice = Some("Finish or cancel text composition before quitting.".into());
+            self.notices.show(
+                "Finish or cancel text composition before quitting.".into(),
+                cx,
+            );
             cx.notify();
             return false;
         }
         // Hiding keeps intake running, but Quit must wait for attachments to
         // finish so a late completion cannot land behind the quit decision.
         if !hide && self.tabs.values().any(|tab| tab.intake.busy()) {
-            self.notice = Some(intake::QUIT_NOTICE.into());
+            self.notices.show(intake::QUIT_NOTICE.into(), cx);
             cx.notify();
             return false;
         }
@@ -236,12 +240,12 @@ impl Desktop {
         .detach();
     }
 
-    fn refuse_restart(&mut self) {
+    fn refuse_restart(&mut self, cx: &mut App) {
         self.app_updates.restart_refused();
         if let bytebite_code_native_client::app_updates::Phase::Failed(message) =
             self.app_updates.phase()
         {
-            self.notice.get_or_insert_with(|| (*message).to_owned());
+            self.notices.first((*message).to_owned(), cx);
         }
     }
 
@@ -252,7 +256,7 @@ impl Desktop {
             || !self.can_finish_close(false, cx)
             || self.quit_risks(false, cx).prompt().is_some()
         {
-            self.refuse_restart();
+            self.refuse_restart(cx);
             return;
         }
         self.quit(QuitRisks::default(), Some(intent), window, cx);
@@ -312,7 +316,7 @@ impl Desktop {
                     focus.focus(w, cx);
                 }
                 if updating {
-                    this.refuse_restart();
+                    this.refuse_restart(cx);
                 } else if can_close {
                     this.confirm_quit(!changed, w, cx);
                 }

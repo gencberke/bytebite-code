@@ -44,7 +44,10 @@ impl Desktop {
 
     fn apply_project(&mut self, project: &Project, command: Command, cx: &mut Cx) {
         if !self.project_current(project, cx) {
-            self.notice = Some("The project changed. Reopen its menu and try again.".into());
+            self.notices.show(
+                "The project changed. Reopen its menu and try again.".into(),
+                cx,
+            );
             self.dismiss(cx);
         } else if self.send(Purpose::Other, command, cx) {
             self.dismiss(cx);
@@ -58,7 +61,7 @@ impl Desktop {
         };
         let name = field.read(cx).value().trim().to_owned();
         if name.is_empty() {
-            self.notice = Some("Enter a project name.".into());
+            self.notices.show("Enter a project name.".into(), cx);
             cx.notify();
             return;
         }
@@ -251,8 +254,8 @@ impl Desktop {
                         if neighbor(&this.model.read(cx).snapshot.projects, &project, up)
                             != Some(&other)
                         {
-                            this.notice =
-                                Some("Project order changed. Please choose again.".into());
+                            this.notices
+                                .show("Project order changed. Please choose again.".into(), cx);
                             this.dismiss(cx);
                             return;
                         }

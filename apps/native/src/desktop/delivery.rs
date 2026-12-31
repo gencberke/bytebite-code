@@ -45,7 +45,9 @@ impl Desktop {
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
                 let warned = this
-                    .notice
+                    .notices
+                    .read(cx)
+                    .text
                     .as_deref()
                     .is_some_and(|s| s.starts_with(SAVE_FAILURE));
                 if this.tabs.contains_key(&key) && (!this.persist(key, cx) || warned) {
@@ -67,7 +69,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn persist(&mut self, key: TabId, cx: &App) -> bool {
+    pub(super) fn persist(&mut self, key: TabId, cx: &mut App) -> bool {
         if self.is_side(key, cx) {
             return true;
         }
@@ -85,22 +87,24 @@ impl Desktop {
         }
         if let Err(error) = self.composers.edit(&tab.editor, &tab.draft) {
             tab.saving = DraftSave::Failed;
-            self.notice = Some(format!("{SAVE_FAILURE}{error}"));
+            self.notices.show(format!("{SAVE_FAILURE}{error}"), cx);
             return false;
         }
         tab.saving = DraftSave::Saved;
         if self
-            .notice
+            .notices
+            .read(cx)
+            .text
             .as_deref()
             .is_some_and(|s| s.starts_with(SAVE_FAILURE))
             && !self.tabs.values().any(|tab| tab.saving.pending())
         {
-            self.notice = None;
+            self.notices.clear(cx);
         }
         true
     }
 
-    pub(super) fn flush_drafts(&mut self, cx: &App) -> bool {
+    pub(super) fn flush_drafts(&mut self, cx: &mut App) -> bool {
         let mut saved = true;
         for key in self.layout.keys() {
             // Try every modified tab even if another write failed.
@@ -526,14 +530,13 @@ impl Desktop {
 
     pub(super) fn shared_receipt(&mut self, result: &Result<CommandReceipt, String>, cx: &mut Cx) {
         match result {
-            Err(error) => self.notice = Some(error.clone()),
-            Ok(r) if !r.accepted => {
-                self.notice = Some(
-                    r.error
-                        .clone()
-                        .unwrap_or_else(|| "The action was declined.".into()),
-                )
-            }
+            Err(error) => self.notices.show(error.clone(), cx),
+            Ok(r) if !r.accepted => self.notices.show(
+                r.error
+                    .clone()
+                    .unwrap_or_else(|| "The action was declined.".into()),
+                cx,
+            ),
             Ok(_) => {}
         }
         cx.notify();
@@ -728,9 +731,9 @@ impl Desktop {
                     }
                     if first {
                         if unavailable {
-                            self.notice = Some("The earlier message was sent. Its session is no longer in the active list.".into());
+                            self.notices.show("The earlier message was sent. Its session is no longer in the active list.".into(), cx);
                         } else if keep_editor {
-                            self.notice = Some("The earlier message started a session. Your corrected draft is still here.".into());
+                            self.notices.show("The earlier message started a session. Your corrected draft is still here.".into(), cx);
                         }
                         self.session_started(cx);
                         self.sync_surface(window, cx);

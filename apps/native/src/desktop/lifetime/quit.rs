@@ -76,11 +76,11 @@ impl QuitRisks {
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn would_prompt_on_quit(&mut self, cx: &Cx) -> bool {
+    pub(in crate::desktop) fn would_prompt_on_quit(&mut self, cx: &mut Cx) -> bool {
         self.quit_risks(false, cx).prompt().is_some()
     }
 
-    pub(super) fn quit_risks(&mut self, raced: bool, cx: &Cx) -> QuitRisks {
+    pub(super) fn quit_risks(&mut self, raced: bool, cx: &mut Cx) -> QuitRisks {
         self.flush_drafts(cx);
         let failed = self
             .tabs

@@ -92,7 +92,7 @@ impl Desktop {
                                 this.copy_cancelled(cx);
                             }
                             this.recovery.backoff.gap(Instant::now());
-                            this.disconnect_import();
+                            this.disconnect_import(cx);
                             this.sync_usage_watch(cx);
                             this.retain_inherited();
                             this.inspector.update(cx, |view, cx| view.hide(cx));

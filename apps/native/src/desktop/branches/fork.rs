@@ -172,8 +172,10 @@ impl Desktop {
                 (current.point(&control, row)? == point).then_some(point)
             });
             let Some(point) = point else {
-                this.notice =
-                    Some("This session changed. Choose a completed response to fork.".into());
+                this.notices.show(
+                    "This session changed. Choose a completed response to fork.".into(),
+                    cx,
+                );
                 return;
             };
             this.launch(
@@ -240,9 +242,11 @@ impl Desktop {
                             && error.code == HistoryReadErrorCode::SessionNotFound =>
                     {
                         this.branches.deleted_forks.insert((origin.epoch, session));
-                        this.notice = Some("This session was deleted.".into());
+                        this.notices.show("This session was deleted.".into(), cx);
                     }
-                    _ => this.notice = Some("Could not verify this session. Try again.".into()),
+                    _ => this
+                        .notices
+                        .show("Could not verify this session. Try again.".into(), cx),
                 }
                 cx.notify();
             });
