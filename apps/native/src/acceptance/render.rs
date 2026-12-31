@@ -181,14 +181,13 @@ fn sample_callback(window: &Window, desktop: WeakEntity<Desktop>, index: usize) 
 }
 
 pub(in crate::desktop) fn editor(
-    key: TabId,
-    desktop: &Desktop,
+    tab: &crate::desktop::Conversation,
     cx: &App,
 ) -> Option<gpui::AnyElement> {
+    let key = tab.key;
     if !cx.try_global::<Probe>()?.pending(key, Input::Key) {
         return None;
     }
-    let tab = desktop.tab(key, cx)?;
     let turn = tab.active_turn()?;
     if tab.input.read(cx).value().as_str() != "x" || turn.status != TurnStatus::Working {
         return None;

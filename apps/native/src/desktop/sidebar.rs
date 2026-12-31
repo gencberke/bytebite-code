@@ -89,6 +89,8 @@ impl MenuHost for Sidebar {
     fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut Cx) {
         cx.emit(SidebarEvent::Anchor(bounds, name));
     }
+}
+impl MenuItems for Sidebar {
     fn run_menu(&mut self, action: MenuAction<Self>, _: &mut Window, cx: &mut Cx) {
         cx.emit(SidebarEvent::MenuAction(action));
     }

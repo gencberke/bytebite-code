@@ -1,6 +1,6 @@
 //! File links stay attached to their originating session. Only an explicit
 //! click in a local pane may invoke the editor selected in Settings.
-use super::conversation::ViewCx;
+use super::conversation::{Event, ViewCx};
 use super::*;
 use crate::links::FileReference;
 use bytebite_code_contracts::EditorOpenRequest;
@@ -26,6 +26,20 @@ impl Conversation {
                 });
             }),
         })
+    }
+
+    pub(super) fn editor_notice(&self, cx: &ViewCx) -> Option<AnyElement> {
+        let attempt = self.editor_attempt.as_ref()?;
+        if attempt.origin != EditorOrigin::Conversation
+            || self.session.as_ref() != Some(&attempt.target.session_id)
+        {
+            return None;
+        }
+        let weak = cx.weak_entity();
+        let retry = attempt.clone();
+        Some(attempt.view(Palette::current(cx), move |_, cx| {
+            let _ = weak.update(cx, |_, cx| cx.emit(Event::RetryEditor(retry.clone())));
+        }))
     }
 }
 impl Desktop {
@@ -97,31 +111,6 @@ impl Desktop {
             column,
         });
         self.launch_editor(self.state(cx).active, target, origin, cx);
-    }
-
-    pub(super) fn conversation_editor_notice(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
-        let tab = self.tab(key, cx)?;
-        let attempt = tab.editor_attempt.as_ref()?;
-        if attempt.origin != EditorOrigin::Conversation
-            || tab.session.as_ref() != Some(&attempt.target.session_id)
-        {
-            return None;
-        }
-        let desktop = cx.weak_entity();
-        let retry = attempt.clone();
-        Some(attempt.view(Palette::current(cx), move |window, cx| {
-            let _ = desktop.update(cx, |this, cx| {
-                if !this.state(cx).covered()
-                    && this
-                        .state(cx)
-                        .visible_tabs(&this.tabs)
-                        .any(|tab| tab == key)
-                {
-                    this.activate(key, window, cx);
-                    this.retry_editor(key, &retry, cx);
-                }
-            });
-        }))
     }
 
     pub(super) fn retry_editor(&mut self, key: TabId, attempt: &Rc<EditorAttempt>, cx: &mut Cx) {

@@ -4028,7 +4028,7 @@ impl Control {
                 | OutputControl::DiffCopy,
             ) => {
                 d.state(cx).popover.is_none()
-                    && d.can_copy_conversation(d.state(cx).active, cx)
+                    && tab.can_copy_conversation(cx)
                     && d.state(cx).visible_tabs(&d.tabs).count() == 1
                     && tab.archive.is_none()
                     && tab

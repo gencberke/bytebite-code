@@ -34,7 +34,7 @@ pub(super) async fn update_history<T: Send + 'static>(
 }
 
 #[derive(Clone, PartialEq)]
-struct Target {
+pub(super) struct Target {
     key: TabId,
     epoch: String,
     project: String,
@@ -95,7 +95,37 @@ impl Desktop {
         true
     }
 
-    fn import_target(&self, key: TabId, cx: &App) -> Option<Target> {
+    pub(super) fn open_import(&mut self, key: TabId, shown: &Target, w: &mut Window, cx: &mut Cx) {
+        if self.external.is_some()
+            || self.import_target(key, cx).as_ref() != Some(shown)
+            || !self.dismiss(cx)
+        {
+            return;
+        }
+        if self.state(cx).active != key {
+            self.activate(key, w, cx);
+        }
+        if self.import_target(key, cx).as_ref() != Some(shown) {
+            return;
+        }
+        self.suggestions.update(cx, |v, cx| v.hide(cx));
+        self.pages.cover();
+        let focus = cx.focus_handle();
+        focus.focus(w, cx);
+        self.window_state
+            .update(cx, |state, _| state.importing = true);
+        self.external = Some(Import {
+            target: shown.clone(),
+            dialog: Dialog::new(shown.root.clone(), shown.sources.clone(), focus),
+            generation: Uuid::new_v4(),
+            job: None,
+            opening: None,
+        });
+        self.sync_surface(w, cx);
+        self.scan_import(w, cx);
+    }
+
+    pub(super) fn import_target(&self, key: TabId, cx: &App) -> Option<Target> {
         let snapshot = &self.model.read(cx).snapshot;
         let draft = snapshot.draft.as_ref()?;
         let tab = self.tab(key, cx)?;
@@ -161,52 +191,6 @@ impl Desktop {
             root: folder.root.clone(),
             sources,
         })
-    }
-
-    pub(super) fn import_trigger(&self, key: TabId, cx: &Cx) -> Option<Stateful<Div>> {
-        let shown = self.import_target(key, cx)?;
-        let p = Palette::current(cx);
-        Some(
-            button(
-                format!("import-session-{key}"),
-                "Import session",
-                p,
-                cx,
-                move |this, w, cx| {
-                    if this.external.is_some()
-                        || this.import_target(key, cx).as_ref() != Some(&shown)
-                        || !this.dismiss(cx)
-                    {
-                        return;
-                    }
-                    if this.state(cx).active != key {
-                        this.activate(key, w, cx);
-                    }
-                    if this.import_target(key, cx).as_ref() != Some(&shown) {
-                        return;
-                    }
-                    this.suggestions.update(cx, |v, cx| v.hide(cx));
-                    this.pages.cover();
-                    let focus = cx.focus_handle();
-                    focus.focus(w, cx);
-                    this.window_state
-                        .update(cx, |state, _| state.importing = true);
-                    this.external = Some(Import {
-                        target: shown.clone(),
-                        dialog: Dialog::new(shown.root.clone(), shown.sources.clone(), focus),
-                        generation: Uuid::new_v4(),
-                        job: None,
-                        opening: None,
-                    });
-                    this.sync_surface(w, cx);
-                    this.scan_import(w, cx);
-                },
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .h(px(24.))
-            .text_size(px(p.ui_size - 2.))
-            .font_weight(FontWeight::MEDIUM),
-        )
     }
 
     pub(super) fn end_import(&mut self, w: &mut Window, cx: &mut Cx) {

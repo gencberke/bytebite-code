@@ -223,7 +223,7 @@ pub(super) fn panel(p: Palette) -> Div {
         .text_size(px(p.ui_size))
 }
 
-pub(super) fn menu_item<V: MenuHost>(
+pub(super) fn menu_item<V: MenuItems>(
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
     glyph: &'static str,
@@ -279,6 +279,9 @@ pub(super) type MenuAction<V> = std::rc::Rc<dyn Fn(&mut V, &mut Window, &mut Con
 pub(super) trait MenuHost: Sized + 'static {
     fn menu_state(&self) -> &Entity<WindowState>;
     fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut Context<Self>);
+}
+/// A view whose menu items close the menu before they act.
+pub(super) trait MenuItems: MenuHost {
     fn run_menu(&mut self, action: MenuAction<Self>, window: &mut Window, cx: &mut Context<Self>);
 }
 impl MenuHost for Desktop {
@@ -293,6 +296,8 @@ impl MenuHost for Desktop {
             });
         }
     }
+}
+impl MenuItems for Desktop {
     fn run_menu(&mut self, action: MenuAction<Self>, window: &mut Window, cx: &mut Cx) {
         if self.dismiss_action(window, cx) {
             action(self, window, cx);

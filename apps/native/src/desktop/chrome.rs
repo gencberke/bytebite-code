@@ -99,7 +99,11 @@ impl StopConfirmation {
     }
 
     pub(super) fn matches(&self, tab: TabId, turn: &str) -> bool {
-        self.tab == tab && self.turn == turn && self.at.elapsed() < Self::TIMEOUT
+        self.armed_turn(tab) == Some(turn)
+    }
+
+    pub(super) fn armed_turn(&self, tab: TabId) -> Option<&str> {
+        (self.tab == tab && self.at.elapsed() < Self::TIMEOUT).then_some(self.turn.as_str())
     }
 }
 
@@ -706,7 +710,7 @@ impl Desktop {
                     .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
                 self.conversation(key, width - right - rail - inset, window, cx)
             } else {
-                self.welcome(key, width - right - rail, window, cx)
+                self.welcome(key, width - right - rail, cx)
             };
             let bounds = pane.body.clone();
             let chat = column()
@@ -1389,7 +1393,10 @@ impl Desktop {
         {
             return;
         }
-        if self.suggestion_key(target, key, window, cx) {
+        let view = self.tabs.get(&target).cloned();
+        if let Some(view) = &view
+            && view.update(cx, |tab, cx| tab.suggestion_key(key, window, cx))
+        {
             return;
         }
         if key != "escape" {
@@ -1398,7 +1405,9 @@ impl Desktop {
         if self.return_from_page(window, cx) {
             cx.stop_propagation();
             return;
-        } else if target == self.state(cx).active && self.escape_passage(window, cx) {
+        } else if target == self.state(cx).active
+            && view.is_some_and(|view| view.update(cx, |tab, cx| tab.escape_passage(cx)))
+        {
             cx.stop_propagation();
             return;
         } else if let Some(tab) = self.tab(target, cx)

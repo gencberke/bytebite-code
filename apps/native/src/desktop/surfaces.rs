@@ -48,19 +48,6 @@ impl Desktop {
         )
     }
 
-    // Find is a small non-modal bar. The palette covers the conversation.
-    // Side chats can be visible even though they are not top-level tabs.
-    pub(super) fn can_copy_conversation(&self, key: TabId, cx: &App) -> bool {
-        !self.closing()
-            && !self.state(cx).conversation_replaced()
-            && !self.expanded_preview(cx)
-            && self
-                .search
-                .as_ref()
-                .is_none_or(|search| search.read(cx).is_find())
-            && self.visible_conversation(key, cx)
-    }
-
     pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {
         if !self.dismiss_import(cx) {
             return false;

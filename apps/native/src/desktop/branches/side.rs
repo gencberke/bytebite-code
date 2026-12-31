@@ -165,7 +165,15 @@ impl Desktop {
         !allowed
     }
 
-    pub(in crate::desktop) fn side_composer(&self, key: TabId, p: Palette, cx: &Cx) -> Option<Div> {
+    pub(in crate::desktop) fn side_composer(
+        &self,
+        key: TabId,
+        p: Palette,
+        cx: &mut Cx,
+    ) -> Option<Div> {
+        let recovery = self.tabs[&key].update(cx, |tab, cx| {
+            (!tab.editor.loaded()).then(|| tab.draft_recovery(p, cx))
+        });
         let chat = self.summary(key, cx)?;
         let parent = chat.side_chat_parent_id.as_deref()?;
         let pending = self.branches.pending(parent, false).is_some();
@@ -180,9 +188,7 @@ impl Desktop {
         if let Some(error) = &tab.fault {
             body = body.child(caption(error.clone(), p).text_color(p.danger));
         }
-        if !tab.editor.loaded() {
-            body = body.child(self.draft_recovery(key, p, cx));
-        }
+        body = body.children(recovery);
         for (index, comment) in tab.draft.comments.iter().enumerate() {
             let expected = comment.clone();
             let label = match comment {
@@ -269,7 +275,7 @@ impl Desktop {
         }) {
             controls = controls.child(caption("Stopping…", p));
         } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
-            if let Some(hint) = self.offline_stop_hint(tab, p, cx) {
+            if let Some(hint) = tab.offline_stop_hint(p, cx) {
                 body = body.child(hint);
             }
             let turn = turn.id.clone();

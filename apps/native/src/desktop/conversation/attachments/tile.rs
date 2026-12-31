@@ -115,11 +115,9 @@ impl Conversation {
             number: number.map(|index| (index, Palette::current(cx))),
         }
     }
-}
-impl Desktop {
+
     pub(in crate::desktop) fn draft_tile(
         &self,
-        key: TabId,
         id: &str,
         label: String,
         index: usize,
@@ -140,25 +138,23 @@ impl Desktop {
             .rounded(px(8.))
             .overflow_hidden()
             .bg(p.code);
-        let tab = self.tabs[&key].read(cx);
-        if !self.submissions.read(cx).online
-            || self.closing()
+        if !self.services.submissions.read(cx).online
+            || self.closing(cx)
             || self.state(cx).covered()
-            || !self.visible_conversation(key, cx)
-            || self.attachment_open(cx)
-            || tab.archive.is_some()
+            || !self.visible_conversation(cx)
+            || self.state(cx).attachment
+            || self.archive.is_some()
             || id.is_empty()
-            || tab.session.as_deref().is_some_and(|session| {
-                !self.tabs[&key]
-                    .read(cx)
-                    .local_attachment_session(session, cx)
-            })
+            || self
+                .session
+                .as_deref()
+                .is_some_and(|session| !self.local_attachment_session(session, cx))
         {
             return frame.child(fallback);
         }
-        frame.child(self.tabs[&key].read(cx).image_tile(
+        frame.child(self.image_tile(
             Request::Draft {
-                session: tab.session.clone(),
+                session: self.session.clone(),
                 id: id.into(),
             },
             fallback,
@@ -166,7 +162,8 @@ impl Desktop {
             cx,
         ))
     }
-
+}
+impl Desktop {
     pub(in crate::desktop) fn detail_tile(
         &self,
         key: TabId,

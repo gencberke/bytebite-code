@@ -13,6 +13,7 @@ mod history_page;
 mod line;
 pub(super) use line::{duration, live_clock};
 mod message_copy;
+pub(super) use message_copy::copy_cancelled;
 pub(super) mod navigator;
 mod outcome;
 mod queue;
@@ -280,7 +281,7 @@ pub(super) type ViewCx<'a> = Context<'a, Conversation>;
 mod events;
 use bytebite_code_native_client::workspace_access::retry::Target as RetryTarget;
 pub(super) use events::Event;
-// Cross-tab and composer inputs for the next transcript paint. The window
+// Cross-tab and window inputs for the next paint. The window
 // validates the original targets again when the user acts.
 #[derive(Default)]
 pub(super) struct Controls {
@@ -292,9 +293,15 @@ pub(super) struct Controls {
     quotes: Vec<String>,
     retry: Option<std::rc::Rc<RetryTarget>>,
     recovery: Option<(restart::Target, Vec<restart::Choice>)>,
+    /// The Turn a second Escape would stop.
+    pub(super) armed: Option<String>,
+    pub(super) dropping: bool,
+    /// Where "Ask in side chat" would go. The inner None starts one.
+    side: Option<Option<String>>,
+    pub(super) import: Option<std::rc::Rc<external::Target>>,
 }
 impl Desktop {
-    fn transcript_controls(&self, key: TabId, cx: &Cx) -> Controls {
+    fn paint_controls(&self, key: TabId, cx: &Cx) -> Controls {
         let summary = self.summary(key, cx);
         let parent = summary.and_then(|s| s.side_chat_parent_id.as_deref());
         let quotes = parent
@@ -343,7 +350,27 @@ impl Desktop {
             quotes,
             retry: self.retry_target(key, cx).map(std::rc::Rc::new),
             recovery,
+            armed: self
+                .escape
+                .as_ref()
+                .and_then(|armed| armed.armed_turn(key))
+                .map(str::to_owned),
+            dropping: self.file_drag_over(key),
+            side: self.quote_side_target(key, cx),
+            import: self.import_target(key, cx).map(std::rc::Rc::new),
         }
+    }
+
+    pub(super) fn welcome(&self, key: TabId, width: f32, cx: &mut Cx) -> Div {
+        let controls = self.paint_controls(key, cx);
+        self.tabs[&key].update(cx, |tab, _| tab.controls = controls);
+        column()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .child(self.scene.clone())
+            .child(self.tab_content(key, width, cx))
     }
 }
 
@@ -351,6 +378,8 @@ impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut ViewCx) -> impl IntoElement {
         if self.archive.is_some() {
             self.archive_timeline(cx)
+        } else if self.session.is_none() {
+            self.welcome_content(self.width, window, cx)
         } else {
             self.transcript_body(self.width, window, cx)
         }
@@ -451,7 +480,7 @@ impl Desktop {
         }
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
-        let controls = self.transcript_controls(key, cx);
+        let controls = self.paint_controls(key, cx);
         let settled = self.tabs[&key].update(cx, |tab, _| {
             tab.controls = controls;
             tab.pages = self.pages.replies(key);
@@ -598,7 +627,10 @@ impl Desktop {
         if let Some(request) = request {
             foot = foot.child(request);
         }
-        let selection = self.selection_controls(key, cx);
+        let selection = self.tabs[&key].update(cx, |tab, cx| tab.selection_controls(cx));
+        let composer = self.side_composer(key, p, cx).unwrap_or_else(|| {
+            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., cx))
+        });
         let tab = self.tabs[&key].read(cx);
         if let Some(control) = tab.history.as_ref().map(|h| &h.control) {
             if control.extension_proposal.is_some() {
@@ -637,7 +669,7 @@ impl Desktop {
                 move |this, w, cx| this.read_fallback_control(key, w, cx),
             ));
         }
-        foot = foot.child(self.composer(key, width < 470., cx));
+        foot = foot.child(composer);
         if let Some(edit) = self.edit_stopped(key, cx) {
             foot = foot.child(edit);
         }

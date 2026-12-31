@@ -105,6 +105,7 @@ struct RetainedStop {
 
 struct Conversation {
     composers: std::rc::Rc<Composers>,
+    suggestions: Entity<Commands>,
     pages: pages::ReplyPages,
     controls: conversation::Controls,
     local_archive: Entity<LocalArchive>,
@@ -114,6 +115,8 @@ struct Conversation {
     width: f32,
     #[cfg(feature = "driver")]
     transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
+    #[cfg(feature = "driver")]
+    composer_renders: std::rc::Rc<std::cell::Cell<u64>>,
     editor: Editor,
     editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     // Archive membership never enters the active session snapshot.
@@ -289,7 +292,7 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
     #[cfg(feature = "driver")]
-    composer_renders: std::cell::Cell<u64>,
+    composer_renders: std::rc::Rc<std::cell::Cell<u64>>,
     details: Option<details::State>,
     sidebar_toggle: FocusHandle,
     escape_press: chrome::EscapePress,

@@ -128,6 +128,10 @@ impl WindowState {
             .flatten()
     }
 
+    pub fn shows(&self, key: TabId) -> bool {
+        self.layout.panes.iter().take(2).any(|p| p.current == key)
+    }
+
     pub fn other_tab(&self, tabs: &HashMap<TabId, Entity<Conversation>>) -> Option<TabId> {
         self.visible_tabs(tabs).find(|k| *k != self.active)
     }

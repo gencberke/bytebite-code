@@ -124,17 +124,17 @@ impl Saved {
     }
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn review_controls(&self, key: TabId, cx: &Cx) -> Vec<Stateful<Div>> {
-        let tab = self.tabs[&key].read(cx);
+impl Conversation {
+    pub(in crate::desktop) fn review_controls(&self, cx: &ViewCx) -> Vec<Stateful<Div>> {
+        let key = self.key;
         let p = Palette::current(cx);
-        let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
-        let editable = self.tab(key, cx).is_some_and(|t| !t.composer_read_only(cx))
-            && tab.archive.is_none()
-            && tab.sending.is_none()
-            && self.tabs[&key].read(cx).can_change_context(cx)
-            && !self.tab(key, cx).is_some_and(|t| t.editing_queue())
-            && !self.tab(key, cx).is_some_and(|t| t.editing_passage());
+        let entries: Rc<[ReviewComment]> = self.draft.comments.clone().into();
+        let editable = !self.composer_read_only(cx)
+            && self.archive.is_none()
+            && self.sending.is_none()
+            && self.can_change_context(cx)
+            && !self.editing_queue()
+            && !self.editing_passage();
         let excerpt = |text: &str| {
             text.chars()
                 .take(180)
@@ -144,8 +144,8 @@ impl Desktop {
         let mut controls = Vec::with_capacity(entries.len());
         for index in 0..entries.len() {
             let saved = Saved {
-                session: tab.session.clone(),
-                generation: tab.generation,
+                session: self.session.clone(),
+                generation: self.generation,
                 entries: entries.clone(),
                 index,
             };
@@ -183,7 +183,7 @@ impl Desktop {
                         format!("Edit {target}"),
                         p,
                         cx,
-                        move |this, w, cx| this.saved_comment(key, edit.clone(), false, w, cx),
+                        move |this, w, cx| this.saved_comment(edit.clone(), false, w, cx),
                     )
                     .px(px(8.))
                     .h(px(if comment.is_empty() { 28. } else { 44. }))
@@ -195,14 +195,13 @@ impl Desktop {
                     "x",
                     p,
                     cx,
-                    move |this, w, cx| this.saved_comment(key, saved.clone(), true, w, cx),
+                    move |this, w, cx| this.saved_comment(saved.clone(), true, w, cx),
                 )),
             );
         }
         controls
     }
-}
-impl Conversation {
+
     // Opening history is asynchronous, but make_tab restores the input and
     // draft synchronously. A newly opened target may still be loading.
     pub(in crate::desktop) fn save_quote(

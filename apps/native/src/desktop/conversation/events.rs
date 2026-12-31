@@ -40,8 +40,28 @@ pub(in crate::desktop) enum Event {
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
     Passage(String, selection::Choice),
     Navigate(navigator::Destination),
+    Submit,
+    Stop(String),
+    CheckDelivery,
+    FocusEditor,
+    CommentSaved,
+    Open(String),
+    Toggle(Popover),
+    Anchor(Bounds<Pixels>, SharedString),
+    Branch,
+    Environments,
+    Import(std::rc::Rc<external::Target>),
+    RetryEditor(std::rc::Rc<EditorAttempt>),
 }
 impl EventEmitter<Event> for Conversation {}
+impl MenuHost for Conversation {
+    fn menu_state(&self) -> &Entity<WindowState> {
+        &self.services.window_state
+    }
+    fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut ViewCx) {
+        cx.emit(Event::Anchor(bounds, name));
+    }
+}
 impl Conversation {
     pub(in crate::desktop) fn visible_conversation(&self, cx: &App) -> bool {
         self.state(cx).visible.contains(&self.key)
@@ -52,7 +72,9 @@ impl Conversation {
     pub(in crate::desktop) fn closing(&self, cx: &App) -> bool {
         self.services.submissions.read(cx).closing()
     }
-    pub(super) fn can_copy_conversation(&self, cx: &App) -> bool {
+    // Find is a small non-modal bar. The palette covers the conversation.
+    // Side chats can be visible even though they are not top-level tabs.
+    pub(in crate::desktop) fn can_copy_conversation(&self, cx: &App) -> bool {
         let state = self.state(cx);
         !self.closing(cx)
             && !state.conversation_replaced()
@@ -82,12 +104,6 @@ impl Conversation {
             || state.popover.is_some()
             || state.gallery
             || w.has_active_dialog(cx)
-    }
-    pub(super) fn copy_cancelled(&mut self, cx: &mut ViewCx) {
-        self.services
-            .notices
-            .first("Copy cancelled. Try again.".into(), cx);
-        cx.notify();
     }
     pub(in crate::desktop) fn file_link(
         &self,
@@ -188,9 +204,10 @@ impl Desktop {
                 if let Some(alternate) = send {
                     self.submit(key, *alternate, w, cx);
                 }
-                if self.tabs[&key]
-                    .update(cx, |tab, cx| tab.intake_target(w, cx))
-                    .is_some()
+                if self
+                    .tabs
+                    .get(&key)
+                    .is_some_and(|v| v.update(cx, |t, cx| t.intake_target(w, cx).is_some()))
                 {
                     self.focus_editor(w, cx);
                 }
@@ -229,7 +246,7 @@ impl Desktop {
             CancelWait(request, generation) => {
                 self.cancel_wait(request, Some((key, *generation)), w, cx)
             }
-            Passage(token, choice) => self.choose_passage(key, token, choice.clone(), w, cx),
+            Passage(token, choice) => self.quote_passage(key, token, choice, w, cx),
             Navigate(target) => self.load_destination(
                 key,
                 Some(target.position),
@@ -237,6 +254,30 @@ impl Desktop {
                 w,
                 cx,
             ),
+            Submit => self.submit(key, false, w, cx),
+            Stop(turn) => {
+                self.interrupt(key, turn, cx);
+                if self.state(cx).active == key
+                    && !self.tab(key, cx).is_some_and(|t| t.editing_queue())
+                {
+                    self.focus_editor(w, cx);
+                }
+            }
+            CheckDelivery => self.check_delivery(key, w, cx),
+            FocusEditor => self.focus_editor(w, cx),
+            CommentSaved => self.focus_main_after_quote(key, w, cx),
+            Open(session) => self.open(Some(session.clone()), false, w, cx),
+            Toggle(menu) => self.toggle(menu.clone(), w, cx),
+            Anchor(bounds, name) => self.anchor(*bounds, name.clone(), cx),
+            Branch => self.branch(key, false, w, cx),
+            Environments => self.environments(w, cx),
+            Import(target) => self.open_import(key, target, w, cx),
+            RetryEditor(attempt) => {
+                if !self.state(cx).covered() && self.state(cx).shows(key) {
+                    self.activate(key, w, cx);
+                    self.retry_editor(key, attempt, cx);
+                }
+            }
         }
     }
 }

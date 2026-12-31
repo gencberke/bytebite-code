@@ -105,6 +105,10 @@ fn with_skills(prefix: &str, text: String) -> Result<String, String> {
     })
 }
 
+pub(in crate::desktop) fn copy_cancelled(notices: &Entity<Notices>, cx: &mut App) {
+    notices.first("Copy cancelled. Try again.".into(), cx);
+}
+
 impl Desktop {
     pub(in crate::desktop) fn cancel_pending_copies(&mut self, cx: &mut Cx) {
         let mut interrupted = false;
@@ -116,13 +120,8 @@ impl Desktop {
         }
         interrupted |= crate::clipboard::cancel_pending(cx);
         if interrupted {
-            self.copy_cancelled(cx);
+            copy_cancelled(&self.notices, cx);
         }
-    }
-
-    pub(in crate::desktop) fn copy_cancelled(&mut self, cx: &mut Cx) {
-        self.notices.first("Copy cancelled. Try again.".into(), cx);
-        cx.notify();
     }
 }
 impl Conversation {
@@ -183,7 +182,7 @@ impl Conversation {
             // in flight in another pane. Never let that read win the race.
             let intent = crate::clipboard::CopyIntent::begin(cx);
             let Some(value) = source.resolve(this, w, cx).cloned() else {
-                this.copy_cancelled(cx);
+                copy_cancelled(&this.services.notices, cx);
                 return;
             };
             {
@@ -210,7 +209,7 @@ impl Conversation {
                 return;
             }
             let Some(visible) = lease.clone().filter(|lease| lease.upgrade().is_some()) else {
-                this.copy_cancelled(cx);
+                copy_cancelled(&this.services.notices, cx);
                 return;
             };
             let ticket = intent.clone();

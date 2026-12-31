@@ -182,6 +182,9 @@ impl Desktop {
         let view = cx.new(|cx| Conversation {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
             composers: self.composers.clone(),
+            suggestions: self.suggestions.clone(),
+            #[cfg(feature = "driver")]
+            composer_renders: self.composer_renders.clone(),
             pages: self.pages.replies(key),
             controls: Default::default(),
             local_archive: self.archive.clone(),
@@ -545,7 +548,7 @@ impl Desktop {
                 .get(&self.state(cx).active)
                 .is_some_and(|view| view.update(cx, |tab, _| tab.cancel_message_copies()))
             {
-                self.copy_cancelled(cx);
+                conversation::copy_cancelled(&self.notices, cx);
             }
             self.clear_selection_bar(self.state(cx).active, cx);
             self.branches.navigated();

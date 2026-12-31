@@ -1,5 +1,6 @@
 //! Session references are reserved trailing paragraphs in storage and on the
 //! wire. Only the message body belongs to the editor's cursor coordinates.
+use super::conversation::{Event, ViewCx};
 use super::*;
 use crate::commands::{split_session_references, with_session_reference};
 
@@ -37,66 +38,63 @@ fn remove(text: &str, index: usize, expected: &str) -> Option<String> {
     Some(next)
 }
 
-impl Desktop {
-    fn edit_reference(&mut self, key: TabId, id: &str, remove_at: Option<usize>, cx: &mut Cx) {
-        if self.state(cx).covered()
-            || self.closing()
-            || !self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
-        {
+impl Conversation {
+    fn edit_reference(&mut self, id: &str, remove_at: Option<usize>, cx: &mut ViewCx) {
+        if self.state(cx).covered() || self.closing(cx) || !self.state(cx).shows(self.key) {
             return;
         }
-        let Some(tab) = self.tab(key, cx) else {
-            return;
-        };
-        let input = tab.input.read(cx);
-        if tab.sending.is_some()
-            || !self.tabs[&key].read(cx).can_change_context(cx)
-            || tab.intake.busy()
+        let input = self.input.read(cx);
+        if self.sending.is_some()
+            || !self.can_change_context(cx)
+            || self.intake.busy()
             || input.is_composing()
-            || input.value().as_ref() != split_session_references(&tab.draft.text).0
+            || input.value().as_ref() != split_session_references(&self.draft.text).0
         {
-            self.notices.show(
+            self.services.notices.show(
                 "Finish editing or confirming delivery before changing session references.".into(),
                 cx,
             );
-            cx.notify();
+            self.changed(cx);
             return;
         }
         let text = if let Some(index) = remove_at {
-            remove(&tab.draft.text, index, id)
-        } else if !self.tab(key, cx).is_some_and(|t| t.is_side(cx))
+            remove(&self.draft.text, index, id)
+        } else if !self.is_side(cx)
             && self
+                .services
                 .model
                 .read(cx)
                 .session(id)
                 .is_some_and(|s| s.archive.is_none())
         {
-            with_session_reference(&tab.draft.text, id)
+            with_session_reference(&self.draft.text, id)
         } else {
             None
         };
         if let Some(text) = text {
-            self.tabs[&key].as_mut(cx).draft.text = text;
-            self.tabs[&key].update(cx, |tab, cx| tab.persist(cx));
-            cx.notify();
+            self.draft.text = text;
+            self.persist(cx);
+            self.changed(cx);
         }
     }
 
-    pub(in crate::desktop) fn reference_target(&self, key: TabId, body: Div, cx: &Cx) -> Div {
+    pub(in crate::desktop) fn reference_target(&self, body: Div, cx: &ViewCx) -> Div {
+        let key = self.key;
         let p = Palette::current(cx);
-        let (_, ids) = split_session_references(&self.tabs[&key].read(cx).draft.text);
-        let enabled = !self.tab(key, cx).is_some_and(|t| t.is_side(cx));
+        let (_, ids) = split_session_references(&self.draft.text);
+        let enabled = !self.is_side(cx);
         let mut content = column()
             .w_full()
             .gap(px(4.))
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<TabDrag>, _, cx| {
                 if e.bounds.contains(&e.event.position)
                     && this
+                        .services
                         .window_state
                         .update(cx, |state, _| state.layout.preview.take())
                         .is_some()
                 {
-                    cx.notify();
+                    this.changed(cx);
                 }
             }))
             .drag_over::<TabDrag>(move |style, drag, _, _| {
@@ -109,13 +107,13 @@ impl Desktop {
             .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
                 // A tab handle never splits a pane over its composer.
                 if let TabDrag::Sidebar(id) = drag {
-                    this.edit_reference(key, id, None, cx);
+                    this.edit_reference(id, None, cx);
                 }
             }));
         if !ids.is_empty() {
             let mut tray = row().flex_wrap().gap(px(4.));
             for (index, id) in ids.into_iter().enumerate() {
-                let title = self.model.read(cx).session(id).map_or_else(
+                let title = self.services.model.read(cx).session(id).map_or_else(
                     || format!("Unavailable session ({id})"),
                     |s| s.title.clone(),
                 );
@@ -123,14 +121,14 @@ impl Desktop {
                 let target = id.to_owned();
                 let remove = target.clone();
                 let mut chip = row().max_w_full().rounded(px(8.)).bg(p.selected).px(px(4.));
-                if self.model.read(cx).session(id).is_some() {
+                if self.services.model.read(cx).session(id).is_some() {
                     chip = chip.child(
                         action(
                             name,
                             format!("Open session {title}"),
                             p,
                             cx,
-                            move |this, w, cx| this.open(Some(target.clone()), false, w, cx),
+                            move |_, _, cx| cx.emit(Event::Open(target.clone())),
                         )
                         .flex_shrink(1.)
                         .child(mark("message-circle", 14., p.muted))
@@ -147,7 +145,7 @@ impl Desktop {
                             "x",
                             p,
                             cx,
-                            move |this, _, cx| this.edit_reference(key, &remove, Some(index), cx),
+                            move |this, _, cx| this.edit_reference(&remove, Some(index), cx),
                         )
                         .size(px(20.)),
                     ),

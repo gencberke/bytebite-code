@@ -91,7 +91,7 @@ impl Desktop {
                             }
                             interrupted |= crate::clipboard::cancel_pending(cx);
                             if interrupted {
-                                this.copy_cancelled(cx);
+                                conversation::copy_cancelled(&this.notices, cx);
                             }
                             this.recovery.backoff.gap(Instant::now());
                             this.disconnect_import(cx);
