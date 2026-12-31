@@ -10,6 +10,7 @@ Status: active
 [Package ownership and review](../reference/native-rust-ownership.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [View boundaries and private trial in step 5](native-rust-view-boundaries.md) ·
+[Structure phase before step 7](native-rust-structure.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
 **Goal.** Preserve 100% of the local desktop screens and interactions in ByteBite Code
@@ -230,7 +231,9 @@ Confirm the final names and split with the independent review.
 Then divide `Desktop` by responsibility as each workflow moves in step 4.
 Give every piece of state one owner. The window keeps layout, focus and
 composition. Add an abstraction only for a current need. Line counts are
-evidence of nothing by themselves and are never a target.
+evidence of nothing by themselves and are never a target. The later
+[structure phase](native-rust-structure.md#rules-for-every-slice) sets its
+own limit on growth.
 
 **Exit.** The packages build on the available hosts and the forbidden
 dependencies fail the check. Review the public API for indirect access.

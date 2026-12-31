@@ -17,6 +17,7 @@ link for who is working, what is next and what waits for acceptance.
 | Plan | Purpose |
 | --- | --- |
 | [Native Rust desktop](native-rust-desktop.md) | Preserve every 0.4.1-beta.1 surface and measure the native alternative before switching ([GEN-410](https://linear.app/gencberke/issue/GEN-410)). |
+| [Native structure](native-rust-structure.md) | Give native state and engine commands clear owners, delete the replaced paths and keep behavior unchanged. Between steps 6 and 7 ([GEN-410](https://linear.app/gencberke/issue/GEN-410)). |
 | [Native view boundaries](native-rust-view-boundaries.md) | Step 5 interlude. Measure native redraws and test recovery before the private daily trial ([GEN-410](https://linear.app/gencberke/issue/GEN-410)). |
 | [Resource stability](resource-stability.md) | Compare repeated sidebar and split-pane use before changing scheduling or cache limits ([GEN-395](https://linear.app/gencberke/issue/GEN-395)). |
 | [Remote access](remote-access.md) | Qualification and remaining evidence for the thirteen Remote capabilities ([GEN-380](https://linear.app/gencberke/issue/GEN-380)). |
