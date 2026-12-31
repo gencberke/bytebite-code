@@ -9,14 +9,14 @@ enum Offer {
 }
 
 #[derive(Clone, PartialEq)]
-struct Target {
+pub(in crate::desktop) struct Target {
     epoch: String,
     session: String,
     offer: Offer,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Choice {
+pub(in crate::desktop) enum Choice {
     Resume,
     Schedule,
     Cancel,
@@ -140,7 +140,7 @@ struct Refresh {
     _task: Task<()>,
 }
 
-fn refresh_at(name: String, at: i64, window: &mut Window, cx: &mut Cx) {
+fn refresh_at<V: 'static>(name: String, at: i64, window: &mut Window, cx: &mut Context<V>) {
     if !window.is_visible() {
         return;
     }
@@ -163,7 +163,7 @@ fn refresh_at(name: String, at: i64, window: &mut Window, cx: &mut Cx) {
 }
 
 impl Desktop {
-    fn recovery_target(&self, key: TabId, cx: &App) -> Option<Target> {
+    pub(super) fn recovery_target(&self, key: TabId, cx: &App) -> Option<Target> {
         let tab = self.tab(key, cx)?;
         let control = tab.control()?;
         let turn = control.latest_turn.as_ref()?;
@@ -205,7 +205,7 @@ impl Desktop {
         target.current(self.model.read(cx)).then_some(target)
     }
 
-    fn recovery_enabled(
+    pub(super) fn recovery_enabled(
         &self,
         key: Option<TabId>,
         target: &Target,
@@ -267,56 +267,80 @@ impl Desktop {
         let target = target.clone();
         let name = format!("recovery-{key:?}-{}-{label}", target.session);
         button(name, label, p, cx, move |this, _, cx| {
-            if !this.recovery_enabled(key, &target, choice, cx) {
-                return;
-            }
-            let current = match key {
-                Some(key)
-                    if !this.state(cx).covered()
-                        && this.visible_conversation(key, cx)
-                        && !this.attachment_open(cx)
-                        && !this.pages.is_expanded() =>
-                {
-                    this.recovery_target(key, cx)
-                }
-                None if choice == Choice::Cancel && target.current(this.model.read(cx)) => {
-                    Some(target.clone())
-                }
-                _ => None,
-            };
-            let Some(command) =
-                current.and_then(|current| target.command(&current, choice, now_ms()))
-            else {
-                return;
-            };
-            let token = command.id().to_owned();
-            if this.submissions.send(Purpose::Restart, command, cx) {
-                this.restarts.pending.insert(token, target.clone());
-            }
+            this.run_recovery(key, &target, choice, cx)
         })
         .border_1()
         .border_color(p.border)
         .into_any_element()
     }
-
+    pub(super) fn run_recovery(
+        &mut self,
+        key: Option<TabId>,
+        target: &Target,
+        choice: Choice,
+        cx: &mut Cx,
+    ) {
+        if !self.recovery_enabled(key, &target, choice, cx) {
+            return;
+        }
+        let current = match key {
+            Some(key)
+                if !self.state(cx).covered()
+                    && self.visible_conversation(key, cx)
+                    && !self.attachment_open(cx)
+                    && !self.pages.is_expanded() =>
+            {
+                self.recovery_target(key, cx)
+            }
+            None if choice == Choice::Cancel && target.current(self.model.read(cx)) => {
+                Some(target.clone())
+            }
+            _ => None,
+        };
+        let Some(command) = current.and_then(|current| target.command(&current, choice, now_ms()))
+        else {
+            return;
+        };
+        let token = command.id().to_owned();
+        if self.submissions.send(Purpose::Restart, command, cx) {
+            self.restarts.pending.insert(token, target.clone());
+        }
+    }
+}
+impl Conversation {
     pub(super) fn recovery_notice(
         &self,
-        key: TabId,
         turn: &TurnOverview,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
+        let key = self.key;
         if !(turn.status == TurnStatus::Interrupted
             || turn.status == TurnStatus::Failed && turn.limit.is_some())
         {
             return None;
         }
-        let target = self.recovery_target(key, cx)?;
+        let (target, enabled) = self.controls.recovery.as_ref()?;
         let p = Palette::current(cx);
         let now = now_ms();
         let mut body = column().gap(px(5.)).w_full();
         let mut controls = row().flex_wrap().gap(px(6.));
-        let button = |choice, label| self.recovery_button(Some(key), &target, choice, label, cx);
+        let button = |choice: Choice, label: &'static str| {
+            if !enabled.contains(&choice) || !target.permits(choice, now_ms()) {
+                return caption(label, p)
+                    .opacity(0.65)
+                    .px(px(9.))
+                    .into_any_element();
+            }
+            let target = target.clone();
+            let name = format!("recovery-{:?}-{}-{label}", Some(key), target.session);
+            button(name, label, p, cx, move |_, _, cx| {
+                cx.emit(Event::Recover(target.clone(), choice))
+            })
+            .border_1()
+            .border_color(p.border)
+            .into_any_element()
+        };
         match &target.offer {
             Offer::Restart(r) if r.turn_id == turn.id && turn.session_id == target.session => {
                 body = body
@@ -336,7 +360,7 @@ impl Desktop {
                 }
             }
             Offer::Limit(l, _) if l.turn_id == turn.id && turn.session_id == target.session => {
-                let summary = self.summary(key, cx)?;
+                let summary = self.summary(cx)?;
                 let armed = l.auto_resume_at_ms.is_some();
                 let paused = summary.queue.paused && !summary.queue.entries.is_empty();
                 let label = match (paused, armed) {
@@ -388,7 +412,8 @@ impl Desktop {
         }
         Some(body.child(controls))
     }
-
+}
+impl Desktop {
     pub(in crate::desktop) fn restart_alert(&mut self, w: &mut Window, cx: &mut Cx) -> Option<Div> {
         self.restarts
             .pending

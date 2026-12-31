@@ -8,18 +8,17 @@ pub(super) fn unsaved_message(turn: &TurnOverview, p: Palette) -> Option<Div> {
         .then(|| caption("Unfinished message content was not saved.", p).text_color(faint(p)))
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn failure_notice(
         &self,
-        key: TabId,
         turn: &TurnOverview,
         shows_limit: bool,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
         let error = turn.error.as_ref()?;
         let revision = Revision::Error(error.text_ref.clone(), error.byte_length.clone());
-        let scope = Scope::new(self, key, turn, revision, cx)?;
+        let scope = Scope::new(self, turn, revision)?;
         let p = transcript(Palette::current(cx));
         let detail = turn.failure_detail.as_deref().filter(|s| !s.is_empty());
         let mut body = column()
@@ -77,7 +76,7 @@ impl Desktop {
                         .p(px(8.))
                         .text_size(px(p.code_size))
                         .font_family(
-                            theme::Fonts::from_settings(&self.model.read(cx).settings)
+                            theme::Fonts::from_settings(&self.services.model.read(cx).settings)
                                 .code
                                 .families[0],
                         )

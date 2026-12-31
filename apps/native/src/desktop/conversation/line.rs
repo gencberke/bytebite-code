@@ -96,7 +96,7 @@ struct Clock {
     _visibility: gpui::Subscription,
 }
 
-pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut Cx) {
+pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut App) {
     window.use_keyed_state(name, cx, Clock::new);
 }
 
@@ -130,22 +130,22 @@ impl Clock {
     }
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn turn_line(
         &self,
-        key: TabId,
         turn: &TurnOverview,
         fold: String,
         expanded: bool,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> AnyElement {
+        let key = self.key;
         let p = transcript(Palette::current(cx));
         let live = turn.status.is_active();
         let mut text = match turn.status {
             TurnStatus::Working
                 if self
-                    .summary(key, cx)
+                    .summary(cx)
                     .and_then(|s| s.worktree.as_ref())
                     .is_some_and(|t| {
                         t.state == bytebite_code_contracts::SessionWorktreeState::Provisioning
@@ -160,10 +160,7 @@ impl Desktop {
             TurnStatus::Failed => "Failed",
         }
         .to_owned();
-        let current = self.tabs[&key]
-            .read(cx)
-            .active_turn()
-            .is_some_and(|t| t.id == turn.id);
+        let current = self.active_turn().is_some_and(|t| t.id == turn.id);
         if live && current && turn.settled_at_ms.is_none() {
             live_clock(format!("clock-{key}-{}", turn.id), window, cx);
         }
@@ -187,7 +184,7 @@ impl Desktop {
             let model = &turn.model_id.preview;
             if !model.is_empty() {
                 let label = self
-                    .check(key, cx)
+                    .check(cx)
                     .and_then(|c| c.availability.as_ref())
                     .and_then(|a| a.models.iter().find(|m| m.id == *model))
                     .map_or(model, |m| &m.label);
@@ -231,7 +228,7 @@ impl Desktop {
             ..p
         };
         action(fold.clone(), text, quiet, cx, move |this, _, cx| {
-            this.fold(key, &fold, cx)
+            this.fold(&fold, cx)
         })
         .self_start()
         .max_w_full()
@@ -293,7 +290,6 @@ impl Desktop {
         .into_any_element()
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{TokenCounts, count, duration, usage};

@@ -143,22 +143,19 @@ struct Source {
 }
 
 pub(super) fn details(
-    d: &Desktop,
+    d: &Conversation,
     key: TabId,
     session: &str,
     task: &BackgroundTask,
     window: &mut Window,
-    cx: &mut Cx,
+    cx: &mut ViewCx,
 ) -> Div {
     let p = transcript(Palette::current(cx));
-    let Some(tab) = d
-        .tab(key, cx)
-        .filter(|t| t.session.as_deref() == Some(session))
-    else {
+    let Some(tab) = Some(d).filter(|t| t.session.as_deref() == Some(session)) else {
         return div();
     };
-    let epoch = &d.model.read(cx).snapshot.epoch;
-    if !d.visible_conversation(key, cx)
+    let epoch = &d.services.model.read(cx).snapshot.epoch;
+    if !d.visible_conversation(cx)
         || task.id.is_empty()
         || !tab
             .history
@@ -167,8 +164,8 @@ pub(super) fn details(
     {
         return div();
     }
-    let poll = d.submissions.read(cx).online
-        && !d.closing()
+    let poll = d.services.submissions.read(cx).online
+        && !d.closing(cx)
         && !tab.loading.behind
         && matches!(task.state, Status::Running)
         && task.output_while_running;
@@ -198,7 +195,7 @@ pub(super) fn details(
     }
     let command = task.kind == BackgroundTaskKind::Command;
     let source = Source {
-        engine: d.host.workspace.clone(),
+        engine: d.workspace.clone(),
         session: session.into(),
         task: task.id.clone(),
         command,
@@ -313,13 +310,11 @@ pub(super) fn details(
             move |s, w, cx| {
                 if !w.is_window_active()
                     || !w.is_visible()
-                    || !s.can_copy_conversation(key, cx)
-                    || s.model.read(cx).snapshot.epoch != epoch
-                    || !s.tab(key, cx).is_some_and(|t| {
-                        t.generation == generation
-                            && t.session.as_ref() == Some(&session)
-                            && t.opening.is_none()
-                    })
+                    || !s.can_copy_conversation(cx)
+                    || s.services.model.read(cx).snapshot.epoch != epoch
+                    || !(s.generation == generation
+                        && s.session.as_ref() == Some(&session)
+                        && s.opening.is_none())
                 {
                     return;
                 }
@@ -337,7 +332,7 @@ pub(super) fn details(
                 let literal = tools::output_prefix(value.dropped) + &value.output.tail;
                 let intent = crate::clipboard::CopyIntent::begin(cx);
                 if let Err(error) = intent.write(literal, cx) {
-                    s.notices.first(error, cx);
+                    s.services.notices.first(error, cx);
                     cx.notify();
                 }
             },

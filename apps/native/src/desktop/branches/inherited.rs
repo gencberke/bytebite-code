@@ -1,6 +1,7 @@
 //! A fork reads one visible page of its source at a time. Inherited
 //! messages never mount a source composer, control or live event stream.
 use super::*;
+use crate::desktop::conversation::ViewCx;
 use bytebite_code_contracts::{HistoryItemCollection, HistoryWindow, SessionFork};
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use source::{Failure, Page, Place, Source};
@@ -8,7 +9,7 @@ use source::{Failure, Page, Place, Source};
 mod attachment;
 mod source;
 
-pub(super) struct Reading {
+pub(in crate::desktop) struct Reading {
     place: Place,
     ticket: String,
     generation: u64,
@@ -44,81 +45,82 @@ impl Desktop {
             ));
             self.notices.show("This session was deleted.".into(), cx);
         }
-        self.branches
-            .inherited
-            .retain(|_, r| !r.place.source.contains(session));
+        for view in self.tabs.values() {
+            if view
+                .read(cx)
+                .conversation
+                .inherited
+                .as_ref()
+                .is_some_and(|r| r.place.source.contains(session))
+            {
+                view.as_mut(cx).conversation.inherited = None;
+            }
+        }
     }
 
-    pub(in crate::desktop) fn retain_inherited(&mut self, cx: &App) {
+    pub(in crate::desktop) fn retain_inherited(&mut self, cx: &mut App) {
         let visible = self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>();
         let hidden = self.state(cx).covered() || !self.submissions.read(cx).online;
-        self.branches.inherited.retain(|key, r| {
-            !hidden
-                && visible.contains(key)
-                && self
-                    .tabs
-                    .get(key)
-                    .map(|v| v.read(cx))
-                    .is_some_and(|tab| tab.generation == r.generation)
-        });
+        for (key, view) in &self.tabs {
+            let tab = view.read(cx);
+            if let Some(r) = &tab.conversation.inherited
+                && (hidden || !visible.contains(key) || tab.generation != r.generation)
+            {
+                view.as_mut(cx).conversation.inherited = None;
+            }
+        }
     }
-
-    fn source_current(&self, key: TabId, source: &Source, cx: &App) -> bool {
-        self.submissions.read(cx).online
+}
+impl Conversation {
+    fn source_current(&self, source: &Source, cx: &App) -> bool {
+        self.services.submissions.read(cx).online
             && !self.state(cx).covered()
-            && self.state(cx).visible_tabs(&self.tabs).any(|id| id == key)
-            && self
-                .summary(key, cx)
-                .is_some_and(|row| source.matches(row, &self.model.read(cx).snapshot.epoch))
-            && source.visible(self.model.read(cx))
-            && self.tab(key, cx).is_some_and(|tab| {
-                tab.opening.is_none()
-                    && tab.history.as_ref().is_some_and(|h| {
-                        h.control.epoch == self.model.read(cx).snapshot.epoch
-                            && source.matches(&h.control.summary, &h.control.epoch)
-                            && tab.session.as_ref() == Some(&h.control.session_id)
-                            && h.before.is_none()
-                            && h.turns.first().is_none_or(|t| t.position == 0)
-                    })
+            && self.visible_conversation(cx)
+            && self.summary(cx).is_some_and(|row| {
+                source.matches(row, &self.services.model.read(cx).snapshot.epoch)
             })
+            && source.visible(self.services.model.read(cx))
+            && (self.opening.is_none()
+                && self.history.as_ref().is_some_and(|h| {
+                    h.control.epoch == self.services.model.read(cx).snapshot.epoch
+                        && source.matches(&h.control.summary, &h.control.epoch)
+                        && self.session.as_ref() == Some(&h.control.session_id)
+                        && h.before.is_none()
+                        && h.turns.first().is_none_or(|t| t.position == 0)
+                }))
     }
 
-    fn reading(&self, key: TabId, cx: &App) -> Option<&Reading> {
-        let r = self.branches.inherited.get(&key)?;
-        (self.tab(key, cx)?.generation == r.generation
-            && self.source_current(key, &r.place.source, cx))
-        .then_some(r)
+    fn reading(&self, cx: &App) -> Option<&Reading> {
+        let r = self.conversation.inherited.as_ref()?;
+        (self.generation == r.generation && self.source_current(&r.place.source, cx)).then_some(r)
     }
 
-    fn read_inherited(&mut self, key: TabId, place: Place, expected: Option<&str>, cx: &mut Cx) {
-        if !self.source_current(key, &place.source, cx)
+    fn read_inherited(&mut self, place: Place, expected: Option<&str>, cx: &mut ViewCx) {
+        if !self.source_current(&place.source, cx)
             || place.position > place.source.anchor().position
-            || self.reading(key, cx).map(|r| r.ticket.as_str()) != expected
+            || self.reading(cx).map(|r| r.ticket.as_str()) != expected
         {
             return;
         }
         let ticket = id();
         let lease = Arc::new(());
         let weak = Arc::downgrade(&lease);
-        let listed = place.source.listed(self.model.read(cx));
-        let engine = self.host.workspace.clone();
-        self.branches.inherited.insert(
-            key,
-            Reading {
-                place: place.clone(),
-                ticket: ticket.clone(),
-                generation: self.tabs[&key].read(cx).generation,
-                content: None,
-                lease,
-                preview: None,
-            },
-        );
+        let listed = place.source.listed(self.services.model.read(cx));
+        let engine = self.workspace.clone();
+        self.conversation.inherited = Some(Reading {
+            place: place.clone(),
+            ticket: ticket.clone(),
+            generation: self.generation,
+            content: None,
+            lease,
+            preview: None,
+        });
         let job = tokio::task::spawn_blocking(move || place.read(&engine, listed, weak));
         cx.spawn(async move |this, cx| {
             let result = job.await.unwrap_or(Err(Failure::Unavailable));
             let _ = this.update(cx, |this, cx| {
-                if this.reading(key, cx).is_some_and(|r| r.ticket == ticket) {
-                    this.branches.inherited.get_mut(&key).unwrap().content = Some(result);
+                if this.reading(cx).is_some_and(|r| r.ticket == ticket) {
+                    this.conversation.inherited.as_mut().unwrap().content = Some(result);
                     cx.notify();
                 }
             });
@@ -129,24 +131,25 @@ impl Desktop {
 
     pub(in crate::desktop) fn inherited_view(
         &self,
-        key: TabId,
+
         p: Palette,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
-        let root = self.summary(key, cx)?;
-        let first = Source::start(root, self.model.read(cx))?;
-        if !first.visible(self.model.read(cx)) {
+        let key = self.key;
+        let root = self.summary(cx)?;
+        let first = Source::start(root, self.services.model.read(cx))?;
+        if !first.visible(self.services.model.read(cx)) {
             return Some(caption("The original fork point could not be verified.", p));
         }
-        if !self.source_current(key, &first, cx) {
+        if !self.source_current(&first, cx) {
             return None;
         }
-        let Some(reading) = self.reading(key, cx) else {
+        let Some(reading) = self.reading(cx) else {
             // A virtual list may lay out earlier turns beyond its viewport.
             // Start only after the first own turn's marker is actually painted.
             let weak = cx.weak_entity();
-            let generation = self.tabs[&key].read(cx).generation;
+            let generation = self.generation;
             return Some(
                 caption("Loading source turn…", p).relative().child(
                     canvas(
@@ -159,10 +162,8 @@ impl Desktop {
                             }
                             window.defer(cx, move |_, cx| {
                                 let _ = weak.update(cx, |s, cx| {
-                                    if s.tab(key, cx)
-                                        .is_some_and(|tab| tab.generation == generation)
-                                    {
-                                        s.read_inherited(key, first.first_page(), None, cx);
+                                    if s.generation == generation {
+                                        s.read_inherited(first.first_page(), None, cx);
                                     }
                                 });
                             });
@@ -183,7 +184,11 @@ impl Desktop {
             .and_then(|parent| {
                 source.parent(
                     parent,
-                    self.model.read(cx).session(&parent.source_id).is_some(),
+                    self.services
+                        .model
+                        .read(cx)
+                        .session(&parent.source_id)
+                        .is_some(),
                 )
             });
         let action_for = |name: &'static str, glyph: &'static str, step: Place| {
@@ -195,11 +200,11 @@ impl Desktop {
                 p,
                 cx,
                 move |s, _, cx| {
-                    s.read_inherited(key, step.clone(), Some(&ticket), cx);
+                    s.read_inherited(step.clone(), Some(&ticket), cx);
                 },
             )
         };
-        let navigate = |cx: &Cx, name: &'static str, step: Place| {
+        let navigate = |cx: &ViewCx, name: &'static str, step: Place| {
             let ticket = reading.ticket.clone();
             button(
                 format!("source-{key}-{name}"),
@@ -207,7 +212,7 @@ impl Desktop {
                 p,
                 cx,
                 move |s, _, cx| {
-                    s.read_inherited(key, step.clone(), Some(&ticket), cx);
+                    s.read_inherited(step.clone(), Some(&ticket), cx);
                 },
             )
         };
@@ -269,9 +274,8 @@ impl Desktop {
                             .p(px(8.))
                             .child(text.clone());
                         for attachment in item.attachments.iter().flatten() {
-                            bubble = bubble.child(
-                                self.inherited_attachment(key, reading, item, attachment, p, cx),
-                            );
+                            bubble = bubble
+                                .child(self.inherited_attachment(reading, item, attachment, p, cx));
                         }
                         for skill in item.skills.iter().flatten() {
                             bubble = bubble.child(caption(skill.name.clone(), p));
@@ -311,7 +315,7 @@ impl Desktop {
                 );
             }
             let mut marker = row().gap(px(6.)).child(mark("git-fork", 14., p.muted));
-            let listed = self.model.read(cx).session(&anchor.source_id);
+            let listed = self.services.model.read(cx).session(&anchor.source_id);
             let title = listed.map_or(&page.relative.title, |s| &s.title);
             marker = marker.child(caption(format!("Forked from {title}"), p).truncate());
             let ticket = reading.ticket.clone();
@@ -321,36 +325,14 @@ impl Desktop {
                 "Open",
                 p,
                 cx,
-                move |s, w, cx| {
-                    let Some(reading) = s.reading(key, cx).filter(|r| {
-                        r.ticket == ticket
-                            && r.page().is_some()
-                            && r.place.source.anchor().source_id == dest
-                    }) else {
-                        return;
-                    };
-                    if let Some(row) = s.model.read(cx).session(&dest) {
-                        if row.archive.is_none() {
-                            s.open(Some(dest.clone()), true, w, cx);
-                        }
-                        return;
-                    }
-                    let ticket = reading.ticket.clone();
-                    s.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
-                        let Some(reading) = s.reading(key, cx).filter(|r| r.ticket == ticket)
-                        else {
-                            return;
-                        };
-                        let source = &reading.place.source;
-                        if source.accepts(source.anchor(), &control.summary) {
-                            s.open_archived_relative(&control, w, cx);
-                        } else {
-                            s.notices
-                                .show("Could not verify the original session.".into(), cx);
-                        }
-                    });
+                move |_, _, cx| {
+                    cx.emit(conversation::Event::OpenSource(
+                        ticket.clone(),
+                        dest.clone(),
+                    ))
                 },
             ));
+
             view = view.child(controls).child(body).child(marker);
         } else {
             let mut line = row().gap(px(5.));
@@ -375,5 +357,45 @@ impl Desktop {
             view = view.child(line);
         }
         Some(view.child(separator(p)))
+    }
+}
+impl Desktop {
+    pub(in crate::desktop) fn open_source(
+        &mut self,
+        key: TabId,
+        ticket: String,
+        dest: String,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let s = self;
+        let Some(reading) = s.tab(key, cx).and_then(|t| t.reading(cx)).filter(|r| {
+            r.ticket == ticket && r.page().is_some() && r.place.source.anchor().source_id == dest
+        }) else {
+            return;
+        };
+        if let Some(row) = s.model.read(cx).session(&dest) {
+            if row.archive.is_none() {
+                s.open(Some(dest.clone()), true, w, cx);
+            }
+            return;
+        }
+        let ticket = reading.ticket.clone();
+        s.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
+            let Some(reading) = s
+                .tab(key, cx)
+                .and_then(|t| t.reading(cx))
+                .filter(|r| r.ticket == ticket)
+            else {
+                return;
+            };
+            let source = &reading.place.source;
+            if source.accepts(source.anchor(), &control.summary) {
+                s.open_archived_relative(&control, w, cx);
+            } else {
+                s.notices
+                    .show("Could not verify the original session.".into(), cx);
+            }
+        });
     }
 }

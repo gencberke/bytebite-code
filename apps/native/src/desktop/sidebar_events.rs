@@ -183,6 +183,16 @@ impl Desktop {
             .visible_tabs(&self.tabs)
             .any(|key| self.tabs[&key].read(cx).media.read(cx).gallery_open());
         let find = self.visible_find(cx);
+        let visible: Vec<_> = state
+            .visible_tabs(&self.tabs)
+            .flat_map(|key| std::iter::once(key).chain(self.side_of(key, cx)))
+            .filter(|key| self.visible_conversation(*key, cx))
+            .collect();
+        let active_views = visible
+            .iter()
+            .copied()
+            .filter(|key| self.active_conversation(*key, cx))
+            .collect();
         let session = tab.and_then(|t| t.session.clone());
         let draft = tab.is_some_and(|t| t.session.is_none());
         let archive =
@@ -201,6 +211,10 @@ impl Desktop {
             s.reader = reader;
             s.navigation_revision = self.navigation.revision;
             s.find = find;
+            s.visible = visible;
+            s.active_views = active_views;
+            s.checkout = self.checkout.is_some();
+            s.page_expanded = self.pages.is_expanded();
             s.attachment = attachment;
             s.expanded = expanded;
             s.gallery = gallery;

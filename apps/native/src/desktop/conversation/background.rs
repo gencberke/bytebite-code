@@ -77,8 +77,9 @@ pub(super) fn standalone(item: &HistoryItem) -> bool {
 }
 
 impl Conversation {
-    pub(in crate::desktop) fn reveal_task(&mut self, key: TabId, origin: Origin, position: u32) {
-        self.expanded.insert(disclosure(key, &origin.address.turn));
+    pub(in crate::desktop) fn reveal_task(&mut self, origin: Origin, position: u32) {
+        self.expanded
+            .insert(disclosure(self.key, &origin.address.turn));
         self.conversation.navigator.choose(position);
         self.conversation.navigator.task = Some(origin);
     }
@@ -144,7 +145,7 @@ impl Desktop {
         {
             self.tabs[&key].update(cx, |tab, _| {
                 tab.cancel_loading();
-                tab.reveal_task(key, origin, position);
+                tab.reveal_task(origin, position);
                 tab.list.set_follow_mode(FollowMode::Normal);
                 tab.list.scroll_to(ListOffset {
                     item_ix: index,
@@ -179,7 +180,7 @@ impl Desktop {
         (task.located && task.focus.is_focused(w)).then_some(&task.address.task)
     }
 
-    fn locate_task(
+    pub(super) fn locate_task(
         &mut self,
         key: TabId,
         focus: &FocusHandle,
@@ -229,16 +230,15 @@ impl Desktop {
         focus.focus(w, cx);
         cx.notify();
     }
-
+}
+impl Conversation {
     fn task_focus(
         &self,
-        key: TabId,
         task: &BackgroundTask,
         button: Stateful<Div>,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Stateful<Div> {
-        let Some(origin) = self.tabs[&key]
-            .read(cx)
+        let Some(origin) = self
             .conversation
             .navigator
             .task
@@ -253,9 +253,8 @@ impl Desktop {
             button.relative().child(
                 canvas(
                     move |bounds, w, _| {
-                        w.on_next_frame(move |w, cx| {
-                            let _ =
-                                owner.update(cx, |s, cx| s.locate_task(key, &focus, bounds, w, cx));
+                        w.on_next_frame(move |_, cx| {
+                            let _ = owner.update(cx, |_, cx| cx.emit(Event::Locate(focus, bounds)));
                         });
                     },
                     |_, _, _, _| (),
@@ -266,7 +265,6 @@ impl Desktop {
         })
     }
 }
-
 pub(super) fn by_item<'a>(h: &'a History, turn: &str) -> HashMap<&'a str, Vec<&'a BackgroundTask>> {
     let mut tasks = HashMap::<_, Vec<_>>::new();
     for task in h.tasks.headers() {
@@ -293,7 +291,7 @@ fn end(reason: bytebite_code_contracts::BackgroundTaskEnd, code: Option<i32>) ->
 }
 
 impl Desktop {
-    fn stop_from_history(&mut self, key: TabId, address: &Address, cx: &mut Cx) {
+    pub(super) fn stop_from_history(&mut self, key: TabId, address: &Address, cx: &mut Cx) {
         if !self.submissions.read(cx).online
             || self.closing()
             || self.switching_peer
@@ -326,29 +324,31 @@ impl Desktop {
             cx,
         );
     }
-
+}
+impl Conversation {
     pub(super) fn background_row(
         &self,
-        key: TabId,
         task: &BackgroundTask,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
-        let tab = self.tabs[&key].read(cx);
-        let h = tab.history.clone().unwrap();
+        let key = self.key;
+
+        let h = self.history.as_ref().unwrap();
         let session = &h.control.session_id;
         let p = transcript(Palette::current(cx));
         let fold = format!("task-disclosure-{key}-{}", task.id);
-        let open = tab.expanded.contains(&fold);
+        let open = self.expanded.contains(&fold);
         let pending = self
+            .services
             .submissions
             .read(cx)
             .task_stops
             .pending(session, &task.id);
-        let can_stop = self.submissions.read(cx).online
-            && !self.closing()
-            && !tab.loading.behind
-            && tab.archive.is_none()
+        let can_stop = self.services.submissions.read(cx).online
+            && !self.closing(cx)
+            && !self.loading.behind
+            && self.archive.is_none()
             && !pending
             && task.state.can_request_stop();
         let mut failed = false;
@@ -389,15 +389,7 @@ impl Desktop {
             p,
             cx,
             move |this, _, cx| {
-                if let Some(view) = this.tabs.get(&key) {
-                    view.update(cx, |tab, _| {
-                        if !tab.expanded.remove(&fold) {
-                            tab.expanded.insert(fold.clone());
-                        }
-                    });
-
-                    cx.notify();
-                }
+                this.fold(&fold, cx);
             },
         )
         .aria_expanded(open)
@@ -435,7 +427,7 @@ impl Desktop {
             .w_full()
             .relative()
             .group("task-activity")
-            .child(self.task_focus(key, task, button, cx));
+            .child(self.task_focus(task, button, cx));
         if can_stop && let (Some(turn), Some(item)) = (&task.turn_id, &task.item_id) {
             let address = Address {
                 epoch: h.control.epoch.clone(),
@@ -451,7 +443,7 @@ impl Desktop {
                     "stop-circle",
                     p,
                     cx,
-                    move |s, _, cx| s.stop_from_history(key, &address, cx),
+                    move |_, _, cx| cx.emit(Event::StopTask(address.clone())),
                 )
                 .absolute()
                 .right(px(24.))

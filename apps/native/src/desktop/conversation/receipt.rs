@@ -38,23 +38,21 @@ fn shows_answers(request: &HistoryRequest) -> bool {
         && (request.status == RequestStatus::Resolved || request.has_answers)
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn history_receipts(
         &self,
-        key: TabId,
         turn: &TurnOverview,
         requests: &[HistoryRequest],
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
-        let tab = self.tabs[&key].read(cx);
-        let Some(history) = &tab.history else {
+        let Some(history) = &self.history else {
             return div();
         };
         let Some(sequence) = history.request_sequence(&turn.id) else {
             return div();
         };
-        let Some(scope) = Scope::new(self, key, turn, Revision::Requests(sequence), cx) else {
+        let Some(scope) = Scope::new(self, turn, Revision::Requests(sequence)) else {
             return div();
         };
         // Live updates can insert sparse rows beyond the opening page. Only
@@ -87,7 +85,7 @@ impl Desktop {
         scope: &Scope,
         requests: &[HistoryRequest],
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let mut body = column().w_full().gap(px(4.));
         let questions = requests.iter().filter(|r| shows_answers(r)).count();
@@ -111,7 +109,7 @@ impl Desktop {
         request: &HistoryRequest,
         selected: Option<&Entity<Option<String>>>,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let p = transcript(Palette::current(cx));
         let mut body = column()
@@ -205,7 +203,7 @@ impl Desktop {
         answer: &HistoryQuestionAnswer,
         selected: Option<&Entity<Option<String>>>,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let mut body = column().w_full();
         if let Some(header) = &answer.header {
@@ -257,9 +255,12 @@ impl Desktop {
         }
         body
     }
-
+}
+impl Desktop {
     // Avoid a 100 x 100 fan-out of reads for a single expanded Turn. Large
     // groups keep just one sibling's nested collection mounted at a time.
+}
+impl Conversation {
     fn receipt_children(
         &self,
         scope: &Scope,
@@ -267,8 +268,8 @@ impl Desktop {
         child: &str,
         name: &str,
         window: &mut Window,
-        cx: &mut Cx,
-        render: impl FnOnce(&mut Window, &mut Cx) -> Div,
+        cx: &mut ViewCx,
+        render: impl FnOnce(&mut Window, &mut ViewCx) -> Div,
     ) -> Div {
         let Some(selected) = selected.cloned() else {
             return render(window, cx);
@@ -296,7 +297,7 @@ impl Desktop {
         prefix: &str,
         code: bool,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let p = transcript(Palette::current(cx));
         let id = format!(
@@ -324,7 +325,7 @@ impl Desktop {
                 .flex_none()
                 .when(code, |el| {
                     el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&self.model.read(cx).settings)
+                        theme::Fonts::from_settings(&self.services.model.read(cx).settings)
                             .code
                             .families[0],
                     )
@@ -382,7 +383,6 @@ impl Desktop {
         body
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

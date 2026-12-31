@@ -297,7 +297,7 @@ impl Desktop {
                             &self.model.read(cx).snapshot.epoch,
                             self.model.read(cx).snapshot.sequence,
                         );
-                        if let Some(history) = tab.history_mut() {
+                        if let Some(history) = tab.history.as_mut() {
                             // Never offer Stop from an old roster during recovery,
                             // including if the replacement transcript fails.
                             history.tasks.accept(None);

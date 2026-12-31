@@ -33,15 +33,15 @@ fn count(value: u64) -> String {
     digits
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn append_turn_changes(
         &self,
         mut body: Div,
-        key: TabId,
         turn: &TurnOverview,
         width: f32,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Div {
+        let key = self.key;
         let Some(TurnChanges::Measured {
             file_count,
             additions,
@@ -55,9 +55,9 @@ impl Desktop {
         };
         let p = transcript(Palette::current(cx));
         // The Side reader has no independent Files destination.
-        let side = !files.is_empty() && self.is_side(key, cx);
+        let side = !files.is_empty() && self.is_side(cx);
         if !files.is_empty() && !side {
-            body = body.child(self.turn_files(key, turn, files, width, cx));
+            body = body.child(self.turn_files(turn, files, width, cx));
         }
         let title = if side {
             let count = *file_count as usize + files.len();
@@ -91,7 +91,7 @@ impl Desktop {
                 spoken.push_str(&format!(", {} removed", count(*deletions)));
             }
             let session = turn.session_id.clone();
-            let generation = self.tabs[&key].read(cx).generation;
+            let generation = self.generation;
             body = body.child(
                 action(
                     format!("show-changes-{key}-{}", turn.id),
@@ -99,21 +99,15 @@ impl Desktop {
                     p,
                     cx,
                     move |this, w, cx| {
-                        if !this.visible_conversation(key, cx)
+                        if !this.visible_conversation(cx)
                             || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
-                            || !this.tab(key, cx).is_some_and(|tab| {
-                                tab.generation == generation
-                                    && tab.session.as_ref() == Some(&session)
-                            })
+                            || !(this.generation == generation
+                                && this.session.as_ref() == Some(&session))
                         {
                             return;
                         }
-                        this.activate(key, w, cx);
-                        this.show_inspector = true;
-                        this.sync_surface(w, cx);
-                        this.inspector
-                            .update(cx, |view, cx| view.show_changes(w, cx));
+                        cx.emit(Event::Changes);
                     },
                 )
                 .tooltip(|w, cx| Tooltip::new(DESTINATION).build(w, cx))
@@ -146,24 +140,19 @@ impl Desktop {
         body
     }
 
-    fn turn_files(
-        &self,
-        key: TabId,
-        turn: &TurnOverview,
-        files: &[TurnFile],
-        width: f32,
-        cx: &Cx,
-    ) -> Div {
-        let tab = self.tabs[&key].read(cx);
+    fn turn_files(&self, turn: &TurnOverview, files: &[TurnFile], width: f32, cx: &ViewCx) -> Div {
+        let key = self.key;
+
         let p = transcript(Palette::current(cx));
-        let generation = tab.generation;
+        let generation = self.generation;
         let fold = format!("turn-files-{key}-{generation}-{}", turn.id);
-        let shown = if tab.expanded.contains(&fold) {
+        let shown = if self.expanded.contains(&fold) {
             files
         } else {
             &files[..FIRST.min(files.len())]
         };
         let destination = if self
+            .services
             .model
             .read(cx)
             .setting("general.fileLinkTarget")
@@ -190,26 +179,26 @@ impl Desktop {
                 let target = file.clone();
                 let session = turn.session_id.clone();
                 let id = turn.id.clone();
-                let epoch = self.model.read(cx).snapshot.epoch.clone();
+                let epoch = self.services.model.read(cx).snapshot.epoch.clone();
                 let card = action(
                     format!("{fold}-{}", file.path),
                     format!("Open {name} {destination}, {detail}"),
                     p,
                     cx,
                     move |this, w, cx| {
-                        if this.model.read(cx).snapshot.epoch != epoch
+                        if this.services.model.read(cx).snapshot.epoch != epoch
                             || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
-                            || this.attachment_open(cx)
-                            || this.pages.is_expanded()
-                            || !this.visible_conversation(key, cx)
+                            || this.state(cx).attachment
+                            || this.state(cx).page_expanded
+                            || !this.visible_conversation(cx)
                         {
                             return;
                         }
                         let Some(history) = this
-                            .tab(key, cx)
-                            .filter(|tab| tab.generation == generation)
-                            .and_then(|tab| tab.history.as_ref())
+                            .history
+                            .as_ref()
+                            .filter(|_| this.generation == generation)
                             .filter(|h| {
                                 h.control.epoch == epoch && h.control.session_id == session
                             })
@@ -227,7 +216,7 @@ impl Desktop {
                             && files.contains(&target)
                         {
                             let reference = links::FileReference::at_path(target.path.clone());
-                            this.file_link(key, &session, reference, w, cx);
+                            this.file_link(&session, reference, w, cx);
                         }
                     },
                 )
@@ -268,10 +257,8 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        if this.tab(key, cx).is_some_and(|tab| {
-                            tab.generation == generation && !tab.expanded.contains(&fold)
-                        }) {
-                            this.fold(key, &fold, cx);
+                        if this.generation == generation && !this.expanded.contains(&fold) {
+                            this.fold(&fold, cx);
                         }
                     },
                 )

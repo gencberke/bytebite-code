@@ -10,7 +10,7 @@ use gpui_component::WindowExt;
 use recovery::{Pending, Recovery};
 
 pub(super) struct Cards {
-    recovery: Recovery,
+    recovery: Entity<Recovery>,
     entries: HashMap<String, Card>,
     expanded: Option<String>,
     #[cfg(feature = "driver")]
@@ -46,7 +46,7 @@ struct Card {
     page: Page,
     expand: gpui::FocusHandle,
     stamp: String,
-    host: Option<preview::PageHost>,
+    host: Option<std::rc::Rc<preview::PageHost>>,
     error: Option<String>,
     ready: bool,
     isolated: bool,
@@ -91,9 +91,9 @@ impl Drop for Card {
 }
 
 impl Cards {
-    pub(super) fn open(recovery: Recovery) -> Self {
+    pub(super) fn open(recovery: Recovery, cx: &mut App) -> Self {
         Self {
-            recovery,
+            recovery: cx.new(|_| recovery),
             entries: HashMap::new(),
             expanded: None,
             #[cfg(feature = "driver")]
@@ -311,7 +311,40 @@ impl Desktop {
             .update(cx, |panel, cx| panel.open_file(path, window, cx));
     }
 
-    fn watch_card(&self, page: Page, mounted: bool, cx: &Cx) -> impl IntoElement {
+    pub(super) fn page_visibility(
+        &mut self,
+        page: Page,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if visible {
+            self.start_page(page, false, window, cx);
+        } else if self.pages.expanded.as_ref() != Some(&page.id)
+            && self
+                .pages
+                .entries
+                .get(&page.id)
+                .is_some_and(|card| card.error.is_none())
+            && self.pages.entries.remove(&page.id).is_some()
+        {
+            cx.notify();
+        }
+    }
+    pub(super) fn page_source(&mut self, page: &Page, w: &mut Window, cx: &mut Cx) {
+        if self.page_wanted(page, w, cx, true) {
+            self.file_link(
+                page.tab,
+                &page.session,
+                crate::links::FileReference::at_path(page.path.clone()),
+                w,
+                cx,
+            );
+        }
+    }
+}
+impl Conversation {
+    fn watch_card(&self, page: Page, mounted: bool, cx: &conversation::ViewCx) -> impl IntoElement {
         let weak = cx.weak_entity();
         canvas(
             |_, _, _| (),
@@ -321,20 +354,9 @@ impl Desktop {
                 if visible == mounted {
                     return;
                 }
-                window.defer(cx, move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if visible {
-                            this.start_page(page, false, window, cx);
-                        } else if this.pages.expanded.as_ref() != Some(&page.id)
-                            && this
-                                .pages
-                                .entries
-                                .get(&page.id)
-                                .is_some_and(|card| card.error.is_none())
-                            && this.pages.entries.remove(&page.id).is_some()
-                        {
-                            cx.notify();
-                        }
+                window.defer(cx, move |_, cx| {
+                    let _ = weak.update(cx, |_, cx| {
+                        cx.emit(conversation::Event::PageVisibility(page, visible))
                     });
                 });
             },
@@ -343,7 +365,8 @@ impl Desktop {
         .inset_0()
         .size_full()
     }
-
+}
+impl Desktop {
     pub(super) fn return_from_page(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
         let Some(id) = self.pages.expanded.take() else {
             return false;
@@ -377,7 +400,7 @@ impl Desktop {
         true
     }
 
-    fn activate_card(&mut self, page: &Page, window: &mut Window, cx: &mut Cx) {
+    pub(super) fn activate_card(&mut self, page: &Page, window: &mut Window, cx: &mut Cx) {
         if !self.page_wanted(page, window, cx, true) {
             return;
         }
@@ -427,18 +450,66 @@ impl Desktop {
         }
         cx.notify();
     }
-
-    pub(super) fn page_link(&self, page: Page, window: &Window, cx: &Cx) -> AnyElement {
+}
+struct ReplyCard {
+    expand: FocusHandle,
+    ready: bool,
+    error: Option<String>,
+    isolated: bool,
+    host: Option<std::rc::Weak<preview::PageHost>>,
+}
+pub(super) struct ReplyPages {
+    entries: HashMap<String, ReplyCard>,
+    available: bool,
+    recovery: Entity<Recovery>,
+}
+impl Cards {
+    pub(super) fn replies(&self, key: TabId) -> ReplyPages {
+        let entries = self
+            .entries
+            .iter()
+            .filter(|(_, c)| c.page.tab == key && !c.page.is_file())
+            .map(|(id, c)| {
+                (
+                    id.clone(),
+                    ReplyCard {
+                        expand: c.expand.clone(),
+                        ready: c.ready,
+                        error: c.error.clone(),
+                        isolated: c.isolated,
+                        // Initialization has exclusive access until the card is ready. A hidden
+                        // tab must never extend the lifetime of a platform webview.
+                        host: c
+                            .host
+                            .as_ref()
+                            .filter(|_| c.ready)
+                            .map(std::rc::Rc::downgrade),
+                    },
+                )
+            })
+            .collect();
+        ReplyPages {
+            entries,
+            available: self.live() < 2,
+            recovery: self.recovery.clone(),
+        }
+    }
+}
+impl Conversation {
+    pub(super) fn page_link(
+        &self,
+        page: Page,
+        window: &Window,
+        cx: &conversation::ViewCx,
+    ) -> AnyElement {
         let p = Palette::current(cx);
         let card = self.pages.entries.get(&page.id);
-        let key = page.tab;
-        let path = page.path.clone();
-        let session = page.session.clone();
+
         let id = page.id.clone();
-        let held = card.is_none() && self.pages.recovery.held(&page.target());
+        let held = card.is_none() && self.pages.recovery.read(cx).held(&page.target());
         let ready = card.is_some_and(|card| card.ready);
         let error = card.and_then(|c| c.error.as_ref());
-        let available = preview::SUPPORTED && (card.is_some() || self.pages.live() < 2);
+        let available = preview::SUPPORTED && (card.is_some() || self.pages.available);
         let fallback = card.is_some_and(|c| c.error.is_some() && !c.isolated);
         let selected = page.clone();
         let source = page.clone();
@@ -447,18 +518,12 @@ impl Desktop {
             page.label.clone(),
             p,
             cx,
-            move |this, w, cx| {
-                if available && !fallback {
-                    this.activate_card(&selected, w, cx)
-                } else if this.page_wanted(&selected, w, cx, true) {
-                    this.file_link(
-                        key,
-                        &selected.session,
-                        crate::links::FileReference::at_path(selected.path.clone()),
-                        w,
-                        cx,
-                    )
-                }
+            move |_, _, cx| {
+                cx.emit(if available && !fallback {
+                    conversation::Event::ActivatePage(selected.clone())
+                } else {
+                    conversation::Event::PageSource(selected.clone())
+                })
             },
         )
         .text_color(p.accent)
@@ -479,17 +544,7 @@ impl Desktop {
                 "file-code",
                 p,
                 cx,
-                move |this, w, cx| {
-                    if this.page_wanted(&source, w, cx, true) {
-                        this.file_link(
-                            key,
-                            &session,
-                            crate::links::FileReference::at_path(path.clone()),
-                            w,
-                            cx,
-                        )
-                    }
-                },
+                move |_, _, cx| cx.emit(conversation::Event::PageSource(source.clone())),
             ));
         let action = page.clone();
         if let Some(card) = card.filter(|card| card.ready) {
@@ -499,7 +554,7 @@ impl Desktop {
                 "expand",
                 p,
                 cx,
-                move |this, w, cx| this.activate_card(&action, w, cx),
+                move |_, _, cx| cx.emit(conversation::Event::ActivatePage(action.clone())),
             )
             .track_focus(&card.expand);
             #[cfg(feature = "driver")]
@@ -511,7 +566,7 @@ impl Desktop {
                 if held { "Run" } else { "Retry" },
                 p,
                 cx,
-                move |this, w, cx| this.activate_card(&action, w, cx),
+                move |_, _, cx| cx.emit(conversation::Event::ActivatePage(action.clone())),
             ));
         }
         let mut body = column()
@@ -551,9 +606,11 @@ impl Desktop {
             } else if !ready {
                 view = view.child(caption("Opening page…", p).p(px(12.)));
             }
-            if self.pages.expanded.is_none()
+            if !self.state(cx).page_expanded
                 && self.state(cx).popover.is_none()
-                && let Some(host) = card.and_then(|c| c.host.as_ref())
+                && let Some(host) = card
+                    .and_then(|c| c.host.as_ref())
+                    .and_then(std::rc::Weak::upgrade)
             {
                 view = view.child(div().absolute().inset_0().size_full().child(host.element()));
             }
@@ -561,7 +618,7 @@ impl Desktop {
         }
         if !held
             && error.is_none()
-            && self.pages.expanded.is_none()
+            && !self.state(cx).page_expanded
             && self.state(cx).popover.is_none()
             && available
         {
@@ -569,7 +626,8 @@ impl Desktop {
         }
         body.into_any_element()
     }
-
+}
+impl Desktop {
     pub(super) fn expanded_page(&self, cx: &Cx) -> Option<Div> {
         let card = self.pages.entries.get(self.pages.expanded.as_ref()?)?;
         let p = Palette::current(cx);

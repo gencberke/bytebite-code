@@ -73,7 +73,7 @@ impl Desktop {
             active.clone(),
             local.and_then(|_| self.sidebar.read(cx).adjacent_session(0, cx)),
             turn,
-            local.and_then(|_| self.fork_point(origin, None, cx)),
+            local.and_then(|_| self.tab(origin, cx)?.fork_point(None, cx)),
             sidebar::provider_mark,
             self.search_picks.clone(),
         );

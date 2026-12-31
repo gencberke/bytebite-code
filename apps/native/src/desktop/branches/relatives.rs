@@ -80,16 +80,18 @@ impl Desktop {
             cx,
         );
     }
-
+}
+impl Conversation {
     pub(super) fn fork_marker(
         &self,
-        key: TabId,
+
         source: &SessionSummary,
         marker: &ForkMarker,
         p: Palette,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Div {
-        let child = self.model.read(cx).session(&marker.fork_id);
+        let key = self.key;
+        let child = self.services.model.read(cx).session(&marker.fork_id);
         if marker.fork_id.trim().is_empty()
             || marker.fork_id == source.id
             || !local(source)
@@ -101,30 +103,14 @@ impl Desktop {
         {
             return caption("Could not verify this fork.", p);
         }
-        let epoch = self.model.read(cx).snapshot.epoch.clone();
-        if child.is_none()
-            && self
-                .branches
-                .deleted_forks
-                .contains(&(epoch.clone(), marker.fork_id.clone()))
-        {
+        let epoch = self.services.model.read(cx).snapshot.epoch.clone();
+        if child.is_none() && self.controls.deleted_forks.contains(&marker.fork_id) {
             return caption("Fork session deleted", p);
         }
         let source_id = source.id.clone();
         let marker = marker.clone();
         let title = child.map_or_else(|| "Find fork".to_owned(), |c| c.title.clone());
-        let expected = marker.clone();
-        let current = move |s: &Desktop, cx: &App| {
-            s.model.read(cx).snapshot.epoch == epoch
-                && s.visible_conversation(key, cx)
-                && s.summary(key, cx).is_some_and(|row| {
-                    row.id == source_id
-                        && row
-                            .fork_markers
-                            .as_ref()
-                            .is_some_and(|markers| markers.contains(&expected))
-                })
-        };
+
         let dest = marker.fork_id.clone();
         div().child(
             button(
@@ -132,33 +118,12 @@ impl Desktop {
                 title,
                 p,
                 cx,
-                move |s, w, cx| {
-                    if !current(s, cx) || s.state(cx).covered() || !s.submissions.read(cx).online {
-                        return;
-                    }
-                    if let Some(child) = s.model.read(cx).session(&dest) {
-                        if child.archive.is_none()
-                            && s.summary(key, cx)
-                                .is_some_and(|row| linked(row, &marker, child))
-                        {
-                            s.open(Some(dest.clone()), true, w, cx);
-                        }
-                        return;
-                    }
-                    let current = current.clone();
-                    let marker = marker.clone();
-                    s.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
-                        if !current(s, cx) {
-                            return;
-                        }
-                        if s.summary(key, cx)
-                            .is_some_and(|row| linked(row, &marker, &control.summary))
-                        {
-                            s.open_archived_relative(&control, w, cx);
-                        } else {
-                            s.notices.show("Could not verify this fork.".into(), cx);
-                        }
-                    });
+                move |_, _, cx| {
+                    cx.emit(conversation::Event::VisitFork(
+                        epoch.clone(),
+                        source_id.clone(),
+                        marker.clone(),
+                    ))
                 },
             )
             .max_w(px(210.))
@@ -210,5 +175,57 @@ mod tests {
         child.fork.as_mut().unwrap().source_reference = "native".into();
         child.provider_instance = "other".into();
         assert!(!linked(&source, &marker, &child));
+    }
+}
+impl Desktop {
+    pub(in crate::desktop) fn visit_fork(
+        &mut self,
+        key: TabId,
+        epoch: String,
+        source_id: String,
+        marker: ForkMarker,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let expected = marker.clone();
+        let current = move |s: &Desktop, cx: &App| {
+            s.model.read(cx).snapshot.epoch == epoch
+                && s.visible_conversation(key, cx)
+                && s.summary(key, cx).is_some_and(|row| {
+                    row.id == source_id
+                        && row
+                            .fork_markers
+                            .as_ref()
+                            .is_some_and(|markers| markers.contains(&expected))
+                })
+        };
+        let dest = marker.fork_id.clone();
+        if !current(self, cx) || self.state(cx).covered() || !self.submissions.read(cx).online {
+            return;
+        }
+        if let Some(child) = self.model.read(cx).session(&dest) {
+            if child.archive.is_none()
+                && self
+                    .summary(key, cx)
+                    .is_some_and(|row| linked(row, &marker, child))
+            {
+                self.open(Some(dest.clone()), true, w, cx);
+            }
+            return;
+        }
+        let current = current.clone();
+        let marker = marker.clone();
+        self.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
+            if !current(s, cx) {
+                return;
+            }
+            if s.summary(key, cx)
+                .is_some_and(|row| linked(row, &marker, &control.summary))
+            {
+                s.open_archived_relative(&control, w, cx);
+            } else {
+                s.notices.show("Could not verify this fork.".into(), cx);
+            }
+        });
     }
 }

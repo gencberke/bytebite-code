@@ -96,23 +96,21 @@ impl<T: 'static> Read<T> {
 
 impl Scope {
     pub(super) fn new(
-        desktop: &Desktop,
-        key: TabId,
+        conversation: &Conversation,
         turn: &TurnOverview,
         revision: Revision,
-        cx: &App,
     ) -> Option<Self> {
-        let tab = desktop.tab(key, cx)?;
+        let tab = conversation;
         let history = tab.history.as_ref()?;
         let scope = Self {
-            key,
+            key: conversation.key,
             generation: tab.generation,
             epoch: history.control.epoch.clone(),
             session: turn.session_id.clone(),
             turn: turn.id.clone(),
             revision,
         };
-        scope.mounted(desktop, cx).then_some(scope)
+        scope.mounted(conversation).then_some(scope)
     }
 
     // Keep the cursor when reopening the same session in this tab. Reads
@@ -121,10 +119,8 @@ impl Scope {
         (self.key, &self.epoch, &self.session, &self.turn)
     }
 
-    fn mounted(&self, desktop: &Desktop, cx: &App) -> bool {
-        let Some(tab) = desktop.tab(self.key, cx) else {
-            return false;
-        };
+    fn mounted(&self, conversation: &Conversation) -> bool {
+        let tab = conversation;
         let Some(history) = &tab.history else {
             return false;
         };
@@ -190,32 +186,28 @@ impl Scope {
             }
     }
 
-    fn ready(&self, desktop: &Desktop, cx: &App) -> bool {
-        desktop.model.read(cx).snapshot.epoch == self.epoch
-            && desktop
-                .tab(self.key, cx)
-                .is_some_and(|tab| tab.generation == self.generation && tab.opening.is_none())
+    fn ready(&self, conversation: &Conversation, cx: &App) -> bool {
+        conversation.services.model.read(cx).snapshot.epoch == self.epoch
+            && conversation.generation == self.generation
+            && conversation.opening.is_none()
     }
 
     fn read<T: Send + 'static, U: Send + Sync + 'static>(
         &self,
-        desktop: &Desktop,
+        conversation: &Conversation,
         id: &str,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
         load: impl FnOnce(&LocalWorkspace, &Scope, &dyn Fn() -> bool) -> Result<T, String>
         + Send
         + 'static,
-        finish: impl FnOnce(&mut Desktop, T, &mut App) -> U + 'static,
+        finish: impl FnOnce(&mut Conversation, T, &mut App) -> U + 'static,
     ) -> Result<(Arc<U>, Option<Div>), Div> {
         let p = transcript(Palette::current(cx));
         // Do not mount a previous generation's page during a session change.
-        let ready = self.ready(desktop, cx);
+        let ready = self.ready(conversation, cx);
         if matches!(self.revision, Revision::TextPage { .. }) && !ready {
-            let message = if desktop
-                .tab(self.key, cx)
-                .is_some_and(|tab| tab.opening.is_some())
-            {
+            let message = if conversation.opening.is_some() {
                 "Loading…"
             } else {
                 "Session changed. Reload to view details."
@@ -257,17 +249,14 @@ impl Scope {
                     s.job = None;
                 });
             }
-            if desktop
-                .tab(self.key, cx)
-                .is_none_or(|tab| tab.opening.is_none())
-            {
+            if conversation.opening.is_none() {
                 return Err(column().child(caption("Session changed. Reload to view details.", p)));
             }
         } else if state.read(cx).job.is_none() {
             let weak = state.downgrade();
             let lease = Arc::downgrade(&state.read(cx).lease);
             let scope = self.clone();
-            let engine = desktop.host.workspace.clone();
+            let engine = conversation.workspace.clone();
             let job = cx.spawn_in(window, async move |this, cx| {
                 let Ok(permit) = work::READS.acquire().await else {
                     return;
@@ -284,15 +273,15 @@ impl Scope {
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
-                let _ = this.update_in(cx, |desktop, _, cx| {
+                let _ = this.update_in(cx, |conversation, _, cx| {
                     if let Some(state) = weak.upgrade() {
-                        let current = scope.ready(desktop, cx) && scope.mounted(desktop, cx);
+                        let current = scope.ready(conversation, cx) && scope.mounted(conversation);
                         state.update(cx, |s, cx| {
                             s.job = None;
                             if current {
                                 s.finish(
                                     &scope.revision,
-                                    result.map(|value| finish(desktop, value, cx)),
+                                    result.map(|value| finish(conversation, value, cx)),
                                 );
                             }
                         });
@@ -317,15 +306,14 @@ impl Scope {
     // Its sequence changes on replacement or a break in the append chain.
     fn live_page(
         &self,
-        desktop: &Desktop,
+        conversation: &Conversation,
         value: &HistoryTextValue,
         index: usize,
-        cx: &App,
     ) -> Option<Self> {
         let Revision::Message(item, field, _) = &self.revision else {
             return None;
         };
-        let history = desktop.tab(self.key, cx)?.history.as_ref()?;
+        let history = conversation.history.as_ref()?;
         let page = Self {
             revision: Revision::TextPage {
                 item: item.clone(),
@@ -336,7 +324,7 @@ impl Scope {
             },
             ..self.clone()
         };
-        page.mounted(desktop, cx).then_some(page)
+        page.mounted(conversation).then_some(page)
     }
 
     fn page_job(&self, id: &str, index: usize) -> String {
@@ -351,11 +339,11 @@ impl Scope {
 
     pub(super) fn message(
         &self,
-        desktop: &Desktop,
+        conversation: &Conversation,
         value: &HistoryTextValue,
         preview: Div,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let Revision::Message(item, field, _) = &self.revision else {
             return preview;
@@ -367,17 +355,13 @@ impl Scope {
         if *expanded.read(cx) == MessageView::Expand
             && (History::needs_message_pages(value)
                 || (History::full_tool_page(value, 0)
-                    && self.live_page(desktop, value, 0, cx).is_some()))
+                    && self.live_page(conversation, value, 0).is_some()))
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
         let highlighted = !History::needs_message_pages(value)
-            && desktop.search.as_ref().is_some_and(|s| {
-                s.read(cx).reveal().is_some_and(|hit| {
-                    self.key == desktop.state(cx).active
-                        && self.ready(desktop, cx)
-                        && hit.references(&self.turn, item, field)
-                })
+            && conversation.find_hit(cx).is_some_and(|hit| {
+                self.ready(conversation, cx) && hit.references(&self.turn, item, field)
             });
         if highlighted && *expanded.read(cx) == MessageView::Preview {
             // Manual scrolling releases the highlight, not the reader.
@@ -385,15 +369,14 @@ impl Scope {
         }
         let view = *expanded.read(cx);
         let open = view != MessageView::Preview;
-        let key = self.key;
         let toggle = button(
             format!("toggle-{id}"),
             if open { "Show less" } else { "Show full text" },
             Palette::current(cx),
             cx,
-            move |desktop, _, cx| {
+            move |conversation, _, cx| {
                 if highlighted {
-                    desktop.yield_find(key, cx);
+                    conversation.yield_find(cx);
                 }
                 expanded.update(cx, |state, _| {
                     *state = if open {
@@ -429,9 +412,8 @@ impl Scope {
         // disclosure. If the history budget is full, keep reading by page.
         if view == MessageView::Expand {
             let field = value.clone();
-            let key = self.key;
             if let Err(status) = self.read(
-                desktop,
+                conversation,
                 &format!("{id}-{:?}", self.revision),
                 window,
                 cx,
@@ -444,31 +426,27 @@ impl Scope {
                         cancelled,
                     )
                 },
-                move |desktop, full, cx| {
-                    if let Some(view) = desktop.tabs.get(&key) {
-                        view.update(cx, |tab, _| {
-                            if let Some(history) = tab.history_mut() {
-                                let _ = history.install_text(&full);
-                            }
-                        });
+                move |conversation, full, _| {
+                    if let Some(history) = conversation.history.as_mut() {
+                        let _ = history.install_text(&full);
                     }
                 },
             ) {
                 return preview.child(status).child(toggle);
             }
         }
-        self.text(desktop, value, "", false, window, cx)
+        self.text(conversation, value, "", false, window, cx)
             .child(toggle)
     }
 
     pub(super) fn text(
         &self,
-        desktop: &Desktop,
+        conversation: &Conversation,
         value: &HistoryTextValue,
         prefix: &str,
         code: bool,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
         let p = transcript(Palette::current(cx));
         let id = match &self.revision {
@@ -483,13 +461,13 @@ impl Scope {
             ),
         };
         let mut body = column().w_full().gap(px(4.));
-        let content = |index: usize, text: &str, window: &mut Window, cx: &mut Cx| {
+        let content = |index: usize, text: &str, window: &mut Window, cx: &mut ViewCx| {
             let rendered = format!("{prefix}{text}");
             let field = reader(format!("body-{id}-{index}"), p, window, cx)
                 .max_h(px(256.))
                 .when(code, |el| {
                     el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&desktop.model.read(cx).settings)
+                        theme::Fonts::from_settings(&conversation.services.model.read(cx).settings)
                             .code
                             .families[0],
                     )
@@ -534,11 +512,11 @@ impl Scope {
             page.update(cx, |value, _| *value = index);
         }
         let field = value.clone();
-        let live = self.live_page(desktop, value, index, cx);
+        let live = self.live_page(conversation, value, index);
         let scope = live.as_ref().unwrap_or(self);
         let job = scope.page_job(&id, index);
         match scope.read(
-            desktop,
+            conversation,
             &job,
             window,
             cx,
@@ -578,11 +556,11 @@ impl Scope {
 
     pub(super) fn collection<T: Send + Sync + 'static>(
         &self,
-        desktop: &Desktop,
+        conversation: &Conversation,
         parent: &str,
         name: &'static str,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
         read: impl FnOnce(
             &LocalWorkspace,
             &str,
@@ -591,14 +569,14 @@ impl Scope {
         ) -> Result<HistoryPage<T>, HistoryReadError>
         + Send
         + 'static,
-        render: impl FnOnce(&[T], &mut Window, &mut Cx) -> Div,
+        render: impl FnOnce(&[T], &mut Window, &mut ViewCx) -> Div,
     ) -> Div {
         let id = format!("receipts-{:?}-{name}-{parent}", self.location());
         let state = window.use_keyed_state(id.clone(), cx, |_, _| HistoryWindow::First);
         let target = state.read(cx).clone();
         let parent = parent.to_owned();
         let result = self.read(
-            desktop,
+            conversation,
             &format!("{id}-{target:?}-{:?}", self.revision),
             window,
             cx,
@@ -663,7 +641,12 @@ impl Scope {
     }
 }
 
-pub(super) fn reader(id: String, p: Palette, window: &mut Window, cx: &mut Cx) -> Stateful<Div> {
+pub(super) fn reader(
+    id: String,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut ViewCx,
+) -> Stateful<Div> {
     let state = window.use_keyed_state(format!("scroll-{id}"), cx, |_, cx| {
         (cx.focus_handle().tab_stop(true), ScrollHandle::new())
     });

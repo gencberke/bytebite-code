@@ -1,17 +1,17 @@
 //! File links stay attached to their originating session. Only an explicit
 //! click in a local pane may invoke the editor selected in Settings.
+use super::conversation::ViewCx;
 use super::*;
 use crate::links::FileReference;
 use bytebite_code_contracts::EditorOpenRequest;
 use std::rc::Rc;
 
-impl Desktop {
+impl Conversation {
     pub(super) fn message_files(
         &self,
-        key: TabId,
         session: &str,
         workspace: &str,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Option<message::FileLinks> {
         if workspace.is_empty() {
             return None;
@@ -22,12 +22,13 @@ impl Desktop {
             workspace: workspace.to_owned(),
             open: Box::new(move |reference, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    this.file_link(key, &session, reference, window, cx)
+                    this.file_link(&session, reference, window, cx)
                 });
             }),
         })
     }
-
+}
+impl Desktop {
     pub(super) fn file_link(
         &mut self,
         key: TabId,

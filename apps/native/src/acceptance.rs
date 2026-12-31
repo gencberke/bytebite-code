@@ -2590,7 +2590,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
-            ("transcript_renders".into(), json!(d.transcript_renders)),
+            ("transcript_renders".into(), json!(d.transcript_renders.get())),
             ("composer_renders".into(), json!(d.composer_renders.get())),
             ("receipts".into(),json!(d.receipt_log.iter().map(|(purpose,accepted)|format!("{purpose:?} {accepted}")).collect::<Vec<_>>())),
             ("side_background".into(),json!(side.is_some_and(|tab|tab.session.as_ref().is_some_and(|id|d.model.read(cx).snapshot.background_task_sessions.iter().flatten().any(|s|s==id))))),

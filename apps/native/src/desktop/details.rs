@@ -455,17 +455,16 @@ impl Desktop {
         if self.state(cx).active != key || !self.reveal_details(key, session, w, cx) {
             return;
         }
-        let Some(history) = self.tabs[&key]
-            .read(cx)
-            .history
-            .as_ref()
-            .cloned()
-            .filter(|h| h.control.session_id == session)
-        else {
-            return;
-        };
-        self.inspector
-            .update(cx, |view, cx| view.show_subagent(&history, item, w, cx));
+        self.tabs[&key].update(cx, |tab, cx| {
+            if let Some(history) = tab
+                .history
+                .as_ref()
+                .filter(|h| h.control.session_id == session)
+            {
+                self.inspector
+                    .update(cx, |view, cx| view.show_subagent(history, item, w, cx));
+            }
+        });
     }
 
     fn reveal_details(&mut self, key: TabId, id: &str, w: &mut Window, cx: &mut Cx) -> bool {

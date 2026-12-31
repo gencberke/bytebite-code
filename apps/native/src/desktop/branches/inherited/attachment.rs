@@ -95,9 +95,9 @@ impl Page {
     }
 }
 
-impl Desktop {
-    fn preview_inherited(&mut self, key: TabId, ticket: &str, item: &str, file: &str, cx: &mut Cx) {
-        let Some(reading) = self.reading(key, cx).filter(|r| r.ticket == ticket) else {
+impl Conversation {
+    fn preview_inherited(&mut self, ticket: &str, item: &str, file: &str, cx: &mut ViewCx) {
+        let Some(reading) = self.reading(cx).filter(|r| r.ticket == ticket) else {
             return;
         };
         let session = reading.place.source.anchor().source_id.clone();
@@ -113,17 +113,17 @@ impl Desktop {
                 return;
             }
             if open.item == item && open.file == file {
-                self.branches.inherited.get_mut(&key).unwrap().preview = None;
+                self.conversation.inherited.as_mut().unwrap().preview = None;
                 cx.notify();
                 return;
             }
         }
         let weak = Arc::downgrade(&reading.lease);
-        let engine = self.host.workspace.clone();
+        let engine = self.workspace.clone();
         let ticket = ticket.to_owned();
         let item = item.to_owned();
         let file = file.to_owned();
-        self.branches.inherited.get_mut(&key).unwrap().preview = Some(Preview {
+        self.conversation.inherited.as_mut().unwrap().preview = Some(Preview {
             item: item.clone(),
             file: file.clone(),
             content: None,
@@ -138,13 +138,13 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             let content = job.await.unwrap_or(Content::Unavailable);
             let _ = this.update(cx, |s, cx| {
-                if !s.reading(key, cx).is_some_and(|r| r.ticket == ticket) {
+                if !s.reading(cx).is_some_and(|r| r.ticket == ticket) {
                     return;
                 }
                 if let Some(open) = s
-                    .branches
+                    .conversation
                     .inherited
-                    .get_mut(&key)
+                    .as_mut()
                     .and_then(|r| r.preview.as_mut())
                     && open.item == item
                     && open.file == file
@@ -160,13 +160,14 @@ impl Desktop {
 
     pub(super) fn inherited_attachment(
         &self,
-        key: TabId,
+
         reading: &Reading,
         item: &HistoryItem,
         file: &MessageAttachment,
         p: Palette,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Div {
+        let key = self.key;
         let ticket = reading.ticket.clone();
         let owner = item.id.clone();
         let file_id = file.id.clone();
@@ -177,7 +178,7 @@ impl Desktop {
                 format!("Preview {name}"),
                 p,
                 cx,
-                move |s, _, cx| s.preview_inherited(key, &ticket, &owner, &file_id, cx),
+                move |s, _, cx| s.preview_inherited(&ticket, &owner, &file_id, cx),
             )
             .max_w_full()
             .self_start()

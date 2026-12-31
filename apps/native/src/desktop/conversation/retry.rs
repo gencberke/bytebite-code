@@ -97,7 +97,7 @@ impl Desktop {
         cx.notify();
     }
 
-    fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
+    pub(super) fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
         let tab = self.tab(key, cx)?;
         let row = self.summary(key, cx)?;
         let snapshot = &self.model.read(cx).snapshot;
@@ -146,27 +146,17 @@ impl Desktop {
             && tab.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
         .then_some(target)
     }
-
-    pub(super) fn try_again(
-        &self,
-        key: TabId,
-        turn: &TurnOverview,
-        cx: &Cx,
-    ) -> Option<Stateful<Div>> {
-        if turn.status != TurnStatus::Failed
-            || self.tabs[&key]
-                .read(cx)
-                .conversation
-                .retry
-                .preparing
-                .is_some()
-        {
+}
+impl Conversation {
+    pub(super) fn try_again(&self, turn: &TurnOverview, cx: &ViewCx) -> Option<Stateful<Div>> {
+        let key = self.key;
+        if turn.status != TurnStatus::Failed || self.conversation.retry.preparing.is_some() {
             return None;
         }
-        if self.is_side(key, cx) {
-            return self.side_try_again(key, turn, transcript(Palette::current(cx)), cx);
+        if self.is_side(cx) {
+            return self.side_try_again(turn, transcript(Palette::current(cx)), cx);
         }
-        let target = self.retry_target(key, cx)?;
+        let target = self.controls.retry.clone()?;
         if target.message.turn_id != turn.id
             || target.message.session_id != turn.session_id
             || !turn.user_message.as_ref().is_some_and(|item| {
@@ -180,13 +170,13 @@ impl Desktop {
         {
             return None;
         }
-        let generation = self.tabs[&key].read(cx).generation;
+        let generation = self.generation;
         let button = button(
             format!("retry-turn-{key}-{}", turn.id),
             "Try again",
             transcript(Palette::current(cx)),
             cx,
-            move |this, w, cx| this.retry_message(key, generation, &target, w, cx),
+            move |_, _, cx| cx.emit(Event::Retry(generation, target.clone())),
         )
         .self_start();
         #[cfg(feature = "driver")]
@@ -195,8 +185,9 @@ impl Desktop {
             .child(crate::desktop::acceptance::retry_target(key));
         Some(button)
     }
-
-    fn retry_message(
+}
+impl Desktop {
+    pub(super) fn retry_message(
         &mut self,
         key: TabId,
         generation: u64,

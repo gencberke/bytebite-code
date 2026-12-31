@@ -116,9 +116,12 @@ pub(super) fn mounted_copy(
 
 impl Desktop {
     // Use one navigation key on both sides of the inline-to-paged transition.
-    pub(super) fn output_id(&self, key: TabId, item: &HistoryItem, cx: &App) -> String {
-        let tab = self.tabs[&key].read(cx);
-        let h = tab.history.as_ref();
+}
+impl Conversation {
+    pub(super) fn output_id(&self, item: &HistoryItem, _: &App) -> String {
+        let key = self.key;
+
+        let h = self.history.as_ref();
         let field = (
             key,
             &item.session_id,
@@ -132,7 +135,6 @@ impl Desktop {
 
     fn output_slice(
         &self,
-        key: TabId,
         item: &HistoryItem,
         id: &str,
         index: usize,
@@ -141,8 +143,9 @@ impl Desktop {
         dropped: u32,
         color: Hsla,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
+        let key = self.key;
         let clean = display::terminal(raw, tools::command(item));
         let rendered = if index == 0 && dropped > 0 {
             std::borrow::Cow::Owned(tools::output_prefix(dropped) + &clean)
@@ -162,24 +165,21 @@ impl Desktop {
 
     pub(super) fn inline_output(
         &self,
-        key: TabId,
         item: &HistoryItem,
         value: &HistoryTextValue,
         dropped: u32,
         color: Hsla,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
-        let id = self.output_id(key, item, cx);
+        let id = self.output_id(item, cx);
         let count = value
             .complete
             .then(|| History::text_pages(value).unwrap_or(1));
         let (page, index) = selection(&id, count, window, cx);
         let count = count.unwrap_or(1);
         let raw = History::inline_output(&value.preview, index);
-        let mut body = self.output_slice(
-            key, item, &id, index, count, raw, dropped, color, window, cx,
-        );
+        let mut body = self.output_slice(item, &id, index, count, raw, dropped, color, window, cx);
         if count > 1 {
             body = body.child(pager(
                 &id,
@@ -195,29 +195,26 @@ impl Desktop {
 
     pub(super) fn large_field(
         &self,
-        key: TabId,
         item: &HistoryItem,
         value: &HistoryTextValue,
         count: usize,
         dropped: Option<u32>,
         color: Hsla,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> (Div, bool) {
-        let tab = self.tabs[&key].read(cx);
-        let Some(history) = tab.history.as_ref() else {
+        let key = self.key;
+
+        let Some(history) = self.history.as_ref() else {
             return (div(), false);
         };
         let Some(request) = history.tool_request(item, Target::Field(value.clone())) else {
             return (div(), false);
         };
         let id = if dropped.is_some() {
-            self.output_id(key, item, cx)
+            self.output_id(item, cx)
         } else {
-            format!(
-                "large-{:?}",
-                (self.output_id(key, item, cx), &value.text_ref.id)
-            )
+            format!("large-{:?}", (self.output_id(item, cx), &value.text_ref.id))
         };
         let sequence = history.item_sequence(&item.turn_id, &item.id);
         let (page, index, state) = mounted_page(&id, sequence, count, window, cx);
@@ -239,7 +236,6 @@ impl Desktop {
                     cx,
                     move |s, w, cx| {
                         s.start_tool_read(
-                            key,
                             request.clone(),
                             Action::Page(field.clone(), index, dropped),
                             &retry,
@@ -250,7 +246,6 @@ impl Desktop {
                 )));
             } else {
                 self.start_tool_read(
-                    key,
                     request,
                     Action::Page(value.clone(), index, dropped),
                     &state,
@@ -268,7 +263,6 @@ impl Desktop {
             }
             let slice = match snapshot.dropped {
                 Some(bytes) => self.output_slice(
-                    key,
                     item,
                     &id,
                     index,
@@ -301,7 +295,6 @@ impl Desktop {
         (body.child(pager(&id, page, index, count, p, cx)), copyable)
     }
 }
-
 #[cfg(all(test, feature = "driver"))]
 mod tests {
     use super::{History, HistoryTextValue, Page, mounted_copy, mounted_page};

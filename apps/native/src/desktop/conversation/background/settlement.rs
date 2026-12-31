@@ -20,15 +20,14 @@ fn child_task(history: &History, task: &BackgroundTask) -> bool {
             })
 }
 
-impl Desktop {
+impl Conversation {
     pub(in crate::desktop::conversation) fn standalone_task_ends(
         &self,
-        key: TabId,
         turn: &TurnOverview,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Vec<Div> {
-        let h = self.tabs[&key].read(cx).history.clone().unwrap();
+        let h = self.history.as_ref().unwrap();
         h.tasks
             .headers()
             .iter()
@@ -47,17 +46,17 @@ impl Desktop {
                             && t.background_task_id.as_ref() == Some(&task.id)
                     })
             })
-            .filter_map(|task| self.task_end_line(key, task, w, cx))
+            .filter_map(|task| self.task_end_line(task, w, cx))
             .collect()
     }
 
     pub(in crate::desktop::conversation) fn task_end_line(
         &self,
-        key: TabId,
         task: &BackgroundTask,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
+        let key = self.key;
         let Status::Ended {
             reason,
             exit_code,
@@ -67,14 +66,14 @@ impl Desktop {
         else {
             return None;
         };
-        let tab = self.tabs[&key].read(cx);
-        let history = tab.history.clone()?;
+
+        let history = self.history.as_ref()?;
         if child_task(&history, task) {
             return None;
         }
         let p = transcript(Palette::current(cx));
         let fold = format!("task-end-{key}-{}", task.id);
-        let open = tab.expanded.contains(&fold);
+        let open = self.expanded.contains(&fold);
         let glyph = if task.kind == BackgroundTaskKind::Command {
             "square-terminal"
         } else {
@@ -101,15 +100,7 @@ impl Desktop {
             format!("{label} {what} {after}")
         };
         let disclosure = action(fold.clone(), spoken, p, cx, move |s, _, cx| {
-            if let Some(view) = s.tabs.get(&key) {
-                view.update(cx, |tab, _| {
-                    if !tab.expanded.remove(&fold) {
-                        tab.expanded.insert(fold.clone());
-                    }
-                });
-
-                cx.notify();
-            }
+            s.fold(&fold, cx);
         })
         .aria_expanded(open)
         .w_full()

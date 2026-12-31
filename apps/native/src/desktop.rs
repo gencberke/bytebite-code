@@ -103,6 +103,15 @@ struct RetainedStop {
 }
 
 struct Conversation {
+    pages: pages::ReplyPages,
+    controls: conversation::Controls,
+    local_archive: Entity<LocalArchive>,
+    key: TabId,
+    services: Services,
+    workspace: bytebite_code_native_client::workspace_access::LocalWorkspace,
+    width: f32,
+    #[cfg(feature = "driver")]
+    transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
     editor: Editor,
     editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     // Archive membership never enters the active session snapshot.
@@ -123,7 +132,7 @@ struct Conversation {
     receipts: edits::ReceiptHints,
     checking_delivery: bool,
     fault: Option<String>,
-    history: Option<std::rc::Rc<History>>,
+    history: Option<History>,
     // Control reads outlive transcript failures but never a connection gap.
     fallback_control: Option<Box<bytebite_code_contracts::SessionControl>>,
     control_reading: bool,
@@ -148,15 +157,8 @@ impl Conversation {
 
     // Splice only the two changed edges. GPUI tracks the measured rows and
     // scroll anchor inside the overlap, even when the row count is unchanged.
-    // Row rendering needs a frame-local handle while GPUI mounts keyed state.
-    // No callback keeps it. All writes are serialized outside the paint.
-    fn history_mut(&mut self) -> Option<&mut History> {
-        self.history
-            .as_mut()
-            .map(|h| std::rc::Rc::get_mut(h).expect("history retained past render"))
-    }
     fn update_history(&mut self, update: impl FnOnce(&mut History)) {
-        let Some(history) = self.history_mut() else {
+        let Some(history) = self.history.as_mut() else {
             return;
         };
         let old = history.window();
@@ -285,7 +287,7 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     receipt_log: Vec<(Purpose, bool)>,
     #[cfg(feature = "driver")]
-    transcript_renders: u64,
+    transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
     #[cfg(feature = "driver")]
     composer_renders: std::cell::Cell<u64>,
     details: Option<details::State>,
@@ -570,7 +572,7 @@ impl Desktop {
         let activity = sidebar::activity_view(&model);
         let focus = cx.focus_handle();
         let branches = branches::State::open(host.branches(&dispatch));
-        let pages = pages::Cards::open(host.page_recovery());
+        let pages = pages::Cards::open(host.page_recovery(), cx);
         // Only a readable startup snapshot can establish that setup is
         // needed. A later write failure is not evidence of completion.
         let skip_setup = cfg!(feature = "acceptance")
@@ -627,7 +629,12 @@ impl Desktop {
         // The clock, navigation and engine changes can all affect the cached
         // list. Text-only changes notify the transcript alone.
         let rows = rail.read(cx).session_rows.entity_id();
-        cx.observe(&cx.entity(), move |_, _, cx| {
+        cx.observe(&cx.entity(), move |this, _, cx| {
+            for main in this.state(cx).visible_tabs(&this.tabs) {
+                for key in std::iter::once(main).chain(this.side_of(main, cx)) {
+                    App::notify(cx, this.tabs[&key].entity_id());
+                }
+            }
             App::notify(cx, rows);
         })
         .detach();
@@ -693,7 +700,7 @@ impl Desktop {
             #[cfg(feature = "driver")]
             receipt_log: Vec::new(),
             #[cfg(feature = "driver")]
-            transcript_renders: 0,
+            transcript_renders: Default::default(),
             #[cfg(feature = "driver")]
             composer_renders: Default::default(),
             details: None,
@@ -1116,7 +1123,7 @@ impl Desktop {
                             batch.controls.insert(key);
                         }
                         if tab.loading.behind {
-                            if let Some(history) = tab.history_mut() {
+                            if let Some(history) = tab.history.as_mut() {
                                 crate::history::control_event(&mut history.control, &event);
                             }
                         } else {

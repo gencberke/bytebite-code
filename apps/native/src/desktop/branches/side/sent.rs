@@ -196,40 +196,51 @@ impl Desktop {
         Some(request)
     }
 
+    pub(in crate::desktop) fn retryable_side_turn(&self, key: TabId, cx: &Cx) -> Option<String> {
+        let turn = &self
+            .tab(key, cx)?
+            .history
+            .as_ref()?
+            .control
+            .latest_turn
+            .as_ref()?
+            .id;
+        self.failed_side_request(key, turn, cx)?;
+        Some(turn.clone())
+    }
+}
+impl Conversation {
     pub(in crate::desktop) fn side_try_again(
         &self,
-        key: TabId,
+
         turn: &TurnOverview,
         p: Palette,
-        cx: &Cx,
+        cx: &crate::desktop::conversation::ViewCx,
     ) -> Option<Stateful<Div>> {
-        self.failed_side_request(key, &turn.id, cx)?;
-        if self.tabs[&key].read(cx).session.as_ref() != Some(&turn.session_id) {
+        let key = self.key;
+        if self.controls.side_retry.as_ref() != Some(&turn.id) {
+            return None;
+        }
+
+        if self.session.as_ref() != Some(&turn.session_id) {
             return None;
         }
         let turn = turn.id.clone();
-        let generation = self.tabs[&key].read(cx).generation;
+        let generation = self.generation;
         Some(
             button(
                 format!("retry-turn-{key}-{turn}"),
                 "Try again",
                 p,
                 cx,
-                move |this, w, cx| {
-                    if this
-                        .tab(key, cx)
-                        .is_some_and(|t| t.generation == generation)
-                        && !this.pages_covered(w, cx)
-                    {
-                        this.retry_side_request(key, &turn, cx);
-                    }
-                },
+                move |_, _, cx| cx.emit(conversation::Event::RetrySide(generation, turn.clone())),
             )
             .self_start(),
         )
     }
-
-    fn retry_side_request(&mut self, key: TabId, turn: &str, cx: &mut Cx) {
+}
+impl Desktop {
+    pub(in crate::desktop) fn retry_side_request(&mut self, key: TabId, turn: &str, cx: &mut Cx) {
         let Some(request) = self.failed_side_request(key, turn, cx) else {
             return;
         };

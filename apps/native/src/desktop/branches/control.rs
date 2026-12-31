@@ -117,7 +117,7 @@ impl Conversation {
         }
         self.retained_stop = None;
         self.fallback_control = None;
-        self.history = Some(history.into());
+        self.history = Some(history);
     }
 
     pub(in crate::desktop) fn retain_stop(

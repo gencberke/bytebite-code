@@ -151,7 +151,7 @@ impl Desktop {
                         host: if pages.is_expanded() {
                             None
                         } else {
-                            card.host.as_ref().map(preview::PageHost::element)
+                            card.host.as_ref().map(|host| host.element())
                         },
                     })
                 },

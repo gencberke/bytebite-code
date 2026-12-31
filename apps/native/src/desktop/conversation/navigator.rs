@@ -85,28 +85,20 @@ impl Destination {
         self.same_session(h) && h.turns.iter().any(|t| self.matches(t))
     }
 
-    pub(in crate::desktop) fn valid(
-        &self,
-        desktop: &Desktop,
-        key: TabId,
-        generation: u64,
-        cx: &App,
-    ) -> bool {
-        !desktop.state(cx).covered()
-            && desktop.visible_conversation(key, cx)
-            && desktop.model.read(cx).snapshot.epoch == self.epoch
-            && desktop.summary(key, cx).is_some_and(|row| {
+    pub(in crate::desktop) fn valid(&self, tab: &Conversation, generation: u64, cx: &App) -> bool {
+        !tab.state(cx).covered()
+            && tab.visible_conversation(cx)
+            && tab.services.model.read(cx).snapshot.epoch == self.epoch
+            && tab.summary(cx).is_some_and(|row| {
                 row.id == self.session
                     && row.archive.is_none()
                     && row.side_chat_expires_at_ms.is_none()
             })
-            && desktop.tab(key, cx).is_some_and(|tab| {
-                tab.generation == generation
-                    && tab.archive.is_none()
-                    && tab.session.as_ref() == Some(&self.session)
-                    && (tab.opening.is_none() || tab.conversation.navigator.pending)
-                    && tab.history.as_ref().is_some_and(|h| self.same_session(h))
-            })
+            && (tab.generation == generation
+                && tab.archive.is_none()
+                && tab.session.as_ref() == Some(&self.session)
+                && (tab.opening.is_none() || tab.conversation.navigator.pending)
+                && tab.history.as_ref().is_some_and(|h| self.same_session(h)))
     }
 }
 
@@ -233,128 +225,115 @@ impl Conversation {
         self.cancel_loading();
         true
     }
-}
 
-impl Desktop {
-    pub(in crate::desktop) fn reader_scrolled(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        self.yield_find(key, cx);
-        let Some(view) = self.tabs.get(&key) else {
-            return;
-        };
-        if view.update(cx, |tab, _| {
-            tab.conversation.navigator.task = None;
-            tab.cancel_turn_jump()
-        }) {
-            cx.notify();
+    pub(in crate::desktop) fn timeline(cx: &ViewCx) -> ListState {
+        let list = ListState::new(0, ListAlignment::Top, px(680.));
+        let weak = cx.weak_entity();
+        list.set_scroll_handler(move |event, window, cx| {
+            let weak = weak.clone();
+            let scrolled = event.is_scrolled;
+            let older = event.visible_range.start <= 2 && scrolled && !event.is_following_tail;
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |tab, cx| {
+                    if scrolled {
+                        tab.reader_scrolled(window, cx);
+                        tab.dismiss_selection(cx);
+                    }
+                    if older {
+                        cx.emit(Event::Older);
+                    }
+                    cx.emit(Event::Prune);
+                });
+            });
+        });
+        list
+    }
+    fn reader_scrolled(&mut self, window: &Window, cx: &mut ViewCx) {
+        self.yield_find(cx);
+        self.conversation.navigator.task = None;
+        if self.cancel_turn_jump() {
+            cx.emit(Event::Changed);
         }
-        let tab = view.read(cx);
-
-        let Some(h) = tab.history.as_ref().filter(|h| !h.turns.is_empty()) else {
+        let Some(h) = self.history.as_ref().filter(|h| !h.turns.is_empty()) else {
             return;
         };
         let Some(last) = h.control.latest_turn.as_ref().filter(|t| t.position > 0) else {
             return;
         };
-        let frozen = current(tab, h, last.position);
-
+        let frozen = current(self, h, last.position);
         let scrolling = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(140))
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(view) = this.tabs.get(&key) {
-                    view.update(cx, |tab, _| {
-                        tab.conversation.navigator.chosen = None;
-                    });
-                    cx.notify();
-                }
+                this.conversation.navigator.chosen = None;
+                cx.notify();
             });
         });
-        view.update(cx, |tab, _| {
-            let state = &mut tab.conversation.navigator;
-            state.choose(frozen);
-            state.scrolling = Some(scrolling);
-        });
+        let state = &mut self.conversation.navigator;
+        state.choose(frozen);
+        state.scrolling = Some(scrolling);
     }
 
-    fn scroll_marks(
-        &mut self,
-        key: TabId,
-        generation: u64,
-        delta: Pixels,
-        window: &Window,
-        cx: &mut Cx,
-    ) {
-        if self.state(cx).covered() || !self.visible_conversation(key, cx) || delta == px(0.) {
+    fn scroll_marks(&mut self, generation: u64, delta: Pixels, window: &Window, cx: &mut ViewCx) {
+        if self.state(cx).covered() || !self.visible_conversation(cx) || delta == px(0.) {
             return;
         }
-        let Some(tab) = self.tab(key, cx).filter(|t| t.generation == generation) else {
+        if self.generation != generation {
             return;
-        };
-        let older = delta < px(0.) && tab.list.logical_scroll_top().item_ix <= 2;
-        self.reader_scrolled(key, window, cx);
-        self.clear_selection_bar(key, cx);
-        self.tabs[&key].read(cx).list.scroll_by(delta);
+        }
+        let older = delta < px(0.) && self.list.logical_scroll_top().item_ix <= 2;
+        self.reader_scrolled(window, cx);
+        self.dismiss_selection(cx);
+        self.list.scroll_by(delta);
         if older {
-            self.older(key, window, cx);
+            cx.emit(Event::Older);
         }
-        self.prune_pages(key, cx);
+        cx.emit(Event::Prune);
         cx.notify();
     }
 
     fn navigate_turn(
         &mut self,
-        key: TabId,
         generation: u64,
         target: Destination,
-        window: &mut Window,
-        cx: &mut Cx,
+        _window: &mut Window,
+        cx: &mut ViewCx,
     ) {
-        if !target.valid(self, key, generation, cx) || !self.allow_passage_close(key, cx) {
+        if !target.valid(self, generation, cx) || !self.can_leave_selection(cx) {
             return;
         }
-        let tab = self.tab(key, cx).unwrap();
-        let history = tab.history.as_ref().unwrap();
-        let index = history
+        let history = self.history.as_ref().unwrap();
+        if let Some(index) = history
             .turns
             .iter()
-            .position(|t| t.position == target.position);
-        if let Some(index) = index {
+            .position(|t| t.position == target.position)
+        {
             if !target.matches(&history.turns[index]) {
                 return;
             }
-            self.tabs[&key].update(cx, |tab, _| {
-                tab.cancel_turn_jump();
-                tab.conversation.navigator.begin(false);
-                tab.conversation.navigator.choose(target.position);
-                tab.list.set_follow_mode(FollowMode::Normal);
-                tab.list.scroll_to(ListOffset {
-                    item_ix: index,
-                    offset_in_item: px(0.),
-                });
+            self.cancel_turn_jump();
+            self.conversation.navigator.begin(false);
+            self.conversation.navigator.choose(target.position);
+            self.list.set_follow_mode(FollowMode::Normal);
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
             });
-
-            self.clear_selection_bar(key, cx);
+            self.dismiss_selection(cx);
             cx.notify();
         } else {
-            self.load_destination(
-                key,
-                Some(target.position),
-                Some(navigation::Destination::Turn(target)),
-                window,
-                cx,
-            );
+            cx.emit(Event::Navigate(target));
         }
     }
 
     fn hover_turn(
         &self,
-        key: TabId,
         generation: u64,
         target: Destination,
         state: &Entity<Hover>,
         window: &Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
         let weak = state.downgrade();
         let job = cx.spawn_in(window, async move |this, cx| {
@@ -363,12 +342,12 @@ impl Desktop {
                 .await;
             let engine = this.update_in(cx, |this, _, cx| {
                 let state = weak.upgrade()?;
-                if !target.valid(this, key, generation, cx) {
+                if !target.valid(this, generation, cx) {
                     return None;
                 }
                 state.update(cx, |s, _| s.open = true);
                 cx.notify();
-                target.id.is_none().then(|| this.host.workspace.clone())
+                target.id.is_none().then(|| this.workspace.clone())
             });
             let Ok(Some(engine)) = engine else { return };
             let request = target.clone();
@@ -396,7 +375,7 @@ impl Desktop {
             .flatten();
             let _ = this.update_in(cx, |this, _, cx| {
                 if let Some(state) = weak.upgrade()
-                    && target.valid(this, key, generation, cx)
+                    && target.valid(this, generation, cx)
                 {
                     state.update(cx, |s, _| s.result = Some(result));
                     cx.notify();
@@ -408,19 +387,19 @@ impl Desktop {
 
     pub(super) fn turn_navigator(
         &self,
-        key: TabId,
         h: &History,
         width: f32,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
+        let key = self.key;
         let last = h.control.latest_turn.as_ref()?.position;
         if last == 0 || h.turns.is_empty() {
             return None;
         }
-        let tab = self.tabs[&key].read(cx);
-        let generation = tab.generation;
-        let reading = current(tab, h, last);
+
+        let generation = self.generation;
+        let reading = current(self, h, last);
         let left = ((width - COLUMN) / 2. - 48.).max(0.);
         let p = Palette {
             hover: transparent_black(),
@@ -432,24 +411,22 @@ impl Desktop {
             .aria_label("Conversation turns")
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 cx.stop_propagation();
-                this.scroll_marks(key, generation, -e.delta.pixel_delta(px(16.)).y, w, cx);
+                this.scroll_marks(generation, -e.delta.pixel_delta(px(16.)).y, w, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                let Some(tab) = this.tab(key, cx) else {
-                    return;
-                };
+
                 let delta = match event.keystroke.key.as_str() {
                     "up" => px(-40.),
                     "down" => px(40.),
-                    "pageup" => -tab.list.viewport_bounds().size.height,
-                    "pagedown" => tab.list.viewport_bounds().size.height,
+                    "pageup" => -this.list.viewport_bounds().size.height,
+                    "pagedown" => this.list.viewport_bounds().size.height,
                     _ => return,
                 };
                 cx.stop_propagation();
-                this.scroll_marks(key, generation, delta, w, cx);
+                this.scroll_marks(generation, delta, w, cx);
             }));
         let mut tip = None;
         let range = positions(reading, last);
@@ -477,7 +454,7 @@ impl Desktop {
             };
             let active = position == reading;
             let label = turn_label(position, title, active);
-            if hover.open && target.valid(self, key, generation, cx) {
+            if hover.open && target.valid(self, generation, cx) {
                 let prompt = title
                     .map(str::to_owned)
                     .unwrap_or_else(|| turn_label(position, None, false));
@@ -517,7 +494,7 @@ impl Desktop {
             let click = target.clone();
             marks = marks.child(
                 action(id, label, p, cx, move |this, w, cx| {
-                    this.navigate_turn(key, generation, click.clone(), w, cx)
+                    this.navigate_turn(generation, click.clone(), w, cx)
                 })
                 .group("turn-mark")
                 .h(px(16.))
@@ -525,7 +502,7 @@ impl Desktop {
                 .justify_center()
                 .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
                     if *hovered {
-                        this.hover_turn(key, generation, target.clone(), &state, w, cx);
+                        this.hover_turn(generation, target.clone(), &state, w, cx);
                     } else {
                         state.update(cx, |s, _| *s = Hover::default());
                         cx.notify();
@@ -556,7 +533,6 @@ impl Desktop {
         )
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{Destination, TurnOverview, excerpt, positions, preview, turn_label};

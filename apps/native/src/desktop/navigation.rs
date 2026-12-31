@@ -243,26 +243,6 @@ impl Desktop {
                 }
             },
         );
-        let list = ListState::new(0, ListAlignment::Top, px(680.));
-        let weak = cx.weak_entity();
-        list.set_scroll_handler(move |event, window, cx| {
-            let weak = weak.clone();
-            let scrolled = event.is_scrolled;
-            let older =
-                event.visible_range.start <= 2 && event.is_scrolled && !event.is_following_tail;
-            window.defer(cx, move |window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if scrolled {
-                        this.reader_scrolled(key, window, cx);
-                        this.clear_selection_bar(key, cx);
-                    }
-                    if older {
-                        this.older(key, window, cx);
-                    }
-                    this.prune_pages(key, cx);
-                });
-            });
-        });
         let media = cx.new(|cx| crate::media::Media::new(self.host.workspace.clone(), cx));
         cx.observe(&media, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
@@ -276,42 +256,64 @@ impl Desktop {
             },
         )
         .detach();
-        self.tabs.insert(
+        let view = cx.new(|cx| Conversation {
+            pages: self.pages.replies(key),
+            controls: Default::default(),
+            local_archive: self.archive.clone(),
             key,
-            cx.new(|cx| Conversation {
-                editor_attempt: None,
-                archive: None,
-                archive_restore: None,
-                media,
-                conversation: Default::default(),
-                session,
-                input,
-                _listen: listen,
-                draft,
-                sending: None,
-                deferred_delivery: None,
-                saving: Default::default(),
-                intake: Default::default(),
-                draft_files: HashMap::new(),
-                uncertain,
-                receipts: delivery::receipt_hints(uncertain, &editor, &self.composers),
-                checking_delivery: false,
-                editor,
-                fault: None,
-                history: None,
-                fallback_control: None,
-                control_reading: false,
-                control_floor: self.model.read(cx).snapshot.sequence,
-                retained_stop: None,
-                generation: 0,
-                opening: None,
-                loading: Default::default(),
-                paging: false,
-                list,
-                expanded: HashSet::new(),
-                pending_branch: None,
-            }),
-        );
+            services: Services {
+                model: self.model.clone(),
+                submissions: self.submissions.clone(),
+                window_state: self.window_state.clone(),
+                notices: self.notices.clone(),
+            },
+            workspace: self.host.workspace.clone(),
+            width: 0.,
+            #[cfg(feature = "driver")]
+            transcript_renders: self.transcript_renders.clone(),
+            editor_attempt: None,
+            archive: None,
+            archive_restore: None,
+            media,
+            conversation: Default::default(),
+            session,
+            input,
+            _listen: listen,
+            draft,
+            sending: None,
+            deferred_delivery: None,
+            saving: Default::default(),
+            intake: Default::default(),
+            draft_files: HashMap::new(),
+            uncertain,
+            receipts: delivery::receipt_hints(uncertain, &editor, &self.composers),
+            checking_delivery: false,
+            editor,
+            fault: None,
+            history: None,
+            fallback_control: None,
+            control_reading: false,
+            control_floor: self.model.read(cx).snapshot.sequence,
+            retained_stop: None,
+            generation: 0,
+            opening: None,
+            loading: Default::default(),
+            paging: false,
+            list: Conversation::timeline(cx),
+            expanded: HashSet::new(),
+            pending_branch: None,
+        });
+        cx.subscribe_in(
+            &view,
+            window,
+            move |this, view, event: &conversation::Event, w, cx| {
+                if this.tabs.get(&key) == Some(&view) {
+                    this.handle_conversation(key, event, w, cx);
+                }
+            },
+        )
+        .detach();
+        self.tabs.insert(key, view);
         self.restore_draft_files(key, cx);
         Some(key)
     }

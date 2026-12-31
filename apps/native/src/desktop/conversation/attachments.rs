@@ -94,28 +94,27 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
     })
 }
 
-impl Desktop {
-    fn local_attachment_session(&self, key: TabId, session: &str, cx: &App) -> bool {
-        self.submissions.read(cx).online
-            && !self.closing()
+impl Conversation {
+    fn local_attachment_session(&self, session: &str, cx: &App) -> bool {
+        self.services.submissions.read(cx).online
+            && !self.closing(cx)
             && !self.state(cx).covered()
-            && self.visible_conversation(key, cx)
+            && self.visible_conversation(cx)
             && self
-                .summary(key, cx)
+                .summary(cx)
                 .is_some_and(|s| s.id == session && s.archive.is_none() && s.remote_fork.is_none())
-            && self
-                .tab(key, cx)
-                .is_some_and(|tab| tab.archive.is_none() && tab.session.as_deref() == Some(session))
+            && self.archive.is_none()
+            && self.session.as_deref() == Some(session)
     }
 
     pub(super) fn sent_attachments(
         &self,
-        key: TabId,
         item: &HistoryItem,
         p: Palette,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<Div> {
+        let key = self.key;
         let files = item.attachments.as_ref().filter(|f| !f.is_empty())?;
         let mut group = row()
             .flex_wrap()
@@ -125,10 +124,10 @@ impl Desktop {
             .gap(px(8.));
         let local = item.kind == ItemKind::UserMessage
             && item.child_item_id.is_none()
-            && self.local_attachment_session(key, &item.session_id, cx)
-            && self.tabs[&key].read(cx).history.as_ref().is_some_and(|h| {
+            && self.local_attachment_session(&item.session_id, cx)
+            && self.history.as_ref().is_some_and(|h| {
                 h.control.session_id == item.session_id
-                    && h.control.epoch == self.model.read(cx).snapshot.epoch
+                    && h.control.epoch == self.services.model.read(cx).snapshot.epoch
             });
         for file in files {
             if !local {
@@ -140,8 +139,8 @@ impl Desktop {
                 item: item.id.clone(),
                 file: file.clone(),
             };
-            let epoch = self.model.read(cx).snapshot.epoch.clone();
-            let generation = self.tabs[&key].read(cx).generation;
+            let epoch = self.services.model.read(cx).snapshot.epoch.clone();
+            let generation = self.generation;
             let name = format!("sent-{key}-{generation}-{}-{}", item.id, file.id);
             let detail = format!("{} · {}", file.name, size_label(file.size_bytes));
             let open = target.clone();
@@ -150,13 +149,15 @@ impl Desktop {
                 format!("Inspect {}", file.name),
                 p,
                 cx,
-                move |this, w, cx| {
-                    if this.model.read(cx).snapshot.epoch == epoch
-                        && this
-                            .tab(key, cx)
-                            .is_some_and(|t| t.generation == generation)
+                move |this, _, cx| {
+                    if this.services.model.read(cx).snapshot.epoch == epoch
+                        && this.generation == generation
                     {
-                        this.inspect_attachment(key, &open.session, &open.item, &open.file, w, cx);
+                        cx.emit(Event::Attachment(
+                            open.session.clone(),
+                            open.item.clone(),
+                            open.file.clone(),
+                        ));
                     }
                 },
             )
@@ -173,14 +174,9 @@ impl Desktop {
                     .gap(px(8.))
                     .child(mark("image-square", 16., p.muted))
                     .child(caption(file.name.clone(), p).truncate());
-                if w.visibility() == WindowVisibility::Visible && !self.attachment_open(cx) {
-                    card = card.child(self.image_tile(
-                        key,
-                        Request::Message(target),
-                        fallback,
-                        None,
-                        cx,
-                    ));
+                if w.visibility() == WindowVisibility::Visible && !self.state(cx).attachment {
+                    card =
+                        card.child(self.image_tile(Request::Message(target), fallback, None, cx));
                 } else {
                     card = card.child(fallback);
                 }
@@ -204,7 +200,8 @@ impl Desktop {
         }
         Some(group)
     }
-
+}
+impl Desktop {
     pub(in crate::desktop) fn inspect_attachment(
         &mut self,
         key: TabId,
@@ -218,7 +215,9 @@ impl Desktop {
             || item.is_empty()
             || file.id.is_empty()
             || w.visibility() != WindowVisibility::Visible
-            || !self.local_attachment_session(key, session, cx)
+            || !self
+                .tab(key, cx)
+                .is_some_and(|t| t.local_attachment_session(session, cx))
             || !self.dismiss(cx)
         {
             return;
@@ -232,7 +231,11 @@ impl Desktop {
                 self.activate(parent, w, cx);
             }
         }
-        if !self.active_conversation(key, cx) || !self.local_attachment_session(key, session, cx) {
+        if !self.active_conversation(key, cx)
+            || !self
+                .tab(key, cx)
+                .is_some_and(|t| t.local_attachment_session(session, cx))
+        {
             return;
         }
         self.pages.cover();
@@ -346,7 +349,9 @@ impl Desktop {
             && self
                 .tab(key, cx)
                 .is_some_and(|tab| tab.generation == view.generation)
-            && self.local_attachment_session(key, &view.target.session, cx)
+            && self
+                .tab(key, cx)
+                .is_some_and(|t| t.local_attachment_session(&view.target.session, cx))
     }
 
     pub(in crate::desktop) fn sync_attachments(&mut self, w: &mut Window, cx: &mut Cx) {

@@ -22,10 +22,10 @@ impl Desktop {
             return;
         }
         let target = page.target();
-        if !manual && self.pages.recovery.held(&target) {
+        if !manual && self.pages.recovery.read(cx).held(&target) {
             return;
         }
-        let marker = self.pages.recovery.prepare(&target);
+        let marker = self.pages.recovery.read(cx).prepare(&target);
         let (escape, events) = async_channel::bounded(1);
         let (failure, failures) = async_channel::bounded(1);
         let start = Instant::now();
@@ -159,7 +159,7 @@ impl Desktop {
                             .entries
                             .get_mut(&key)
                             .expect("verified attempt")
-                            .host = Some(host);
+                            .host = Some(std::rc::Rc::new(host));
                         cx.notify();
                         true
                     }
@@ -201,7 +201,8 @@ impl Desktop {
                             let card = this.pages.get_mut(&key, &stamp)?;
                             card.isolated = true;
                             let resume = if let Some((playback, millis)) = &video {
-                                card.host.as_mut()?.watch_video(playback.clone());
+                                std::rc::Rc::get_mut(card.host.as_mut()?)?
+                                    .watch_video(playback.clone());
                                 Some(*millis)
                             } else {
                                 None
@@ -266,7 +267,7 @@ impl Desktop {
                                 return Some(Err(TIMEOUT_MESSAGE.into()));
                             }
                             card.pending = Some(note);
-                            let result = card.host.as_mut()?.show(html);
+                            let result = std::rc::Rc::get_mut(card.host.as_mut()?)?.show(html);
                             cx.notify();
                             Some(result)
                         }) else {
@@ -312,7 +313,7 @@ impl Desktop {
                     .get_mut(&key, &stamp)
                     .and_then(|card| card.pending.take())
                 {
-                    this.pages.recovery.responsive(note);
+                    this.pages.recovery.update(cx, |r, _| r.responsive(note));
                     cx.notify();
                 }
             });

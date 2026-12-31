@@ -2,19 +2,20 @@
 //! live composer, request controls, attachment loaders or rich embedded reply hosts.
 use super::*;
 
-impl Desktop {
-    pub(super) fn archive_timeline(&self, key: TabId, cx: &Cx) -> Div {
-        let tab = self.tabs[&key].read(cx);
+impl Conversation {
+    pub(super) fn archive_timeline(&self, cx: &ViewCx) -> Div {
+        let key = self.key;
+
         let p = transcript(Palette::current(cx));
         let weak = cx.weak_entity();
         let mut body = column().size_full().min_w_0().overflow_hidden();
-        if let Some(history) = &tab.history {
+        if let Some(history) = &self.history {
             if history.turns.is_empty() {
                 body = body.child(fill().child(caption("No messages yet.", p)));
             } else {
                 body = body.child(
-                    list(tab.list.clone(), move |index, window, cx| {
-                        weak.update(cx, |this, cx| this.archive_turn(key, index, window, cx))
+                    list(self.list.clone(), move |index, window, cx| {
+                        weak.update(cx, |this, cx| this.archive_turn(index, window, cx))
                             .ok()
                             .flatten()
                             .unwrap_or_else(|| div().into_any_element())
@@ -26,7 +27,7 @@ impl Desktop {
             }
         } else {
             body = body.child(fill().flex().items_center().justify_center().child(caption(
-                if tab.opening.is_some() {
+                if self.opening.is_some() {
                     "Opening session…"
                 } else {
                     "Could not open this archive."
@@ -34,47 +35,49 @@ impl Desktop {
                 p,
             )));
         }
-        if let Some(error) = &tab.fault {
+        if let Some(error) = &self.fault {
             body = body.child(caption(error.clone(), p).text_color(p.danger).p_3());
         }
-        let generation = tab.generation;
+        let generation = self.generation;
         let mut bar = row().w_full().gap_2();
-        if tab.archive_restore.is_some()
-            || tab
+        if self.archive_restore.is_some()
+            || self
                 .session
                 .as_deref()
-                .is_some_and(|session| self.archive.read(cx).restoring(session))
+                .is_some_and(|session| self.local_archive.read(cx).restoring(session))
         {
             bar = bar.child(caption("Restoring…", p));
-        } else if self.submissions.read(cx).online && tab.opening.is_none() {
-            if tab.history.is_some() {
+        } else if self.services.submissions.read(cx).online && self.opening.is_none() {
+            if self.history.is_some() {
                 let restore = action(
                     format!("restore-archive-{key}"),
                     "Restore",
                     p,
                     cx,
-                    move |this, window, cx| {
+                    move |this, _, cx| {
                         if this.state(cx).covered()
-                            || !this.submissions.read(cx).online
-                            || this.closing()
-                            || !this.state(cx).visible_tabs(&this.tabs).any(|k| k == key)
+                            || !this.services.submissions.read(cx).online
+                            || this.closing(cx)
+                            || !this.visible_conversation(cx)
                         {
                             return;
                         }
-                        let Some(tab) = this.tab(key, cx).filter(|t| {
-                            t.generation == generation
-                                && t.opening.is_none()
-                                && t.archive_restore.is_none()
-                        }) else {
+                        if !(this.generation == generation
+                            && this.opening.is_none()
+                            && this.archive_restore.is_none())
+                        {
+                            return;
+                        }
+                        let (Some(archive), Some(history)) = (&this.archive, &this.history) else {
                             return;
                         };
-                        let (Some(archive), Some(history)) = (&tab.archive, &tab.history) else {
-                            return;
-                        };
-                        if this.archive.read(cx).restoring(&archive.details.session_id)
-                            || archive.epoch != this.model.read(cx).snapshot.epoch
+                        if this
+                            .local_archive
+                            .read(cx)
+                            .restoring(&archive.details.session_id)
+                            || archive.epoch != this.services.model.read(cx).snapshot.epoch
                             || history.control.session_id != archive.details.session_id
-                            || history.control.epoch != this.model.read(cx).snapshot.epoch
+                            || history.control.epoch != this.services.model.read(cx).snapshot.epoch
                             || history
                                 .control
                                 .summary
@@ -89,20 +92,18 @@ impl Desktop {
                             command_id: token.clone(),
                             session_id: session.clone(),
                         };
-                        if this.submissions.send_observed(
+                        if this.services.submissions.send_observed(
                             Purpose::TranscriptRestore,
                             command,
                             Some(archive.restore_target()),
                             cx,
                         ) {
-                            this.archive.update(cx, |archive, cx| {
+                            this.local_archive.update(cx, |archive, cx| {
                                 archive.track_external_restore(token.clone(), &session, cx)
                             });
-                            this.tabs[&key].update(cx, |tab, _| {
-                                tab.archive_restore = Some(token);
-                                tab.fault = None;
-                            });
-                            this.focus.focus(window, cx);
+                            this.archive_restore = Some(token);
+                            this.fault = None;
+                            cx.emit(Event::Focus);
                         }
                     },
                 )
@@ -122,19 +123,15 @@ impl Desktop {
                     "Retry",
                     p,
                     cx,
-                    move |this, w, cx| {
-                        if this
-                            .tab(key, cx)
-                            .is_some_and(|t| t.archive.is_some() && t.generation == generation)
-                        {
-                            this.load(key, None, w, cx)
+                    move |this, _, cx| {
+                        if this.archive.is_some() && this.generation == generation {
+                            cx.emit(Event::Reload)
                         }
                     },
                 ));
             }
         }
-        let frame = self
-            .composer_frame(cx)
+        let frame = composer::composer_frame(cx)
             .gap(px(8.))
             .child(
                 div()
@@ -156,15 +153,15 @@ impl Desktop {
 
     fn archive_turn(
         &self,
-        key: TabId,
         index: usize,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Option<AnyElement> {
-        let tab = self.tab(key, cx)?;
-        let row_id = &tab.archive.as_ref()?.details.session_id;
-        let history = tab.history.clone()?;
-        let history = history.as_ref();
+        let key = self.key;
+
+        let row_id = &self.archive.as_ref()?.details.session_id;
+        let history = self.history.as_ref()?;
+
         let turn = history
             .turns
             .get(index)
@@ -183,7 +180,7 @@ impl Desktop {
                 "Load earlier messages",
                 p,
                 cx,
-                move |this, w, cx| this.older(key, w, cx),
+                move |_, _, cx| cx.emit(Event::Older),
             ));
         }
         if let Some(day) = line::day_label(history, index) {
@@ -200,10 +197,12 @@ impl Desktop {
             .map(|first| items.iter().find(|r| r.id == first.id).unwrap_or(first))
             .or_else(|| items.iter().find(|r| r.kind == ItemKind::UserMessage));
         let reply = answer(turn, items);
-        let view = SessionViewPreferences::from_setting(self.model.read(cx).setting("sessionView"));
+        let view = SessionViewPreferences::from_setting(
+            self.services.model.read(cx).setting("sessionView"),
+        );
         let fold = disclosure(key, &turn.id);
-        let expanded = tab.expanded.contains(&fold);
-        let text = |item: &HistoryItem, label: String, window: &mut Window, cx: &mut Cx| {
+        let expanded = self.expanded.contains(&fold);
+        let text = |item: &HistoryItem, label: String, window: &mut Window, cx: &mut ViewCx| {
             let mut block = column().gap_1().child(caption(label, p));
             if !item.text.complete {
                 let preview = column().child(
@@ -213,7 +212,7 @@ impl Desktop {
                     )
                     .in_paint_order(),
                 );
-                block = block.child(self.more_text(key, item, &item.text, preview, window, cx));
+                block = block.child(self.more_text(item, &item.text, preview, window, cx));
             } else if !item.text.preview.is_empty() {
                 let id = format!("archive-{key}-{}-{}", item.id, item.text.text_ref.revision);
                 let text = &item.text.preview;
@@ -257,7 +256,7 @@ impl Desktop {
             |item: &HistoryItem| item.text.complete && item.text.preview.len() <= work::PAGE_BYTES;
         if let Some(user) = user {
             body = if single_page(user) {
-                body.child(self.user_bubble(key, user, window, cx))
+                body.child(self.user_bubble(user, window, cx))
             } else {
                 body.child(text(
                     user,
@@ -290,7 +289,7 @@ impl Desktop {
                     },
                     p,
                     cx,
-                    move |this, _, cx| this.fold(key, &fold, cx),
+                    move |this, _, cx| this.fold(&fold, cx),
                 )
                 .self_start()
                 .map(|button| {
@@ -310,16 +309,14 @@ impl Desktop {
                         "Load earlier activity",
                         p,
                         cx,
-                        move |this, w, cx| {
-                            this.older_items(key, turn_id.clone(), cursor.clone(), w, cx)
-                        },
+                        move |_, _, cx| cx.emit(Event::OlderItems(turn_id.clone(), cursor.clone())),
                     ));
                 }
                 for item in work {
                     if work::tool(item)
                         || (item.kind == ItemKind::FileChange && item.work.is_some())
                     {
-                        body = body.child(self.tool_line(key, item, view, false, window, cx));
+                        body = body.child(self.tool_line(item, view, false, window, cx));
                         continue;
                     }
                     body = body.child(text(
@@ -330,7 +327,7 @@ impl Desktop {
                     ))
                 }
                 if receipts {
-                    body = body.child(self.history_receipts(key, turn, requests, window, cx));
+                    body = body.child(self.history_receipts(turn, requests, window, cx));
                 }
             }
         }
@@ -355,11 +352,11 @@ impl Desktop {
                     .w_full()
                     .gap(px(4.))
                     .child(content)
-                    .child(self.reply_footer(key, reply, window, cx)),
+                    .child(self.reply_footer(reply, window, cx)),
             );
         }
         body = body.children(outcome::unsaved_message(turn, p));
-        body = body.children(self.failure_notice(key, turn, false, window, cx));
+        body = body.children(self.failure_notice(turn, false, window, cx));
         Some(
             row()
                 .w_full()

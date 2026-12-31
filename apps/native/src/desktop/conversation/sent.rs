@@ -22,12 +22,12 @@ impl CopyJob {
         Self::start_with(&COPIES, window, cx, copy, complete)
     }
 
-    pub(super) fn start_with<T: Send + 'static>(
+    pub(super) fn start_with<V: 'static, T: Send + 'static>(
         reads: &'static tokio::sync::Semaphore,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut Context<V>,
         copy: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
-        complete: impl FnOnce(&mut Desktop, Result<T, String>, &mut Window, &mut Cx) + 'static,
+        complete: impl FnOnce(&mut V, Result<T, String>, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         let lease = Arc::new(());
         let owner = Arc::downgrade(&lease);

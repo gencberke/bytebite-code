@@ -251,14 +251,11 @@ impl Desktop {
         }
         Ok(())
     }
-
-    pub(super) fn quote_reply(
-        &self,
-        key: TabId,
-        item: &HistoryItem,
-        cx: &Cx,
-    ) -> Option<Stateful<Div>> {
-        let chat = self.summary(key, cx)?;
+}
+impl Conversation {
+    pub(super) fn quote_reply(&self, item: &HistoryItem, cx: &ViewCx) -> Option<Stateful<Div>> {
+        let key = self.key;
+        let chat = self.summary(cx)?;
         let parent = chat.side_chat_parent_id.as_ref()?;
         if chat.side_chat_expires_at_ms.is_some()
             || !item.completed
@@ -267,6 +264,7 @@ impl Desktop {
             || item.child_item_id.is_some()
             || item.text.preview.trim().is_empty()
             || self
+                .services
                 .model
                 .read(cx)
                 .session(parent)?
@@ -275,9 +273,8 @@ impl Desktop {
         {
             return None;
         }
-        let saved = self.tabs.values().map(|view| view.read(cx)).any(|tab| {
-            tab.session.as_ref() == Some(parent) && quoted(&tab.draft, &item.text.preview)
-        });
+        let saved = self.controls.quotes.iter().any(|q| q == &item.text.preview);
+
         let parent = parent.clone();
         let turn_id = item.turn_id.clone();
         let revision = item.text.text_ref.clone();
@@ -293,22 +290,21 @@ impl Desktop {
                 label,
                 p,
                 cx,
-                move |this, w, cx| {
+                move |this, _, cx| {
                     if this.state(cx).covered()
-                        || !this.active_conversation(key, cx)
-                        || this.closing()
-                        || !this.submissions.read(cx).online
+                        || !this.active_conversation(cx)
+                        || this.closing(cx)
+                        || !this.services.submissions.read(cx).online
                     {
                         return;
                     }
-                    let Some(chat) = this.summary(key, cx).filter(|s| {
+                    let Some(chat) = this.summary(cx).filter(|s| {
                         s.side_chat_parent_id.as_ref() == Some(&parent)
                             && s.side_chat_expires_at_ms.is_none()
                     }) else {
                         return;
                     };
-                    let Some(history) = this.tabs[&key]
-                        .read(cx)
+                    let Some(history) = this
                         .history
                         .as_ref()
                         .filter(|h| h.control.session_id == chat.id)
@@ -331,41 +327,7 @@ impl Desktop {
                     }) else {
                         return;
                     };
-                    let Some(target) = this
-                        .model
-                        .read(cx)
-                        .session(&parent)
-                        .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
-                    else {
-                        return;
-                    };
-                    let Some(main) = this
-                        .tabs
-                        .iter()
-                        .map(|(key, view)| (key, view.read(cx)))
-                        .find_map(|(&id, t)| {
-                            (t.session.as_ref() == Some(&target.id)).then_some(id)
-                        })
-                    else {
-                        this.notices
-                            .show("Open the main session before adding a quote.".into(), cx);
-                        cx.notify();
-                        return;
-                    };
-                    let text = reply.text.preview.clone();
-                    if this.tabs[&main].read(cx).opening.is_some() {
-                        this.notices
-                            .show("Wait for the main session to finish opening.".into(), cx);
-                        cx.notify();
-                        return;
-                    }
-                    if let Err(error) = this.save_quote(main, &text, "", cx) {
-                        this.notices.show(error, cx);
-                        cx.notify();
-                        return;
-                    }
-                    this.focus_main_after_quote(main, w, cx);
-                    cx.notify();
+                    cx.emit(Event::Quote(parent.clone(), reply.text.preview.clone()));
                 },
             )
             .h(px(24.))
@@ -377,7 +339,6 @@ impl Desktop {
         )
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{Draft, ReviewComment, Saved, add, append};
@@ -465,5 +426,46 @@ mod tests {
         assert_eq!(draft.outgoing_text(), "> why?\n\nfirst");
         assert_eq!(add(&mut draft, "why?", "second"), Ok(true));
         assert_eq!(draft.comments.len(), 2);
+    }
+}
+impl Desktop {
+    pub(super) fn quote_into_main(
+        &mut self,
+        parent: &str,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(target) = self
+            .model
+            .read(cx)
+            .session(parent)
+            .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
+        else {
+            return;
+        };
+        let Some(main) = self
+            .tabs
+            .iter()
+            .find_map(|(&id, t)| (t.read(cx).session.as_ref() == Some(&target.id)).then_some(id))
+        else {
+            self.notices
+                .show("Open the main session before adding a quote.".into(), cx);
+            cx.notify();
+            return;
+        };
+        if self.tabs[&main].read(cx).opening.is_some() {
+            self.notices
+                .show("Wait for the main session to finish opening.".into(), cx);
+            cx.notify();
+            return;
+        }
+        if let Err(error) = self.save_quote(main, text, "", cx) {
+            self.notices.show(error, cx);
+            cx.notify();
+            return;
+        }
+        self.focus_main_after_quote(main, w, cx);
+        cx.notify();
     }
 }

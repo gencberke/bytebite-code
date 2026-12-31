@@ -120,7 +120,7 @@ impl Conversation {
 
     fn history_failed(&mut self, message: String) {
         if self.loading.behind
-            && let Some(history) = self.history_mut()
+            && let Some(history) = self.history.as_mut()
         {
             history.has_newer = true;
         }
@@ -297,7 +297,9 @@ impl Desktop {
                     .is_some_and(|live| request.as_ptr() == std::rc::Rc::as_ptr(live))
         });
         let destination_valid = intent.destination.as_ref().is_none_or(|d| match d {
-            Destination::Turn(turn) => turn.valid(self, key, intent.generation, cx),
+            Destination::Turn(turn) => self
+                .tab(key, cx)
+                .is_some_and(|tab| turn.valid(tab, intent.generation, cx)),
             Destination::Task(task) => task.valid(self, key, window, cx),
         });
         let Some(view) = self.tabs.get(&key) else {
@@ -358,9 +360,9 @@ impl Desktop {
             }
             match result {
                 Ok(history) => {
-                    if let Err(message) = view.update(cx, |tab, _| {
-                        tab.publish_history(key, intent, history, replay)
-                    }) {
+                    if let Err(message) =
+                        view.update(cx, |tab, _| tab.publish_history(intent, history, replay))
+                    {
                         view.update(cx, |tab, _| {
                             tab.history_failed(message);
                         });
@@ -461,7 +463,6 @@ impl Desktop {
 impl Conversation {
     fn publish_history(
         &mut self,
-        key: TabId,
         intent: Intent,
         mut history: History,
         replay: Replay,
@@ -518,7 +519,7 @@ impl Conversation {
                 let position = task
                     .position(&history)
                     .ok_or("The original task activity is unavailable.")?;
-                self.reveal_task(key, task, position);
+                self.reveal_task(task, position);
                 Some((position, px(0.)))
             }
             None if intent.refresh => self.reader_anchor(),
@@ -535,7 +536,7 @@ impl Conversation {
                 return Ok(());
             };
             if let Some(hit) = intent.reveal.and_then(|r| r.upgrade()) {
-                self.disclose_find(key, &history, &history.turns[item_ix], &hit);
+                self.disclose_find(&history, &history.turns[item_ix], &hit);
             }
             Some(ListOffset {
                 item_ix,

@@ -652,9 +652,7 @@ impl Desktop {
             message,
         )
     }
-}
 
-impl Desktop {
     pub(super) fn queue_view(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
         let tab = self.tab(key, cx)?;
         let tray = &tab.conversation.queue;

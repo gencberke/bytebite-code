@@ -31,7 +31,6 @@ impl Pending {
 
 #[derive(Clone)]
 struct Source {
-    key: TabId,
     generation: u64,
     epoch: String,
     session: String,
@@ -47,19 +46,19 @@ impl Source {
     // revision, byte count, or skills that will be copied.
     fn resolve<'a>(
         &self,
-        desktop: &Desktop,
+        conversation: &'a Conversation,
         window: &Window,
         cx: &'a App,
     ) -> Option<&'a HistoryTextValue> {
-        let tab = desktop.tab(self.key, cx)?;
+        let tab = conversation;
         let history = tab.history.as_ref()?;
         if !window.is_window_active()
             || !window.is_visible()
-            || !desktop.can_copy_conversation(self.key, cx)
+            || !conversation.can_copy_conversation(cx)
             || tab.generation != self.generation
             || tab.opening.is_some()
             || tab.session.as_ref() != Some(&self.session)
-            || desktop.model.read(cx).snapshot.epoch != self.epoch
+            || conversation.services.model.read(cx).snapshot.epoch != self.epoch
             || history.control.epoch != self.epoch
             || history.control.session_id != self.session
         {
@@ -125,22 +124,22 @@ impl Desktop {
         self.notices.first("Copy cancelled. Try again.".into(), cx);
         cx.notify();
     }
-
+}
+impl Conversation {
     pub(super) fn message_copy(
         &self,
-        key: TabId,
         item: &HistoryItem,
         label: &'static str,
         skills: String,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Stateful<Div> {
+        let key = self.key;
         let p = transcript(Palette::current(cx));
-        let tab = self.tabs[&key].read(cx);
+
         let source = Source {
-            key,
-            generation: tab.generation,
-            epoch: self.model.read(cx).snapshot.epoch.clone(),
+            generation: self.generation,
+            epoch: self.services.model.read(cx).snapshot.epoch.clone(),
             session: item.session_id.clone(),
             turn: item.turn_id.clone(),
             item: item.id.clone(),
@@ -150,9 +149,9 @@ impl Desktop {
         };
         let name = format!(
             "copy-{key}-{}-{}-{}",
-            tab.generation, item.id, item.text.text_ref.revision
+            self.generation, item.id, item.text.text_ref.revision
         );
-        let copying = tab
+        let copying = self
             .conversation
             .copying
             .as_ref()
@@ -163,8 +162,8 @@ impl Desktop {
             let mounted = window.use_keyed_state(format!("lease-{name}"), cx, |_, _| Arc::new(()));
             Arc::downgrade(mounted.read(cx))
         });
-        let tab = self.tabs[&key].read(cx);
-        let feedback = tab
+
+        let feedback = self
             .conversation
             .copied
             .as_ref()
@@ -187,16 +186,16 @@ impl Desktop {
                 this.copy_cancelled(cx);
                 return;
             };
-            this.tabs[&key].update(cx, |tab, _| {
-                let state = &mut tab.conversation;
+            {
+                let state = &mut this.conversation;
+
                 state.copying = None;
                 state.copied = None;
-            });
+            }
 
             let name = name.clone();
             if value.complete {
                 this.finish_message_copy(
-                    key,
                     name,
                     intent,
                     with_skills(&source.skills, value.preview),
@@ -207,7 +206,7 @@ impl Desktop {
             if let Ok(bytes) = value.byte_length.parse()
                 && let Err(error) = check_size(&source.skills, bytes)
             {
-                this.finish_message_copy(key, name, intent, Err(error), cx);
+                this.finish_message_copy(name, intent, Err(error), cx);
                 return;
             }
             let Some(visible) = lease.clone().filter(|lease| lease.upgrade().is_some()) else {
@@ -217,7 +216,7 @@ impl Desktop {
             let ticket = intent.clone();
             let pending_name = name.clone();
             let pending_intent = intent.clone();
-            let engine = this.host.workspace.clone();
+            let engine = this.workspace.clone();
             let epoch = source.epoch.clone();
             let session = source.session.clone();
             let current = source.clone();
@@ -234,12 +233,9 @@ impl Desktop {
                     .and_then(|text| with_skills(&prefix, text))
                 },
                 move |this, result, w, cx| {
-                    if let Some(view) = this.tabs.get(&key) {
-                        view.update(cx, |tab, _| {
-                            tab.conversation.copying = None;
-                        });
-                        cx.notify();
-                    }
+                    this.conversation.copying = None;
+                    cx.notify();
+
                     if !intent.is_current() {
                         return;
                     }
@@ -249,10 +245,10 @@ impl Desktop {
                         } else {
                             Err("Copy cancelled. Try again.".into())
                         };
-                    this.finish_message_copy(key, name, intent, result, cx);
+                    this.finish_message_copy(name, intent, result, cx);
                 },
             );
-            this.tabs[&key].as_mut(cx).conversation.copying = Some(Pending {
+            this.conversation.copying = Some(Pending {
                 name: pending_name,
                 intent: pending_intent,
                 _job: job,
@@ -267,40 +263,34 @@ impl Desktop {
 
     fn finish_message_copy(
         &mut self,
-        key: TabId,
         name: String,
         intent: crate::clipboard::CopyIntent,
         result: Result<String, String>,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        let Some(view) = self.tabs.get(&key) else {
-            return;
-        };
         if !intent.is_current() {
             return;
         }
         let result = result.and_then(|text| intent.write(text, cx));
         if let Err(error) = &result {
-            self.notices.first(error.clone(), cx);
+            self.services.notices.first(error.clone(), cx);
         }
         let at = Instant::now();
-        view.update(cx, |tab, _| {
-            tab.conversation.copied = Some((name, at, result));
-        });
+        self.conversation.copied = Some((name, at, result));
+
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1200))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(tab) = this.tab(key, cx)
-                    && tab
-                        .conversation
-                        .copied
-                        .as_ref()
-                        .is_some_and(|(_, stamp, _)| *stamp == at)
+                if this
+                    .conversation
+                    .copied
+                    .as_ref()
+                    .is_some_and(|(_, stamp, _)| *stamp == at)
                 {
-                    this.tabs[&key].as_mut(cx).conversation.copied = None;
+                    this.conversation.copied = None;
                     cx.notify();
                 }
             });

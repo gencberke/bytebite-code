@@ -10,18 +10,19 @@ pub(super) struct Wait {
 }
 
 impl Desktop {
-    pub(super) fn sync_fork_reads(&mut self, cx: &App) {
-        self.branches.inherited.retain(|key, view| {
-            self.tabs
-                .get(key)
-                .map(|v| v.read(cx))
-                .and_then(|tab| tab.session.as_deref())
-                .and_then(|id| self.model.read(cx).session(id))
-                .is_some_and(|row| {
+    pub(super) fn sync_fork_reads(&mut self, cx: &mut App) {
+        for entity in self.tabs.values() {
+            let tab = entity.read(cx);
+            if let Some(view) = &tab.conversation.inherited
+                && !tab.summary(cx).is_some_and(|row| {
                     view.matches(row, &self.model.read(cx).snapshot.epoch)
                         && view.visible(self.model.read(cx))
                 })
-        });
+            {
+                entity.as_mut(cx).conversation.inherited = None;
+            }
+        }
+
         self.branches.waits.retain(|key, wait| {
             let Some(tab) = self
                 .tabs

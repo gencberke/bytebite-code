@@ -641,13 +641,17 @@ weakened to make a number fit.
 
 ## Next step
 
-Continue from slice 2 through commit 2 of slice 5, then stop for review.
+Review slices 2 to 4 and the first two commits of slice 5. Resume at
+slice 5, commit 3 after the review.
 
 ## Implementation review
 
-- **State:** slice 1 passed
+- **State:** review required for slices 2 through 5, commit 2. The range
+  starts after `805c6c52` and ends with the transcript move (native source
+  tree `be80c34f3edf9940000575f90e6cefcaeec11689`).
 - **Last review:** `b9b3caf5`, reported by the owner on 2026-12-31
-- **Open findings:** none from slice 1. Slice 3 driver cases confirmed
+- **Open findings:** none from slice 1. Later slices have not been assessed.
+- **Submission coverage:** slice 3 driver cases confirmed
   WorkSettings, Status, SidebarSetting from Preferences and a rejected Other
   with the shared "Session not found" notice (submission-settings),
   TranscriptRestore (submission-restore), Restart (submission-restart) and
@@ -661,3 +665,10 @@ Continue from slice 2 through commit 2 of slice 5, then stop for review.
 - **Focus:** window-commands caught stale search coverage after a palette
   action. Both action and outside click now clear it through the same path
   as Escape. The 94-step journey and both palette journeys passed again.
+- **At the transcript review:** slice 4 added 511 production lines for
+  Sidebar events, menu coordination and entity access. Slice 5 has added
+  291 for the container and 193 for the transcript so far. Explicit update
+  scopes, callbacks, window events and read-only inputs for cross-tab actions
+  and page hosts account for the growth. The temporary shared History handle
+  is gone. The net increase since slice 1 began is 2,761 lines. The line
+  requirement remains open through the end of slice 5.

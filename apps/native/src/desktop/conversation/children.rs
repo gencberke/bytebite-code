@@ -36,15 +36,15 @@ pub(super) enum Line<'a> {
     Report(&'a str, &'static str),
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn child_row(
         &self,
-        key: TabId,
         h: &History,
         id: &str,
         line: Line<'_>,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Option<Stateful<Div>> {
+        let key = self.key;
         let child = h.child_line(id)?;
         let p = transcript(Palette::current(cx));
         let (anchor, label, color) = match line {
@@ -87,7 +87,7 @@ impl Desktop {
         };
         let session = h.control.session_id.clone();
         let epoch = h.control.epoch.clone();
-        let generation = self.tabs[&key].read(cx).generation;
+        let generation = self.generation;
         let item = id.to_owned();
         let provider = child
             .provider
@@ -105,22 +105,20 @@ impl Desktop {
             cx,
             move |this, w, cx| {
                 if this.state(cx).covered()
-                    || !this.visible_conversation(key, cx)
+                    || !this.visible_conversation(cx)
                     || this.modal_blocks_input(w, cx)
-                    || this.model.read(cx).snapshot.epoch != epoch
-                    || !this.tab(key, cx).is_some_and(|tab| {
-                        tab.generation == generation
-                            && tab.session.as_ref() == Some(&session)
-                            && tab.history.as_ref().is_some_and(|h| {
-                                h.control.epoch == epoch
-                                    && h.control.session_id == session
-                                    && h.carries_child(&item)
-                            })
-                    })
+                    || this.services.model.read(cx).snapshot.epoch != epoch
+                    || !(this.generation == generation
+                        && this.session.as_ref() == Some(&session)
+                        && this.history.as_ref().is_some_and(|h| {
+                            h.control.epoch == epoch
+                                && h.control.session_id == session
+                                && h.carries_child(&item)
+                        }))
                 {
                     return;
                 }
-                this.view_subagent(key, &session, &item, w, cx);
+                cx.emit(Event::Subagent(session.clone(), item.clone()));
             },
         )
         .w_full()
@@ -143,13 +141,8 @@ impl Desktop {
         Some(row)
     }
 
-    pub(super) fn kept_children(
-        &self,
-        key: TabId,
-        h: &History,
-        turn: &str,
-        cx: &Cx,
-    ) -> Option<Div> {
+    pub(super) fn kept_children(&self, h: &History, turn: &str, cx: &ViewCx) -> Option<Div> {
+        let key = self.key;
         let ids = h.running_children(turn);
         if ids.is_empty() {
             return None;
@@ -174,14 +167,14 @@ impl Desktop {
             let p = transcript(Palette::current(cx));
             let name = format!("{} subagents", ids.len());
             let fold = format!("kept-children-{key}-{turn}");
-            let open = self.tabs[&key].read(cx).expanded.contains(&fold);
+            let open = self.expanded.contains(&fold);
             group = group.child(
                 action(
                     fold.clone(),
                     format!("{name}, {summary}"),
                     p,
                     cx,
-                    move |this, _, cx| this.fold(key, &fold, cx),
+                    move |this, _, cx| this.fold(&fold, cx),
                 )
                 .w_full()
                 .text_size(px(p.ui_size - 1.))
@@ -205,18 +198,17 @@ impl Desktop {
         Some(
             group.children(
                 ids.iter()
-                    .filter_map(|id| self.child_row(key, h, id, Line::Work, cx)),
+                    .filter_map(|id| self.child_row(h, id, Line::Work, cx)),
             ),
         )
     }
 
     pub(super) fn child_delivery(
         &self,
-        key: TabId,
         h: &History,
         anchor: &str,
         tasks: &[String],
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Option<Div> {
         if tasks.is_empty() {
             return None;
@@ -228,18 +220,12 @@ impl Desktop {
         }
         let mut lines = column().w_full();
         for id in ids {
-            lines = lines.child(self.child_row(key, h, id, Line::Delivery(anchor), cx)?);
+            lines = lines.child(self.child_row(h, id, Line::Delivery(anchor), cx)?);
         }
         Some(lines)
     }
 
-    pub(super) fn child_report(
-        &self,
-        key: TabId,
-        h: &History,
-        item: &HistoryItem,
-        cx: &Cx,
-    ) -> Option<Div> {
+    pub(super) fn child_report(&self, h: &History, item: &HistoryItem, cx: &ViewCx) -> Option<Div> {
         if item.kind != ItemKind::Notice || item.child_request.is_some() || !item.text.complete {
             return None;
         }
@@ -254,7 +240,7 @@ impl Desktop {
         Some(
             column()
                 .w_full()
-                .child(self.child_row(key, h, id, Line::Report(&item.id, label), cx)?)
+                .child(self.child_row(h, id, Line::Report(&item.id, label), cx)?)
                 .child(caption(body.to_owned(), transcript(Palette::current(cx)))),
         )
     }

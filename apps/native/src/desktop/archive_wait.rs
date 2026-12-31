@@ -1,23 +1,25 @@
+use super::conversation::ViewCx;
 use super::*;
 use bytebite_code_contracts::ArchiveWaitState;
 use sidebar::sessions::waiting;
 
-impl Desktop {
+impl Conversation {
     /// Only a pending request follows the end of a partial timeline. Its
     /// outcome belongs to the original Turn, even after newer work starts.
+
     pub(in crate::desktop) fn archive_wait_line(
         &self,
-        key: TabId,
         index: Option<usize>,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> Option<Div> {
-        let tab = self.tab(key, cx)?;
-        let history = tab.history.as_ref()?;
-        let session = self.summary(key, cx)?;
+        let key = self.key;
+
+        let history = self.history.as_ref()?;
+        let session = self.summary(cx)?;
         let wait = session.archive_wait.as_deref()?;
-        if tab.archive.is_some()
+        if self.archive.is_some()
             || session.archive.is_some()
-            || history.control.epoch != self.model.read(cx).snapshot.epoch
+            || history.control.epoch != self.services.model.read(cx).snapshot.epoch
             || history.control.session_id != session.id
         {
             return None;
@@ -61,22 +63,30 @@ impl Desktop {
                 .text_size(px((p.chat_size - 2.).max(10.))),
         );
         if waiting(session) {
-            let sequence = self.model.read(cx).archive_wait_observed(&session.id)?;
+            let sequence = self
+                .services
+                .model
+                .read(cx)
+                .archive_wait_observed(&session.id)?;
             line = line.child(
                 action(
                     format!(
                         "cancel-archive-{key}-{}-{}-{sequence}",
-                        self.model.read(cx).snapshot.epoch,
+                        self.services.model.read(cx).snapshot.epoch,
                         session.id
                     ),
                     "Cancel archive",
                     p,
                     cx,
                     {
-                        let request = CancelWait::new(session, sequence, self.model.read(cx));
-                        let generation = tab.generation;
-                        move |this, w, cx| {
-                            this.cancel_wait(&request, Some((key, generation)), w, cx)
+                        let request = std::rc::Rc::new(CancelWait::new(
+                            session,
+                            sequence,
+                            self.services.model.read(cx),
+                        ));
+                        let generation = self.generation;
+                        move |_, _, cx| {
+                            cx.emit(conversation::Event::CancelWait(request.clone(), generation))
                         }
                     },
                 )

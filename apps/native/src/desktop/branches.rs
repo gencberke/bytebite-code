@@ -1,5 +1,6 @@
 //! Local conversation branches. Forks retain an exact completed turn and
 //! side chats get an independent draft, history and approval target.
+use super::conversation::ViewCx;
 use super::*;
 use bytebite_code_contracts::SessionWorktreeState;
 use bytebite_code_native::submissions::configuration::Configuration;
@@ -13,15 +14,14 @@ mod close;
 mod control;
 pub(super) use control::matches_control;
 pub(super) mod fork;
-mod inherited;
+pub(super) mod inherited;
 mod relatives;
 mod side;
 
 pub(super) struct State {
     waits: HashMap<TabId, binding::Wait>,
-    inherited: HashMap<TabId, inherited::Reading>,
     lookup: Option<(String, String)>,
-    deleted_forks: HashSet<(String, String)>,
+    pub(super) deleted_forks: HashSet<(String, String)>,
     client: Option<Branches>,
     origins: HashMap<String, fork::Origin>,
     verifying: HashSet<String>,
@@ -38,7 +38,6 @@ impl State {
             lookup: None,
             deleted_forks: HashSet::new(),
             waits: HashMap::new(),
-            inherited: HashMap::new(),
             cards: Default::default(),
             closing: HashMap::new(),
         }
@@ -54,7 +53,7 @@ impl State {
         self.client.as_ref().map_or(&[], Branches::pending)
     }
 
-    fn pending(&self, parent: &str, fork: bool) -> Option<&Launch> {
+    pub(super) fn pending(&self, parent: &str, fork: bool) -> Option<&Launch> {
         self.launches()
             .iter()
             .find(|op| op.fork() == fork && op.source() == parent)
@@ -99,24 +98,20 @@ impl Desktop {
         self.summary(key, cx)
             .is_some_and(|s| s.side_chat_parent_id.is_some())
     }
-
-    pub(super) fn fork_point(
-        &self,
-        key: TabId,
-        turn: Option<&TurnOverview>,
-        cx: &App,
-    ) -> Option<String> {
-        let source = self.summary(key, cx)?;
+}
+impl Conversation {
+    pub(super) fn fork_point(&self, turn: Option<&TurnOverview>, cx: &App) -> Option<String> {
+        let source = self.summary(cx)?;
         if !ready(source)
             || source
                 .provider_conversation_reference
                 .as_deref()?
                 .is_empty()
-            || !self.check(key, cx)?.capabilities.fork
+            || !self.check(cx)?.capabilities.fork
         {
             return None;
         }
-        let history = self.tab(key, cx)?.history.as_ref()?;
+        let history = self.history.as_ref()?;
         let latest = history.control.latest_turn.as_ref();
         if let Some(t) = turn {
             return (t.session_id == source.id
@@ -134,7 +129,8 @@ impl Desktop {
             source.earlier_fork_point.as_deref().map(str::to_owned)
         }
     }
-
+}
+impl Desktop {
     pub(super) fn create_fork(
         &mut self,
         key: TabId,
@@ -156,9 +152,9 @@ impl Desktop {
                 .history
                 .as_ref()
                 .and_then(|h| h.turns.iter().find(|t| t.id == point))
-                .and_then(|t| self.fork_point(key, Some(t), cx))
+                .and_then(|t| self.tabs[&key].read(cx).fork_point(Some(t), cx))
         } else {
-            self.fork_point(key, None, cx)
+            self.tabs[&key].read(cx).fork_point(None, cx)
         };
         if now.as_deref() != Some(point) {
             self.notices.show(
@@ -521,7 +517,7 @@ impl Desktop {
                     move |this, _, cx| this.check_launch(key, &token, cx),
                 ));
             }
-        } else if let Some(point) = self.fork_point(key, None, cx) {
+        } else if let Some(point) = self.tabs[&key].read(cx).fork_point(None, cx) {
             let source = source.id.clone();
             buttons = buttons.child(icon(
                 format!("fork-session-{key}"),
@@ -565,23 +561,19 @@ impl Desktop {
                 .child(row().gap(px(8.)).child("Side chat discarded").child(undo)),
         )
     }
-
-    pub(super) fn turn_branches(
-        &self,
-        key: TabId,
-        turn: &TurnOverview,
-        p: Palette,
-        cx: &Cx,
-    ) -> Div {
+}
+impl Conversation {
+    pub(super) fn turn_branches(&self, turn: &TurnOverview, p: Palette, cx: &ViewCx) -> Div {
+        let key = self.key;
         let mut buttons = row().gap(px(4.)).flex_wrap();
         let Some(source) = self
-            .summary(key, cx)
+            .summary(cx)
             .filter(|s| s.id == turn.session_id && s.side_chat_parent_id.is_none())
         else {
             return buttons;
         };
-        if self.branches.pending(&source.id, true).is_none()
-            && let Some(point) = self.fork_point(key, Some(turn), cx)
+        if !self.controls.fork_pending
+            && let Some(point) = self.fork_point(Some(turn), cx)
         {
             let source = source.id.clone();
             buttons = buttons.child(icon(
@@ -590,7 +582,7 @@ impl Desktop {
                 "git-fork",
                 p,
                 cx,
-                move |this, _, cx| this.create_fork(key, &source, &point, true, cx),
+                move |_, _, cx| cx.emit(conversation::Event::Fork(source.clone(), point.clone())),
             ));
         }
         for marker in source
@@ -599,12 +591,11 @@ impl Desktop {
             .flatten()
             .filter(|m| m.after_position == turn.position)
         {
-            buttons = buttons.child(self.fork_marker(key, source, marker, p, cx));
+            buttons = buttons.child(self.fork_marker(source, marker, p, cx));
         }
         buttons
     }
 }
-
 #[cfg(test)]
 mod permission_tests {
     use super::{Command, Configuration, authorize};

@@ -1,0 +1,165 @@
+use super::*;
+use crate::links::FileReference;
+pub(in crate::desktop) enum Event {
+    ActivatePage(pages::Page),
+    PageSource(pages::Page),
+    PageVisibility(pages::Page, bool),
+    OpenSource(String, String),
+    Attachment(String, String, bytebite_code_contracts::MessageAttachment),
+    Quote(String, String),
+    Fork(String, String),
+    VisitFork(String, String, bytebite_code_contracts::ForkMarker),
+    Retry(u64, std::rc::Rc<RetryTarget>),
+    RetrySide(u64, String),
+    Recover(restart::Target, restart::Choice),
+    YieldFind,
+    Changed,
+    Focus,
+    Reload,
+    Older,
+    OlderItems(String, crate::history::Boundary),
+    Prune,
+    ShowTask(String, String),
+    Changes,
+    File(String, FileReference),
+    Subagent(String, String),
+    Locate(FocusHandle, Bounds<Pixels>),
+    StopTask(background::Address),
+    CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
+    Passage(String, selection::Choice),
+    Navigate(navigator::Destination),
+}
+impl EventEmitter<Event> for Conversation {}
+impl Conversation {
+    pub(in crate::desktop) fn visible_conversation(&self, cx: &App) -> bool {
+        self.state(cx).visible.contains(&self.key)
+    }
+    pub(super) fn active_conversation(&self, cx: &App) -> bool {
+        self.state(cx).active_views.contains(&self.key)
+    }
+    pub(super) fn closing(&self, cx: &App) -> bool {
+        self.services.submissions.read(cx).closing()
+    }
+    pub(super) fn can_copy_conversation(&self, cx: &App) -> bool {
+        let state = self.state(cx);
+        !self.closing(cx)
+            && !state.conversation_replaced()
+            && !state.expanded
+            && (!state.searching || state.find)
+            && self.visible_conversation(cx)
+    }
+    pub(super) fn modal_blocks_input(&self, w: &mut Window, cx: &mut App) -> bool {
+        window_state::modal_blocks_input(
+            &self.services.window_state,
+            self.state(cx).expanded,
+            self.state(cx).gallery,
+            w,
+            cx,
+        )
+    }
+    pub(super) fn copy_cancelled(&mut self, cx: &mut ViewCx) {
+        self.services
+            .notices
+            .first("Copy cancelled. Try again.".into(), cx);
+        cx.notify();
+    }
+    pub(in crate::desktop) fn file_link(
+        &self,
+        session: &str,
+        reference: FileReference,
+        _w: &mut Window,
+        cx: &mut ViewCx,
+    ) {
+        cx.emit(Event::File(session.into(), reference))
+    }
+}
+impl Desktop {
+    pub(super) fn release_find(&self, key: TabId, cx: &mut Cx) {
+        if key == self.state(cx).active
+            && self.visible_find(cx)
+            && let Some(search) = &self.search
+        {
+            search.update(cx, |view, cx| view.yield_reveal(cx));
+            cx.notify();
+        }
+    }
+
+    pub(in crate::desktop) fn handle_conversation(
+        &mut self,
+        key: TabId,
+        event: &Event,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        use Event::*;
+        match event {
+            ActivatePage(p) => self.activate_card(p, w, cx),
+            PageSource(p) => self.page_source(p, w, cx),
+            PageVisibility(p, visible) => self.page_visibility(p.clone(), *visible, w, cx),
+            OpenSource(ticket, dest) => self.open_source(key, ticket.clone(), dest.clone(), w, cx),
+            Attachment(session, item, file) => {
+                self.inspect_attachment(key, session, item, file, w, cx)
+            }
+            Quote(parent, text) => self.quote_into_main(parent, text, w, cx),
+            Fork(source, point) => self.create_fork(key, source, point, true, cx),
+            VisitFork(epoch, source, marker) => {
+                self.visit_fork(key, epoch.clone(), source.clone(), marker.clone(), w, cx)
+            }
+            Retry(generation, target) => self.retry_message(key, *generation, target, w, cx),
+            RetrySide(generation, turn) => {
+                if self
+                    .tab(key, cx)
+                    .is_some_and(|t| t.generation == *generation)
+                    && !self.pages_covered(w, cx)
+                {
+                    self.retry_side_request(key, turn, cx);
+                }
+            }
+            Recover(target, choice) => self.run_recovery(Some(key), target, *choice, cx),
+            YieldFind => self.release_find(key, cx),
+            Changed => cx.notify(),
+            Focus => self.focus.focus(w, cx),
+            Reload => self.load(key, None, w, cx),
+            Older => self.older(key, w, cx),
+            OlderItems(turn, cursor) => self.older_items(key, turn.clone(), cursor.clone(), w, cx),
+            Prune => self.prune_pages(key, cx),
+            ShowTask(session, task) => {
+                if self.state(cx).on_remote_tab()
+                    || self.tab(key, cx).and_then(|t| t.session.as_ref()) != Some(session)
+                {
+                    return;
+                }
+                self.activate(key, w, cx);
+                if self.state(cx).active != key {
+                    return;
+                }
+                self.show_inspector = true;
+                self.sync_surface(w, cx);
+                self.inspector
+                    .update(cx, |view, cx| view.show_task(session, task, w, cx));
+            }
+            Changes => {
+                self.activate(key, w, cx);
+                self.show_inspector = true;
+                self.sync_surface(w, cx);
+                self.inspector
+                    .update(cx, |view, cx| view.show_changes(w, cx));
+            }
+            File(session, reference) => self.file_link(key, session, reference.clone(), w, cx),
+            Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
+            Locate(focus, bounds) => self.locate_task(key, focus, *bounds, w, cx),
+            StopTask(address) => self.stop_from_history(key, address, cx),
+            CancelWait(request, generation) => {
+                self.cancel_wait(request, Some((key, *generation)), w, cx)
+            }
+            Passage(token, choice) => self.choose_passage(key, token, choice.clone(), w, cx),
+            Navigate(target) => self.load_destination(
+                key,
+                Some(target.position),
+                Some(navigation::Destination::Turn(target.clone())),
+                w,
+                cx,
+            ),
+        }
+    }
+}

@@ -128,25 +128,23 @@ impl Desktop {
                 .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         }
     }
+}
+fn composer_surface(cx: &App) -> Hsla {
+    let p = Palette::current(cx);
+    p.background
+        .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }))
+}
 
-    fn composer_surface(&self, cx: &App) -> Hsla {
-        let p = Palette::current(cx);
-        p.background
-            .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }))
-    }
-
-    pub(super) fn composer_frame(&self, cx: &App) -> Div {
-        column()
-            .w_full()
-            .rounded(px(23.))
-            .bg(self
-                .composer_surface(cx)
-                .opacity(cx.global::<Appearance>().composer_opacity))
-            .border_1()
-            .border_color(Palette::current(cx).border)
-            .p(px(8.))
-    }
-
+pub(super) fn composer_frame(cx: &App) -> Div {
+    column()
+        .w_full()
+        .rounded(px(23.))
+        .bg(composer_surface(cx).opacity(cx.global::<Appearance>().composer_opacity))
+        .border_1()
+        .border_color(Palette::current(cx).border)
+        .p(px(8.))
+}
+impl Desktop {
     pub(super) fn composer(&self, key: TabId, narrow: bool, cx: &Cx) -> Div {
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
@@ -155,9 +153,7 @@ impl Desktop {
             return side;
         }
         let tab = self.tabs[&key].read(cx);
-        let mut body = self
-            .composer_frame(cx)
-            .children(self.conversation_editor_notice(key, cx));
+        let mut body = composer_frame(cx).children(self.conversation_editor_notice(key, cx));
         if !tab.draft.comments.is_empty()
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.skills.is_empty()
@@ -435,7 +431,7 @@ impl Desktop {
             hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
             ..p
         };
-        let disabled_ink = self.composer_surface(cx).blend(p.accent_text.opacity(0.5));
+        let disabled_ink = composer_surface(cx).blend(p.accent_text.opacity(0.5));
         // Keep Stop mounted, but leave the Session draft and all its controls
         // out of the edit. The queue field owns Enter until the edit ends.
         let editing_queue = self.editing_queue(key, cx);
@@ -675,18 +671,25 @@ impl Desktop {
         self.reference_target(key, outer.child(body.child(tools)), cx)
     }
 
-    pub(super) fn welcome(&self, key: TabId, width: f32, cx: &mut Cx) -> Div {
+    pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &mut Cx) -> Div {
         column()
             .flex_1()
             .min_h_0()
             .relative()
             .overflow_hidden()
             .child(self.scene.clone())
-            .child(self.tab_content(key, width, cx))
+            .child(self.welcome_content(key, width, window, cx))
     }
 
-    pub(super) fn welcome_content(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
+    pub(super) fn welcome_content(
+        &self,
+        key: TabId,
+        width: f32,
+        window: &Window,
+        cx: &mut Cx,
+    ) -> Div {
         let p = Palette::current(cx);
+        let selection = self.selection_controls(key, cx);
         let draft = self.model.read(cx).snapshot.draft.as_ref();
         let place = draft
             .and_then(|d| d.project_id.as_ref())
@@ -836,7 +839,7 @@ impl Desktop {
         if self.state(cx).active == key && self.suggestions.read(cx).is_open() {
             input = input.child(self.suggestions.clone());
         }
-        if let Some(bar) = self.passage_bar(key, cx) {
+        if let Some(bar) = selection {
             input = input.child(bar);
         }
         input = input.child(self.composer(key, narrow, cx)).child(
