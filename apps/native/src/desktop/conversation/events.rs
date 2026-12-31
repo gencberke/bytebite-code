@@ -25,19 +25,15 @@ pub(in crate::desktop) enum Event {
     // Prepared files joined the draft. Send it if the waiting Enter still holds.
     FilesReady(Option<bool>),
     Focus,
-    Reload,
-    Older,
-    OlderItems(String, crate::history::Boundary),
+    HistoryRead,
+    SideControlRead,
     Prune,
     ShowTask(String, String),
     Changes,
     File(String, FileReference),
     Subagent(String, String),
-    Locate(FocusHandle, Bounds<Pixels>),
-    StopTask(background::Address),
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
     Passage(String, selection::Choice),
-    Navigate(navigator::Destination),
     Submit,
     // Stop was requested from the composer.
     Stopped,
@@ -216,9 +212,8 @@ impl Desktop {
                 }
             }
             Focus => self.focus.focus(w, cx),
-            Reload => self.load(key, None, w, cx),
-            Older => self.older(key, w, cx),
-            OlderItems(turn, cursor) => self.older_items(key, turn.clone(), cursor.clone(), w, cx),
+            HistoryRead => self.resume_detail_tasks(key, cx),
+            SideControlRead => self.sync_close(w, cx),
             Prune => self.prune_pages(key, cx),
             ShowTask(session, task) => {
                 if self.state(cx).on_remote_tab()
@@ -244,19 +239,10 @@ impl Desktop {
             }
             File(session, reference) => self.file_link(key, session, reference.clone(), w, cx),
             Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
-            Locate(focus, bounds) => self.locate_task(key, focus, *bounds, w, cx),
-            StopTask(address) => self.stop_from_history(key, address, cx),
             CancelWait(request, generation) => {
                 self.cancel_wait(request, Some((key, *generation)), w, cx)
             }
             Passage(token, choice) => self.quote_passage(key, token, choice, w, cx),
-            Navigate(target) => self.load_destination(
-                key,
-                Some(target.position),
-                Some(navigation::Destination::Turn(target.clone())),
-                w,
-                cx,
-            ),
             Submit => self.submit(key, false, w, cx),
             Stopped => {
                 if self.state(cx).active == key

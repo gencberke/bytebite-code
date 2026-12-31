@@ -308,11 +308,13 @@ impl Desktop {
                         tab.list.reset(0);
                     });
 
-                    self.load(key, None, window, cx);
+                    self.tabs[&key].update(cx, |tab, cx| tab.load(window, cx));
                 }
             }
         } else if was_offline {
-            self.resume_incomplete_history(window, cx);
+            for view in self.tabs.values() {
+                view.update(cx, |tab, cx| tab.resume_incomplete_history(window, cx));
+            }
         }
         self.sync_branches(window, cx);
         self.sync_surface(window, cx);

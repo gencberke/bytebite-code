@@ -80,8 +80,8 @@ impl Desktop {
         {
             return;
         }
-        let Some(turn) = self.side_turn(key, cx) else {
-            self.read_fallback_control(key, window, cx);
+        let Some(turn) = tab.side_turn(cx) else {
+            self.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(window, cx));
             self.notices.show(
                 "Checking this side chat. Review its status before closing.".into(),
                 cx,
@@ -199,7 +199,7 @@ impl Desktop {
             return;
         };
         let tab = self.tabs[&key].read(cx);
-        let current = self.side_turn(key, cx);
+        let current = self.tab(key, cx).and_then(|tab| tab.side_turn(cx));
         let background = self.side_background(&job.chat, cx);
         if current.map(|t| &t.id) != job.turn.as_ref()
             || (background && !job.background)
@@ -365,7 +365,7 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn sync_close(&mut self, window: &mut Window, cx: &mut Cx) {
+    pub(in crate::desktop) fn sync_close(&mut self, window: &mut Window, cx: &mut Cx) {
         // Closing A cannot consume the ten-second undo interval for B.
         let parents = self.branches.closing.keys().cloned().collect::<Vec<_>>();
         for parent in parents {

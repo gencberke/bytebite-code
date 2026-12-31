@@ -150,7 +150,7 @@ struct Conversation {
     generation: u64,
     // Explicit navigation blocks conflicting actions. Recovery reads do not.
     opening: Option<u64>,
-    loading: navigation::Loading,
+    loading: conversation::loading::Loading,
     paging: bool,
     list: ListState,
     expanded: HashSet<String>,
@@ -1225,10 +1225,10 @@ impl Desktop {
         });
         let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
-            self.load(key, None, window, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.load(window, cx));
         }
         for key in controls {
-            self.read_fallback_control(key, window, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(window, cx));
         }
         if sidebar {
             self.awake

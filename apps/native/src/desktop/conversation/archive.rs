@@ -123,9 +123,9 @@ impl Conversation {
                     "Retry",
                     p,
                     cx,
-                    move |this, _, cx| {
+                    move |this, w, cx| {
                         if this.archive.is_some() && this.generation == generation {
-                            cx.emit(Event::Reload)
+                            this.load(w, cx)
                         }
                     },
                 ));
@@ -180,7 +180,7 @@ impl Conversation {
                 "Load earlier messages",
                 p,
                 cx,
-                move |_, _, cx| cx.emit(Event::Older),
+                |this, w, cx| this.older(w, cx),
             ));
         }
         if let Some(day) = line::day_label(history, index) {
@@ -309,7 +309,7 @@ impl Conversation {
                         "Load earlier activity",
                         p,
                         cx,
-                        move |_, _, cx| cx.emit(Event::OlderItems(turn_id.clone(), cursor.clone())),
+                        move |this, w, cx| this.older_items(turn_id.clone(), cursor.clone(), w, cx),
                     ));
                 }
                 for item in work {

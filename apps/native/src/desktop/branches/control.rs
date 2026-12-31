@@ -1,6 +1,7 @@
 //! The transcript and the controls are independent reads. Only a matching
 //! active turn may bridge a connection gap, never an old approval.
 use super::*;
+use crate::desktop::conversation::{Event, ViewCx};
 use bytebite_code_contracts::SessionControl;
 
 fn matches_turn(turn: &TurnOverview, row: &SessionSummary) -> bool {
@@ -207,53 +208,40 @@ impl Conversation {
             _ => false,
         }
     }
-}
 
-impl Desktop {
-    pub(super) fn side_turn<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a TurnOverview> {
+    pub(super) fn side_turn<'a>(&'a self, cx: &'a App) -> Option<&'a TurnOverview> {
         // Closing a side chat also needs a fresh background-task and approval state.
-        if !self.submissions.read(cx).online || self.tab(key, cx)?.control().is_none() {
+        if !self.services.submissions.read(cx).online || self.control().is_none() {
             return None;
         }
-        self.side_stop_turn(key, cx)
+        self.side_stop_turn(cx)
     }
 
     pub(in crate::desktop) fn side_stop_turn<'a>(
-        &self,
-        key: TabId,
+        &'a self,
         cx: &'a App,
     ) -> Option<&'a TurnOverview> {
-        let row = self.summary(key, cx)?;
+        let row = self.summary(cx)?;
         let parent = row.side_chat_parent_id.as_deref()?;
-        let tab = self.tab(key, cx)?;
-        if let Some(control) = tab.control() {
-            if !matches_control(
-                control,
-                row,
-                &self.model.read(cx).snapshot.epoch,
-                Some(parent),
-            ) {
+        let epoch = &self.services.model.read(cx).snapshot.epoch;
+        if let Some(control) = self.control() {
+            if !matches_control(control, row, epoch, Some(parent)) {
                 return None;
             }
             return control.latest_turn.as_ref();
         }
-        tab.retained_stop
+        self.retained_stop
             .as_deref()
-            .filter(|stop| stop.matches(row, &self.model.read(cx).snapshot.epoch))
+            .filter(|stop| stop.matches(row, epoch))
             .map(|stop| &stop.turn)
     }
 
-    pub(in crate::desktop) fn read_fallback_control(
-        &mut self,
-        key: TabId,
-        window: &Window,
-        cx: &mut Cx,
-    ) {
-        self.start_control_read(key, true, window, cx);
+    pub(in crate::desktop) fn read_fallback_control(&mut self, window: &Window, cx: &mut ViewCx) {
+        self.start_control_read(true, window, cx);
     }
 
-    fn start_control_read(&mut self, key: TabId, retry: bool, window: &Window, cx: &mut Cx) {
-        let Some(row) = self.summary(key, cx) else {
+    fn start_control_read(&mut self, retry: bool, window: &Window, cx: &mut ViewCx) {
+        let Some(row) = self.summary(cx) else {
             return;
         };
         let parent = row.side_chat_parent_id.clone();
@@ -266,35 +254,30 @@ impl Desktop {
             return;
         }
         let session = row.id.clone();
-        let epoch = self.model.read(cx).snapshot.epoch.clone();
-        let tab = self.tabs[&key].read(cx);
-        if tab.control_reading || tab.history.is_some() || tab.archive.is_some() {
+        let epoch = self.services.model.read(cx).snapshot.epoch.clone();
+        if self.control_reading || self.history.is_some() || self.archive.is_some() {
             return;
         }
-        let generation = tab.generation;
-        self.tabs[&key].update(cx, |tab, _| tab.control_reading = true);
+        let generation = self.generation;
+        self.control_reading = true;
 
-        let engine = self.host.workspace.clone();
+        let engine = self.workspace.clone();
         let read = tokio::task::spawn_blocking(move || engine.read_session_activity(&session));
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, w, cx| {
-                let Some(view) = this.tabs.get(&key) else {
-                    return;
-                };
-                view.update(cx, |tab, _| tab.control_reading = false);
-                let tab = view.read(cx);
-                if tab.history.is_some() || tab.archive.is_some() {
+                this.control_reading = false;
+                if this.history.is_some() || this.archive.is_some() {
                     return;
                 }
-                let changed =
-                    tab.generation != generation || this.model.read(cx).snapshot.epoch != epoch;
+                let model = this.services.model.read(cx);
+                let changed = this.generation != generation || model.snapshot.epoch != epoch;
                 let mut missed = changed;
                 let fresh = result.ok().and_then(Result::ok).and_then(|mut control| {
-                    if changed || tab.session.as_ref() != Some(&control.session_id) {
+                    if changed || this.session.as_ref() != Some(&control.session_id) {
                         return None;
                     }
-                    let Some(events) = tab.loading.events(control.sequence) else {
+                    let Some(events) = this.loading.events(control.sequence) else {
                         missed = true;
                         return None;
                     };
@@ -303,35 +286,32 @@ impl Desktop {
                     }
                     // Opening may have ended before the worker returned. Don't
                     // revive a request answered since the worker read it.
-                    if control.sequence < tab.control_floor {
+                    if control.sequence < this.control_floor {
                         missed = true;
                         return None;
                     }
-                    let row = this.model.read(cx).session(&control.session_id)?;
+                    let row = model.session(&control.session_id)?;
                     matches_control(&control, row, &epoch, parent.as_deref()).then_some(control)
                 });
                 let Some(control) = fresh else {
                     if retry && missed {
-                        this.start_control_read(key, false, w, cx);
+                        this.start_control_read(false, w, cx);
                     }
                     return;
                 };
-                if tab
+                if this
                     .fallback_control
                     .as_ref()
                     .is_some_and(|current| current.sequence >= control.sequence)
                 {
                     return;
                 }
-                view.update(cx, |tab, _| {
-                    tab.retained_stop = None;
-                    tab.fallback_control = Some(Box::new(control));
-                });
-
-                if this.submissions.read(cx).online && parent.is_some() {
-                    this.sync_close(w, cx);
+                this.retained_stop = None;
+                this.fallback_control = Some(Box::new(control));
+                if this.services.submissions.read(cx).online && parent.is_some() {
+                    cx.emit(Event::SideControlRead);
                 }
-                cx.notify();
+                this.changed(cx);
             });
         })
         .detach();

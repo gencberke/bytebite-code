@@ -240,7 +240,7 @@ impl Conversation {
                         tab.dismiss_selection(cx);
                     }
                     if older {
-                        cx.emit(Event::Older);
+                        tab.older(window, cx);
                     }
                     cx.emit(Event::Prune);
                 });
@@ -287,7 +287,7 @@ impl Conversation {
         self.dismiss_selection(cx);
         self.list.scroll_by(delta);
         if older {
-            cx.emit(Event::Older);
+            self.older(window, cx);
         }
         cx.emit(Event::Prune);
         cx.notify();
@@ -297,7 +297,7 @@ impl Conversation {
         &mut self,
         generation: u64,
         target: Destination,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut ViewCx,
     ) {
         if !target.valid(self, generation, cx) || !self.can_leave_selection(cx) {
@@ -323,7 +323,7 @@ impl Conversation {
             self.dismiss_selection(cx);
             cx.notify();
         } else {
-            cx.emit(Event::Navigate(target));
+            self.load_destination(loading::Destination::Turn(target), window, cx);
         }
     }
 

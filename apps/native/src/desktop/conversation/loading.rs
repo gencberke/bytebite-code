@@ -1,7 +1,6 @@
 //! One physical read per tab. Replacing a destination invalidates its result,
 //! but the running blocking task still owns the slot until it returns.
 use super::*;
-use conversation::{background, navigator};
 use std::collections::VecDeque;
 
 const REPLAY_LIMIT: usize = 256;
@@ -11,6 +10,35 @@ pub(in crate::desktop) enum Destination {
     Task(background::Origin),
 }
 
+/// The search result a jump is for. The search can move on before the read ends.
+pub(in crate::desktop) struct Reveal {
+    search: WeakEntity<SearchView>,
+    find: std::rc::Weak<message::Find>,
+}
+
+impl Reveal {
+    pub(in crate::desktop) fn of(search: &Entity<SearchView>, cx: &App) -> Option<Self> {
+        Some(Self {
+            search: search.downgrade(),
+            find: std::rc::Rc::downgrade(search.read(cx).reveal()?),
+        })
+    }
+
+    fn live(&self, tab: &Conversation, cx: &App) -> bool {
+        let state = tab.state(cx);
+        state.active == tab.key
+            && !state.conversation_replaced()
+            && tab.visible_conversation(cx)
+            && self.search.upgrade().is_some_and(|search| {
+                let search = search.read(cx);
+                search.is_find()
+                    && search
+                        .reveal()
+                        .is_some_and(|live| self.find.as_ptr() == std::rc::Rc::as_ptr(live))
+            })
+    }
+}
+
 struct Intent {
     generation: u64,
     session: String,
@@ -18,7 +46,7 @@ struct Intent {
     archive: Option<f64>,
     position: Option<u32>,
     destination: Option<Destination>,
-    reveal: Option<std::rc::Weak<message::Find>>,
+    reveal: Option<Reveal>,
     refresh: bool,
 }
 
@@ -140,10 +168,11 @@ impl Conversation {
 
     fn enqueue(
         &mut self,
-        epoch: &str,
         position: Option<u32>,
         destination: Option<Destination>,
+        reveal: Option<Reveal>,
         refresh: bool,
+        cx: &App,
     ) {
         let Some(session) = self.session.clone() else {
             return;
@@ -151,80 +180,75 @@ impl Conversation {
         self.loading.pending = Some(Intent {
             generation: self.generation,
             session,
-            epoch: epoch.to_owned(),
+            epoch: self.services.model.read(cx).snapshot.epoch.clone(),
             archive: self.archive.as_ref().map(|row| row.details.archived_at_ms),
             position,
             destination,
-            reveal: None,
+            reveal,
             refresh,
         });
     }
-}
 
-impl Desktop {
-    pub(in crate::desktop) fn load(
+    pub(in crate::desktop) fn load(&mut self, window: &Window, cx: &mut ViewCx) {
+        self.read_history(None, None, None, window, cx);
+    }
+
+    /// Reads the page around a search result.
+    pub(in crate::desktop) fn load_found(
         &mut self,
-        key: TabId,
-        position: Option<u32>,
+        position: u32,
+        reveal: Option<Reveal>,
         window: &Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        self.load_destination(key, position, None, window, cx);
+        self.read_history(Some(position), None, reveal, window, cx);
     }
 
     pub(in crate::desktop) fn load_destination(
         &mut self,
-        key: TabId,
-        position: Option<u32>,
-        destination: Option<Destination>,
+        destination: Destination,
         window: &Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        let Some(view) = self.tabs.get(&key).filter(|v| v.read(cx).session.is_some()) else {
-            return;
+        let position = match &destination {
+            Destination::Turn(turn) => Some(turn.position),
+            Destination::Task(_) => None,
         };
-        view.update(cx, |tab, cx| {
-            tab.loading.cancel();
-            tab.conversation.navigator.begin(destination.is_some());
-            tab.generation += 1;
-            tab.opening = Some(tab.generation);
-            tab.paging = false;
-            if tab.history.is_none() {
-                tab.loading.behind = false;
-            }
-            tab.enqueue(
-                &self.model.read(cx).snapshot.epoch,
-                position,
-                destination,
-                false,
-            );
-            if let Some(intent) = &mut tab.loading.pending
-                && intent.position.is_some()
-                && intent.destination.is_none()
-            {
-                intent.reveal = self
-                    .search
-                    .as_ref()
-                    .and_then(|s| s.read(cx).reveal())
-                    .map(std::rc::Rc::downgrade);
-            }
-        });
-
-        self.start_history(key, window, cx);
-        cx.notify();
+        self.read_history(position, Some(destination), None, window, cx);
     }
 
-    fn start_history(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(view) = self.tabs.get(&key) else {
+    fn read_history(
+        &mut self,
+        position: Option<u32>,
+        destination: Option<Destination>,
+        reveal: Option<Reveal>,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
+        if self.session.is_none() {
             return;
-        };
-        let Some(intent) = view.update(cx, |tab, _| tab.loading.start()) else {
-            return;
-        };
-        if view.read(cx).history.is_none() {
-            self.read_fallback_control(key, window, cx);
         }
-        let engine = self.host.workspace.clone();
+        self.loading.cancel();
+        self.conversation.navigator.begin(destination.is_some());
+        self.generation += 1;
+        self.opening = Some(self.generation);
+        self.paging = false;
+        if self.history.is_none() {
+            self.loading.behind = false;
+        }
+        self.enqueue(position, destination, reveal, false, cx);
+        self.start_history(window, cx);
+        self.changed(cx);
+    }
+
+    fn start_history(&mut self, window: &Window, cx: &mut ViewCx) {
+        let Some(intent) = self.loading.start() else {
+            return;
+        };
+        if self.history.is_none() {
+            self.read_fallback_control(window, cx);
+        }
+        let engine = self.workspace.clone();
         let session = intent.session.clone();
         let position = intent.position;
         let origin = match &intent.destination {
@@ -232,7 +256,7 @@ impl Desktop {
             _ => None,
         };
         #[cfg(feature = "driver")]
-        let fail_history = if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
+        let fail_history = if self.is_side(cx) {
             acceptance::side_history_fault()
         } else {
             acceptance::main_history_fault()
@@ -267,8 +291,8 @@ impl Desktop {
                     .expect("driver history gate"),
             );
             let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_history(key, intent, result, window, cx);
-                this.resume_detail_tasks(key, cx);
+                this.finish_history(intent, result, window, cx);
+                cx.emit(Event::HistoryRead);
             });
         })
         .detach();
@@ -276,74 +300,57 @@ impl Desktop {
 
     fn finish_history(
         &mut self,
-        key: TabId,
         intent: Intent,
         result: Result<History, String>,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
         // An event subscription failure does not invalidate a bounded read
         // from this same local engine. Admission and answers remain offline.
-        let valid = self.model.read(cx).snapshot.epoch == intent.epoch;
-        let can_retry = self.submissions.read(cx).online && !self.closing();
-        let abandoned = intent.reveal.as_ref().is_some_and(|request| {
-            key != self.state(cx).active
-                || !self.visible_find(cx)
-                || !self.visible_conversation(key, cx)
-                || !self
-                    .search
-                    .as_ref()
-                    .and_then(|s| s.read(cx).reveal())
-                    .is_some_and(|live| request.as_ptr() == std::rc::Rc::as_ptr(live))
-        });
+        let valid = self.services.model.read(cx).snapshot.epoch == intent.epoch;
+        let can_retry = self.services.submissions.read(cx).online && !self.closing(cx);
+        let abandoned = intent
+            .reveal
+            .as_ref()
+            .is_some_and(|reveal| !reveal.live(self, cx));
         let destination_valid = intent.destination.as_ref().is_none_or(|d| match d {
-            Destination::Turn(turn) => self
-                .tab(key, cx)
-                .is_some_and(|tab| turn.valid(tab, intent.generation, cx)),
-            Destination::Task(task) => task.valid(self, key, window, cx),
+            Destination::Turn(turn) => turn.valid(self, intent.generation, cx),
+            Destination::Task(task) => task.valid(self, window, cx),
         });
-        let Some(view) = self.tabs.get(&key) else {
+        let Some(replay) = self.loading.finish() else {
+            self.start_history(window, cx);
             return;
         };
-        let Some(replay) = view.update(cx, |tab, _| tab.loading.finish()) else {
-            self.start_history(key, window, cx);
-            return;
-        };
-        view.update(cx, |tab, _| {
-            if tab.opening == Some(intent.generation) {
-                tab.opening = None;
-                tab.conversation.navigator.begin(false);
-            }
-        });
-
-        let tab = view.read(cx);
+        if self.opening == Some(intent.generation) {
+            self.opening = None;
+            self.conversation.navigator.begin(false);
+        }
         if !valid
-            || tab.session.as_ref() != Some(&intent.session)
-            || tab.archive.as_ref().map(|row| row.details.archived_at_ms) != intent.archive
+            || self.session.as_ref() != Some(&intent.session)
+            || self.archive.as_ref().map(|row| row.details.archived_at_ms) != intent.archive
         {
-            cx.notify();
+            self.changed(cx);
             return;
         }
-        let current = tab.generation == intent.generation;
+        let current = self.generation == intent.generation;
         let task = matches!(intent.destination, Some(Destination::Task(_)));
         // A Turn-only refresh can evict an older command from a long Turn.
         // Keep the live page instead of focusing an incomplete task result.
         let missed_task = task && replay.incomplete;
-        let missing = tab.history.is_none();
         if current && (abandoned || !destination_valid || missed_task) {
             if missed_task && destination_valid {
-                self.notices.show(
+                self.services.notices.show(
                     "Activity changed while opening this task. Select it again.".into(),
                     cx,
                 );
             }
             // Both search and task navigation can supersede the first read.
             // A newer edit cancels the jump, not the Session's transcript.
-            if missing {
-                self.load(key, None, window, cx);
+            if self.history.is_none() {
+                self.load(window, cx);
             } else {
-                self.schedule_catch_up(key, window, cx);
-                cx.notify();
+                self.schedule_catch_up(window, cx);
+                self.changed(cx);
             }
             return;
         }
@@ -352,115 +359,94 @@ impl Desktop {
                 // This read began before reconnect. A valid result is usable,
                 // but one failure must not strand the tab on that old read.
                 if intent.refresh {
-                    self.schedule_catch_up(key, window, cx);
+                    self.schedule_catch_up(window, cx);
                 } else {
-                    self.load_destination(key, intent.position, intent.destination, window, cx);
+                    self.read_history(
+                        intent.position,
+                        intent.destination,
+                        intent.reveal,
+                        window,
+                        cx,
+                    );
                 }
                 return;
             }
             match result {
                 Ok(history) => {
-                    if let Err(message) =
-                        view.update(cx, |tab, _| tab.publish_history(intent, history, replay))
-                    {
-                        view.update(cx, |tab, _| {
-                            tab.history_failed(message);
-                        });
-                        if view.read(cx).history.is_none() {
-                            self.read_fallback_control(key, window, cx);
+                    if let Err(message) = self.publish_history(intent, history, replay) {
+                        self.history_failed(message);
+                        if self.history.is_none() {
+                            self.read_fallback_control(window, cx);
                         }
-                        cx.notify();
+                        self.changed(cx);
                         return;
                     }
                 }
                 Err(error) => {
-                    view.update(cx, |tab, _| {
-                        tab.history_failed(error);
-                    });
-                    cx.notify();
+                    self.history_failed(error);
+                    self.changed(cx);
                     return;
                 }
             }
         }
-        cx.notify();
-        self.schedule_catch_up(key, window, cx);
+        self.changed(cx);
+        self.schedule_catch_up(window, cx);
     }
 
     // An overflow can complete offline, or its scheduled wake can expire
     // before we reconnect. An unchanged summary cannot fill either gap.
-    pub(in crate::desktop) fn resume_incomplete_history(&mut self, window: &Window, cx: &mut Cx) {
-        let pending: Vec<_> = self
-            .tabs
-            .iter()
-            .filter_map(|(&key, tab)| {
-                tab.update(cx, |tab, _| {
-                    if tab.session.is_none() || (tab.history.is_some() && !tab.loading.behind) {
-                        return None;
-                    }
-                    if let Some(read) = tab.loading.replay.as_mut() {
-                        // Superseding a read discards its replay, including this flag.
-                        read.retry_on_error = true;
-                        return None;
-                    }
-                    Some((key, tab.history.is_none()))
-                })
-            })
-            .collect();
-        for (key, missing) in pending {
-            if missing {
-                self.load(key, None, window, cx);
-            } else {
-                self.schedule_catch_up(key, window, cx);
-            }
+    pub(in crate::desktop) fn resume_incomplete_history(
+        &mut self,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
+        if self.session.is_none() || (self.history.is_some() && !self.loading.behind) {
+            return;
+        }
+        if let Some(read) = self.loading.replay.as_mut() {
+            // Superseding a read discards its replay, including this flag.
+            read.retry_on_error = true;
+        } else if self.history.is_none() {
+            self.load(window, cx);
+        } else {
+            self.schedule_catch_up(window, cx);
         }
     }
 
-    fn schedule_catch_up(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(tab) = self.tab(key, cx) else {
-            return;
-        };
-        if !tab.loading.behind || !self.submissions.read(cx).online || tab.history.is_none() {
+    fn schedule_catch_up(&mut self, window: &Window, cx: &mut ViewCx) {
+        if !self.loading.behind
+            || !self.services.submissions.read(cx).online
+            || self.history.is_none()
+        {
             return;
         }
         // Catch up at most once per delay, even under continuous overflow.
         // Re-read the current scroll anchor, not the original destination.
-        let generation = tab.generation;
-        let session = tab.session.clone();
-        let epoch = self.model.read(cx).snapshot.epoch.clone();
-        let archive = tab.archive.as_ref().map(|row| row.details.archived_at_ms);
-        let wake = cx.spawn_in(window, async move |this, cx| {
+        let generation = self.generation;
+        let session = self.session.clone();
+        let epoch = self.services.model.read(cx).snapshot.epoch.clone();
+        let archive = self.archive.as_ref().map(|row| row.details.archived_at_ms);
+        self.loading.wake = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(view) = this.tabs.get(&key).filter(|v| {
-                    let t = v.read(cx);
-                    t.generation == generation
-                        && t.loading.behind
-                        && this.submissions.read(cx).online
-                        && t.session == session
-                        && this.model.read(cx).snapshot.epoch == epoch
-                        && t.archive.as_ref().map(|row| row.details.archived_at_ms) == archive
-                }) else {
+                if this.generation != generation
+                    || !this.loading.behind
+                    || !this.services.submissions.read(cx).online
+                    || this.session != session
+                    || this.services.model.read(cx).snapshot.epoch != epoch
+                    || this.archive.as_ref().map(|row| row.details.archived_at_ms) != archive
+                {
                     return;
-                };
-                view.update(cx, |tab, cx| {
-                    tab.enqueue(
-                        &this.model.read(cx).snapshot.epoch,
-                        tab.reader_anchor().map(|a| a.0),
-                        None,
-                        true,
-                    );
-                });
-
-                this.start_history(key, window, cx);
+                }
+                let anchor = this.reader_anchor().map(|a| a.0);
+                this.enqueue(anchor, None, None, true, cx);
+                this.start_history(window, cx);
             });
-        });
-        self.tabs[&key].update(cx, |tab, _| tab.loading.wake = Some(wake));
+        }));
     }
-}
 
-impl Conversation {
     fn publish_history(
         &mut self,
         intent: Intent,
@@ -535,7 +521,7 @@ impl Conversation {
                 }
                 return Ok(());
             };
-            if let Some(hit) = intent.reveal.and_then(|r| r.upgrade()) {
+            if let Some(hit) = intent.reveal.and_then(|r| r.find.upgrade()) {
                 self.disclose_find(&history, &history.turns[item_ix], &hit);
             }
             Some(ListOffset {

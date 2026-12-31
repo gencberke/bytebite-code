@@ -4,9 +4,6 @@ mod close;
 mod history;
 use history::Place;
 mod layout;
-mod loading;
-pub(super) use loading::{Destination, Loading};
-mod paging;
 mod panels;
 mod references;
 #[path = "../search/host.rs"]
@@ -355,7 +352,7 @@ impl Desktop {
             tab.history = None;
             tab.list.reset(0);
         });
-        self.load(key, None, w, cx);
+        self.tabs[&key].update(cx, |tab, cx| tab.load(w, cx));
         self.reveal_tab(cx);
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
@@ -485,7 +482,7 @@ impl Desktop {
                 return;
             }
             if session.is_some() {
-                self.load(key, None, window, cx);
+                self.tabs[&key].update(cx, |tab, cx| tab.load(window, cx));
             }
             key
         };
@@ -1061,7 +1058,7 @@ impl Desktop {
                 return;
             };
             debug_assert_eq!(new, key);
-            self.load(key, None, w, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.load(w, cx));
         }
         if !self.prepare_readers(&layout, w, cx) {
             if !self.state(cx).layout.keys().contains(&key) {

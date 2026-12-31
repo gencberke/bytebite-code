@@ -15,11 +15,13 @@ mod delivery_check;
 pub(super) use delivery_check::receipt_hints;
 mod history_page;
 mod line;
+pub(super) mod loading;
 pub(super) use line::{duration, live_clock};
 mod message_copy;
 pub(super) use message_copy::copy_cancelled;
 pub(super) mod navigator;
 mod outcome;
+mod paging;
 mod queue;
 pub(super) mod quote;
 mod recall;
@@ -569,7 +571,7 @@ impl Desktop {
                                     }
                                     this.release_find(key, cx);
                                     if reload {
-                                        this.load(key, None, w, cx);
+                                        this.tabs[&key].update(cx, |tab, cx| tab.load(w, cx));
                                     } else if let Some(view) = this.tabs.get(&key) {
                                         view.update(cx, |tab, _| {
                                             tab.cancel_turn_jump();
@@ -601,7 +603,7 @@ impl Desktop {
                 "Retry opening session",
                 p,
                 cx,
-                move |this, window, cx| this.load(key, None, window, cx),
+                move |this, w, cx| this.tabs[&key].update(cx, |tab, cx| tab.load(w, cx)),
             ));
         }
         let mut foot = column()
@@ -656,7 +658,9 @@ impl Desktop {
                 "Check stop status",
                 p,
                 cx,
-                move |this, w, cx| this.read_fallback_control(key, w, cx),
+                move |this, w, cx| {
+                    this.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(w, cx))
+                },
             ));
         }
         foot = foot.child(composer);
@@ -756,7 +760,7 @@ impl Conversation {
                 },
                 p,
                 cx,
-                move |_, _, cx| cx.emit(Event::Older),
+                |this, w, cx| this.older(w, cx),
             )));
         }
         // Scroll with the loaded window, after its paging control and before lineage.
@@ -854,7 +858,7 @@ impl Conversation {
                         "Load earlier activity",
                         p,
                         cx,
-                        move |_, _, cx| cx.emit(Event::OlderItems(turn_id.clone(), cursor.clone())),
+                        move |this, w, cx| this.older_items(turn_id.clone(), cursor.clone(), w, cx),
                     )
                     .self_start(),
                 );

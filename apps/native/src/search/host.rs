@@ -1,5 +1,6 @@
 //! Connect palette choices to the same guarded actions used by the window.
 use super::*;
+use crate::desktop::conversation::loading::Reveal;
 use crate::search::{PaletteAction, SearchContext};
 use bytebite_code_native::notices::NoticeSink;
 
@@ -28,6 +29,13 @@ impl Desktop {
             .update(cx, |state, _| state.searching = search.is_some());
         std::mem::replace(&mut self.search, search)
     }
+    fn load_found(&self, key: TabId, position: u32, window: &Window, cx: &mut Cx) {
+        let reveal = self.search.as_ref().and_then(|s| Reveal::of(s, cx));
+        if let Some(view) = self.tabs.get(&key) {
+            view.update(cx, |tab, cx| tab.load_found(position, reveal, window, cx));
+        }
+    }
+
     /// Find shares the workspace with editable fields. A click outside the
     /// bar has already chosen where the next keystroke should go.
     pub(in crate::desktop) fn close_search(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -154,7 +162,7 @@ impl Desktop {
                         if finding.is_some() {
                             // Find shares focus with the active editor.
                             if let Some(position) = turn_position {
-                                this.load(focused, Some(*position), window, cx);
+                                this.load_found(focused, *position, window, cx);
                             }
                             return;
                         }
@@ -257,7 +265,7 @@ impl Desktop {
         if let (Some(position), Some(hit)) = (choice.position, choice.hit) {
             self.set_search(Some(source.clone()), cx);
             source.update(cx, |view, cx| view.reveal_hit(&hit, window, cx));
-            self.load(focused, Some(position), window, cx);
+            self.load_found(focused, position, window, cx);
         }
         self.sync_surface(window, cx);
         true

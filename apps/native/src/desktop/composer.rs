@@ -181,7 +181,7 @@ impl Conversation {
         } else if !self.editing_queue() {
             tools = tools.child(self.send_button(p, cx));
         }
-        let mut outer = self.delivery_status(p, cx);
+        let outer = self.delivery_status(p, cx);
         if self.editing_queue() {
             return outer.child(tools);
         }

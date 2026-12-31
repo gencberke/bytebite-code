@@ -33,23 +33,19 @@ pub(in crate::desktop) struct Origin {
 }
 
 impl Origin {
-    pub(in crate::desktop) fn valid(
-        &self,
-        d: &Desktop,
-        key: TabId,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) -> bool {
-        d.state(cx).active == key
-            && d.active_conversation(key, cx)
-            && !d.state(cx).covered()
-            && !d.closing()
-            && d.state(cx).popover.is_none()
-            && !d.modal_blocks_input(w, cx)
-            && d.state(cx).navigation_revision == self.revision
+    pub(super) fn valid(&self, tab: &Conversation, w: &mut Window, cx: &mut ViewCx) -> bool {
+        let state = tab.state(cx);
+        state.active == tab.key
+            && tab.active_conversation(cx)
+            && !state.covered()
+            && !tab.closing(cx)
+            && state.popover.is_none()
+            && !tab.modal_blocks_input(w, cx)
+            && tab.state(cx).navigation_revision == self.revision
             && self.prior == w.focused(cx)
-            && d.model.read(cx).snapshot.epoch == self.address.epoch
-            && d.summary(key, cx)
+            && tab.services.model.read(cx).snapshot.epoch == self.address.epoch
+            && tab
+                .summary(cx)
                 .is_some_and(|s| s.id == self.address.session && s.archive.is_none())
     }
 
@@ -126,43 +122,9 @@ impl Desktop {
             focus: cx.focus_handle().tab_stop(true),
             located: false,
         };
-        if !origin.valid(self, key, w, cx) {
-            return;
-        }
-        self.clear_selection_bar(key, cx);
-        let tab = self.tab(key, cx).unwrap();
-        if let Some((position, index)) = tab
-            .history
-            .as_ref()
-            .filter(|_| !tab.loading.behind)
-            .and_then(|h| {
-                let position = origin.position(h)?;
-                Some((
-                    position,
-                    h.turns.iter().position(|t| t.id == origin.address.turn)?,
-                ))
-            })
-        {
-            self.tabs[&key].update(cx, |tab, _| {
-                tab.cancel_loading();
-                tab.reveal_task(origin, position);
-                tab.list.set_follow_mode(FollowMode::Normal);
-                tab.list.scroll_to(ListOffset {
-                    item_ix: index,
-                    offset_in_item: px(0.),
-                });
-            });
-
-            cx.notify();
-        } else {
-            self.load_destination(
-                key,
-                None,
-                Some(navigation::Destination::Task(origin)),
-                w,
-                cx,
-            );
-        }
+        // The Side chat, search and focus just moved. The tab checks them.
+        self.sync_selection(cx);
+        self.tabs[&key].update(cx, |tab, cx| tab.open_task(origin, w, cx));
     }
 
     #[cfg(feature = "driver")]
@@ -179,19 +141,46 @@ impl Desktop {
             .as_ref()?;
         (task.located && task.focus.is_focused(w)).then_some(&task.address.task)
     }
+}
+impl Conversation {
+    fn open_task(&mut self, origin: Origin, w: &mut Window, cx: &mut ViewCx) {
+        if !origin.valid(self, w, cx) {
+            return;
+        }
+        self.dismiss_selection(cx);
+        if let Some((position, index)) = self
+            .history
+            .as_ref()
+            .filter(|_| !self.loading.behind)
+            .and_then(|h| {
+                let position = origin.position(h)?;
+                Some((
+                    position,
+                    h.turns.iter().position(|t| t.id == origin.address.turn)?,
+                ))
+            })
+        {
+            self.cancel_loading();
+            self.reveal_task(origin, position);
+            self.list.set_follow_mode(FollowMode::Normal);
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+            self.changed(cx);
+        } else {
+            self.load_destination(loading::Destination::Task(origin), w, cx);
+        }
+    }
 
-    pub(super) fn locate_task(
+    fn locate_task(
         &mut self,
-        key: TabId,
         focus: &FocusHandle,
         bounds: Bounds<Pixels>,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        let Some(tab) = self.tab(key, cx) else {
-            return;
-        };
-        let Some(target) = tab
+        let Some(target) = self
             .conversation
             .navigator
             .task
@@ -201,37 +190,30 @@ impl Desktop {
         else {
             return;
         };
-        let valid = target.valid(self, key, w, cx);
-        let tab = self.tabs[&key].read(cx);
-        if !valid
-            || !tab
+        if !target.valid(self, w, cx)
+            || !self
                 .history
                 .as_ref()
                 .is_some_and(|h| target.position(h).is_some())
         {
-            self.tabs[&key].as_mut(cx).conversation.navigator.task = None;
+            self.conversation.navigator.task = None;
             return;
         }
-        let viewport = tab.list.viewport_bounds();
+        let viewport = self.list.viewport_bounds();
         if viewport.is_empty() {
             return;
         }
         let center = viewport.top() + viewport.size.height / 2.;
-        tab.list
+        self.list
             .scroll_by(bounds.top() + bounds.size.height / 2. - center);
-        self.tabs[&key]
-            .as_mut(cx)
-            .conversation
-            .navigator
-            .task
-            .as_mut()
-            .unwrap()
-            .located = true;
+        self.conversation.navigator.task = Some(Origin {
+            located: true,
+            ..target
+        });
         focus.focus(w, cx);
-        cx.notify();
+        self.changed(cx);
     }
-}
-impl Conversation {
+
     fn task_focus(
         &self,
         task: &BackgroundTask,
@@ -253,8 +235,9 @@ impl Conversation {
             button.relative().child(
                 canvas(
                     move |bounds, w, _| {
-                        w.on_next_frame(move |_, cx| {
-                            let _ = owner.update(cx, |_, cx| cx.emit(Event::Locate(focus, bounds)));
+                        w.on_next_frame(move |w, cx| {
+                            let _ = owner
+                                .update(cx, |this, cx| this.locate_task(&focus, bounds, w, cx));
                         });
                     },
                     |_, _, _, _| (),
@@ -290,21 +273,21 @@ fn end(reason: bytebite_code_contracts::BackgroundTaskEnd, code: Option<i32>) ->
     .into()
 }
 
-impl Desktop {
-    pub(super) fn stop_from_history(&mut self, key: TabId, address: &Address, cx: &mut Cx) {
-        if !self.submissions.read(cx).online
-            || self.closing()
+impl Conversation {
+    fn stop_task(&self, address: &Address, cx: &mut ViewCx) {
+        if !self.services.submissions.read(cx).online
+            || self.closing(cx)
             || self.state(cx).switching_peer
             || self.state(cx).workspace_covered()
-            || !self.visible_conversation(key, cx)
-            || self.model.read(cx).snapshot.epoch != address.epoch
+            || !self.visible_conversation(cx)
+            || self.services.model.read(cx).snapshot.epoch != address.epoch
             || !self
-                .summary(key, cx)
+                .summary(cx)
                 .is_some_and(|s| s.id == address.session && s.archive.is_none())
             || !self
-                .tab(key, cx)
-                .filter(|tab| !tab.loading.behind)
-                .and_then(|t| t.history.as_ref())
+                .history
+                .as_ref()
+                .filter(|_| !self.loading.behind)
                 .is_some_and(|h| {
                     h.tasks
                         .headers()
@@ -314,7 +297,7 @@ impl Desktop {
         {
             return;
         }
-        self.submissions.send(
+        self.services.submissions.send(
             Purpose::StopTask,
             Command::StopBackgroundTask {
                 command_id: id(),
@@ -324,8 +307,7 @@ impl Desktop {
             cx,
         );
     }
-}
-impl Conversation {
+
     pub(super) fn background_row(
         &self,
         task: &BackgroundTask,
@@ -443,7 +425,7 @@ impl Conversation {
                     "stop-circle",
                     p,
                     cx,
-                    move |_, _, cx| cx.emit(Event::StopTask(address.clone())),
+                    move |this, _, cx| this.stop_task(&address, cx),
                 )
                 .absolute()
                 .right(px(24.))

@@ -265,7 +265,7 @@ impl Desktop {
                 },
             ));
         }
-        let active = self.side_stop_turn(key, cx);
+        let active = self.tabs[&key].read(cx).side_stop_turn(cx);
         if active.is_some_and(|turn| {
             self.submissions
                 .read(cx)
@@ -287,7 +287,8 @@ impl Desktop {
                 move |this, _, cx| {
                     if this.active_conversation(key, cx)
                         && this
-                            .side_stop_turn(key, cx)
+                            .tab(key, cx)
+                            .and_then(|tab| tab.side_stop_turn(cx))
                             .is_some_and(|current| current.id == turn)
                     {
                         this.tabs[&key].update(cx, |tab, cx| tab.interrupt(&turn, cx));
@@ -302,7 +303,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this.active_conversation(key, cx) {
-                        this.read_fallback_control(key, w, cx);
+                        this.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(w, cx));
                     }
                 },
             ));
@@ -622,7 +623,7 @@ impl Desktop {
             .input
             .clone()
             .update(cx, |f, cx| f.set_placeholder("Ask a follow-up", w, cx));
-        self.load(id, None, w, cx);
+        self.tabs[&id].update(cx, |tab, cx| tab.load(w, cx));
         true
     }
 

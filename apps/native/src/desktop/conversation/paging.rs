@@ -24,60 +24,38 @@ impl Before {
     }
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn older(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(cursor) = self
-            .tab(key, cx)
-            .and_then(|t| t.history.as_ref()?.before.clone())
-        else {
+impl Conversation {
+    pub(super) fn older(&mut self, window: &Window, cx: &mut ViewCx) {
+        let Some(cursor) = self.history.as_ref().and_then(|h| h.before.clone()) else {
             return;
         };
-        self.read_older(key, Before { turn: None, cursor }, true, window, cx);
+        self.read_older(Before { turn: None, cursor }, true, window, cx);
     }
 
-    pub(in crate::desktop) fn older_items(
+    pub(super) fn older_items(
         &mut self,
-        key: TabId,
         turn: String,
         cursor: Boundary,
         window: &Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        self.read_older(
-            key,
-            Before {
-                turn: Some(turn),
-                cursor,
-            },
-            true,
-            window,
-            cx,
-        );
+        let turn = Some(turn);
+        self.read_older(Before { turn, cursor }, true, window, cx);
     }
 
-    fn read_older(
-        &mut self,
-        key: TabId,
-        before: Before,
-        retry: bool,
-        window: &Window,
-        cx: &mut Cx,
-    ) {
-        let Some(tab) = self.tab(key, cx).filter(|t| {
-            !t.paging
-                && t.opening.is_none()
-                && t.history.as_ref().is_some_and(|h| before.current(h))
-        }) else {
+    fn read_older(&mut self, before: Before, retry: bool, window: &Window, cx: &mut ViewCx) {
+        if self.paging
+            || self.opening.is_some()
+            || !self.history.as_ref().is_some_and(|h| before.current(h))
+        {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
             return;
         };
-        let Some(session) = tab.session.clone() else {
-            return;
-        };
-        let generation = tab.generation;
-        let engine = self.host.workspace.clone();
-        self.tabs[&key].update(cx, |tab, _| {
-            tab.paging = true;
-        });
+        let generation = self.generation;
+        let engine = self.workspace.clone();
+        self.paging = true;
         let request = before.clone();
         let read = tokio::task::spawn_blocking(move || match request.turn {
             Some(turn) => {
@@ -88,20 +66,18 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
             let _ = this.update_in(cx, |this, w, cx| {
-                let Some(_) = this.tab(key, cx).filter(|t| t.generation == generation) else {
+                if this.generation != generation {
                     return;
-                };
-                cx.notify();
-                let mut tab = this.tabs[&key].as_mut(cx);
-                tab.paging = false;
-
-                if !tab.history.as_ref().is_some_and(|h| before.current(h)) {
+                }
+                this.changed(cx);
+                this.paging = false;
+                if !this.history.as_ref().is_some_and(|h| before.current(h)) {
                     return;
                 }
                 match result {
                     Ok(page) => {
                         let mut error = None;
-                        tab.update_history(|h| {
+                        this.update_history(|h| {
                             error = match page {
                                 Page::Turns(turns) => h.try_prepend(turns),
                                 Page::Items(items) => h.try_prepend_items(items),
@@ -110,18 +86,17 @@ impl Desktop {
                         });
                         match error {
                             Some(PageError::Stale) if retry => {
-                                drop(tab);
-                                this.read_older(key, before, false, w, cx)
+                                this.read_older(before, false, w, cx)
                             }
-                            Some(error) => tab.fault = Some(error.to_string()),
+                            Some(error) => this.fault = Some(error.to_string()),
                             None => {}
                         }
                     }
-                    Err(error) => tab.fault = Some(error),
+                    Err(error) => this.fault = Some(error),
                 }
             });
         })
         .detach();
-        cx.notify();
+        self.changed(cx);
     }
 }

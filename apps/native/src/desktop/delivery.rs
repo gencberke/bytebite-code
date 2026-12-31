@@ -417,7 +417,7 @@ impl Desktop {
                         input.set_placeholder("Message ByteBite Code", window, cx)
                     });
                 });
-                self.load(key, None, window, cx);
+                self.tabs[&key].update(cx, |tab, cx| tab.load(window, cx));
             }
             if unavailable {
                 self.notices.show(
