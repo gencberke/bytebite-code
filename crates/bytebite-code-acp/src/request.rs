@@ -2,7 +2,7 @@
 //! answers that go back under the agent's own ids and keys, and the cards the
 //! user sees. Shared by the ACP adapters; what differs is in `RequestWording`.
 use crate::{
-    FormElicitation, FormFieldKind, elicitation_accepted, elicitation_cancelled,
+    FormElicitation, FormFieldKind, PermissionRequest, elicitation_accepted, elicitation_cancelled,
     permission_cancelled, permission_selected, tool_item,
 };
 use bytebite_code_contracts::{
@@ -33,6 +33,9 @@ pub struct Pending {
     pub native_id: Value,
     /// The tool call the request belongs to; empty where it names none.
     pub tool_call_id: String,
+    /// The child session that asked, where the adapter follows children by
+    /// session.
+    pub child: Option<String>,
     agent: &'static str,
     kind: Kind,
 }
@@ -79,7 +82,7 @@ pub fn choice_label(text: &str) -> String {
 /// The single-use answers an approval card offers for the agent's
 /// allow-once and reject-once options. An allow-always option would save a
 /// permission rule; it is never offered or chosen.
-pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<ApprovalOption> {
+fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<ApprovalOption> {
     let mut options = vec![];
     if allow.is_some() {
         options.push(ApprovalOption {
@@ -103,7 +106,7 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
 /// An approval's title and what it is about. Commands and edits ask as every
 /// provider's do; another call on a file keeps the agent's own title, and one
 /// without a file has that title as its subject.
-pub fn approval_text(tool: &Value, is_command: bool) -> (String, String) {
+fn approval_text(tool: &Value, is_command: bool) -> (String, String) {
     let own = tool["title"].as_str().map(str::trim).unwrap_or("");
     let named = if own.is_empty() { "Tool" } else { own };
     let path = tool_item::path(tool);
@@ -120,6 +123,63 @@ pub fn approval_text(tool: &Value, is_command: bool) -> (String, String) {
         "Allow this tool?"
     };
     (title.into(), subject)
+}
+
+/// What a permission request becomes.
+pub enum Normalized {
+    /// Shown to the user as an approval or a question.
+    Ask(Pending, Box<ProviderEvent>),
+    /// Answered at once with this native allow-once option.
+    Allow(String),
+}
+
+/// A permission request as an approval card, or with `allow_at_once` its
+/// allow-once option. A request without that option is still shown.
+pub fn approval(
+    native_id: &Value,
+    request: &PermissionRequest,
+    allow_at_once: bool,
+    is_command: bool,
+    wording: &RequestWording,
+) -> Result<Normalized, String> {
+    let option = |kind: &str| {
+        request
+            .options
+            .iter()
+            .find(|option| option.kind == kind)
+            .map(|option| option.id.clone())
+    };
+    let (allow, deny) = (option("allow_once"), option("reject_once"));
+    if allow_at_once && let Some(allow) = allow {
+        return Ok(Normalized::Allow(allow));
+    }
+    let options = approval_options(allow.as_deref(), deny.as_deref());
+    if options.is_empty() {
+        return Err(format!(
+            "{} asked for a permission with no single-use answer",
+            wording.agent
+        ));
+    }
+    let (title, subject) = approval_text(&request.tool_call, is_command);
+    let event = ProviderEvent::Approval {
+        reference: reference(native_id),
+        item_reference: request.tool_call_id.clone(),
+        title,
+        subject,
+        is_command,
+        reason: String::new(),
+        scope: String::new(),
+        details: String::new(),
+        options,
+    };
+    let pending = Pending {
+        native_id: native_id.clone(),
+        tool_call_id: request.tool_call_id.clone(),
+        child: None,
+        agent: wording.agent,
+        kind: Kind::Approval { allow, deny },
+    };
+    Ok(Normalized::Ask(pending, Box::new(event)))
 }
 
 /// A form as a question card. `None` when it holds a field the card cannot
@@ -212,6 +272,7 @@ pub fn form(
         Pending {
             native_id: native_id.clone(),
             tool_call_id: form.tool_call_id.clone().unwrap_or_default(),
+            child: None,
             agent: wording.agent,
             kind: Kind::Form { questions },
         },
@@ -224,22 +285,6 @@ pub fn form(
 }
 
 impl Pending {
-    /// An approval answered with the agent's allow-once or reject-once option.
-    pub fn approval_request(
-        native_id: &Value,
-        tool_call_id: &str,
-        allow: Option<String>,
-        deny: Option<String>,
-        wording: &RequestWording,
-    ) -> Self {
-        Self {
-            native_id: native_id.clone(),
-            tool_call_id: tool_call_id.into(),
-            agent: wording.agent,
-            kind: Kind::Approval { allow, deny },
-        }
-    }
-
     /// A permission request shown as one question whose choices are the
     /// agent's options, answered with the chosen option's id.
     pub fn choice_request(
@@ -251,6 +296,7 @@ impl Pending {
         Self {
             native_id: native_id.clone(),
             tool_call_id: tool_call_id.into(),
+            child: None,
             agent: wording.agent,
             kind: Kind::Question { choices },
         }

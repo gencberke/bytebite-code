@@ -1,17 +1,16 @@
 use crate::{
-    AttachedRuntime,
-    request::{self, Normalized, Pending},
+    AttachedRuntime, request,
     steering::{self, PushedPrompt},
     subagent::{self, Subagents},
 };
 use bytebite_code_acp::{
-    Connection, Incoming, PromptWrite, SessionUpdate, Streams, ToolCalls, elicitation_cancelled,
-    elicitation_declined, form_elicitation, permission_cancelled, permission_request,
-    permission_selected, prompt_blocks, session_update, tool_item,
+    Connection, Incoming, OpenRequests, PromptTokens, PromptWrite, SessionUpdate, Streams,
+    ToolCalls, context_usage, elicitation_cancelled, permission_cancelled, permission_selected,
+    prompt_blocks, request::Normalized, session_update, tool_item,
 };
 use bytebite_code_contracts::{
-    ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
-    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkItem, WorkStatus,
+    ItemKind, TaskStatus, TurnTask, TurnTasks, TurnUsage, TurnUsageCoverage, TurnUsageSource,
+    WorkItem, WorkStatus,
 };
 use bytebite_code_provider::{
     AGENT_SERVER, ProviderControl, TurnEnd, TurnRequest,
@@ -20,11 +19,7 @@ use bytebite_code_provider::{
     turn_usage,
 };
 use serde_json::Value;
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::HashSet, path::Path, time::Duration};
 use tokio::{
     sync::mpsc,
     time::{self, Instant},
@@ -119,10 +114,7 @@ pub(crate) async fn run_turn(
         events,
         streams: Streams::default(),
         tools: ToolCalls::default(),
-        pending: HashMap::new(),
-        seen: HashSet::new(),
-        submitted: HashMap::new(),
-        denied: HashSet::new(),
+        requests: OpenRequests::new(&request::WORDING),
         question_tools: HashSet::new(),
         steps_tools: HashSet::new(),
         last_tasks: None,
@@ -166,13 +158,7 @@ struct Turn<'a> {
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
     streams: Streams,
     tools: ToolCalls,
-    /// Requests shown to the user and not yet answered, by app reference.
-    pending: HashMap<String, Pending>,
-    seen: HashSet<String>,
-    /// Answered requests the agent has not yet acted on, with their tool call.
-    submitted: HashMap<String, String>,
-    /// Tool calls the user denied.
-    denied: HashSet<String>,
+    requests: OpenRequests,
     /// Tool calls that asked a question and must not appear as tool work.
     question_tools: HashSet<String>,
     /// Tool calls that updated the model's step checklist and map to Turn tasks.
@@ -336,7 +322,7 @@ impl Turn<'_> {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         // A cancelled prompt answers its open requests as cancelled, never allowed.
-                        for (_, request) in self.pending.drain() {
+                        for request in self.requests.take_pending() {
                             if connection
                                 .respond(&request.native_id, request.cancelled())
                                 .await
@@ -378,34 +364,18 @@ impl Turn<'_> {
                         option_id,
                         permit,
                     }) => {
-                        if permit.is_live()
-                            && let Some(request) = self.pending.get(&reference)
-                        {
-                            let option = request.approval(&option_id)?.to_owned();
-                            // Claim where the write begins; a Stop recorded first
-                            // keeps the request pending and nothing is written.
-                            if permit.try_submit() {
-                                connection
-                                    .respond(&request.native_id, permission_selected(&option))
-                                    .await?;
-                                self.answered(reference, option_id == "deny");
-                            }
-                        }
+                        self.requests
+                            .approve(connection, reference, &option_id, &permit, self.events)
+                            .await?;
                     }
                     Some(ProviderControl::AnswerQuestion {
                         reference,
                         answers,
                         permit,
                     }) => {
-                        if permit.is_live()
-                            && let Some(request) = self.pending.get(&reference)
-                        {
-                            let response = request.answer(&answers)?;
-                            if permit.try_submit() {
-                                connection.respond(&request.native_id, response).await?;
-                                self.answered(reference, false);
-                            }
-                        }
+                        self.requests
+                            .answer(connection, reference, &answers, &permit, self.events)
+                            .await?;
                     }
                 },
                 Event::Frame(Err(_)) if self.quiet() => return Ok(Some(self.closing())),
@@ -443,11 +413,7 @@ impl Turn<'_> {
                 {
                     // A child's request still open when the prompt ends has no one left to
                     // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
-                    for (_, request) in self.pending.drain() {
-                        let _ = connection
-                            .respond(&request.native_id, request.cancelled())
-                            .await;
-                    }
+                    self.requests.cancel_pending(connection).await;
                     if self.pushed.is_none() {
                         return self.finish(result).map(Some);
                     }
@@ -524,19 +490,6 @@ impl Turn<'_> {
         }
     }
 
-    fn answered(&mut self, reference: String, denied: bool) {
-        if let Some(request) = self.pending.remove(&reference) {
-            if denied {
-                self.denied.insert(request.tool_call_id.clone());
-            }
-            self.submitted
-                .insert(reference.clone(), request.tool_call_id);
-        }
-        let _ = self
-            .events
-            .send(ProviderEvent::ResponseSubmitted { reference });
-    }
-
     fn update(&mut self, params: &Value) -> Result<(), String> {
         let (session, update) =
             session_update(params).map_err(|problem| format!("Antigravity protocol: {problem}"))?;
@@ -564,16 +517,7 @@ impl Turn<'_> {
                     .chunk(ItemKind::Reasoning, message_id, text, self.events);
             }
             SessionUpdate::ToolCall { id, fields } => {
-                // The agent moving a call on shows it received the answer.
-                self.submitted.retain(|reference, tool_call_id| {
-                    if tool_call_id.as_str() != id {
-                        return true;
-                    }
-                    let _ = self.events.send(ProviderEvent::RequestResolved {
-                        reference: reference.clone(),
-                    });
-                    false
-                });
+                self.requests.moved_on(None, id, self.events);
                 // A question is a Request, not work. Keep its id so later partial
                 // updates that omit `name` stay hidden too.
                 if fields["name"] == QUESTION_TOOL {
@@ -636,15 +580,7 @@ impl Turn<'_> {
                 });
             }
             SessionUpdate::Usage { used, size } => {
-                let tokens = |count: u64| count.min(u32::MAX as u64) as u32;
-                let _ = self.events.send(ProviderEvent::UsageUpdated {
-                    usage: None,
-                    context: Some(TurnContextUsage {
-                        used_tokens: tokens(used),
-                        max_tokens: Some(tokens(size)),
-                        prompt_cache_minutes: None,
-                    }),
-                });
+                let _ = self.events.send(context_usage(used, size));
             }
             SessionUpdate::AvailableCommands(_) => {
                 crate::command_catalog::report(
@@ -703,7 +639,7 @@ impl Turn<'_> {
         let (item_kind, text, mut work) = transcript_tool(
             call.fields(),
             self.workspace,
-            self.denied.contains(id),
+            self.requests.denied(id),
             self.agent_tools,
         );
         // A call Antigravity fails after Stop was interrupted, as T3 Code
@@ -735,32 +671,14 @@ impl Turn<'_> {
         }
     }
 
-    /// A Turn that ends leaves no call running. One Antigravity never ended
-    /// is interrupted when the Turn was, as T3 Code shows it, and otherwise
-    /// unconfirmed, since nothing reported its result; a denied one stays
-    /// declined. A shutdown leaves them to startup recovery.
     fn settle_open_tools(&mut self, end: &Result<Option<TurnEnd>, String>) {
-        let status = match end {
-            Ok(Some(TurnEnd {
-                outcome: Outcome::Interrupted,
-                ..
-            })) => WorkStatus::Interrupted,
-            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
-            Ok(None) => return,
-        };
-        for (id, call) in self.tools.take_open() {
+        let settled = self
+            .tools
+            .settle_open(end, &self.requests, |_, call, denied| {
+                transcript_tool(call.fields(), self.workspace, denied, self.agent_tools)
+            });
+        for (id, event) in settled {
             let child = self.call_owner(&id);
-            let denied = self.denied.contains(&id);
-            let (item_kind, text, mut work) =
-                transcript_tool(call.fields(), self.workspace, denied, self.agent_tools);
-            work.status = if denied { WorkStatus::Declined } else { status };
-            let event = ProviderEvent::ItemUpdated {
-                completed: true,
-                reference: id,
-                item_kind,
-                text,
-                work: Some(work),
-            };
             self.send_for(child, event);
         }
     }
@@ -771,15 +689,13 @@ impl Turn<'_> {
         id: &Value,
         params: &Value,
     ) -> Result<(), String> {
-        let request = permission_request(params)
-            .map_err(|problem| format!("Antigravity protocol: {problem}"))?;
-        let reference = request::reference(id);
-        if !self.seen.insert(reference.clone()) {
-            return Err("Duplicate Antigravity request id".into());
-        }
-        if request.session != self.session {
-            return connection.refuse(id).await;
-        }
+        let asked = self
+            .requests
+            .permission(connection, id, params, self.session)
+            .await?;
+        let Some((reference, request)) = asked else {
+            return Ok(());
+        };
         match request::normalize(
             id,
             &request,
@@ -800,14 +716,14 @@ impl Turn<'_> {
                             let _ = self.events.send(recorded);
                         }
                         if self.mode == crate::Mode::Manual && !pending.is_question() {
-                            self.denied.insert(request.tool_call_id.clone());
+                            self.requests.deny(&request.tool_call_id);
                             return connection.respond(id, request.decline()).await;
                         }
                         ProviderEvent::Child { child, event }
                     }
                     None => *event,
                 };
-                self.pending.insert(reference, pending);
+                self.requests.ask(reference, pending);
                 let _ = self.events.send(event);
                 Ok(())
             }
@@ -821,27 +737,17 @@ impl Turn<'_> {
         id: &Value,
         params: &Value,
     ) -> Result<(), String> {
-        let reference = request::reference(id);
-        if !self.seen.insert(reference.clone()) {
-            return Err("Duplicate Antigravity request id".into());
+        let asked = self
+            .requests
+            .form(connection, id, params, self.session)
+            .await?;
+        if let Some((reference, pending, event)) = asked {
+            self.streams.finish(self.events);
+            self.produced = true;
+            self.requests.ask(reference, pending);
+            let _ = self.events.send(event);
         }
-        // A form this app cannot show is declined; the agent asks in the chat.
-        let Ok(form) = form_elicitation(params) else {
-            return connection.respond(id, elicitation_declined()).await;
-        };
-        if form.session.as_deref() != Some(self.session) {
-            return connection.refuse(id).await;
-        }
-        match request::form(id, &form) {
-            Some((pending, event)) => {
-                self.streams.finish(self.events);
-                self.produced = true;
-                self.pending.insert(reference, pending);
-                let _ = self.events.send(event);
-                Ok(())
-            }
-            None => connection.respond(id, elicitation_declined()).await,
-        }
+        Ok(())
     }
 
     fn finish(
@@ -902,12 +808,7 @@ impl Turn<'_> {
                 work: None,
             });
         }
-        // An answer the agent never referred to again is settled by its result.
-        for (reference, _) in self.submitted.drain() {
-            let _ = self
-                .events
-                .send(ProviderEvent::RequestResolved { reference });
-        }
+        self.requests.settle_answers(self.events);
         self.count_usage(&result["usage"]);
         Ok(TurnEnd {
             cessation_confirmed: true,
@@ -972,36 +873,16 @@ impl Turn<'_> {
 /// agy excludes cache reads from input but includes thoughts in output.
 /// Check the independently reported total before merging prompt reports.
 fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
-    let count = |key: &str| u32::try_from(usage[key].as_u64()?).ok();
-    let optional = |key: &str| {
-        if usage[key].is_null() {
-            Some(None)
-        } else {
-            count(key).map(Some)
-        }
-    };
-    let cached = optional("cachedReadTokens")?;
-    let written = optional("cachedWriteTokens")?;
-    let input = count("inputTokens")?.checked_add(cached.unwrap_or(0))?;
-    let output = count("outputTokens")?;
-    if written.unwrap_or(0) > input - cached.unwrap_or(0)
-        || optional("totalTokens")?.is_some_and(|total| input.checked_add(output) != Some(total))
-    {
+    let tokens = PromptTokens::read(usage)?;
+    let input = tokens.input.checked_add(tokens.cached_read.unwrap_or(0))?;
+    if tokens.cached_write.unwrap_or(0) > tokens.input {
         return None;
     }
-    let usage = TurnUsage {
-        counts: TokenCounts {
-            input_tokens: Some(input),
-            output_tokens: Some(output),
-            cached_input_tokens: cached,
-            cache_creation_input_tokens: written,
-            reasoning_output_tokens: optional("thoughtTokens")?,
-        },
-        source: TurnUsageSource::AntigravityPromptResult,
-        coverage: TurnUsageCoverage::Complete,
-        scope: TurnUsageScope::MainAgent,
-    };
-    usage.is_valid().then_some(usage)
+    tokens.turn_usage(
+        input,
+        tokens.output,
+        TurnUsageSource::AntigravityPromptResult,
+    )
 }
 
 fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
@@ -1042,6 +923,7 @@ fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::TokenCounts;
     use serde_json::json;
 
     #[test]
@@ -1162,10 +1044,7 @@ mod tests {
             events,
             streams: Streams::default(),
             tools: ToolCalls::default(),
-            pending: HashMap::new(),
-            seen: HashSet::new(),
-            submitted: HashMap::new(),
-            denied: HashSet::new(),
+            requests: OpenRequests::new(&request::WORDING),
             question_tools: HashSet::new(),
             steps_tools: HashSet::new(),
             last_tasks: None,

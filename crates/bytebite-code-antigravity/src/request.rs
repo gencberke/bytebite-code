@@ -1,17 +1,16 @@
 use bytebite_code_acp::{
-    FormElicitation, PermissionRequest,
-    request::{self as shared, RequestWording, approval_options, approval_text, choice_label},
+    PermissionRequest,
+    request::{self as shared, Normalized, Pending, RequestWording, choice_label, reference},
+    tool_item,
 };
 use bytebite_code_contracts::{Question, QuestionOption};
 use bytebite_code_provider::{AGENT_SERVER, AGENT_TOOLS, protocol::ProviderEvent};
 use serde_json::Value;
 
-pub(crate) use bytebite_code_acp::request::{Pending, reference};
-
 /// Antigravity 1.5.20 asks its questions as a form (`ask_question`, observed).
 /// A choice field `q1` may come with a text field `q1_other` for an answer of
 /// the user's own.
-const WORDING: RequestWording = RequestWording {
+pub(crate) const WORDING: RequestWording = RequestWording {
     agent: "Antigravity",
     own_words_suffix: "_other",
     description_is_prompt: false,
@@ -24,20 +23,6 @@ const QUESTION_PREFIX: &str = "interaction_";
 const QUESTION_ID: &str = shared::CHOICE_QUESTION_ID;
 #[cfg(test)]
 use bytebite_code_contracts::QuestionAnswer;
-
-/// What a permission request becomes.
-pub(crate) enum Normalized {
-    /// Shown to the user as an approval or a question.
-    Ask(Pending, Box<ProviderEvent>),
-    /// Full access: answered at once with this native allow-once option.
-    Allow(String),
-}
-
-/// A form as a question card. `None` when it holds a field the card cannot
-/// show; the caller declines it and the agent asks in the chat instead.
-pub(crate) fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending, ProviderEvent)> {
-    shared::form(native_id, form, &WORDING)
-}
 
 /// Known endpoint calls only. Antigravity 1.5.31 wraps the server,
 /// tool and arguments in two copies. Never trust a title, a partial
@@ -75,7 +60,6 @@ pub(crate) fn normalize(
     full_access: bool,
     agent_tools: bool,
 ) -> Result<Normalized, String> {
-    let reference = reference(native_id);
     let tool = &request.tool_call;
     if request.tool_call_id.starts_with(QUESTION_PREFIX) {
         if request.options.is_empty() {
@@ -96,7 +80,7 @@ pub(crate) fn normalize(
             .collect();
         let prompt = tool["title"].as_str().map(str::trim).unwrap_or("");
         let event = ProviderEvent::Question {
-            reference,
+            reference: reference(native_id),
             title: "Antigravity question".into(),
             questions: vec![Question {
                 id: shared::CHOICE_QUESTION_ID.into(),
@@ -122,49 +106,26 @@ pub(crate) fn normalize(
             Box::new(event),
         ));
     }
-    // An allow-always option would save a permission rule; it is never offered or chosen.
-    let option = |kind: &str| {
-        request
-            .options
-            .iter()
-            .find(|option| option.kind == kind)
-            .map(|option| option.id.clone())
-    };
-    let (allow, deny) = (option("allow_once"), option("reject_once"));
     let own_tool = agent_tools && endpoint_call(tool).is_some();
-    if (full_access || own_tool)
-        && let Some(allow) = allow
-    {
-        return Ok(Normalized::Allow(allow));
-    }
-    let options = approval_options(allow.as_deref(), deny.as_deref());
-    if options.is_empty() {
-        return Err("Antigravity asked for a permission with no single-use answer".into());
-    }
-    let is_command = bytebite_code_acp::tool_item::command(tool).is_some();
-    let (title, subject) = approval_text(tool, is_command);
-    let event = ProviderEvent::Approval {
-        reference,
-        item_reference: request.tool_call_id.clone(),
-        title,
-        subject,
+    let is_command = tool_item::command(tool).is_some();
+    shared::approval(
+        native_id,
+        request,
+        full_access || own_tool,
         is_command,
-        reason: String::new(),
-        scope: String::new(),
-        details: String::new(),
-        options,
-    };
-    Ok(Normalized::Ask(
-        Pending::approval_request(native_id, &request.tool_call_id, allow, deny, &WORDING),
-        Box::new(event),
-    ))
+        &WORDING,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytebite_code_acp::{form_elicitation, permission_request};
+    use bytebite_code_acp::{FormElicitation, form_elicitation, permission_request};
     use serde_json::json;
+
+    fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending, ProviderEvent)> {
+        shared::form(native_id, form, &WORDING)
+    }
 
     fn request(tool_call: Value, options: Value) -> PermissionRequest {
         permission_request(&json!({"sessionId":"s1","toolCall":tool_call,"options":options}))

@@ -1,3 +1,9 @@
+use crate::OpenRequests;
+use bytebite_code_contracts::{ItemKind, WorkItem, WorkStatus};
+use bytebite_code_provider::{
+    TurnEnd,
+    protocol::{Outcome, ProviderEvent},
+};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -178,6 +184,43 @@ impl ToolCalls {
     /// Forget a call that reached its end.
     pub fn remove(&mut self, id: &str) -> Option<ToolCall> {
         self.0.remove(id)
+    }
+
+    /// A Turn that ends leaves no call running. One the agent never ended is
+    /// interrupted when the Turn was, as T3 Code shows it, and otherwise
+    /// unconfirmed, since nothing reported its result; a denied one stays
+    /// declined. A shutdown leaves them to startup recovery. Returns each
+    /// call's id and last event, built from the item the adapter shows for it.
+    pub fn settle_open(
+        &mut self,
+        end: &Result<Option<TurnEnd>, String>,
+        requests: &OpenRequests,
+        shown: impl Fn(&str, &ToolCall, bool) -> (ItemKind, String, WorkItem),
+    ) -> Vec<(String, ProviderEvent)> {
+        let status = match end {
+            Ok(Some(TurnEnd {
+                outcome: Outcome::Interrupted,
+                ..
+            })) => WorkStatus::Interrupted,
+            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
+            Ok(None) => return vec![],
+        };
+        self.take_open()
+            .into_iter()
+            .map(|(id, call)| {
+                let denied = requests.denied(&id);
+                let (item_kind, text, mut work) = shown(&id, &call, denied);
+                work.status = if denied { WorkStatus::Declined } else { status };
+                let event = ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: id.clone(),
+                    item_kind,
+                    text,
+                    work: Some(work),
+                };
+                (id, event)
+            })
+            .collect()
     }
 
     /// Take every call that never reached its end, ordered by id, so the

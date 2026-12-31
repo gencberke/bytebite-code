@@ -1,17 +1,16 @@
 use crate::{
-    AGENT, AttachedRuntime,
-    request::{self, Normalized, Pending},
+    AGENT, AttachedRuntime, request,
     steering::{self, PendingSteer},
     subagent::{self, Children, Launch},
 };
 use bytebite_code_acp::{
-    Connection, Incoming, PromptWrite, SessionUpdate, Streams, ToolCalls, elicitation_cancelled,
-    elicitation_declined, form_elicitation, permission_cancelled, permission_request,
-    permission_selected, prompt_blocks, session_update, tool_item, withdrawn_request,
+    Connection, Incoming, OpenRequests, PromptTokens, PromptWrite, SessionUpdate, Streams,
+    ToolCalls, context_usage, elicitation_cancelled, permission_cancelled, permission_selected,
+    prompt_blocks, request::Normalized, request::reference, session_update, tool_item,
+    withdrawn_request,
 };
 use bytebite_code_contracts::{
-    ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
-    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
+    ItemKind, TaskStatus, TurnTask, TurnTasks, TurnUsage, TurnUsageSource, WorkStatus,
 };
 use bytebite_code_provider::{
     ProviderControl, TurnEnd, TurnRequest,
@@ -119,12 +118,8 @@ pub(crate) async fn run_turn(
         streams: Streams::default(),
         tools: ToolCalls::default(),
         diffs: HashMap::new(),
-        pending: HashMap::new(),
-        pending_children: HashMap::new(),
+        requests: OpenRequests::new(&request::WORDING),
         withheld: HashMap::new(),
-        seen: HashSet::new(),
-        submitted: HashMap::new(),
-        denied: HashSet::new(),
         question_tools: HashSet::new(),
         last_tasks: None,
         produced: false,
@@ -168,12 +163,6 @@ pub(crate) fn stop_children(
 
 const COMPACTION_FAILED: &str = "OpenCode did not compact the conversation.";
 
-/// An answered request waiting for the agent to act on its call or settle.
-struct Submitted {
-    tool_call_id: Option<String>,
-    child: Option<String>,
-}
-
 /// What OpenCode reported of a compaction Turn's compaction (GEN-73).
 #[derive(Clone)]
 enum Compaction {
@@ -195,19 +184,10 @@ struct Turn<'a> {
     /// An edit's diff blocks from its permission request, by tool call. The
     /// call's later updates carry none (observed).
     diffs: HashMap<String, Vec<Value>>,
-    /// Requests shown to the user and not yet answered, by app reference.
-    pending: HashMap<String, Pending>,
-    /// Delegated child session id that owns a pending request, by app reference.
-    pending_children: HashMap<String, String>,
+    requests: OpenRequests,
     /// Requests that arrived after Stop, never shown, with the cancelled
     /// answer each gets unless OpenCode withdraws it, by app reference.
     withheld: HashMap<String, (Value, Value)>,
-    seen: HashSet<String>,
-    /// Answered requests the agent has not yet acted on, with their owning
-    /// tool call (when present) and child session.
-    submitted: HashMap<String, Submitted>,
-    /// Tool calls the user denied.
-    denied: HashSet<String>,
     /// Tool calls that asked a question and must not appear as tool work.
     question_tools: HashSet<String>,
     last_tasks: Option<TurnTasks>,
@@ -375,18 +355,12 @@ impl Turn<'_> {
                         option_id,
                         permit,
                     }) => {
-                        if permit.is_live()
-                            && let Some(request) = self.pending.get(&reference)
-                        {
-                            let option = request.approval(&option_id)?.to_owned();
-                            // Claim where the write begins; a Stop recorded first
-                            // keeps the request pending and nothing is written.
-                            if permit.try_submit() {
-                                connection
-                                    .respond(&request.native_id, permission_selected(&option))
-                                    .await?;
-                                self.answered(reference, option_id == "deny");
-                            }
+                        let denied = self
+                            .requests
+                            .approve(connection, reference, &option_id, &permit, self.events)
+                            .await?;
+                        if let Some(tool_call_id) = denied {
+                            self.children.deny(&tool_call_id);
                         }
                     }
                     Some(ProviderControl::AnswerQuestion {
@@ -394,15 +368,9 @@ impl Turn<'_> {
                         answers,
                         permit,
                     }) => {
-                        if permit.is_live()
-                            && let Some(request) = self.pending.get(&reference)
-                        {
-                            let response = request.answer(&answers)?;
-                            if permit.try_submit() {
-                                connection.respond(&request.native_id, response).await?;
-                                self.answered(reference, false);
-                            }
-                        }
+                        self.requests
+                            .answer(connection, reference, &answers, &permit, self.events)
+                            .await?;
                     }
                 },
                 Event::Frame(Err(_)) if self.stopping => {
@@ -412,14 +380,7 @@ impl Turn<'_> {
                 Event::Frame(Ok(Incoming::Response { id, result }))
                     if id == prompt && prompt_end.is_none() =>
                 {
-                    // A request still open when the prompt ends, neither answered
-                    // nor withdrawn, has no one left to answer it: it is
-                    // cancelled, never allowed.
-                    for (_, request) in self.pending.drain() {
-                        let _ = connection
-                            .respond(&request.native_id, request.cancelled())
-                            .await;
-                    }
+                    self.requests.cancel_pending(connection).await;
                     for (_, (id, response)) in self.withheld.drain() {
                         let _ = connection.respond(&id, response).await;
                     }
@@ -525,34 +486,10 @@ impl Turn<'_> {
         }
     }
 
-    fn answered(&mut self, reference: String, denied: bool) {
-        if let Some(request) = self.pending.remove(&reference) {
-            let child = self.pending_children.remove(&reference);
-            if denied {
-                self.denied.insert(request.tool_call_id.clone());
-                self.children.deny(&request.tool_call_id);
-            }
-            self.submitted.insert(
-                reference.clone(),
-                Submitted {
-                    tool_call_id: (!request.tool_call_id.is_empty())
-                        .then_some(request.tool_call_id),
-                    child,
-                },
-            );
-        }
-        let _ = self
-            .events
-            .send(ProviderEvent::ResponseSubmitted { reference });
-    }
-
     /// Hold a request that arrived after Stop, with the answer it gets if
     /// OpenCode never withdraws it.
     fn withhold(&mut self, id: Value, cancelled: Value) -> Result<(), String> {
-        let reference = request::reference(&id);
-        if !self.seen.insert(reference.clone()) {
-            return Err("Duplicate OpenCode request id".into());
-        }
+        let reference = self.requests.register(&id)?;
         self.withheld.insert(reference, (id, cancelled));
         Ok(())
     }
@@ -561,15 +498,9 @@ impl Turn<'_> {
     /// Request closes as cancelled, with or without a Stop.
     fn withdrawn(&mut self, params: &Value) -> Result<(), String> {
         let id = withdrawn_request(params).map_err(protocol)?;
-        let reference = request::reference(&id);
+        let reference = reference(&id);
         self.withheld.remove(&reference);
-        self.pending_children.remove(&reference);
-        if self.pending.remove(&reference).is_some() || self.submitted.remove(&reference).is_some()
-        {
-            let _ = self
-                .events
-                .send(ProviderEvent::RequestCancelled { reference });
-        }
+        self.requests.withdraw(reference, self.events);
         Ok(())
     }
 
@@ -600,7 +531,7 @@ impl Turn<'_> {
                     .chunk(ItemKind::Reasoning, message_id, text, self.events);
             }
             SessionUpdate::ToolCall { id, fields } => {
-                self.moved_on(None, id);
+                self.requests.moved_on(None, id, self.events);
                 // A `subagent` call is shown as the child it starts.
                 if self.children.is_launch(id, fields) {
                     match self.children.launch(id, fields, None) {
@@ -656,15 +587,7 @@ impl Turn<'_> {
             }
             // The cost OpenCode adds is not shown.
             SessionUpdate::Usage { used, size } => {
-                let tokens = |count: u64| count.min(u32::MAX as u64) as u32;
-                let _ = self.events.send(ProviderEvent::UsageUpdated {
-                    usage: None,
-                    context: Some(TurnContextUsage {
-                        used_tokens: tokens(used),
-                        max_tokens: Some(tokens(size)),
-                        prompt_cache_minutes: None,
-                    }),
-                });
+                let _ = self.events.send(context_usage(used, size));
             }
             // The slash menu's list, as it changes (GEN-302 slice 6).
             SessionUpdate::AvailableCommands(_) => {
@@ -737,25 +660,6 @@ impl Turn<'_> {
         }
     }
 
-    /// The agent moving a call on shows it received the answer. Only an
-    /// explicit, non-empty tool call id on the matching owner can settle a
-    /// submitted Request.
-    fn moved_on(&mut self, child: Option<&str>, id: &str) {
-        if id.is_empty() {
-            return;
-        }
-        self.submitted.retain(|reference, submitted| {
-            if submitted.child.as_deref() != child || submitted.tool_call_id.as_deref() != Some(id)
-            {
-                return true;
-            }
-            let _ = self.events.send(ProviderEvent::RequestResolved {
-                reference: reference.clone(),
-            });
-            false
-        });
-    }
-
     /// One child's status or work (`opencode/session/child_update`).
     fn child_update(&mut self, params: &Value) {
         // Validate root, child, notification type and tool-call update kind
@@ -772,7 +676,7 @@ impl Turn<'_> {
                 .filter(|child| !child.is_empty())
             && let Some(id) = params["update"]["toolCallId"].as_str()
         {
-            self.moved_on(Some(child), id);
+            self.requests.moved_on(Some(child), id, self.events);
         }
         for event in self
             .children
@@ -792,7 +696,7 @@ impl Turn<'_> {
         let call = self.tools.merge(id, fields);
         let shown = with_diff(call.fields(), self.diffs.get(id));
         let (item_kind, text, mut work) =
-            tool_item::item(&shown, self.workspace, self.denied.contains(id));
+            tool_item::item(&shown, self.workspace, self.requests.denied(id));
         // A call OpenCode fails after Stop ("Command interrupted by the
         // user", observed) was interrupted, as T3 Code shows it.
         if self.stopping && work.status == WorkStatus::Failed {
@@ -818,14 +722,13 @@ impl Turn<'_> {
         id: &Value,
         params: &Value,
     ) -> Result<(), String> {
-        let request = permission_request(params).map_err(protocol)?;
-        let reference = request::reference(id);
-        if !self.seen.insert(reference.clone()) {
-            return Err("Duplicate OpenCode request id".into());
-        }
-        if request.session != self.session {
-            return connection.refuse(id).await;
-        }
+        let asked = self
+            .requests
+            .permission(connection, id, params, self.session)
+            .await?;
+        let Some((reference, request)) = asked else {
+            return Ok(());
+        };
         // A child asks on the conversation, naming itself (observed).
         let mut recorded = vec![];
         let child = self.children.owner(
@@ -856,7 +759,7 @@ impl Turn<'_> {
             || (child.is_some()
                 && self.permission == bytebite_code_contracts::PermissionLevel::ApprovalRequired)
         {
-            self.denied.insert(request.tool_call_id.clone());
+            self.requests.deny(&request.tool_call_id);
             self.children.deny(&request.tool_call_id);
             return connection.respond(id, request.decline()).await;
         }
@@ -866,7 +769,7 @@ impl Turn<'_> {
             self.permission == bytebite_code_contracts::PermissionLevel::ApprovalRequired,
         )? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
-            Normalized::Ask(pending, event) => {
+            Normalized::Ask(mut pending, event) => {
                 // The approval points at its tool call, so that item comes first.
                 let event = match child {
                     Some(child) => {
@@ -881,8 +784,7 @@ impl Turn<'_> {
                         for event in work {
                             let _ = self.events.send(event);
                         }
-                        self.pending_children
-                            .insert(reference.clone(), child.clone());
+                        pending.child = Some(child.clone());
                         ProviderEvent::Child { child, event }
                     }
                     None => {
@@ -890,7 +792,7 @@ impl Turn<'_> {
                         *event
                     }
                 };
-                self.pending.insert(reference, pending);
+                self.requests.ask(reference, pending);
                 let _ = self.events.send(event);
                 Ok(())
             }
@@ -904,52 +806,40 @@ impl Turn<'_> {
         id: &Value,
         params: &Value,
     ) -> Result<(), String> {
-        let reference = request::reference(id);
-        if !self.seen.insert(reference.clone()) {
-            return Err("Duplicate OpenCode request id".into());
-        }
-        // A form this app cannot show is declined; the agent asks in the chat.
-        let Ok(form) = form_elicitation(params) else {
-            return connection.respond(id, elicitation_declined()).await;
+        let asked = self
+            .requests
+            .form(connection, id, params, self.session)
+            .await?;
+        let Some((reference, mut pending, event)) = asked else {
+            return Ok(());
         };
-        if form.session.as_deref() != Some(self.session) {
-            return connection.refuse(id).await;
-        }
-        match request::form(id, &form) {
-            Some((pending, event)) => {
-                // A child's form names it by its call id's prefix (read from
-                // the 2.4.5 bundle).
-                let child = form
-                    .tool_call_id
-                    .as_deref()
-                    .and_then(|tool| self.children.prefixed(tool));
-                let event = match child {
-                    Some(child) => {
-                        if let Some(tool) = &form.tool_call_id {
-                            self.children.ask_question(tool);
-                        }
-                        self.pending_children
-                            .insert(reference.clone(), child.clone());
-                        ProviderEvent::Child {
-                            child,
-                            event: Box::new(event),
-                        }
-                    }
-                    None => {
-                        if let Some(tool) = &form.tool_call_id {
-                            self.question_tools.insert(tool.clone());
-                        }
-                        self.streams.finish(self.events);
-                        self.produced = true;
-                        event
-                    }
-                };
-                self.pending.insert(reference, pending);
-                let _ = self.events.send(event);
-                Ok(())
+        // A child's form names it by its call id's prefix (read from
+        // the 2.4.5 bundle).
+        let tool = Some(pending.tool_call_id.clone()).filter(|tool| !tool.is_empty());
+        let child = tool
+            .as_deref()
+            .and_then(|tool| self.children.prefixed(tool));
+        let event = match child {
+            Some(child) => {
+                if let Some(tool) = &tool {
+                    self.children.ask_question(tool);
+                }
+                pending.child = Some(child.clone());
+                ProviderEvent::Child {
+                    child,
+                    event: Box::new(event),
+                }
             }
-            None => connection.respond(id, elicitation_declined()).await,
-        }
+            None => {
+                self.question_tools.extend(tool);
+                self.streams.finish(self.events);
+                self.produced = true;
+                event
+            }
+        };
+        self.requests.ask(reference, pending);
+        let _ = self.events.send(event);
+        Ok(())
     }
 
     fn finish(
@@ -979,10 +869,10 @@ impl Turn<'_> {
             .as_str()
             .ok_or_else(|| protocol("prompt result has no stop reason"))?;
         if reason == "cancelled" {
-            if !self.stopping && !self.denied.is_empty() {
+            if !self.stopping && self.requests.any_denied() {
                 self.streams.finish(self.events);
                 self.notice(DENIAL_NOTICE);
-                self.settle_answers();
+                self.requests.settle_answers(self.events);
             }
             // What the stopped Turn used so far; the engine keeps it partial.
             return Ok(TurnEnd {
@@ -1007,7 +897,7 @@ impl Turn<'_> {
         if let Some(text) = notice {
             self.notice(&text);
         }
-        self.settle_answers();
+        self.requests.settle_answers(self.events);
         Ok(TurnEnd {
             cessation_confirmed: true,
             outcome: Outcome::Completed,
@@ -1026,40 +916,15 @@ impl Turn<'_> {
         });
     }
 
-    /// A Turn that ends leaves no call running. One OpenCode never ended is
-    /// interrupted when the Turn was, as T3 Code shows it, and otherwise
-    /// unconfirmed, since nothing reported its result; a denied one stays
-    /// declined. A shutdown leaves them to startup recovery.
     fn settle_open_tools(&mut self, end: &Result<Option<TurnEnd>, String>) {
-        let status = match end {
-            Ok(Some(TurnEnd {
-                outcome: Outcome::Interrupted,
-                ..
-            })) => WorkStatus::Interrupted,
-            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
-            Ok(None) => return,
-        };
-        for (id, call) in self.tools.take_open() {
-            let shown = with_diff(call.fields(), self.diffs.get(&id));
-            let denied = self.denied.contains(&id);
-            let (item_kind, text, mut work) = tool_item::item(&shown, self.workspace, denied);
-            work.status = if denied { WorkStatus::Declined } else { status };
-            let _ = self.events.send(ProviderEvent::ItemUpdated {
-                completed: true,
-                reference: id,
-                item_kind,
-                text,
-                work: Some(work),
+        let settled = self
+            .tools
+            .settle_open(end, &self.requests, |id, call, denied| {
+                let shown = with_diff(call.fields(), self.diffs.get(id));
+                tool_item::item(&shown, self.workspace, denied)
             });
-        }
-    }
-
-    /// An answer the agent never referred to again is settled by its result.
-    fn settle_answers(&mut self) {
-        for (reference, _) in self.submitted.drain() {
-            let _ = self
-                .events
-                .send(ProviderEvent::RequestResolved { reference });
+        for (_, event) in settled {
+            let _ = self.events.send(event);
         }
     }
 }
@@ -1070,37 +935,13 @@ impl Turn<'_> {
 /// thinking (read from the 2.4.5 bundle: `nonCachedInputTokens` and the
 /// visible output). Turn usage counts all of them inside their totals.
 fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
-    let count = |name: &str| u32::try_from(usage[name].as_u64()?).ok();
-    let optional = |name: &str| {
-        if usage[name].is_null() {
-            Some(None)
-        } else {
-            count(name).map(Some)
-        }
-    };
-    let cached = optional("cachedReadTokens")?;
-    let written = optional("cachedWriteTokens")?;
-    let thought = optional("thoughtTokens")?;
-    let input = count("inputTokens")?
-        .checked_add(cached.unwrap_or(0))?
-        .checked_add(written.unwrap_or(0))?;
-    let output = count("outputTokens")?.checked_add(thought.unwrap_or(0))?;
-    if optional("totalTokens")?.is_some_and(|total| input.checked_add(output) != Some(total)) {
-        return None;
-    }
-    let usage = TurnUsage {
-        counts: TokenCounts {
-            input_tokens: Some(input),
-            output_tokens: Some(output),
-            cached_input_tokens: cached,
-            cache_creation_input_tokens: written,
-            reasoning_output_tokens: thought,
-        },
-        source: TurnUsageSource::OpenCodePromptResult,
-        coverage: TurnUsageCoverage::Complete,
-        scope: TurnUsageScope::MainAgent,
-    };
-    usage.is_valid().then_some(usage)
+    let tokens = PromptTokens::read(usage)?;
+    let input = tokens
+        .input
+        .checked_add(tokens.cached_read.unwrap_or(0))?
+        .checked_add(tokens.cached_write.unwrap_or(0))?;
+    let output = tokens.output.checked_add(tokens.thought.unwrap_or(0))?;
+    tokens.turn_usage(input, output, TurnUsageSource::OpenCodePromptResult)
 }
 
 /// An edit as shown: its diff from the permission request or, when no
@@ -1133,6 +974,7 @@ pub(crate) fn with_diff<'a>(fields: &'a Value, requested: Option<&Vec<Value>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::TokenCounts;
 
     #[test]
     fn prompt_usage_rejects_corrupt_or_overflowing_counts_but_keeps_zero() {
