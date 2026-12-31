@@ -264,7 +264,7 @@ impl Engine {
         credential: &AcceptedCredential,
         send: SendMessageCall,
     ) -> Result<AgentSend, AgentCallFailure> {
-        let events = self.0.updates.subscribe();
+        let events = self.0.waited.subscribe();
         let closing = self.0.agent_credentials.closing();
         let (scope, hash) = (credential.scope.clone(), credential.hash);
         let engine = self.clone();

@@ -430,3 +430,40 @@ async fn a_claude_sessions_runtime_is_its_row_until_it_is_released() {
     }
     watch(&engine, false);
 }
+
+/// Watching changes nothing durable. A receipt for it would be a synced
+/// write each time a readout is shown or hidden, kept forever.
+#[tokio::test]
+async fn watching_a_readout_saves_no_receipt() {
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = folder.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let engine = Engine::open(workspace, Arc::new(Idle), folder.path().join("state"));
+    let receipts = || {
+        let state = engine.0.lock_state().unwrap();
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .query_row("SELECT count(*) FROM receipts", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let before = receipts();
+    for watching in [true, false] {
+        watch(&engine, watching);
+        let limits = engine.dispatch(Command::WatchUsageLimits {
+            command_id: format!("limits-{watching}"),
+            watching,
+        });
+        assert!(limits.accepted, "{limits:?}");
+    }
+    let opened = engine.dispatch(Command::OpenUsageLimits {
+        command_id: "open".into(),
+    });
+    assert!(opened.accepted, "{opened:?}");
+    assert_eq!(receipts(), before);
+    engine.shutdown().await;
+}

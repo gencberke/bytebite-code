@@ -1407,16 +1407,16 @@ async fn a_dropped_wait_holds_nothing() {
     let fixture = fixture();
     let (_, token) = fixture.session("caller").await;
     let (target, _) = fixture.session("hold:target").await;
-    let subscribers = fixture.engine.0.updates.receiver_count();
+    let subscribers = fixture.engine.0.waited.receiver_count();
     let mut wait = Box::pin(fixture.wait(&token, wait_call(&target, None, Some(50))));
     assert!(
         tokio::time::timeout(Duration::from_millis(300), &mut wait)
             .await
             .is_err()
     );
-    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers + 1);
+    assert_eq!(fixture.engine.0.waited.receiver_count(), subscribers + 1);
     drop(wait);
-    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers);
+    assert_eq!(fixture.engine.0.waited.receiver_count(), subscribers);
     assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
     fixture.script.release("hold:target");
     fixture.settled(&target, 0).await;
@@ -1431,14 +1431,14 @@ async fn a_wait_in_flight_when_quit_begins_ends_at_once_and_holds_nothing() {
     let fixture = fixture();
     let (_, token) = fixture.session("caller").await;
     let (target, _) = fixture.session("hold:target").await;
-    let subscribers = fixture.engine.0.updates.receiver_count();
+    let subscribers = fixture.engine.0.waited.receiver_count();
     let mut wait = Box::pin(fixture.wait(&token, wait_call(&target, None, Some(50))));
     assert!(
         tokio::time::timeout(Duration::from_millis(300), &mut wait)
             .await
             .is_err()
     );
-    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers + 1);
+    assert_eq!(fixture.engine.0.waited.receiver_count(), subscribers + 1);
     let quit = tokio::spawn(fixture.engine.shutdown_within(Duration::from_secs(10)));
     let ended = tokio::time::timeout(Duration::from_secs(2), wait)
         .await
@@ -1447,7 +1447,7 @@ async fn a_wait_in_flight_when_quit_begins_ends_at_once_and_holds_nothing() {
         matches!(ended, Err(AgentCallFailure::InvalidCredential)),
         "{ended:?}"
     );
-    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers);
+    assert_eq!(fixture.engine.0.waited.receiver_count(), subscribers);
     assert!(quit.await.unwrap());
 }
 
@@ -2183,6 +2183,7 @@ async fn a_wait_reads_again_only_when_its_turn_settles() {
         .unwrap()
         .id;
     let mut events = fixture.engine.0.updates.subscribe();
+    let mut waited = fixture.engine.0.waited.subscribe();
     for completed in [false, true] {
         fixture.engine.ingest(
             &target,
@@ -2218,6 +2219,13 @@ async fn a_wait_reads_again_only_when_its_turn_settles() {
     for (status, concerns) in changes {
         assert_eq!(concerns, !status.is_active(), "{status:?}");
     }
+    // The Items themselves, like streamed text, do not even wake a wait.
+    let mut settled = false;
+    while let Ok(event) = waited.try_recv() {
+        settled |= agent_calls::concerns(&event.update, &target, &turn);
+        assert!(!matches!(event.update, EngineUpdate::ItemChanged { .. }));
+    }
+    assert!(settled);
 }
 
 /// An explicit title is kept, and no title generation is ever scheduled for

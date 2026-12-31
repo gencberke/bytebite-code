@@ -771,7 +771,7 @@ async fn a_steer_replaced_by_a_later_one_reports_its_outcome_at_once() {
     );
 
     // A wait that missed the first steer's answer before the later one.
-    let events = fixture.engine.0.updates.subscribe();
+    let events = fixture.engine.0.waited.subscribe();
     let closing = fixture.engine.0.agent_credentials.closing();
     let waiting = AgentSend {
         steer: Some(SteerStatus::Submitting),

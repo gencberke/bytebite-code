@@ -353,7 +353,7 @@ impl Engine {
             timeout_seconds,
         } = watch;
         // Subscribed before the first read, so no change after it is missed.
-        let mut events = self.0.updates.subscribe();
+        let mut events = self.0.waited.subscribe();
         let watched = ids.clone();
         let (wait_id, ended) = (open.id.clone(), open.ended.clone());
         let (turn_id, seconds, mut read) = self

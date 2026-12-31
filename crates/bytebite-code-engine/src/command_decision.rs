@@ -46,6 +46,10 @@ pub(super) struct Decision {
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
     pub changes: Vec<EntityUpdate>,
+    /// Nothing durable happened and a repeat is harmless, so no receipt is
+    /// saved: it would cost a synced write and belong to no Session, which
+    /// is what removes receipts.
+    pub unsaved: bool,
     /// Delegated tasks the same transaction cancels or disposes.
     pub tasks: Vec<DelegatedTask>,
     pub effect: Option<Effect>,
@@ -216,19 +220,28 @@ impl Engine {
             } => self.change_project(state, project_id, ProjectChange::Move(position)),
             Command::RemoveProject { project_id, .. } => self.remove_project(state, project_id),
 
-            Command::OpenUsageLimits { .. } => {
-                self.refresh_usage_limits(state, None, Operation::LimitsOpen)
-            }
+            Command::OpenUsageLimits { .. } => self
+                .refresh_usage_limits(state, None, Operation::LimitsOpen)
+                .map(|decision| Decision {
+                    unsaved: true,
+                    ..decision
+                }),
             Command::RefreshUsageLimits {
                 provider_instance, ..
             } => self.refresh_usage_limits(state, provider_instance, Operation::LimitsManual),
             Command::WatchUsageLimits { watching, .. } => {
                 self.watch_usage_limits(state, watching);
-                Ok(Decision::default())
+                Ok(Decision {
+                    unsaved: true,
+                    ..Default::default()
+                })
             }
             Command::WatchResourceUsage { watching, .. } => {
                 self.watch_resource_usage(state, watching);
-                Ok(Decision::default())
+                Ok(Decision {
+                    unsaved: true,
+                    ..Default::default()
+                })
             }
             Command::RecheckProvider {
                 provider_instance, ..

@@ -562,9 +562,8 @@ impl Engine {
 
     /// `wait`: pin the Turn, then return when it settles or at the deadline.
     /// It subscribes before its first read and reads again when that Turn
-    /// settles, its Session goes away, or it fell behind the broadcast. Every
-    /// engine event still reaches it to be matched and discarded: the engine
-    /// has one broadcast and no settlement-only signal.
+    /// settles, its Session goes away, or it fell behind the broadcast. Only
+    /// updates that can end a wait reach it, never streamed text or Items.
     async fn agent_wait(
         &self,
         credential: &AcceptedCredential,
@@ -572,7 +571,7 @@ impl Engine {
     ) -> Result<AgentWait, AgentCallFailure> {
         check_timeout(wait.timeout_seconds)?;
         let started = tokio::time::Instant::now();
-        let mut events = self.0.updates.subscribe();
+        let mut events = self.0.waited.subscribe();
         let session_id = wait.session_id.clone();
         let (seconds, mut seen) = self
             .locked(credential, move |engine, state, scope| {
