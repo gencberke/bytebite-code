@@ -100,7 +100,10 @@ impl Watch {
                     watch.last_read = Some(Instant::now());
                     match result {
                         Err(error) => watch.error = Some(error),
-                        Ok(Some(tail)) if tail.output.revision == watch.revision => {
+                        // Reads of one watch are sequential, so a live read is
+                        // never older than the tail shown. The header that
+                        // names its revision may still be on the way.
+                        Ok(Some(tail)) if source.poll || tail.output.revision == watch.revision => {
                             if watch
                                 .tail
                                 .as_ref()
