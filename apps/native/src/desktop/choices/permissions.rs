@@ -40,107 +40,84 @@ struct Target {
 }
 
 impl Target {
-    fn read(desktop: &Desktop, key: TabId, cx: &App) -> Option<Self> {
-        let tab = desktop.tab(key, cx)?;
-        let check = desktop.check(key, cx)?;
+    fn header(&self, p: Palette) -> Option<Div> {
+        (self.current.interaction_mode == InteractionMode::Plan).then(|| {
+            let label = self.catalog.runtime_modes.iter()
+                .find(|mode| mode.id == self.current.runtime_mode)
+                .map_or(self.current.runtime_mode.as_str(), |mode| mode.label.as_str());
+            caption(format!("Plan is active. {label} is saved for execution. Choose a permission mode to leave Plan."), p)
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(px(p.ui_size + 2.))
+                .px(px(8.))
+                .py(px(5.))
+                .flex_none()
+        })
+    }
+
+    fn rows(&self) -> Vec<ChoiceRow> {
+        let modes = &self.catalog.runtime_modes;
+        let fixed = modes.len() == 1 && self.current.interaction_mode != InteractionMode::Plan;
+        modes
+            .iter()
+            .map(|mode| ChoiceRow {
+                id: format!("mode-{}", mode.id),
+                label: mode.label.clone(),
+                description: mode.description.clone(),
+                icon: Some(permission_icon(mode)),
+                warning: warning(mode),
+                checked: (!fixed).then_some(mode.id == self.current.runtime_mode),
+            })
+            .collect()
+    }
+}
+
+impl Conversation {
+    fn permission_target(&self, cx: &App) -> Option<Target> {
+        let check = self.check(cx)?;
         let catalog = check.work_mode_catalog.as_ref()?;
-        if catalog.runtime_modes.is_empty() || tab.archive.is_some() {
+        if catalog.runtime_modes.is_empty() || self.archive.is_some() {
             return None;
         }
-        Some(Self {
-            epoch: desktop.model.read(cx).snapshot.epoch.clone(),
-            active: desktop.state(cx).active,
-            generation: tab.generation,
-            session: tab.session.clone(),
+        let snapshot = &self.services.model.read(cx).snapshot;
+        Some(Target {
+            epoch: snapshot.epoch.clone(),
+            active: self.state(cx).active,
+            generation: self.generation,
+            session: self.session.clone(),
             instance: check.provider_instance.clone(),
-            revision: match tab.session {
-                None => Some(
-                    desktop
-                        .model
-                        .read(cx)
-                        .snapshot
-                        .draft
-                        .as_ref()?
-                        .work_mode_revision
-                        .clone(),
-                ),
+            revision: match self.session {
+                None => Some(snapshot.draft.as_ref()?.work_mode_revision.clone()),
                 Some(_) => None,
             },
-            current: desktop.tab(key, cx).and_then(|t| t.work_modes(cx))?,
+            current: self.work_modes(cx)?,
             catalog: catalog.clone(),
         })
     }
 
-    fn apply(&self, desktop: &mut Desktop, key: TabId, modes: WorkModes, cx: &mut Cx) {
-        if desktop.state(cx).covered()
-            || !desktop.visible_conversation(key, cx)
-            || Self::read(desktop, key, cx).as_ref() != Some(self)
+    /// `None` when the menu no longer describes this conversation.
+    fn set_permissions(
+        &mut self,
+        target: &Target,
+        modes: WorkModes,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        if self.state(cx).covered()
+            || !self.visible_conversation(cx)
+            || self.permission_target(cx).as_ref() != Some(target)
         {
-            desktop.notices.show(
-                "Work settings changed. Choose permissions again.".into(),
-                cx,
-            );
-            cx.notify();
-            return;
+            return None;
         }
-        let sent = desktop.submissions.send(
+        Some(self.services.submissions.send(
             Purpose::WorkSettings,
             Command::ConfigureWorkModes {
                 command_id: id(),
-                session_id: self.session.clone(),
-                expected_provider_instance: self.instance.clone(),
-                expected_draft_revision: self.revision.clone(),
+                session_id: target.session.clone(),
+                expected_provider_instance: target.instance.clone(),
+                expected_draft_revision: target.revision.clone(),
                 modes,
             },
             cx,
-        );
-        if sent && self.session.is_none() {
-            // Switching accounts would replace the user's chosen permissions
-            // with the other provider's defaults.
-            desktop.initial_provider.picked();
-        }
-    }
-
-    fn select(
-        &self,
-        desktop: &mut Desktop,
-        key: TabId,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        let mode = &self.catalog.runtime_modes[index];
-        if let Some(modes) = approved_modes(&self.current, mode, false) {
-            self.apply(desktop, key, modes, cx);
-            return;
-        }
-        if self.session.is_none() {
-            desktop.initial_provider.confirming_permissions = true;
-        }
-        let prompt = window.prompt(
-            PromptLevel::Warning,
-            &format!("Allow {}?", mode.label),
-            Some(&mode.description),
-            &[PromptButton::cancel("Cancel"), PromptButton::new("Allow")],
-            cx,
-        );
-        let target = self.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let allowed = prompt.await == Ok(1);
-            let _ = this.update_in(cx, |desktop, _, cx| {
-                if target.session.is_none() {
-                    desktop.initial_provider.confirming_permissions = false;
-                    desktop.resume_initial_provider(cx);
-                }
-                if allowed
-                    && let Some(modes) =
-                        approved_modes(&target.current, &target.catalog.runtime_modes[index], true)
-                {
-                    target.apply(desktop, key, modes, cx);
-                }
-            });
-        })
-        .detach();
+        ))
     }
 }
 
@@ -153,7 +130,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let note = |text| choice_panel(p).child(caption(text, p).p(px(8.)));
-        let target = Target::read(self, key, cx);
+        let target = self.tab(key, cx).and_then(|tab| tab.permission_target(cx));
         let saved = window.use_keyed_state(format!("permissions-target-{key}"), cx, |_, _| {
             target.clone()
         });
@@ -163,40 +140,77 @@ impl Desktop {
         let Some(target) = target else {
             return note("This provider has no permission controls.");
         };
-        let plan = target.current.interaction_mode == InteractionMode::Plan;
-        let modes = &target.catalog.runtime_modes;
-        let fixed = modes.len() == 1 && !plan;
-        let header = plan.then(|| {
-            let label = modes.iter()
-                .find(|mode| mode.id == target.current.runtime_mode)
-                .map_or(target.current.runtime_mode.as_str(), |mode| mode.label.as_str());
-            caption(format!("Plan is active. {label} is saved for execution. Choose a permission mode to leave Plan."), p)
-                .font_weight(FontWeight::MEDIUM)
-                .line_height(px(p.ui_size + 2.))
-                .px(px(8.))
-                .py(px(5.))
-                .flex_none()
-        });
-        let rows = modes
-            .iter()
-            .map(|mode| ChoiceRow {
-                id: format!("mode-{}", mode.id),
-                label: mode.label.clone(),
-                description: mode.description.clone(),
-                icon: Some(permission_icon(mode)),
-                warning: warning(mode),
-                checked: (!fixed).then_some(mode.id == target.current.runtime_mode),
-            })
-            .collect();
         choice_menu(
             "Permissions",
-            header,
-            rows,
+            target.header(p),
+            target.rows(),
             p,
             window,
             cx,
-            move |this, index, w, cx| target.select(this, key, index, w, cx),
+            move |this, index, w, cx| this.choose_permissions(key, &target, index, w, cx),
         )
+    }
+
+    // The automatic provider choice waits for this answer, even if the tab
+    // closes behind the prompt. The window therefore asks.
+    fn choose_permissions(
+        &mut self,
+        key: TabId,
+        target: &Target,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let mode = &target.catalog.runtime_modes[index];
+        if let Some(modes) = approved_modes(&target.current, mode, false) {
+            self.apply_permissions(key, target, modes, cx);
+            return;
+        }
+        if target.session.is_none() {
+            self.initial_provider.confirming_permissions = true;
+        }
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &format!("Allow {}?", mode.label),
+            Some(&mode.description),
+            &[PromptButton::cancel("Cancel"), PromptButton::new("Allow")],
+            cx,
+        );
+        let target = target.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let allowed = prompt.await == Ok(1);
+            let _ = this.update_in(cx, |desktop, _, cx| {
+                if target.session.is_none() {
+                    desktop.initial_provider.confirming_permissions = false;
+                    desktop.resume_initial_provider(cx);
+                }
+                if allowed
+                    && let Some(modes) =
+                        approved_modes(&target.current, &target.catalog.runtime_modes[index], true)
+                {
+                    desktop.apply_permissions(key, &target, modes, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_permissions(&mut self, key: TabId, target: &Target, modes: WorkModes, cx: &mut Cx) {
+        let sent = self
+            .tabs
+            .get(&key)
+            .and_then(|view| view.update(cx, |tab, cx| tab.set_permissions(target, modes, cx)));
+        if sent.is_none() {
+            self.notices.show(
+                "Work settings changed. Choose permissions again.".into(),
+                cx,
+            );
+        } else if sent == Some(true) && target.session.is_none() {
+            // Switching accounts would replace the user's chosen permissions
+            // with the other provider's defaults.
+            self.initial_provider.picked();
+        }
+        cx.notify();
     }
 }
 
