@@ -539,6 +539,7 @@ impl Conversation {
         {
             self.transcript_renders
                 .set(self.transcript_renders.get() + 1);
+            acceptance::visible::start_transcript(self.key, window, cx);
         }
         let timeline = list(self.list.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| this.turn(index, width, window, cx))
@@ -1273,6 +1274,34 @@ impl Conversation {
         self.find_hit(cx).filter(|hit| hit.matches(item))
     }
 
+    /// An agent of another Session wrote this message, not the user.
+    fn sender_line(&self, sender: &str, uid: &str, p: Palette, cx: &ViewCx) -> Div {
+        let line = row()
+            .max_w_full()
+            .gap(px(4.))
+            .child(caption("From", p).text_color(faint(p)));
+        let Some(session) = self.services.model.read(cx).session(sender) else {
+            return line.child(caption("Unavailable session", p).text_color(faint(p)));
+        };
+        let title = match session.title.as_str() {
+            "" => "Untitled session".to_owned(),
+            title => title.to_owned(),
+        };
+        let target = sender.to_owned();
+        let open = action(
+            format!("sender-{uid}"),
+            format!("Open session {title}"),
+            p,
+            cx,
+            move |_, _, cx| cx.emit(Event::Open(target.clone())),
+        );
+        line.child(
+            open.flex_shrink(1.)
+                .min_w_0()
+                .child(caption(title, p).text_color(p.foreground).truncate()),
+        )
+    }
+
     fn user_bubble(&self, item: &HistoryItem, window: &mut Window, cx: &mut ViewCx) -> AnyElement {
         let key = self.key;
         let p = transcript(Palette::current(cx));
@@ -1300,6 +1329,9 @@ impl Conversation {
             .bg(p.user_message)
             .rounded(px(16.))
             .text_color(p.foreground);
+        if let Some(sender) = item.sender_session_id.as_deref() {
+            inner = inner.child(self.sender_line(sender, &uid, p, cx));
+        }
         if !skills.is_empty() {
             inner = inner.child(
                 caption(skills.clone(), p)
@@ -1346,7 +1378,8 @@ impl Conversation {
                 .text_color(p.muted),
             );
         }
-        if !skills.is_empty() || !text.is_empty() || !item.text.complete {
+        let sent = item.sender_session_id.is_some();
+        if sent || !skills.is_empty() || !text.is_empty() || !item.text.complete {
             root = root.child(inner);
         }
         if let Some(line) = steer.and_then(|steer| self.steer_delivery(item, steer.status, p, cx)) {

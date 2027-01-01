@@ -204,12 +204,15 @@ fn open(
     item: &mut HistoryItem,
     budget: &mut usize,
 ) -> Result<(), String> {
+    // A message that was sent while a Turn worked is saved as a notice.
+    let message = match item.kind {
+        ItemKind::AssistantMessage | ItemKind::UserMessage => true,
+        ItemKind::Notice => item.text.preview.starts_with("Steering "),
+        _ => false,
+    };
     let value = &mut item.text;
     if !value.complete
-        && matches!(
-            item.kind,
-            ItemKind::AssistantMessage | ItemKind::UserMessage
-        )
+        && message
         && let Ok(len) = value.byte_length.parse::<usize>()
         && len <= *budget
     {

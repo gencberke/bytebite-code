@@ -445,7 +445,14 @@ impl Conversation {
         if checking {
             shown.push(plain(format!("Checking {provider}…"), false, p));
         }
-        let Some((error, check)) = draft.error.clone().zip(check) else {
+        let Some(error) = draft.error.clone() else {
+            return shown;
+        };
+        let Some(check) = check else {
+            // Its provider was removed or replaced, so there is nothing to check.
+            let settings = outline(self.settings_button("Open Settings", p, cx), p);
+            let title = format!("{provider} is unavailable");
+            shown.push(toned(Tone::Error, title, error, vec![settings], p));
             return shown;
         };
         let refused = check.availability.as_ref();
