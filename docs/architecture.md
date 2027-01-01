@@ -144,11 +144,10 @@ because an opaque fill there hides the material, and each surface adds the coat
 that `appearance::surface` or `appearance::page` names.
 
 The system composites most of the window for each frame it gets, however small
-the change, so the number of frames decides much of the GPU time. For a window
-that is not opaque it also makes the shadow anew each time, which cost more than
-the rest. The material therefore calls its window opaque, as it fills it, and
-gives it the plain window color. In a window that is drawn steadily,
-as while a reply streams, a new step of the scene or the clock waits up to 60 ms
+the change, so the number of frames decides much of the GPU time. GPUI's almost
+clear window color also matters: with a fully clear one the system makes the
+shadow anew for each frame. In a window that is drawn steadily,
+as while a reply streams, a new step of the scene or the clock waits up to 80 ms
 and shares the next frame.
 
 When upgrading, start from the published crates, replay both patches, review

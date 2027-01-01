@@ -27,7 +27,8 @@ struct Area {
 
 /// The longest time between the frames of a window that is drawn steadily, as
 /// while text streams in. New glyphs of a layer wait this long for the next one.
-const STEADY: Duration = Duration::from_millis(60);
+/// Less than the time between two steps of a scene, so each is still shown.
+const STEADY: Duration = Duration::from_millis(80);
 
 /// How often the window is drawn. The system composites all of a window for
 /// each frame, however small the change, so a layer shares one that comes soon.

@@ -5,7 +5,7 @@ use gpui::Window;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-    NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
 };
 use objc2_foundation::MainThreadMarker;
@@ -40,17 +40,8 @@ impl Material {
         Some(Self(view))
     }
 
-    /// The app's own light or dark mode can differ from the system's. Belongs
-    /// after GPUI's background appearance, which says the window is not opaque.
+    /// The app's own light or dark mode can differ from the system's.
     pub(super) fn follow(&self, dark: bool) {
-        // The system makes the shadow of a window that is not opaque anew for
-        // each frame, which is most of what it spends on one. The material
-        // fills this window, so it is opaque like any other with a sidebar.
-        // The plain color is what lets AppKit keep the shape and its shadow.
-        if let Some(window) = self.0.window() {
-            window.setOpaque(true);
-            window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
-        }
         // SAFETY: AppKit defines both names for as long as the process runs.
         let name = unsafe {
             if dark {

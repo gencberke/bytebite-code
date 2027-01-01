@@ -837,12 +837,12 @@ mod tests {
         cx.run_until_parked();
         ticks += 1;
         assert_eq!(count(cx), (ticks, false));
-        // Text streams in, a step every 48 ms.
+        // Text streams in, a step every 75 ms.
         let before = ticks;
-        for step in 0..27 {
+        for step in 0..18 {
             split.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(48));
+            cx.executor().advance_clock(Duration::from_millis(75));
             cx.run_until_parked();
             let (now, waits) = count(cx);
             assert!(now == ticks || waits || step < 2, "a frame of its own");
@@ -850,7 +850,7 @@ mod tests {
         }
         assert!((9..=11).contains(&(ticks - before)), "{ticks}");
         // The last one does not wait for a frame that never comes.
-        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.executor().advance_clock(Duration::from_millis(80));
         cx.run_until_parked();
         assert!(!count(cx).1);
     }

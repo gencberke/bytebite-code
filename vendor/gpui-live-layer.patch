@@ -2317,7 +2317,7 @@ diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
 diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 --- a/src/window/live_layer.rs
 +++ b/src/window/live_layer.rs
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,339 @@
 +use super::round_half_toward_zero;
 +use crate::{
 +    App, Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
@@ -2347,7 +2347,8 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +
 +/// The longest time between the frames of a window that is drawn steadily, as
 +/// while text streams in. New glyphs of a layer wait this long for the next one.
-+const STEADY: Duration = Duration::from_millis(60);
++/// Less than the time between two steps of a scene, so each is still shown.
++const STEADY: Duration = Duration::from_millis(80);
 +
 +/// How often the window is drawn. The system composites all of a window for
 +/// each frame, however small the change, so a layer shares one that comes soon.
