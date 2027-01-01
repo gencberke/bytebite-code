@@ -6,6 +6,7 @@ import { constants } from 'node:fs'
 import { chmod, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { arch, cpus, loadavg, release, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { readMeasureStage } from '../../scripts/measurement-arguments.mjs'
 import { cleanupStage, fileSha256, stageProcesses } from '../../scripts/process-staging.mjs'
@@ -47,6 +48,8 @@ const { values } = parseArgs({
     generator: text,
     'beta-commit': text,
     pairs: { ...text, default: '2' },
+    // JSON over the default appearance, such as {"translucency":"medium"}.
+    appearance: text,
     'background-diagnostic': { type: 'boolean', default: false }
   }
 })
@@ -60,6 +63,7 @@ assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
 const stream = values.dense ? denseStream : normalStream
 const targetPairs = Number(values.pairs)
+const appearance = values.appearance && JSON.parse(values.appearance)
 const diagnostic = values['background-diagnostic']
 // Every optional route except --dense brings its own steps and evidence.
 const ownRoute = values.everyday || values.panes || values.history || values.preview
@@ -197,6 +201,14 @@ async function run() {
   assert.equal(generated.items, spec.sessions * spec.turns * spec.items)
   if (values.everyday) await counter.prepareHold()
   const seed = longConversation ? await historySeed(join(pristine, 'history.sqlite3')) : undefined
+  if (appearance) {
+    const db = new DatabaseSync(join(pristine, 'history.sqlite3'))
+    db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value'
+    ).run('appearance', JSON.stringify(appearance))
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    db.close()
+  }
   const digest = await fileSha256(join(pristine, 'history.sqlite3'))
   // Both routes use private clones of one immutable generated input.
   // Each writes its own manifest and summary. They share no app process.
@@ -226,6 +238,7 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
     route,
     stream: route === baseline ? stream : undefined,
     store: { spec, generated, sha256: digest },
+    appearance: appearance ?? 'default',
     cachePolicy: 'Fresh process and store copy per run. OS caches not flushed.',
     candidateSource: 'Runner checkout at measurement time. Build provenance must be verified separately.'
   })
