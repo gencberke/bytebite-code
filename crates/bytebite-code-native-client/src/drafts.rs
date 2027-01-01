@@ -1,6 +1,12 @@
 //! Client-owned drafts. The engine alone decides whether a command was accepted.
 //! A missing receipt leaves the original command durable, never scheduled for replay.
 pub mod attachments;
+// The app itself reads only preferences of the beta. The transfer and the
+// acceptance host read the whole profile.
+#[cfg_attr(
+    not(any(feature = "acceptance", feature = "transfer")),
+    allow(dead_code)
+)]
 mod beta;
 mod database;
 mod message;
