@@ -233,6 +233,10 @@ From a delegated child's second Turn on, Activity shows the conversation
 instead of repeating the latest brief and result above it. Each prompt
 precedes its work and reply. The panel follows new messages at the bottom
 and pauses following while the reader scrolls back.
+The native page draws messages and calls as its conversation does: Markdown,
+prompt bubbles, and calls folded into one line that opens to each call and its
+output. It reads a child at work again at most once a second and keeps what
+the reader opened.
 Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the

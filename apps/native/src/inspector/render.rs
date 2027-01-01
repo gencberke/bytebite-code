@@ -1,5 +1,5 @@
 use super::{
-    Action, Inspector, InspectorEvent, Location, Row, Screen, Style, Tab,
+    Action, Inspector, Location, Row, Style, Tab,
     names::{file_glyph, file_name},
     session::Detail,
     tabs::strip::{control, glyph},
@@ -10,9 +10,8 @@ use crate::{
     media::viewer::{PictureView, Source},
     theme::Palette,
 };
-use bytebite_code_contracts::HistoryWindow;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, ListHorizontalSizingBehavior, ObjectFit, SharedString,
+    AnyElement, Context, Div, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Stateful,
     StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
 use gpui_base::FocusTrapElement;
@@ -20,7 +19,7 @@ use gpui_component::scroll::{ScrollableElement, ScrollbarAxis};
 use std::ops::Range;
 
 #[cfg(feature = "driver")]
-fn child_probe(cx: &gpui::App, id: String) -> Option<AnyElement> {
+pub(super) fn child_probe(cx: &gpui::App, id: String) -> Option<AnyElement> {
     (cx.try_global::<super::ChildProbe>()?.0)(&id, cx)
 }
 
@@ -49,30 +48,7 @@ impl Inspector {
             .border_color(p.border)
             .text_size(px(p.ui_size))
             .line_height(px(20.));
-        if !self.back.is_empty() {
-            let generation = self.generation;
-            let back = tool(
-                "back",
-                "arrow-left",
-                "Back to subagents",
-                None,
-                p,
-                cx,
-                move |this, window, cx| {
-                    if this.generation == generation {
-                        this.go_back(window, cx);
-                    }
-                },
-            );
-            #[cfg(feature = "driver")]
-            let back = match &self.screen.location {
-                Location::Detail(Detail::Child(target, _)) => back.relative().children(
-                    child_probe(cx, format!("child-back-{}-{}", target.epoch, target.item)),
-                ),
-                _ => back,
-            };
-            header = header.child(back);
-        }
+        header = header.children(self.back_button(p, cx));
         let title = page.title.clone();
         header = header.child(
             div()
@@ -93,90 +69,31 @@ impl Inspector {
                     .child(page.subtitle.clone()),
             );
         }
-        let Location::Detail(Detail::Child(target, _)) = &self.screen.location else {
-            return header;
-        };
-        let Some(history) = page.child_history.as_ref().filter(|_| {
-            !self.loading
-                && self.error.is_none()
-                && self
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.id == target.parent && !s.archived)
-        }) else {
-            return header;
-        };
-        let generation = self.generation;
-        for (id, icon, tip, cursor) in [
-            (
-                "older-child",
-                "chevron-up-md",
-                "Earlier messages",
-                history.older.as_ref(),
-            ),
-            (
-                "newer-child",
-                "chevron-down-md",
-                "Later messages",
-                history.newer.as_ref(),
-            ),
-        ] {
-            let Some(cursor) = cursor.cloned() else {
-                continue;
-            };
-            let target = target.clone();
-            header = header.child(tool(id, icon, tip, None, p, cx, move |this, window, cx| {
-                if this.generation != generation || !this.visible || this.loading {
-                    return;
-                }
-                let cursor = cursor.clone();
-                let page = if id == "older-child" {
-                    HistoryWindow::Before { cursor }
-                } else {
-                    HistoryWindow::After { cursor }
-                };
-                // Page within this selection. Back still returns to the list.
-                this.screen = Screen::new(Location::Detail(Detail::Child(target.clone(), page)));
-                this.reload(window, cx);
-            }));
+        header
+    }
+
+    pub(super) fn back_button(&self, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        if self.back.is_empty() {
+            return None;
         }
-        #[cfg(feature = "driver")]
-        let probe = child_probe(cx, format!("open-child-{}-{}", target.epoch, target.item));
-        let target = target.clone();
-        let open = control(
-            SharedString::from(format!("open-child-{}-{}", target.epoch, target.item)),
-            "Open session",
+        let back = tool(
+            "back",
+            "arrow-left",
+            "Back to subagents",
+            None,
             p,
             cx,
-            move |_, this, _, cx| {
-                let selected = matches!(
-                    &this.screen.location,
-                    Location::Detail(Detail::Child(current, _)) if current == &target
-                );
-                if selected
-                    && this.generation == generation
-                    && this.visible
-                    && !this.loading
-                    && this
-                        .session
-                        .as_ref()
-                        .is_some_and(|s| s.id == target.parent && !s.archived)
-                {
-                    cx.emit(InspectorEvent::OpenChild {
-                        epoch: target.epoch.clone(),
-                        parent: target.parent.clone(),
-                        child: target.session.clone(),
-                    });
-                }
-            },
-        )
-        .h(px(24.))
-        .px(px(4.))
-        .font_weight(FontWeight::MEDIUM)
-        .child("Open session");
+            |this, window, cx| this.go_back(window, cx),
+        );
         #[cfg(feature = "driver")]
-        let open = open.relative().children(probe);
-        header.child(open)
+        let back = match &self.screen.location {
+            Location::Detail(Detail::Child(target, _)) => back.relative().children(child_probe(
+                cx,
+                format!("child-back-{}-{}", target.epoch, target.item),
+            )),
+            _ => back,
+        };
+        Some(back)
     }
 
     fn git_mark(&self, row: &Row) -> Option<&'static str> {
@@ -398,7 +315,6 @@ impl Inspector {
                     .font_weight(FontWeight::MEDIUM)
             }
             Style::Muted => line = line.text_color(p.muted),
-            Style::Agent => line = line.child(glyph("robot", 14., p.muted)),
             Style::Code | Style::Normal | Style::File | Style::Folder | Style::Deleted => (),
         }
         line = line.child(
@@ -708,6 +624,8 @@ impl Render for Inspector {
         }
         root = root.child(if file {
             self.file_header(cx)
+        } else if let Some(header) = self.report_header(cx) {
+            header
         } else {
             self.navigation(cx)
         });
@@ -729,6 +647,9 @@ impl Render for Inspector {
                     p,
                 ))
                 .into_any_element();
+        }
+        if self.screen.page.report.is_some() {
+            return root.child(self.report_body(window, cx)).into_any_element();
         }
         if file && self.screen.page.checked && self.shows_body() {
             root = root.children(self.editor_notice(cx));

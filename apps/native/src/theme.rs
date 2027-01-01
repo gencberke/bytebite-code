@@ -143,6 +143,21 @@ impl Palette {
         }
     }
 
+    /// The reading color of a conversation, between its strong and its faint text.
+    pub fn chat_reading(self) -> Hsla {
+        self.background.blend(self.foreground.opacity(0.94))
+    }
+
+    /// The sizes of a conversation. Reading prose is one pixel larger than
+    /// its base step, and code keeps the configured size (main.css).
+    pub fn transcript(self) -> Self {
+        Self {
+            ui_size: self.chat_size,
+            chat_size: self.chat_size + 1.,
+            ..self
+        }
+    }
+
     /// `--chat-link`: the accent where it has a hue and reads as text
     /// (`--theme-link`), otherwise the blue of a note.
     pub fn chat_link(self) -> Hsla {

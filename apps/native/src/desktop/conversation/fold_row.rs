@@ -17,7 +17,7 @@ pub(super) fn focus(id: &str, window: &mut Window, cx: &App) -> (FocusHandle, bo
 
 /// The reading color, between the strong and the faint text of a transcript.
 pub(super) fn reading(p: Palette) -> Hsla {
-    p.background.blend(p.foreground.opacity(0.94))
+    p.chat_reading()
 }
 
 /// The smaller words after a line.

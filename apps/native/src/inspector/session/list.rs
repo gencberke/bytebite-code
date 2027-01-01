@@ -7,7 +7,7 @@ use super::{
 use crate::tooltip::Tooltip;
 use crate::{
     appearance::Appearance,
-    inspector::{Inspector, Location, Tab, tabs::strip::control, viewer},
+    inspector::{Inspector, Location, Tab, shared::Shared, tabs::strip::control, viewer},
     theme::Palette,
 };
 use bytebite_code_contracts::{
@@ -39,6 +39,18 @@ pub(in crate::inspector) struct Entry {
     started_at_ms: f64,
     ended_at_ms: Option<f64>,
     preview: Option<String>,
+}
+
+pub(super) struct Standing<'a> {
+    pub title: &'a str,
+    pub provider: &'a str,
+    pub badge: Badge,
+    pub status: &'static str,
+    pub waiting: bool,
+    pub stopping: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub time: Option<String>,
 }
 
 #[derive(Default)]
@@ -94,15 +106,7 @@ pub(super) fn model_name(model: &str) -> String {
 
 /// How long work ran: "45s", "1m 4s", "2h 3m".
 pub(super) fn elapsed(started_at_ms: f64, until_ms: f64) -> String {
-    let seconds = ((until_ms - started_at_ms) / 1000.).max(0.) as u64;
-    let (hours, minutes) = (seconds / 3600, seconds / 60);
-    if hours > 0 {
-        format!("{hours}h {}m", minutes % 60)
-    } else if minutes > 0 {
-        format!("{minutes}m {}s", seconds % 60)
-    } else {
-        format!("{seconds}s")
-    }
+    crate::tool_run::duration(((until_ms - started_at_ms) / 1000.).max(0.) as u64)
 }
 
 /// Finds a short heading in the brief of a child with a one-word native name.
@@ -449,6 +453,34 @@ impl Agents {
         }
     }
 
+    /// The parent's provider, which a child without one of its own runs on.
+    pub(super) fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    /// How a listed child stands now, in the words of its row and its page.
+    pub(super) fn standing<'a>(&'a self, entry: &'a Entry, names: &Shared) -> Standing<'a> {
+        let time = match (entry.state, entry.ended_at_ms) {
+            (State::Ended | State::Unknown, _) => None,
+            (State::Running, _) => Some(now_ms()),
+            (_, ended) => ended,
+        };
+        Standing {
+            title: &entry.title,
+            provider: entry.provider.as_deref().unwrap_or(&self.provider),
+            badge: self.badge(entry),
+            status: self.status(entry),
+            waiting: self.waiting(entry).is_some(),
+            stopping: entry.running() && self.stops.contains_key(&entry.item),
+            model: entry.model.as_ref().map(|model| {
+                let instance = entry.instance.as_deref().unwrap_or(&self.instance);
+                model_name(&names.model_label(instance, model))
+            }),
+            effort: entry.effort.as_deref().map(effort_name),
+            time: time.map(|until| elapsed(entry.started_at_ms, until)),
+        }
+    }
+
     /// Waiting children first, then running and settled ones in launch order.
     fn order(&self) -> [Vec<&Entry>; 3] {
         let mut groups: [Vec<&Entry>; 3] = Default::default();
@@ -465,7 +497,7 @@ impl Agents {
         groups
     }
 
-    fn ticking(&self) -> bool {
+    pub(super) fn ticking(&self) -> bool {
         self.entries.iter().any(Entry::running)
     }
 }
@@ -485,17 +517,21 @@ fn now_ms() -> f64 {
 
 impl Inspector {
     /// The clocks of running children follow the seconds while they are seen.
-    fn keep_agents_ticking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn keep_agents_ticking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ticks = |view: &Self| {
             view.visible
                 && !view.side_selected()
-                && matches!(view.screen.location, Location::Root(Tab::Session))
-                && view
-                    .screen
-                    .page
-                    .agents
-                    .as_ref()
-                    .is_some_and(Agents::ticking)
+                && match &view.screen.location {
+                    Location::Root(Tab::Session) => view
+                        .screen
+                        .page
+                        .agents
+                        .as_ref()
+                        .is_some_and(Agents::ticking),
+                    Location::Detail(_) => (view.screen.page.report.as_ref())
+                        .is_some_and(|report| report.agents.ticking()),
+                    _ => false,
+                }
         };
         if self.agent_clock.is_some() || !window.is_visible() || !ticks(self) {
             return;
@@ -621,18 +657,20 @@ impl Inspector {
     fn agent_row(&self, agents: &Agents, entry: &Entry, p: Palette, cx: &Context<Self>) -> Div {
         let small = px((p.ui_size - 2.).max(10.));
         let expanded = self.screen.expanded_agent.as_ref() == Some(&entry.item);
-        let waiting = agents.waiting(entry);
-        let status = agents.status(entry);
-        let stopping = entry.running() && agents.stops.contains_key(&entry.item);
-        let provider = entry.provider.as_deref().unwrap_or(&agents.provider);
+        let Standing {
+            provider,
+            badge,
+            status,
+            waiting,
+            stopping,
+            model,
+            effort,
+            time,
+            ..
+        } = agents.standing(entry, &self.shared);
         let name = provider_name(provider).to_owned();
-        let model = entry.model.as_ref().map(|model| {
-            let instance = entry.instance.as_deref().unwrap_or(&agents.instance);
-            model_name(&self.shared.model_label(instance, model))
-        });
         let identity = model.clone().unwrap_or_else(|| name.clone());
-        let shows_status = !expanded && (stopping || waiting.is_some());
-        let effort = entry.effort.as_deref().map(effort_name);
+        let shows_status = !expanded && (stopping || waiting);
         let caption = if shows_status {
             Some(status.to_owned())
         } else if !expanded && entry.running() {
@@ -640,12 +678,6 @@ impl Inspector {
         } else {
             effort
         };
-        let time = match (entry.state, entry.ended_at_ms) {
-            (State::Ended | State::Unknown, _) => None,
-            (State::Running, _) => Some(now_ms()),
-            (_, ended) => ended,
-        }
-        .map(|until| elapsed(entry.started_at_ms, until));
         let colors = cx.global::<Appearance>().preferences.provider_colors;
         let item = entry.item.clone();
         let generation = self.generation;
@@ -676,7 +708,7 @@ impl Inspector {
         .gap(px(8.))
         .p(px(8.))
         .text_color(p.muted)
-        .child(child_mark(provider, agents.badge(entry), colors, p).mt(px(2.)))
+        .child(child_mark(provider, badge, colors, p).mt(px(2.)))
         .child(
             div()
                 .flex()
@@ -745,7 +777,7 @@ impl Inspector {
                                     .min_w_0()
                                     .truncate()
                                     .when(shows_status, |caption| caption.flex_none())
-                                    .when(shows_status && waiting.is_some(), |caption| {
+                                    .when(shows_status && waiting, |caption| {
                                         caption.text_color(p.agent_question())
                                     })
                                     .child(caption),

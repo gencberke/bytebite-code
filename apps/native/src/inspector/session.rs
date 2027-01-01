@@ -2,10 +2,11 @@ pub(super) mod agents;
 mod child;
 pub(super) mod list;
 pub mod marks;
+pub(super) mod report;
 mod tasks;
-use super::{LocalWorkspace, Page, Row, Style};
+use super::{LocalWorkspace, Page};
 use crate::history::History;
-use bytebite_code_contracts::{HistoryWindow, SubagentOrigin};
+use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin};
 pub(super) use tasks::{Header, TaskAction, Watch};
 
 #[derive(Clone, PartialEq)]
@@ -32,11 +33,7 @@ pub(super) enum Detail {
 }
 
 impl Child {
-    pub(super) fn from_item(
-        epoch: &str,
-        parent: &str,
-        item: &bytebite_code_contracts::HistoryItem,
-    ) -> Option<Self> {
+    pub(super) fn from_item(epoch: &str, parent: &str, item: &HistoryItem) -> Option<Self> {
         let child = item.subagent.as_ref()?;
         let session = child.child_session_id.as_deref()?;
         let task = child.task_id.as_deref()?;
@@ -67,17 +64,10 @@ pub(super) async fn load(engine: LocalWorkspace, id: String) -> Result<Page, Str
     .await?;
     entries.reverse();
     super::worker(move || {
-        let control = engine.read_session_control(&id).map_err(|e| e.message)?;
-        if agents.epoch != control.epoch || control.summary.id != id {
-            return Err("The session changed. Refresh to try again.".into());
-        }
-        let tasks = engine
-            .read_background_tasks(&id)
-            .map_err(|e| e.message)?
-            .tasks;
+        let (listed, _) = listed(&engine, &id, &agents.epoch, entries)?;
         let mut page = Page::new("Subagents");
         page.agent_changes = agents.changes;
-        page.agents = Some(list::Agents::new(entries, &control, &tasks));
+        page.agents = Some(listed);
         Ok(page)
     })
     .await
@@ -91,6 +81,38 @@ fn lines(page: &mut Page, text: &str) {
         }
         page.source_line(line, String::new());
     }
+}
+
+/// Children with what the parent knows of their requests and stops, and the
+/// folder that the parent works in.
+fn listed(
+    engine: &LocalWorkspace,
+    id: &str,
+    epoch: &str,
+    entries: Vec<list::Entry>,
+) -> Result<(list::Agents, String), String> {
+    let control = engine.read_session_control(id).map_err(|e| e.message)?;
+    if epoch != control.epoch || control.summary.id != id {
+        return Err("The session changed. Refresh to try again.".into());
+    }
+    let tasks = engine
+        .read_background_tasks(id)
+        .map_err(|e| e.message)?
+        .tasks;
+    let agents = list::Agents::new(entries, &control, &tasks);
+    Ok((agents, control.summary.workspace))
+}
+
+/// The same for the one child whose page is open.
+fn standing(
+    engine: &LocalWorkspace,
+    parent: &str,
+    epoch: &str,
+    item: &HistoryItem,
+) -> Result<(list::Agents, Option<String>), String> {
+    let entry = list::Entry::new(epoch, parent, item).ok_or("Subagent unavailable.")?;
+    let (agents, workspace) = listed(engine, parent, epoch, vec![entry])?;
+    Ok((agents, Some(workspace)))
 }
 
 pub(super) async fn detail(
@@ -127,8 +149,10 @@ fn provider(
         .entries
         .into_iter()
         .find(|row| row.id == item && row.session_id == id)
-        .and_then(|row| row.subagent)
-        .filter(|child| child.origin != Some(SubagentOrigin::Delegated))
+        .filter(|row| {
+            (row.subagent.as_ref())
+                .is_some_and(|child| child.origin != Some(SubagentOrigin::Delegated))
+        })
         .ok_or("Subagent unavailable.")?;
     let activity = engine
         .read_subagent_activity(id, &item, HistoryWindow::Latest)
@@ -143,5 +167,5 @@ fn provider(
     {
         return Err("Subagent unavailable.".into());
     }
-    Ok(child::provider_page(&child, &activity.entries))
+    child::provider_page(engine, id, &epoch, &child, activity.entries)
 }

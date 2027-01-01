@@ -32,6 +32,7 @@ pub mod provider_mark;
 pub mod reading;
 pub mod search;
 pub mod terminal;
+pub mod tool_run;
 pub mod tooltip;
 pub mod usage;
 pub mod window_frame;

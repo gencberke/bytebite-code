@@ -386,6 +386,39 @@ fn each_type_of_file_has_its_own_view() {
 }
 
 #[test]
+fn a_subagent_page_draws_its_messages_and_its_calls() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    for dark in [false, true] {
+        let mut shown = Shown::open(dark);
+        for (name, conversation) in [("report", false), ("conversation", true)] {
+            shown.act(|view, _, _| {
+                let detail = session::Detail::Agent {
+                    epoch: "epoch".into(),
+                    item: "child".into(),
+                };
+                view.screen = Screen::new(Location::Detail(detail));
+                view.install_page(session::report::tests::sample(conversation));
+            });
+            // A brief that is higher than its fold is known after a frame.
+            shown.act(|_, _, _| ());
+            shown.act(|view, _, _| {
+                let folds = session::report::tests::folds_its_brief(&view.screen.reading);
+                assert_eq!(folds, !conversation);
+            });
+            shown.picture(&format!("subagent-{name}-{dark}"));
+            shown.act(|view, _, cx| {
+                view.toggle_reading("run-a", cx);
+                view.toggle_reading("call-a", cx);
+                // A later read keeps what the reader opened.
+                view.install_page(session::report::tests::sample(conversation));
+            });
+            shown.picture(&format!("subagent-{name}-open-{dark}"));
+        }
+    }
+}
+
+#[test]
 fn a_long_file_builds_only_the_lines_in_sight() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _guard = runtime.enter();

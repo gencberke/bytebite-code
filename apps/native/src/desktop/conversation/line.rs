@@ -2,6 +2,7 @@
 //! a one-second clock. Settled rows have no timer or engine reads.
 use super::*;
 use bytebite_code_contracts::{TokenCounts, TurnUsageCoverage};
+pub(in crate::desktop) use bytebite_code_native::tool_run::duration;
 
 pub(super) fn faint(p: Palette) -> Hsla {
     p.chat_faint()
@@ -60,14 +61,6 @@ fn day_name(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
         _ => "%A, %B %-d, %Y",
     };
     day.format(format).to_string()
-}
-
-pub(in crate::desktop) fn duration(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, (seconds / 60) % 60),
-    }
 }
 
 fn count(tokens: u64) -> String {

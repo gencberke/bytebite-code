@@ -126,7 +126,6 @@ enum Style {
     Muted,
     File,
     Folder,
-    Agent,
     Code,
     Deleted,
 }
@@ -170,6 +169,8 @@ impl Row {
 struct Page {
     task_header: Option<session::Header>,
     child_history: Option<session::ChildHistory>,
+    /// A subagent's own page.
+    report: Option<session::report::Report>,
     agent_changes: AgentChanges,
     agents: Option<session::list::Agents>,
     title: String,
@@ -277,6 +278,7 @@ struct Screen {
     video: Option<html::Bookmark>,
     agents_scroll: gpui::ScrollHandle,
     expanded_agent: Option<String>,
+    reading: session::report::Reading,
 }
 
 impl Screen {
@@ -333,6 +335,7 @@ impl Screen {
             video: None,
             agents_scroll: Default::default(),
             expanded_agent: None,
+            reading: Default::default(),
         }
     }
 }
@@ -348,6 +351,9 @@ pub struct Inspector {
     engine: LocalWorkspace,
     shared: shared::Shared,
     agent_clock: Option<Task<()>>,
+    /// The next read of a subagent's page that is still at work.
+    child_follow: Option<Task<()>>,
+    call_read: Option<Task<()>>,
     media: Entity<crate::media::Media>,
     measured_code_size: f32,
     #[cfg(feature = "driver")]
@@ -429,16 +435,16 @@ impl Inspector {
             Location::Detail(session::Detail::Child(target, _))
                 if !self.loading && self.error.is_none() && page.child_history.is_some() =>
             {
-                Some(json!({
-                    "parent":target.parent, "session":target.session,
-                    "task":target.task, "item":target.item,
-                    "followup":page.rows.iter().any(|row| row.text == "Follow up B")
-                        && page.rows.iter().any(|row| row.text == "Check B finished.")
-                        && !page.rows.iter().any(|row| row.text.contains("Hold archive child A")),
-                    "report":page.rows.windows(2).any(|rows|
-                        rows[0].text == "Brief" && rows[1].text == "Hold archive child B")
-                        && !page.rows.iter().any(|row| row.text.contains("Hold archive child A"))
-                }))
+                page.report.as_ref().map(|report| {
+                    json!({
+                        "parent":target.parent, "session":target.session,
+                        "task":target.task, "item":target.item,
+                        "followup":report.says("Follow up B") && report.says("Check B finished.")
+                            && !report.mentions("Hold archive child A"),
+                        "report":report.briefed("Hold archive child B")
+                            && !report.mentions("Hold archive child A")
+                    })
+                })
             }
             _ => None,
         };
@@ -536,6 +542,8 @@ impl Inspector {
             engine,
             shared: Default::default(),
             agent_clock: None,
+            child_follow: None,
+            call_read: None,
             media,
             measured_code_size: 0.,
             #[cfg(feature = "driver")]
@@ -785,10 +793,34 @@ impl Inspector {
             }
             return;
         }
+        if let Some(parent) = &self.session
+            && let Some(report) = &mut self.screen.page.report
+        {
+            let (changed, read) = report.agents.apply(&parent.id, events);
+            if shown && read {
+                self.follow_child(window, cx);
+            } else if shown && changed {
+                cx.notify();
+            }
+        }
+        if let Location::Detail(session::Detail::Agent { item: child, .. }) = &self.screen.location
+        {
+            let parent = self.session.as_ref().map(|parent| &parent.id);
+            let worked = events.iter().any(|event| {
+                matches!(&event.update, ItemChanged { session_id, item }
+                    if Some(session_id) == parent
+                        && (item.id == *child || item.child_item_id.as_ref() == Some(child)))
+            });
+            if worked {
+                self.follow_child(window, cx);
+            }
+            return;
+        }
         let Location::Detail(session::Detail::Child(target, _)) = &self.screen.location else {
             return;
         };
         let mut refresh = false;
+        let mut worked = false;
         let mut next: Option<session::Child> = None;
         for event in events {
             match &event.update {
@@ -818,6 +850,7 @@ impl Inspector {
                 {
                     refresh = true;
                 }
+                ItemChanged { session_id, .. } if session_id == &target.session => worked = true,
                 TurnChanged { session_id, turn }
                     if session_id == &target.session && !turn.status.is_active() =>
                 {
@@ -828,22 +861,50 @@ impl Inspector {
         }
         if let Some(next) = next {
             // Retire the old read and its paging cursor before installing the new report.
-            self.screen.location = Location::Detail(session::Detail::Child(
+            self.screen = Screen::new(Location::Detail(session::Detail::Child(
                 next,
                 bytebite_code_contracts::HistoryWindow::Latest,
-            ));
+            )));
             if shown {
                 self.reload(window, cx);
             } else {
                 self.invalidate(cx);
-                tabs::clear_body(&mut self.screen);
                 self.tabs.stale = true;
             }
         } else if refresh && shown {
             self.refresh_visible(window, cx);
         } else if refresh {
             self.tabs.stale = true;
+        } else if worked {
+            self.follow_child(window, cx);
         }
+    }
+
+    /// The page of a child at work is read again at most once a second, and
+    /// only while it is in sight.
+    fn follow_child(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_visible() {
+            self.tabs.stale = true;
+            return;
+        }
+        if self.child_follow.is_some() {
+            return;
+        }
+        self.child_follow = Some(cx.spawn_in(window, async move |this, cx| {
+            let second = std::time::Duration::from_secs(1);
+            cx.background_executor().timer(second).await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.child_follow = None;
+                if !view.visible || view.side_selected() || view.screen.page.report.is_none() {
+                    return;
+                }
+                if window.is_visible() {
+                    view.refresh_visible(window, cx);
+                } else {
+                    view.tabs.stale = true;
+                }
+            });
+        }));
     }
 
     pub fn show_subagent(
@@ -1019,7 +1080,9 @@ impl Inspector {
             return;
         }
         let Some(session) = &self.session else { return };
-        let rereading = refresh && matches!(self.screen.location, Location::File { .. });
+        // The page of a child that works is read often. It stays in sight.
+        let report = refresh && self.screen.page.report.is_some();
+        let rereading = report || refresh && matches!(self.screen.location, Location::File { .. });
         let expanded = rereading && self.document_expanded;
         let id = session.id.clone();
         let workspace = session.workspace.clone();
@@ -1031,7 +1094,9 @@ impl Inspector {
             self.refresh_file_search(window, cx);
             self.tree_anchor()
         });
-        self.screen.prepare_read();
+        if !report {
+            self.screen.prepare_read();
+        }
         let engine = self.engine.clone();
         let renderer = cx.svg_renderer();
         let show_changes = self.screen.show_changes;
@@ -1123,6 +1188,14 @@ impl Inspector {
         self.screen.position_source(&mut page, link);
         self.screen.reveal = false;
         self.screen.release_document();
+        if let Some(report) = &page.report {
+            let window = match &self.screen.location {
+                Location::Detail(session::Detail::Child(_, window)) => Some(window),
+                _ => None,
+            };
+            let old = self.screen.page.report.as_ref();
+            report.place(old, &mut self.screen.reading, window);
+        }
         self.screen.page = page;
         self.screen.picked = None;
     }
@@ -1196,6 +1269,7 @@ impl Inspector {
                     Ok(value) => {
                         install(view, value);
                         view.place_comment(cx);
+                        view.read_opened_calls(cx);
                         let page = &view.screen.page;
                         if page.audio
                             && let Some(s) = view.session.as_ref()

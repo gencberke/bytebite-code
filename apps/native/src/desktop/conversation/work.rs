@@ -1,6 +1,5 @@
 //! Fold consecutive tool calls into a quiet line. Keep the original call
 //! text and paged output behind it, including failures and interrupted calls.
-mod called;
 mod diff;
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
 mod drawn;
@@ -13,32 +12,16 @@ use crate::history::{
     display,
     tools::{self, Target},
 };
-use bytebite_code_contracts::ToolActionKind::{
-    Command, Create, Edit, List, Mcp, Read, Search, Web,
+use bytebite_code_contracts::ToolActionKind::{Create, Edit, Read};
+use bytebite_code_contracts::{HistoryFileChange, HistoryWindow, ToolAction};
+use bytebite_code_native::tool_run::{
+    self, activity, changed_lines, hollow, names, run_glyph, status, summarize,
 };
-use bytebite_code_contracts::{HistoryFileChange, HistoryWindow, ToolAction, ToolActionKind};
+pub(super) use bytebite_code_native::tool_run::{glyph, target};
 use large::{Action, CopySource, Response};
 
 pub(super) fn tool(item: &HistoryItem) -> bool {
-    item.child_item_id.is_none()
-        && item.work.is_some()
-        && matches!(
-            item.kind,
-            ItemKind::CommandExecution
-                | ItemKind::Tool
-                | ItemKind::WebSearch
-                | ItemKind::McpToolCall
-                | ItemKind::FileChange
-        )
-}
-
-/// An edit that left every file as it was has nothing to tell.
-fn hollow(item: &HistoryItem) -> bool {
-    item.kind == ItemKind::FileChange
-        && item
-            .work
-            .as_ref()
-            .is_some_and(|work| work.status == WorkStatus::Succeeded && work.change_count == 0)
+    item.child_item_id.is_none() && tool_run::call(item)
 }
 
 /// What a run steps over without an end: a child's own work, edits without a
@@ -94,262 +77,6 @@ pub(super) fn opens(items: &[HistoryItem], pref: SessionViewPreferences) -> bool
     pref.tool_calls == ToolDetail::Open && items.iter().any(tool)
         || pref.reasoning == ReasoningDetail::Open
             && items.iter().any(|item| joins(item) && !tool(item))
-}
-
-fn family(item: &HistoryItem) -> ToolActionKind {
-    item.work
-        .as_ref()
-        .and_then(|w| w.action.as_ref())
-        .map(|a| a.kind)
-        .unwrap_or(match item.kind {
-            ItemKind::CommandExecution => Command,
-            ItemKind::WebSearch => Web,
-            ItemKind::FileChange => Edit,
-            _ => Mcp,
-        })
-}
-
-/// A call of a server's tool, apart from the tools a provider brings along.
-fn mcp(item: &HistoryItem) -> bool {
-    match item.work.as_ref().and_then(|work| work.action.as_ref()) {
-        Some(action) => action.kind == Mcp,
-        None => item.kind == ItemKind::McpToolCall,
-    }
-}
-
-pub(super) fn glyph(item: &HistoryItem) -> &'static str {
-    match family(item) {
-        Command => "terminal",
-        Read => "book-open",
-        List => "folder",
-        Search => "search",
-        Edit | Create => "pencil",
-        Web => "globe",
-        Mcp if mcp(item) => "mcp",
-        Mcp => "tools",
-    }
-}
-
-/// A run of one kind keeps its glyph. Otherwise changed files tell the most,
-/// and then files that were only explored.
-fn run_glyph(items: &[&HistoryItem]) -> &'static str {
-    let Some(first) = items.first().map(|item| glyph(item)) else {
-        return "brain";
-    };
-    let any = |glyphs: &[&str]| items.iter().any(|item| glyphs.contains(&glyph(item)));
-    if items.iter().all(|item| glyph(item) == first) {
-        first
-    } else if any(&["pencil"]) {
-        "pencil"
-    } else if any(&["book-open", "folder", "search"]) {
-        "search"
-    } else {
-        "tools"
-    }
-}
-
-/// What a call was made on, without its verb.
-pub(in crate::desktop) fn target(item: &HistoryItem) -> Option<String> {
-    let work = item.work.as_ref()?;
-    let named = work.action.as_ref().map(|action| action.target.as_str());
-    let name = named
-        .filter(|name| !name.is_empty())
-        .or_else(|| work.title.preview.lines().next())
-        .filter(|name| !name.is_empty())?;
-    Some(if mcp(item) {
-        called::target(name, item.text.complete.then_some(&item.text.preview))
-    } else if named == Some(name) {
-        name.to_owned()
-    } else {
-        name.chars().take(240).collect()
-    })
-}
-
-fn status(item: &HistoryItem, active: bool) -> WorkStatus {
-    if !active
-        && item
-            .work
-            .as_ref()
-            .is_some_and(|w| w.status == WorkStatus::Running)
-    {
-        return WorkStatus::Unconfirmed;
-    }
-    item.work
-        .as_ref()
-        .map(|w| w.status)
-        .unwrap_or(if item.completed {
-            WorkStatus::Unconfirmed
-        } else {
-            WorkStatus::Running
-        })
-}
-
-fn describe(kind: ToolActionKind, running: bool, n: usize) -> String {
-    let (active, finished, object) = match kind {
-        Command => ("Running", "Ran", "command"),
-        Read => ("Reading", "Read", "file"),
-        List => ("Listing", "Listed", "folder"),
-        Search => ("Searching", "Searched", "time"),
-        Edit => ("Editing", "Edited", "file"),
-        Create => ("Creating", "Created", "file"),
-        Web => ("Searching", "Searched", "the web"),
-        Mcp => ("Using", "Used", "tool"),
-    };
-    let verb = if running { active } else { finished };
-    match kind {
-        Command | Mcp if running && n == 1 => format!("{verb} a {object}"),
-        Web if running || n == 1 => format!("{verb} the web"),
-        Web => format!("{verb} the web {n} times"),
-        Search if running => verb.into(),
-        Search if n == 1 => format!("{verb} once"),
-        _ => format!("{verb} {n} {object}{}", if n > 1 { "s" } else { "" }),
-    }
-}
-
-/// What the calls did, and the outcomes that stand in small words after it.
-fn summarize(
-    items: &[&HistoryItem],
-    result: impl Fn(&HistoryItem) -> WorkStatus,
-) -> (String, Vec<String>) {
-    let declined = items
-        .iter()
-        .all(|item| result(item) == WorkStatus::Declined);
-    // New files among edited ones are edits too.
-    let edited = items.iter().any(|item| family(item) == Edit);
-    let mut names = HashMap::<bool, String>::new();
-    let mut groups = Vec::<(ToolActionKind, bool, bool, usize)>::new();
-    let mut paths = HashSet::new();
-    let mut outcomes = Vec::<(WorkStatus, usize)>::new();
-    for item in items {
-        let kind = match family(item) {
-            Create if edited => Edit,
-            kind => kind,
-        };
-        let status = result(item);
-        if status == WorkStatus::Unconfirmed && items.len() == 1 {
-            let target = target(item).unwrap_or_else(|| "command".into());
-            return (format!("Outcome unconfirmed · {target}"), Vec::new());
-        }
-        let running = status == WorkStatus::Running;
-        if !running && status != WorkStatus::Succeeded {
-            if let Some((_, count)) = outcomes.iter_mut().find(|(s, _)| *s == status) {
-                *count += 1;
-            } else {
-                outcomes.push((status, 1));
-            }
-        }
-        if status == WorkStatus::Declined && !declined {
-            continue;
-        }
-        let action = item.work.as_ref().and_then(|w| w.action.as_ref());
-        let page = kind == Read && action.is_some_and(|a| called::web_page(&a.target));
-        let path = action
-            .and_then(|a| a.path.as_deref())
-            .filter(|p| !p.is_empty() && !p.contains("://"));
-        if let Some(path) = path
-            && !paths.insert((kind as u8, running, page, path))
-        {
-            continue;
-        }
-        let added = match (kind, &item.work) {
-            (Read, _) if !page && path.is_none() => {
-                action.map_or(1, |a| a.target.split(", ").count())
-            }
-            (Edit | Create, Some(work)) => work.change_count.max(1) as usize,
-            _ => 1,
-        };
-        if matches!(kind, Edit | Create)
-            && let Some(name) = edited_file(item)
-        {
-            names.insert(running, name);
-        }
-        if let Some((_, _, _, n)) = groups
-            .iter_mut()
-            .find(|(k, r, web, _)| *k == kind && *r == running && *web == page)
-        {
-            *n += added;
-        } else {
-            groups.push((kind, running, page, added));
-        }
-    }
-    // Changed files tell the most, and what goes on now comes last.
-    groups.sort_by_key(|(kind, running, _, _)| (*running, !matches!(kind, Edit | Create)));
-    let mut text = groups
-        .into_iter()
-        .enumerate()
-        .map(|(i, (kind, running, page, n))| {
-            let name = names
-                .get(&running)
-                .filter(|_| n == 1 && matches!(kind, Edit | Create));
-            let mut text = match name {
-                Some(name) => {
-                    let all = describe(kind, running, n);
-                    format!("{} {name}", all.split(' ').next().unwrap_or_default())
-                }
-                None if page => describe(kind, running, n).replace("file", "web page"),
-                None => describe(kind, running, n),
-            };
-            if declined {
-                let end = text.find(' ').unwrap_or(text.len());
-                text.replace_range(..end, &verb(kind, WorkStatus::Declined));
-            }
-            if i > 0 {
-                text[..1].make_ascii_lowercase();
-            }
-            text
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let after = called::outcomes(&mut text, &outcomes, declined);
-    (text, after)
-}
-
-/// The lines that the edits of a run changed. None when one of them is not
-/// counted, because a part must not look like the whole.
-fn changed_lines(calls: &[&HistoryItem]) -> Option<(u64, u64)> {
-    let mut total = None;
-    for work in calls.iter().filter_map(|call| call.work.as_ref()) {
-        if work.change_count == 0 || work.status != WorkStatus::Succeeded {
-            continue;
-        }
-        let lines = work.lines?;
-        let (added, removed) = total.unwrap_or_default();
-        total = Some((
-            added + u64::from(lines.additions),
-            removed + u64::from(lines.deletions),
-        ));
-    }
-    total.filter(|total| *total != (0, 0))
-}
-
-/// The name of the one file that an edit is about.
-fn edited_file(item: &HistoryItem) -> Option<String> {
-    let work = item.work.as_ref()?;
-    let action = work.action.as_ref();
-    let path = action
-        .and_then(|action| action.path.as_deref())
-        .or_else(|| action.map(|action| action.target.as_str()))
-        .filter(|path| !path.is_empty() && work.change_count <= 1)?;
-    Some(names(path).0.to_owned())
-}
-
-/// A file's name and the folder it is in.
-fn names(path: &str) -> (&str, &str) {
-    path.rsplit_once(['/', '\\'])
-        .map_or((path, ""), |(folder, name)| (name, folder))
-}
-
-fn activity(item: &HistoryItem) -> Option<String> {
-    let action = item.work.as_ref()?.action.as_ref()?;
-    let target = target(item).unwrap_or_default();
-    let intent = action.intent.as_deref().filter(|i| *i != target);
-    let label = [Some(target.as_str()), intent]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    (!label.is_empty()).then_some(label)
 }
 
 impl Conversation {
@@ -506,49 +233,16 @@ impl RunFolds {
     }
 }
 
-/// What a call came to: its outcome, its exit code and how long it took.
 fn outcome(status: WorkStatus, action: Option<&ToolAction>, p: Palette) -> Option<Div> {
-    let running = status == WorkStatus::Running;
-    let exit = action
-        .filter(|_| !running)
-        .and_then(|a| Some((a.kind, a.exit_code?)))
-        // Only a command's own zero is news.
-        .filter(|(kind, code)| *code != 0 || *kind == Command)
-        .map(|(_, code)| code);
-    let failed = exit.is_some_and(|code| code != 0);
-    let word = match status {
-        WorkStatus::Interrupted => Some("interrupted"),
-        WorkStatus::Declined => Some("declined"),
-        WorkStatus::Unconfirmed => Some("outcome unconfirmed"),
-        // A failed tool may have no exit code that says so.
-        WorkStatus::Failed if !failed => Some("failed"),
-        WorkStatus::Running if action.is_some_and(|a| a.intent.is_some()) => Some("running"),
-        _ => None,
-    };
-    let elapsed = action
-        .filter(|_| !running)
-        .and_then(|a| a.duration_ms)
-        .map(|ms| {
-            if ms < 1000 {
-                format!("{ms}ms")
-            } else if ms < 10000 {
-                format!("{}.{:01}s", ms / 1000, ms % 1000 / 100)
-            } else {
-                line::duration(u64::from(ms / 1000))
-            }
-        });
-    if word.is_none() && exit.is_none() && elapsed.is_none() {
-        return None;
-    }
-    let red = |el: Div, red: bool| el.when(red, |el| el.text_color(p.danger));
-    Some(
+    let told = tool_run::ending(status, action);
+    let words =
+        |(text, failed): (String, bool)| aside(text, p).when(failed, |el| el.text_color(p.danger));
+    (!told.is_empty()).then(|| {
         row()
             .flex_shrink_0()
             .gap(px(8.))
-            .children(word.map(|word| red(aside(word, p), status == WorkStatus::Failed)))
-            .children(exit.map(|code| red(aside(format!("exit {code}"), p), failed)))
-            .children(elapsed.map(|elapsed| aside(elapsed, p))),
-    )
+            .children(told.into_iter().map(words))
+    })
 }
 
 // A mounted disclosure owns its pending read. Unmounting drops the GPUI
@@ -842,32 +536,21 @@ impl Conversation {
             self.reads_item(&item.id);
         }
         let status = status(item, active);
-        let kind = family(item);
         let action = work.action.as_ref();
-        let intent = action
-            .and_then(|a| a.intent.clone())
-            .filter(|s| !s.is_empty());
-        let (title, label) = if let Some(intent) = intent {
-            let words = div().min_w_0().truncate().text_color(reading(p));
-            (intent.clone(), div().child(words.child(intent)))
-        } else {
-            let target = if files && work.change_count > 1 {
-                format!("{} files", work.change_count)
-            } else if tools::command(item) && action.is_none_or(|a| a.target.is_empty()) {
-                "command".into()
-            } else {
-                target(item).unwrap_or_else(|| "tool".into())
-            };
+        let (verb, target) = tool_run::line(item, status);
+        let (title, label) = if let Some(verb) = verb {
             let path = action
                 .filter(|a| work.change_count <= 1 && matches!(a.kind, Read | Edit | Create))
                 .and_then(|a| a.path.as_deref());
-            let verb = verb(kind, status);
             let title = format!("{verb} {target}");
             let open = format!("open-call-file-{key}-{}", item.id);
             let label = div()
                 .child(div().flex_shrink_0().child(verb))
                 .child(self.named_file(open, path, target, item, cx));
             (title, label)
+        } else {
+            let words = div().min_w_0().truncate().text_color(reading(p));
+            (target.clone(), div().child(words.child(target)))
         };
         let line = Line {
             glyph: glyph(item),
@@ -1102,25 +785,6 @@ struct Patch {
     counts: display::Summary,
     /// Only while the patch is open.
     lines: Option<std::rc::Rc<diff::Lines>>,
-}
-
-fn verb(kind: ToolActionKind, status: WorkStatus) -> String {
-    let (active, done, base) = match kind {
-        Command => ("Running", "Ran", "run"),
-        Read => ("Reading", "Read", "read"),
-        List => ("Listing", "Listed", "list"),
-        Search | Web => ("Searching", "Searched", "search"),
-        Edit => ("Editing", "Edited", "edit"),
-        Create => ("Creating", "Created", "create"),
-        Mcp => ("Using", "Used", "use"),
-    };
-    match status {
-        WorkStatus::Running => active.into(),
-        WorkStatus::Failed => format!("Tried to {base}"),
-        WorkStatus::Declined => format!("Did not {base}"),
-        WorkStatus::Unconfirmed => "Outcome unconfirmed".into(),
-        _ => done.into(),
-    }
 }
 
 impl Conversation {
@@ -1674,8 +1338,7 @@ pub(super) fn segments(text: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, Read, RunFolds, SessionViewPreferences, changed_lines, describe, headed, passed,
-        run, segments, summarize,
+        RunFolds, SessionViewPreferences, changed_lines, headed, passed, run, segments, summarize,
     };
     use bytebite_code_contracts::HistoryItem;
     use serde_json::json;
@@ -1793,11 +1456,5 @@ mod tests {
         for pair in edges.windows(2) {
             assert!(text.is_char_boundary(pair[0]) && pair[1] - pair[0] <= 16384);
         }
-    }
-    #[test]
-    fn tool_headings_distinguish_live_work_from_past_work() {
-        assert_eq!(describe(Command, true, 1), "Running a command");
-        assert_eq!(describe(Command, false, 2), "Ran 2 commands");
-        assert_eq!(describe(Read, true, 1), "Reading 1 file");
     }
 }

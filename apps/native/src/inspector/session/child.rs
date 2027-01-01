@@ -1,7 +1,13 @@
 //! The parent owns the report. Only delegated children have a separate Session.
-use super::{Child, ChildHistory, History, LocalWorkspace, Page, Row, Style, lines};
+use super::{
+    Child, ChildHistory, History, LocalWorkspace, Page,
+    list::state_name,
+    report::{Block, Report, add_call, present, result, whole},
+    standing,
+};
+use crate::tool_run;
 use bytebite_code_contracts::{
-    HistoryItem, HistoryItemCollection, HistoryReadErrorCode, HistoryWindow, ItemKind, Subagent,
+    HistoryItem, HistoryItemCollection, HistoryReadErrorCode, HistoryWindow, ItemKind,
     SubagentOrigin, SubagentState,
 };
 
@@ -25,7 +31,7 @@ pub(super) async fn detail(
         Err(e) => Err(e.message),
     })
     .await?;
-    let available = if let Some(child) = activity {
+    let workspace = if let Some(child) = activity {
         let link = child.summary.delegated_by.as_ref().ok_or(CHANGED)?;
         if child.epoch != target.epoch
             || child.session_id != target.session
@@ -52,11 +58,12 @@ pub(super) async fn detail(
             target = next.ok_or(CHANGED)?;
             window = HistoryWindow::Latest;
         }
-        child.summary.archive.is_none()
+        let summary = child.summary;
+        summary.archive.is_none().then_some(summary.workspace)
     } else {
-        false
+        None
     };
-    worker(move || load(&engine, &parent, target, window, available)).await
+    worker(move || load(&engine, &parent, target, window, workspace)).await
 }
 
 fn load(
@@ -64,7 +71,7 @@ fn load(
     parent: &str,
     target: Child,
     window: HistoryWindow,
-    available: bool,
+    workspace: Option<String>,
 ) -> Result<Page, String> {
     let agents = engine
         .read_session_subagents(
@@ -77,18 +84,20 @@ fn load(
     if agents.epoch != target.epoch || agents.session_id != parent {
         return Err(CHANGED.into());
     }
-    let report = agents
+    let item = agents
         .entries
         .into_iter()
         .find(|item| item.id == target.item && item.session_id == parent)
-        .and_then(|item| item.subagent)
+        .ok_or(CHANGED)?;
+    let report = (item.subagent.as_ref())
         .filter(|child| {
             child.origin == Some(SubagentOrigin::Delegated)
                 && child.task_id.as_ref() == Some(&target.task)
                 && child.child_session_id.as_ref() == Some(&target.session)
         })
         .ok_or(CHANGED)?;
-    let turns = if available {
+    let (known, parent_folder) = standing(engine, parent, &target.epoch, &item)?;
+    let turns = if workspace.is_some() {
         let history = engine
             .read_session_history(&target.session, window)
             .map_err(|e| e.message)?;
@@ -108,28 +117,32 @@ fn load(
     let conversation = turns
         .as_ref()
         .is_some_and(|h| h.has_older || h.has_newer || h.entries.len() > 1);
-    let mut page = report_page(&report, conversation);
     let show_prompt = conversation || present(&report.brief).is_none();
-    let show_reply = conversation || result(&report).is_none();
-    let Some(turns) = turns else {
-        page.message("The child session is unavailable.");
-        return Ok(page);
+    let show_reply = conversation || result(report).is_none();
+    let mut work = Vec::new();
+    let mut child_history = None;
+    let (older, newer) = match &turns {
+        Some(turns) => {
+            let history = ChildHistory {
+                selection: target.clone(),
+                older: turns.before_cursor.clone().filter(|_| turns.has_older),
+                newer: turns.after_cursor.clone().filter(|_| turns.has_newer),
+            };
+            let pages = (history.older.is_some(), history.newer.is_some());
+            child_history = Some(history);
+            pages
+        }
+        None => {
+            work.push(Block::Note("The child session is unavailable.".into()));
+            (false, false)
+        }
     };
-    page.child_history = Some(ChildHistory {
-        selection: target.clone(),
-        older: turns.before_cursor.filter(|_| turns.has_older),
-        newer: turns.after_cursor.filter(|_| turns.has_newer),
-    });
-    for turn in turns.entries {
+    if older {
+        work.push(Block::Older);
+    }
+    for turn in turns.into_iter().flat_map(|turns| turns.entries) {
         if show_prompt && let Some(message) = &turn.user_message {
-            message_body(
-                &mut page,
-                engine,
-                &target,
-                &turn.id,
-                message,
-                ItemKind::UserMessage,
-            )?;
+            message_body(&mut work, engine, &target, &turn.id, message)?;
         }
         let items = engine
             .read_turn_items(
@@ -146,191 +159,169 @@ fn load(
             return Err(CHANGED.into());
         }
         if items.has_older {
-            page.message("Open the session to see earlier work.");
+            let note = "Open the session to see earlier work.";
+            work.push(Block::Note(note.into()));
         }
         for item in items.entries {
             if item.session_id != target.session || item.turn_id != turn.id {
                 return Err(CHANGED.into());
             }
-            // Never expose reasoning from a collapsed or hidden transcript.
-            if matches!(
-                item.kind,
-                ItemKind::Reasoning | ItemKind::UserMessage | ItemKind::Notice | ItemKind::Plan
-            ) || item.child_item_id.is_some()
-                || turn
-                    .final_assistant_message
-                    .as_ref()
-                    .is_some_and(|m| m.id == item.id)
-            {
+            let answer = turn.final_assistant_message.as_ref();
+            if item.child_item_id.is_some() || answer.is_some_and(|m| m.id == item.id) {
                 continue;
             }
             if let Some(agent) = &item.subagent {
-                page.rows.push(Row::new(&agent.title, Style::Agent));
-                continue;
+                work.push(Block::Agent {
+                    provider: agent.provider.clone(),
+                    title: agent.title.clone(),
+                    state: agent.state,
+                });
+            } else if item.kind == ItemKind::AssistantMessage {
+                message_body(&mut work, engine, &target, &turn.id, &item)?;
+            } else if tool_run::call(&item) {
+                add_call(&mut work, item, turn.status.is_active());
             }
-            activity_item(&mut page, &item);
         }
         if show_reply && let Some(message) = &turn.final_assistant_message {
-            message_body(
-                &mut page,
-                engine,
-                &target,
-                &turn.id,
-                message,
-                ItemKind::AssistantMessage,
-            )?;
+            message_body(&mut work, engine, &target, &turn.id, message)?;
         }
     }
-    // Settings alone are not output.
-    if page.rows.len() == 1 {
-        page.message("No output available.");
+    if newer {
+        work.push(Block::Newer);
     }
-    Ok(page)
+    // The panel opens files of its own Session's folder only.
+    let folder = parent_folder.filter(|folder| workspace.as_ref() == Some(folder));
+    let source = (target.epoch.as_str(), target.session.as_str());
+    Ok(Page {
+        title: report.title.clone(),
+        subtitle: state_name(report.state).into(),
+        child_history,
+        report: Some(Report::new(
+            (known, folder),
+            report,
+            source,
+            work,
+            conversation,
+        )),
+        ..Default::default()
+    })
 }
 
 fn message_body(
-    page: &mut Page,
+    work: &mut Vec<Block>,
     engine: &LocalWorkspace,
     target: &Child,
     turn: &str,
     message: &HistoryItem,
-    expected: ItemKind,
 ) -> Result<(), String> {
     if message.session_id != target.session
         || message.turn_id != turn
-        || message.kind != expected
         || message.child_item_id.is_some()
     {
         return Err(CHANGED.into());
     }
-    let heading = speaker(message, Some(&target.parent)).ok_or(CHANGED)?;
-    page.rows.push(Row::new(heading, Style::Heading));
-    let text = &message.text;
-    if !text.complete
-        && text
-            .byte_length
-            .parse::<usize>()
-            .is_ok_and(|n| n <= 64 * 1024)
-        && let Ok(full) = History::expand(engine, &target.epoch, &target.session, text)
-    {
-        lines(page, &full.preview);
-    } else {
-        lines(page, &text.preview);
-        if !text.complete {
-            page.message("Open the session for the full message.");
-        }
+    let (block, whole) = said(
+        engine,
+        (target.epoch.as_str(), target.session.as_str()),
+        message,
+        Some(&target.parent),
+    )
+    .ok_or(CHANGED)?;
+    work.extend(block);
+    if !whole {
+        let note = "Open the session for the full message.";
+        work.push(Block::Note(note.into()));
     }
     Ok(())
 }
 
-fn present(value: &Option<String>) -> Option<&str> {
-    value.as_deref().filter(|s| !s.trim().is_empty())
-}
-
-fn result(report: &Subagent) -> Option<&str> {
-    match report.state {
-        SubagentState::Running => None,
-        SubagentState::Completed => {
-            present(&report.result).or_else(|| present(&report.last_message))
+/// A message, unless it is empty, and whether all of it is there. None for
+/// what is not a message.
+fn said(
+    engine: &LocalWorkspace,
+    (epoch, session): (&str, &str),
+    message: &HistoryItem,
+    parent: Option<&str>,
+) -> Option<(Option<Block>, bool)> {
+    let from = sender(message, parent)?;
+    let value = &message.text;
+    let full = (!value.complete && whole(value))
+        .then(|| History::expand(engine, epoch, session, value).ok())
+        .flatten();
+    let complete = value.complete || full.is_some();
+    let text = full.map_or_else(|| value.preview.clone(), |full| full.preview);
+    let id = message.id.clone();
+    let block = (!text.trim().is_empty()).then(|| {
+        let text = text.into();
+        match message.kind {
+            ItemKind::UserMessage => Block::Prompt { id, from, text },
+            _ => Block::Reply { id, text },
         }
-        _ => present(&report.result),
-    }
+    });
+    Some((block, complete))
 }
 
-fn report_page(report: &Subagent, conversation: bool) -> Page {
-    let mut page = Page {
-        title: report.title.clone(),
-        subtitle: super::list::state_name(report.state).into(),
-        code: true,
-        ..Default::default()
-    };
-    let model = present(&report.model);
-    let effort = present(&report.effort);
-    let role = present(&report.role).filter(|_| report.origin != Some(SubagentOrigin::Delegated));
-    page.message(
-        [
-            present(&report.provider),
-            model,
-            effort,
-            role,
-            (model.is_none() && effort.is_none()).then_some("Not reported"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · "),
-    );
-    for (heading, text) in [
-        ("Brief", present(&report.brief).filter(|_| !conversation)),
-        (
-            "Progress",
-            present(&report.last_message)
-                .filter(|_| !conversation && report.state == SubagentState::Running),
-        ),
-        ("Result", result(report).filter(|_| !conversation)),
-        ("Failure", present(&report.failure)),
-    ] {
-        if let Some(text) = text {
-            page.rows.push(Row::new(heading, Style::Heading));
-            lines(&mut page, text);
-        }
-    }
-    page
-}
-
-fn speaker(message: &HistoryItem, parent: Option<&str>) -> Option<&'static str> {
+/// Who a prompt is from, if not from the user. None for what is not a message.
+fn sender(message: &HistoryItem, parent: Option<&str>) -> Option<Option<&'static str>> {
     match message.kind {
-        ItemKind::AssistantMessage => Some("Assistant"),
-        ItemKind::UserMessage => Some(match message.sender_session_id.as_deref() {
-            None => "User",
-            Some(sender) if Some(sender) == parent => "From parent session",
-            Some(_) => "From another session",
-        }),
+        ItemKind::AssistantMessage => Some(None),
+        ItemKind::UserMessage => Some(message.sender_session_id.as_deref().map(|sender| {
+            if Some(sender) == parent {
+                "From parent session"
+            } else {
+                "From another session"
+            }
+        })),
         _ => None,
     }
 }
 
-pub(super) fn provider_page(report: &Subagent, items: &[HistoryItem]) -> Page {
-    let mut page = report_page(report, false);
-    let mut visible = items
-        .iter()
-        .filter(|item| item.kind != ItemKind::Reasoning)
-        .peekable();
-    if visible.peek().is_some() {
-        page.rows.push(Row::new("Activity", Style::Heading));
-        for item in visible {
-            activity_item(&mut page, item);
-        }
-    } else if page.rows.len() == 1 {
-        page.message("No output available.");
-    }
-    page
+/// What a provider's own subagent did, which its parent's Session keeps.
+pub(super) fn provider_page(
+    engine: &LocalWorkspace,
+    parent: &str,
+    epoch: &str,
+    child: &HistoryItem,
+    items: Vec<HistoryItem>,
+) -> Result<Page, String> {
+    let standing = standing(engine, parent, epoch, child)?;
+    let child = child.subagent.as_ref().ok_or("Subagent unavailable.")?;
+    let active = child.state == SubagentState::Running;
+    let source = (epoch, parent);
+    let work = provider_work(items, active, |item| said(engine, source, item, None));
+    Ok(Page {
+        title: child.title.clone(),
+        subtitle: state_name(child.state).into(),
+        report: Some(Report::new(standing, child, source, work, false)),
+        ..Default::default()
+    })
 }
 
-fn activity_item(page: &mut Page, item: &HistoryItem) {
-    if let Some(heading) = speaker(item, None) {
-        page.rows.push(Row::new(heading, Style::Heading));
+fn provider_work(
+    items: Vec<HistoryItem>,
+    active: bool,
+    said: impl Fn(&HistoryItem) -> Option<(Option<Block>, bool)>,
+) -> Vec<Block> {
+    let mut work = Vec::new();
+    for item in items {
+        if tool_run::call(&item) {
+            add_call(&mut work, item, active);
+        } else if let Some((block, whole)) = said(&item) {
+            work.extend(block);
+            if !whole {
+                work.push(Block::Note(
+                    "Only the start of this message is shown.".into(),
+                ));
+            }
+        }
     }
-    let text = item.work.as_ref().map_or(&item.text, |w| &w.title);
-    lines(page, &text.preview);
-    if !text.complete {
-        page.message("Preview only.");
-    }
+    work
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn report() -> Subagent {
-        serde_json::from_value(json!({
-            "title": "Review", "state": "running", "startedAtMs": 0,
-            "role": "Reviewer", "progress": "private tool marker",
-            "lastMessage": "Public update"
-        }))
-        .unwrap()
-    }
 
     fn message(kind: ItemKind, text: &str) -> HistoryItem {
         serde_json::from_value(json!({
@@ -343,69 +334,35 @@ mod tests {
     }
 
     #[test]
-    fn provider_activity_excludes_reasoning_from_display_and_copy_rows() {
-        let page = provider_page(
-            &report(),
-            &[
-                message(ItemKind::Reasoning, "hidden sentinel"),
-                message(ItemKind::AssistantMessage, "Visible reply"),
-            ],
-        );
-        assert!(page.rows.iter().any(|r| r.text == "Visible reply"));
-        assert!(page.rows.iter().any(|r| r.text.contains("Reviewer")));
-        assert!(
-            !page
-                .rows
-                .iter()
-                .any(|r| r.text.contains("hidden sentinel")
-                    || r.text.contains("private tool marker"))
-        );
-    }
-
-    #[test]
-    fn delegated_update_becomes_a_result_only_on_success() {
-        let mut child = report();
-        child.origin = Some(SubagentOrigin::Delegated);
-        let page = report_page(&child, false);
-        assert!(
-            page.rows
-                .windows(2)
-                .any(|pair| pair[0].text == "Progress" && pair[1].text == "Public update")
-        );
-        assert!(
-            !page
-                .rows
-                .iter()
-                .any(|r| r.text == "Result" || r.text.contains("Reviewer"))
-        );
-        child.state = SubagentState::Failed;
-        assert!(
-            !report_page(&child, false)
-                .rows
-                .iter()
-                .any(|r| r.text == "Result")
-        );
-        child.state = SubagentState::Completed;
-        assert!(
-            report_page(&child, false)
-                .rows
-                .windows(2)
-                .any(|pair| pair[0].text == "Result" && pair[1].text == "Public update")
-        );
+    fn reasoning_never_reaches_the_page_of_a_subagent() {
+        let folder = tempfile::tempdir().unwrap();
+        let engine = LocalWorkspace::fixture(folder.path());
+        let items = vec![
+            message(ItemKind::Reasoning, "hidden sentinel"),
+            message(ItemKind::AssistantMessage, "Visible reply"),
+        ];
+        let work = provider_work(items, false, |item| {
+            said(&engine, ("epoch", "s"), item, None)
+        });
+        let reply = Block::Reply {
+            id: "Visible reply".into(),
+            text: "Visible reply".into(),
+        };
+        assert_eq!(work, [reply]);
     }
 
     #[test]
     fn sent_prompts_are_not_attributed_to_the_user() {
         let mut prompt = message(ItemKind::UserMessage, "Follow up");
-        assert_eq!(speaker(&prompt, Some("parent")), Some("User"));
+        assert_eq!(sender(&prompt, Some("parent")), Some(None));
         prompt.sender_session_id = Some("parent".into());
         assert_eq!(
-            speaker(&prompt, Some("parent")),
-            Some("From parent session")
+            sender(&prompt, Some("parent")),
+            Some(Some("From parent session"))
         );
         assert_eq!(
-            speaker(&prompt, Some("other")),
-            Some("From another session")
+            sender(&prompt, Some("other")),
+            Some(Some("From another session"))
         );
     }
 }

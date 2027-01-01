@@ -252,6 +252,9 @@ The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail h
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
 So is `severalAfterTurn`: running children in one folded group and the
 unfinished task list last, after the Turn (requested 2026-12-22).
+The native page follows `delegatedChild`, `splitPanelSettled` and
+`splitPanelAfterTurn` in source (owner's request of 2027-01-02, after it had shown
+plain lines of code). It has not been compared in the app.
 
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an

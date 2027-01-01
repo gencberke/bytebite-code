@@ -249,14 +249,8 @@ pub(super) fn pane_scene_place(session: bool, room: f32, beside: bool) -> Place 
     }
 }
 
-// The conversation has its own base step. Reading prose is one pixel
-// larger, and code keeps the configured monospace size (main.css).
 fn transcript(p: Palette) -> Palette {
-    Palette {
-        ui_size: p.chat_size,
-        chat_size: p.chat_size + 1.,
-        ..p
-    }
+    p.transcript()
 }
 
 fn answer<'a>(turn: &'a TurnOverview, items: &'a [HistoryItem]) -> Option<&'a HistoryItem> {
