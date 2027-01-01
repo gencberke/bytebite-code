@@ -35,15 +35,27 @@ pub(super) fn trigger_label(tasks: usize, children: usize) -> String {
     label
 }
 
-/// The details and the space on both sides of them. The conversation moves
-/// that far to the left and is centered in what remains.
-pub(super) const ROOM: f32 = 320.;
+/// The details and the space on both sides of them.
+const ROOM: f32 = 320.;
 const WIDTH: f32 = 288.;
+/// The transcript's column, and the same with its turn marks.
+const TEXT: f32 = conversation::COLUMN + 24.;
+const MARKED: f32 = conversation::COLUMN + 96.;
 
 /// Whether a pane has room for the details beside its conversation. In a
 /// narrower one they lie over it.
 pub(super) fn stands_beside(width: f32) -> bool {
-    width >= ROOM + 512.
+    width >= TEXT + ROOM
+}
+
+/// What stays free at the left and at the right of the conversation. It moves
+/// into the free space at its left, and no further than the details need. It
+/// never gets narrower for them: without that space they lie over it.
+pub(super) fn margins(width: f32) -> (f32, f32) {
+    (
+        (width - ROOM - MARKED).clamp(0., ROOM),
+        (width - TEXT).clamp(0., ROOM),
+    )
 }
 
 /// What the pane around the card passes in.
@@ -1344,5 +1356,26 @@ mod window_tests {
             });
             assert!(shown.read(|this, cx| !this.details.as_ref().unwrap().read(cx).supplied));
         });
+    }
+}
+
+#[cfg(test)]
+mod margin_tests {
+    use super::{ROOM, TEXT, margins, stands_beside};
+
+    #[::core::prelude::v1::test]
+    fn the_details_never_narrow_the_text_or_make_it_jump() {
+        let mut last: Option<(f32, f32)> = None;
+        for width in (240..2000).map(|width| width as f32) {
+            let (left, right) = margins(width);
+            assert!(width - left - right >= width.min(TEXT));
+            assert_eq!(stands_beside(width), right == ROOM);
+            if let Some(last) = last {
+                assert!((left - last.0).abs() <= 1. && (right - last.1).abs() <= 1.);
+            }
+            last = Some((left, right));
+        }
+        // A wide pane keeps the conversation in its middle.
+        assert_eq!(margins(1600.), (ROOM, ROOM));
     }
 }

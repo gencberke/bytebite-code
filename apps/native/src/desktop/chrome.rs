@@ -1037,8 +1037,10 @@ impl Desktop {
         if !replaces {
             let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
             let beside = card.is_some_and(|card| card.beside);
-            let inset = if beside { details::ROOM } else { 0. };
-            let room = width - right - rail - inset;
+            let (before, after) = card.map_or((0., 0.), |card| details::margins(card.width));
+            let room = width - right - rail - before - after;
+            // The scene counts the middle of the text from the pane's left edge.
+            let scene_room = room + before * 2.;
             let scene = session && cx.global::<Appearance>().preferences.scene_in_sessions;
             let active_pane = key == self.state(cx).focused_tab();
             let view = if let Some(reader) = self.reader_for(key) {
@@ -1076,7 +1078,7 @@ impl Desktop {
                     el.child(
                         SceneBackdrop::new(
                             &self.scene,
-                            conversation::pane_scene_place(true, room, beside),
+                            conversation::pane_scene_place(true, scene_room, beside),
                         )
                         .in_use(active_pane),
                     )
@@ -1128,7 +1130,14 @@ impl Desktop {
                     }
                 }))
                 // The scene goes on behind the card. Only the conversation moves aside.
-                .child(column().flex_1().min_h_0().mr(px(inset)).child(view));
+                .child(
+                    column()
+                        .flex_1()
+                        .min_h_0()
+                        .ml(px(before))
+                        .mr(px(after))
+                        .child(view),
+                );
             // Only a single pane shares its title bar with the panel.
             body = body.child(
                 column()

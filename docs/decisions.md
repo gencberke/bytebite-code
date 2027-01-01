@@ -2478,11 +2478,10 @@ surface, most of all in a translucent window.
 
 - Beside the conversation the details have no fill, edge or shadow of their own.
   They stand on the main frame, so they follow every Transparency level.
-- The conversation always moves left for them and is centered in the remaining
-  width, also in a wide window.
+- The conversation moves left only into free space and never gets narrower for
+  them, so the side panel can be sized freely while they are open.
 - A conversation scene is as quiet behind them as behind the text.
-- In a pane too narrow for both they still lie over the conversation, on an
-  opaque card.
+- In a pane too narrow for both they lie over the conversation, on an opaque card.
 - New tab in the side panel offers Files, Subagents and Side chat, centered. The
   Changes row goes, because Files holds the uncommitted work
   ([D-109](#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)).

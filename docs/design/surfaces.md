@@ -20,8 +20,8 @@ The Session inspector names the environment for both local and remote work.
 It is a card in the corner of the pane that stays open until its button or
 Escape closes it, and follows the Session of the active pane
 ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).
-The conversation moves left for it and is centered in the remaining width; in a
-pane too narrow for both it lies over the conversation as an opaque card. Workspace, Subagents, Background tasks, Side chat,
+The conversation moves left into free space for it, but never gets narrower; in
+a pane too narrow for both it lies over the conversation as an opaque card. Workspace, Subagents, Background tasks, Side chat,
 Attachments and Model follow each other with one row shape, and an empty one is
 left out. Finished subagents and tasks and a long list of attachments fold to
 one row. Beside the conversation it stands on the main frame without a surface
