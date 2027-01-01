@@ -1,5 +1,8 @@
 //! The same appearance preferences drive the frame, input controls and the
 //! document renderer. Resolve platform fonts only when the choices change.
+#[cfg(target_os = "macos")]
+mod material;
+
 use crate::theme::{self, Palette};
 use bytebite_code_contracts::{
     AppearancePreferences, CodeFont, ConversationFont, InterfaceFont, Translucency,
@@ -20,9 +23,52 @@ pub struct Appearance {
     pub composer_opacity: f32,
     installed: bool,
     dark: Option<bool>,
+    #[cfg(target_os = "macos")]
+    material: Option<material::Material>,
 }
 
 impl Global for Appearance {}
+
+/// Behind the conversation, its panel and the full pages. The beta lays a thin
+/// coat of the panel color over a window tinted like the sidebar. One fill with
+/// the same color and opacity saves drawing the window twice.
+pub fn surface(cx: &App) -> Hsla {
+    let style = cx.global::<Appearance>();
+    coats(
+        style.palette.sidebar,
+        style.sidebar_opacity,
+        style.palette.background,
+        style.surface_opacity,
+    )
+}
+
+/// What a page paints on a surface. It repeats an opaque surface, and would
+/// hide the window material behind a translucent one.
+pub fn page(cx: &App) -> Hsla {
+    let style = cx.global::<Appearance>();
+    if style.surface_opacity < 1. {
+        transparent_black()
+    } else {
+        style.palette.background
+    }
+}
+
+/// The color of `top` painted over `tint`, where both together cover `reach`.
+fn coats(tint: Hsla, tint_opacity: f32, top: Hsla, reach: f32) -> Hsla {
+    if tint_opacity >= 1. || reach >= 1. {
+        return top;
+    }
+    let share = (reach - tint_opacity) / (1. - tint_opacity) / reach;
+    let (tint, top) = (tint.to_rgb(), top.to_rgb());
+    let mix = |a: f32, b: f32| a * share + b * (1. - share);
+    Rgba {
+        r: mix(top.r, tint.r),
+        g: mix(top.g, tint.g),
+        b: mix(top.b, tint.b),
+        a: reach,
+    }
+    .into()
+}
 
 impl Palette {
     pub fn current(cx: &App) -> Self {
@@ -44,6 +90,8 @@ impl Appearance {
             composer_opacity: 1.,
             installed: false,
             dark: None,
+            #[cfg(target_os = "macos")]
+            material: None,
         }
     }
 
@@ -121,15 +169,24 @@ impl Appearance {
             // The beta scrim behind dialogs and sheets.
             t.colors.overlay = black().opacity(if p.dark { 0.56 } else { 0.36 });
         });
-        let material = if value.translucency == Translucency::Off {
-            WindowBackgroundAppearance::Opaque
-        } else if cfg!(target_os = "macos") {
-            WindowBackgroundAppearance::Blurred
-        } else {
-            WindowBackgroundAppearance::Transparent
-        };
+        let translucent = value.translucency != Translucency::Off;
         if self.dark.is_none() || self.preferences.translucency != value.translucency {
-            window.set_background_appearance(material);
+            window.set_background_appearance(if translucent {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if !translucent {
+                self.material = None;
+            } else if self.material.is_none() {
+                self.material = material::Material::new(window);
+            }
+            if let Some(material) = &self.material {
+                material.follow(p.dark);
+            }
         }
         (
             self.sidebar_opacity,

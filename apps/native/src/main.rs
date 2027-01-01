@@ -30,7 +30,6 @@ use gpui::{
     App, AppContext, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowOptions, actions, point,
     px, size,
 };
-use gpui_component::Root;
 use host::Host;
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
@@ -381,7 +380,7 @@ fn main() -> anyhow::Result<()> {
                 let _ = close.update(cx, |this, cx| this.request_close(false, window, cx));
                 false
             });
-            cx.new(|cx| Root::new(desktop, window, cx))
+            cx.new(|cx| Desktop::root(desktop, window, cx))
         });
         cx.spawn(async move |cx| match opening.await {
             Ok(window) => {

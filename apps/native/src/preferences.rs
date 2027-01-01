@@ -871,7 +871,11 @@ impl Render for Preferences {
             .flex()
             .flex_col()
             .min_h_0()
-            .bg(p.panel)
+            .bg(if self.onboarding {
+                p.panel
+            } else {
+                crate::appearance::page(cx)
+            })
             .when(self.onboarding, |panel| panel.rounded(px(16.)))
             .text_color(p.foreground)
             .text_size(px(p.ui_size))

@@ -23,7 +23,7 @@ impl Render for Terminal {
                 el.track_focus(&self.focus)
             })
             .p_3()
-            .bg(p.panel)
+            .bg(crate::appearance::page(cx))
             .text_color(p.foreground)
             .text_size(px(p.ui_size))
             .child(

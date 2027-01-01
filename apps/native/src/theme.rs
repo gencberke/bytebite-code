@@ -273,6 +273,11 @@ impl Palette {
             f32::from(preferences.code_font_size),
             preferences.motion,
         );
+        if preferences.translucency != bytebite_code_contracts::Translucency::Off {
+            // `--theme-quiet-glass-mix`: text over the window material needs
+            // more contrast.
+            palette.muted = opaque(quiet(&colors, preferences.contrast, 0.76));
+        }
         if cfg!(target_os = "macos")
             && matches!(
                 preferences.translucency,
@@ -317,12 +322,6 @@ impl Palette {
             }
         });
 
-        // `--theme-quiet-mix`: 58 + 30 × share on dark surfaces, 63 + 25 × share³ on light.
-        let quiet = if dark {
-            58.0 + 30.0 * share
-        } else {
-            63.0 + 25.0 * share.powi(3)
-        };
         // `--theme-line-mix`: 5 + 9 × share on dark surfaces, 8 + 12 × share on light.
         let line = if dark {
             5.0 + 9.0 * share
@@ -361,7 +360,7 @@ impl Palette {
                 background
             }),
             foreground: opaque(foreground),
-            muted: opaque(mix_oklab(foreground, quiet / 100.0, background)),
+            muted: opaque(quiet(colors, contrast, 0.0)),
             border: wash(line as f32 / 100.0),
             hover: wash(if dark { 0.10 } else { 0.07 }),
             selected: wash(if dark { 0.10 } else { 0.08 }),
@@ -681,6 +680,18 @@ fn mix_srgb(a: Rgb, weight_a: f64, b: Rgb) -> Rgb {
         (a[1] * weight_a + b[1] * weight_b).clamp(0.0, 1.0),
         (a[2] * weight_a + b[2] * weight_b).clamp(0.0, 1.0),
     ]
+}
+
+/// Secondary text, `--theme-quiet-mix`: 58 + 30 × share on dark surfaces,
+/// 63 + 25 × share³ on light, and no less than `least`.
+fn quiet(colors: &ResolvedColors, contrast: u8, least: f64) -> Rgb {
+    let share = f64::from(contrast.min(100)) / 100.0;
+    let mix = if colors.tone() == Tone::Dark {
+        0.58 + 0.3 * share
+    } else {
+        0.63 + 0.25 * share.powi(3)
+    };
+    mix_oklab(colors.text, mix.max(least), colors.background)
 }
 
 /// `color-mix(in oklab, a weight_a, b)` for opaque colors.

@@ -812,6 +812,16 @@ impl Desktop {
         .detach();
     }
 
+    /// The component library fills the window with an opaque color, which would
+    /// cover the window material. The desktop paints every surface itself.
+    pub(crate) fn root(
+        desktop: Entity<Self>,
+        window: &mut Window,
+        cx: &mut Context<gpui_component::Root>,
+    ) -> gpui_component::Root {
+        gpui_component::Root::new(desktop, window, cx).bg(transparent_black())
+    }
+
     fn watch_window(window: &mut Window, cx: &mut Cx) {
         display_rate::follow(window);
         cx.observe_window_bounds(window, |this, window, cx| {

@@ -1072,9 +1072,7 @@ impl Desktop {
             }
             refresh = self.sidebar.read(cx).sidebar_state.refresh;
         }
-        let surface = p
-            .background
-            .opacity(cx.global::<Appearance>().surface_opacity);
+        let surface = bytebite_code_native::appearance::surface(cx);
         let mut main = row()
             .w_full()
             .flex_1()

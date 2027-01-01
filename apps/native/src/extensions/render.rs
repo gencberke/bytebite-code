@@ -898,7 +898,7 @@ impl Render for Extensions {
             .min_w_0()
             .flex()
             .flex_col()
-            .bg(p.background)
+            .bg(crate::appearance::page(cx))
             .text_color(p.foreground)
             .text_size(px(p.ui_size))
             .font_weight(FontWeight::NORMAL)

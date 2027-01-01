@@ -330,7 +330,6 @@ impl Render for Files {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .bg(p.panel)
                         .overflow_hidden()
                         .child(list),
                 )

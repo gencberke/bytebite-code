@@ -316,7 +316,7 @@ impl Render for PeerView {
             .flex_col()
             .min_h_0()
             .min_w_0()
-            .bg(p.background)
+            .bg(crate::appearance::page(cx))
             .text_size(px(p.ui_size))
             .text_color(p.foreground)
             .relative()

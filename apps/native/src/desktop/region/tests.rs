@@ -69,7 +69,7 @@ impl Shown {
                     Desktop::new(Arc::new(host), messages, remote, stream, layout, window, cx)
                 });
                 desktop = Some(view.clone());
-                cx.new(|cx| Root::new(view, window, cx))
+                cx.new(|cx| Desktop::root(view, window, cx))
             })
             .unwrap();
         let mut shown = Self {
@@ -617,5 +617,49 @@ fn a_kept_frame_equals_a_full_one() {
         shown.matches_a_full_frame("extensions");
         shown.act(|this, window, cx| this.show_settings(false, window, cx));
         shown.matches_a_full_frame("settings");
+    });
+}
+
+#[test]
+fn a_translucent_window_shows_what_is_behind_it() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child("desktop::region::tests::a_translucent_window_shows_what_is_behind_it");
+    }
+    child(|shown| {
+        shown.event(json!({
+            "kind":"settingChanged",
+            "setting":{"key":"appearance","value":{
+                "motion":"reduced","mode":"light","translucency":"medium"
+            }}
+        }));
+        let p = shown.read(|_, cx| Palette::current(cx));
+        let (sidebar, panel) = (p.sidebar.to_rgb(), p.background.to_rgb());
+        // The test window has black behind it. The material shows through 40%
+        // of the sidebar and a quarter of the conversation, on macOS.
+        let tint = [sidebar.r, sidebar.g, sidebar.b].map(|c| c * 0.6);
+        let top = [panel.r, panel.g, panel.b];
+        let conversation = [0, 1, 2].map(|i| top[i] * 0.375 + tint[i] * 0.625);
+        let look = |shown: &mut Shown, what: &str| {
+            let picture = shown.cx.capture_screenshot(shown.window.into()).unwrap();
+            let scale = picture.width() / 1200;
+            for (place, x, expected) in [("sidebar", 3, tint), ("surface", 1197, conversation)] {
+                let pixel = picture.get_pixel(x * scale, 500 * scale);
+                for (shown, expected) in pixel.0.iter().zip(expected) {
+                    let expected = expected * 255.;
+                    assert!(
+                        (f32::from(*shown) - expected).abs() <= 2.,
+                        "{what}, {place}: {pixel:?} and not {expected}"
+                    );
+                }
+            }
+        };
+        look(shown, "conversation");
+        shown.act(|this, window, cx| {
+            this.show_inspector = true;
+            this.sync_surface(window, cx);
+        });
+        look(shown, "panel");
+        shown.act(|this, window, cx| this.show_settings(false, window, cx));
+        look(shown, "settings");
     });
 }

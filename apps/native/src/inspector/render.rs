@@ -528,7 +528,7 @@ impl Render for Inspector {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(p.panel)
+            .bg(crate::appearance::page(cx))
             .text_size(px((p.ui_size - 1.).max(11.)))
             .text_color(p.foreground)
             .border_l_1()

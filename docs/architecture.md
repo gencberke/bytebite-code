@@ -128,6 +128,12 @@ three drawables. With two, the main thread waited up to a display refresh for
 one in a tenth of the frames, and lowering the count on a layer in use returned
 no memory in our test.
 
+On macOS a translucent window draws over the system's sidebar material, which
+the app places below GPUI's view (`appearance/material.rs`). GPUI's own blurred
+background takes the tint out of that material. The root view paints nothing,
+because an opaque fill there hides the material, and each surface adds the coat
+that `appearance::surface` or `appearance::page` names.
+
 When upgrading, start from the published crates, replay both patches, review
 the [notices](../THIRD_PARTY_NOTICES.md) and run the scene and region tests.
 Drop each patch when upstream GPUI offers the same.

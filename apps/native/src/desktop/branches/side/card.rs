@@ -80,7 +80,7 @@ impl Desktop {
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .bg(p.background)
+            .bg(bytebite_code_native::appearance::page(cx))
             .font_family(cx.global::<Appearance>().conversation.clone());
         if let Some(focus) = self.branches.cards.focus.get(&parent) {
             card = card.track_focus(focus);
