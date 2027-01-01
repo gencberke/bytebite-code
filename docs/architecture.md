@@ -96,7 +96,9 @@ notifies its view as before.
 The same patch closes two gaps of `ViewElement::cached`. A view that keeps its
 last frame now also keeps its accessibility nodes, actions and focus, and its
 window control hitboxes, so a screen reader or window manager does not turn
-kept frames off. `Scene::backdrop` names the color that most of a frame ends
+kept frames off. A shadow's blur radius means what it does in CSS. Upstream
+hands it to the shader as the standard deviation, twice as soft and with
+about twice the area to draw. `Scene::backdrop` names the color that most of a frame ends
 up in and the quads that only paint it over itself.
 
 Cargo also uses the published `gpui_platform_apple` 0.3.0 from

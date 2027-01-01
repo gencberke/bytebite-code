@@ -218,12 +218,7 @@ impl Conversation {
         let read_only = self.composer_read_only(cx);
         let keys = self.delivery_keys(cx);
         let mut body = composer_frame(cx)
-            .when(self.in_use, |frame| {
-                let frame = frame.border_color(p.ring.opacity(0.7));
-                // A shadow also lies below its card, and glass would show it.
-                let solid = cx.global::<Appearance>().composer_opacity >= 1.;
-                frame.when(solid, |frame| frame.shadow(p.lifted_shadow()))
-            })
+            .when(self.in_use, |frame| frame.border_color(p.ring.opacity(0.7)))
             .children(self.editor_notice(cx));
         // A queued message takes the frame. The Session's draft waits out of
         // it with its files, and the edit's own field owns Enter.
@@ -248,7 +243,7 @@ impl Conversation {
         }
         let outer = self.delivery_status(&keys, p, cx).children(queue);
         if edits {
-            return outer.child(body.child(tools));
+            return outer.child(self.lifted(body.child(tools), p, cx));
         }
         if self.controls.dropping {
             body = body.border_color(p.accent).child(
@@ -257,7 +252,48 @@ impl Conversation {
                     .px(px(8.)),
             );
         }
-        self.reference_target(outer.child(body.child(tools)), cx)
+        let card = self.lifted(body.child(tools), p, cx);
+        self.reference_target(outer.child(card), cx)
+    }
+
+    /// The shadow of the card in use. Every frame of the scene behind a new
+    /// session draws it again, so only what the card leaves visible is drawn.
+    fn lifted(&self, card: Div, p: Palette, cx: &App) -> Div {
+        // Glass would show the shadow's part below the card's round corners.
+        if !self.in_use || cx.global::<Appearance>().composer_opacity < 1. {
+            return card;
+        }
+        let shadow = canvas(
+            |_, _, _| (),
+            move |card, _, window, _| {
+                let shadows = p.lifted_shadow();
+                // Farther out the cast shadow changes no color by half a step.
+                let all =
+                    Bounds::new(card.origin + point(px(0.), px(12.)), card.size).dilate(px(27.));
+                // Lies within the round corners, whose radius is 23.
+                let hidden = card.dilate(px(-8.));
+                let sides = [
+                    Bounds::from_corners(all.origin, point(all.right(), hidden.top())),
+                    Bounds::from_corners(point(all.left(), hidden.bottom()), all.bottom_right()),
+                    Bounds::from_corners(
+                        point(all.left(), hidden.top()),
+                        point(hidden.left(), hidden.bottom()),
+                    ),
+                    Bounds::from_corners(
+                        point(hidden.right(), hidden.top()),
+                        point(all.right(), hidden.bottom()),
+                    ),
+                ];
+                for bounds in sides {
+                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                        window.paint_drop_shadows(card, px(23.).into(), &shadows)
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        div().relative().w_full().child(shadow).child(card)
     }
 
     fn has_message(&self) -> bool {

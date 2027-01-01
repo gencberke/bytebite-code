@@ -5404,7 +5404,8 @@ impl Window {
             if shape_bounds.is_empty() {
                 continue;
             }
-            let blur_radius = shadow.blur_radius.scale(scale_factor);
+            // The shaders take the standard deviation: half of the radius, as in CSS.
+            let blur_radius = shadow.blur_radius.scale(scale_factor * 0.5);
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
@@ -5453,7 +5454,7 @@ impl Window {
             };
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
-                blur_radius: shadow.blur_radius.scale(scale_factor),
+                blur_radius: shadow.blur_radius.scale(scale_factor * 0.5),
                 bounds: element_bounds,
                 content_mask,
                 corner_radii: element_corner_radii,

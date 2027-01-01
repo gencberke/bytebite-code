@@ -5,7 +5,9 @@ again without drawing a view. `Scene::backdrop` names the color a renderer can
 clear a frame to and the quads that then need no painting. A cached view that
 keeps its last frame also keeps its accessibility nodes, actions and focus and
 its window control hitboxes. `Window::set_fixed_display_rate` stops frames from
-being shown again after fast input on a display that can't slow down. To upgrade, unpack the new crate over
+being shown again after fast input on a display that can't slow down. A
+shadow's blur radius means the same as in CSS, where the shaders got twice the
+spread. To upgrade, unpack the new crate over
 `vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
@@ -1541,3 +1543,22 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
+@@ -5377,7 +5404,8 @@
+             if shape_bounds.is_empty() {
+                 continue;
+             }
+-            let blur_radius = shadow.blur_radius.scale(scale_factor);
++            // The shaders take the standard deviation: half of the radius, as in CSS.
++            let blur_radius = shadow.blur_radius.scale(scale_factor * 0.5);
+             self.next_frame.scene.insert_primitive(Shadow {
+                 order: 0,
+                 blur_radius,
+@@ -5426,7 +5454,7 @@
+             };
+             self.next_frame.scene.insert_primitive(Shadow {
+                 order: 0,
+-                blur_radius: shadow.blur_radius.scale(scale_factor),
++                blur_radius: shadow.blur_radius.scale(scale_factor * 0.5),
+                 bounds: element_bounds,
+                 content_mask,
+                 corner_radii: element_corner_radii,
