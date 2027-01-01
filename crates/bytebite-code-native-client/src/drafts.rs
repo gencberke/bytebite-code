@@ -364,6 +364,7 @@ impl DraftStore {
 
     /// How many local drafts hold something, and how many messages wait for an
     /// answer.
+    #[cfg(feature = "transfer")]
     pub(crate) fn unsent(&self) -> Result<(usize, usize), String> {
         let mut rows = self
             .db
