@@ -46,6 +46,9 @@ struct TrayList {
     groups: std::cell::RefCell<Vec<Group>>,
 }
 
+/// A guess for the rows that were not drawn yet, so a scroll can reach them.
+const ROW_HEIGHT: Pixels = px(32.);
+
 impl TrayList {
     fn sync(&self, next: &[Group], count: usize) -> ListState {
         let mut old = self.groups.borrow_mut();
@@ -66,6 +69,7 @@ impl TrayList {
                 first = end;
             }
             self.state.splice(0..self.state.item_count(), count);
+            let _ = self.state.clone().with_uniform_item_height(ROW_HEIGHT);
             if top.item_ix < count {
                 self.state.scroll_to(top);
             }
@@ -392,7 +396,8 @@ impl Sidebar {
             .max(60.);
             let state = window
                 .use_keyed_state("archived-list", cx, |_, _| TrayList {
-                    state: ListState::new(count, ListAlignment::Top, px(160.)),
+                    state: ListState::new(count, ListAlignment::Top, px(160.))
+                        .with_uniform_item_height(ROW_HEIGHT),
                     groups: std::cell::RefCell::new(groups.clone()),
                 })
                 .read(cx)

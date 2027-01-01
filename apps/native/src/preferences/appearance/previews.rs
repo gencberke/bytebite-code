@@ -177,7 +177,9 @@ impl Preferences {
             .when(index < 2 && (first || compact || project), |row| {
                 row.child(status())
             })
-            .when(bottom && compact, |row| row.child(mark()));
+            .when(bottom && matches!(layout, "compact" | "details"), |row| {
+                row.child(mark())
+            });
         let detail = div()
             .flex()
             .w_full()
@@ -198,7 +200,7 @@ impl Preferences {
             .when(!first, |d| d.child(div().flex_1()))
             .child(meta().child(example.age))
             .when(index < 2 && !first, |row| row.child(status()))
-            .when(bottom && !compact, |row| row.child(mark()));
+            .when(bottom && first, |row| row.child(mark()));
         let body = div()
             .flex()
             .flex_col()
@@ -220,9 +222,15 @@ impl Preferences {
             .child(title)
             .when(layout == "reply", |row| {
                 row.child(
-                    meta()
+                    div()
+                        .flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8. * scale))
                         .pl(px(if bottom { 0. } else { 22. * scale }))
-                        .child(example.reply),
+                        .child(meta().flex_1().child(example.reply))
+                        .when(bottom, |row| row.child(mark())),
                 )
             })
     }

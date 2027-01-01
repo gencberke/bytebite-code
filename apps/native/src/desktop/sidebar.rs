@@ -177,13 +177,22 @@ impl Render for SessionRows {
         }) else {
             return div().into_any_element();
         };
-        list(state, move |index, window, cx| {
-            sidebar
-                .update(cx, |view, cx| view.sidebar_row(index, window, cx))
-                .unwrap_or_else(|_| div().into_any_element())
-        })
-        .size_full()
-        .into_any_element()
+        // The list draws in this view, so the bar that moves it does too. It
+        // stands in the margin beside the rows.
+        div()
+            .relative()
+            .size_full()
+            .pr(px(8.))
+            .child(
+                list(state.clone(), move |index, window, cx| {
+                    sidebar
+                        .update(cx, |view, cx| view.sidebar_row(index, window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .size_full(),
+            )
+            .vertical_scrollbar(&state)
+            .into_any_element()
     }
 }
 
@@ -244,6 +253,7 @@ use serde_json::{Value, json};
 
 use activity::SIDEBAR_SETTING_KEY as SIDEBAR;
 use fading_line::fading_line;
+use gpui_component::scroll::ScrollableElement as _;
 const INITIAL: usize = 5;
 const PAGE: usize = 25;
 
@@ -276,7 +286,25 @@ pub(super) enum Row {
     Empty,
 }
 
+/// Between a Session and the row below it.
+const SESSION_GAP: Pixels = px(2.);
+
+fn session_height(layout: &str) -> Pixels {
+    px(match layout {
+        "compact" => 32.,
+        "reply" => 68.,
+        _ => 49.,
+    })
+}
+
 impl Row {
+    fn session_height(&self) -> Option<Pixels> {
+        match self {
+            Self::Session { layout, .. } => Some(session_height(layout)),
+            _ => None,
+        }
+    }
+
     /// The same line of the list, whatever it says now.
     fn is(&self, other: &Self) -> bool {
         match (self, other) {
@@ -368,6 +396,12 @@ fn replace_rows(list: &ListState, old: &[Row], new: &[Row]) -> bool {
     let resized = old.len() != new.len();
     if resized {
         list.splice(range, count);
+        // A row without a height counts as none. The list would end a little
+        // below the view, and a quick scroll would stop there in every frame.
+        // Every row gets its own height once it is drawn.
+        if let Some(height) = new.iter().find_map(Row::session_height) {
+            let _ = list.clone().with_uniform_item_height(height + SESSION_GAP);
+        }
     } else {
         list.remeasure_items(range);
     }
@@ -1144,7 +1178,7 @@ impl Sidebar {
                 };
                 column()
                     .w_full()
-                    .pb(px(2.))
+                    .pb(SESSION_GAP)
                     .child(self.sidebar_session(
                         s,
                         owner,
@@ -1355,6 +1389,14 @@ impl Sidebar {
         } else {
             project.flex_1()
         };
+        let place = row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.))
+            .when(s.project_id.is_some(), |d| {
+                d.child(mark("folder", 14., secondary))
+            })
+            .child(place);
         let mut details = row().w_full().gap(px(8.)).child(place);
         let quick_archive = self.activity
             && !self.editing_session()
@@ -1408,8 +1450,43 @@ impl Sidebar {
         } else if self.activity || status.is_some() {
             title = title.child(end);
         }
+        let preview = match session_state(s, background) {
+            NeedsApproval | NeedsAnswer | Paused | Limited | Error => status.map(|mark| mark.label),
+            _ => s.latest_turn_preview.as_deref(),
+        }
+        .filter(|s| layout == "reply" && !s.trim().is_empty());
+        // The mark belongs to one line of a card: the title's when it leads and
+        // the last one when it trails. The other lines keep their whole width.
+        let leading = self.activity && !trailing && !compact;
+        let mut reply = preview.map(|preview| {
+            row()
+                .w_full()
+                .gap(px(8.))
+                .when(leading, |d| d.pl(px(24.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px((p.ui_size - 2.).max(10.)))
+                        .text_color(p.muted)
+                        .child(fading_line(preview.to_owned())),
+                )
+        });
+        if leading {
+            title = row().w_full().gap(px(8.)).child(harness()).child(title);
+            details = details.pl(px(24.));
+        } else if trailing && !compact {
+            if !details_first {
+                details = details.child(harness());
+            } else if let Some(line) = reply.take() {
+                reply = Some(line.child(harness()));
+            } else {
+                title = title.gap(px(8.)).child(harness());
+            }
+        }
         let mut lines = column()
             .flex_1()
+            .min_w_0()
             .gap(px(2.))
             .when(!self.activity && status.is_none(), |d| d.pr(px(22.)));
         lines = match layout {
@@ -1418,33 +1495,11 @@ impl Sidebar {
             _ => lines.child(details).child(title),
         };
         let mut menu_top = if details_first { 2. } else { 4. };
-        if layout == "reply" {
-            let preview = match session_state(s, background) {
-                NeedsApproval | NeedsAnswer | Paused | Limited | Error => {
-                    status.map(|mark| mark.label)
-                }
-                _ => s.latest_turn_preview.as_deref(),
-            };
-            if let Some(preview) = preview.filter(|s| !s.trim().is_empty()) {
-                lines = lines.child(
-                    div()
-                        .text_size(px((p.ui_size - 2.).max(10.)))
-                        .text_color(p.muted)
-                        .w_full()
-                        .child(fading_line(preview.to_owned())),
-                );
-            } else {
-                // Without its last line the two remaining lines are centered in the card.
-                menu_top += 9.;
-            }
+        if layout == "reply" && reply.is_none() {
+            // Without its last line the two remaining lines are centered in the card.
+            menu_top += 9.;
         }
-        let height = if compact {
-            32.
-        } else if layout == "reply" {
-            68.
-        } else {
-            49.
-        };
+        lines = lines.children(reply);
         let target = s.id.clone();
         let remote = owner.map(|o| (o.peer.clone(), o.snapshot.epoch.clone()));
         let mut control = action(control_id, label, p, cx, move |this, w, cx| {
@@ -1457,7 +1512,7 @@ impl Sidebar {
         .when(owner.is_none(), |d| {
             d.on_drag(navigation::TabDrag::Sidebar(s.id.clone()), chrome::tab_drag)
         })
-        .h(px(height))
+        .h(session_height(layout))
         .px(px(8.))
         .gap(px(8.))
         .min_w_0()
@@ -1465,10 +1520,8 @@ impl Sidebar {
         if !self.activity && !s.pinned && s.project_id.is_some() {
             control = control.pl(px(32.));
         }
-        control = if trailing && compact {
+        control = if trailing || leading {
             control.child(lines)
-        } else if trailing {
-            control.child(lines).child(harness().self_end().mb_1())
         } else {
             control.child(harness()).child(lines)
         };
@@ -1797,7 +1850,7 @@ impl repaint::Framed for Sidebar {
             .flex_1()
             .min_h_0()
             .child(head)
-            .child(column().flex_1().min_h_0().px(px(8.)).child(sessions))
+            .child(column().flex_1().min_h_0().pl(px(8.)).child(sessions))
             .when(
                 self.activity && (self.sidebar_state.empty || self.sidebar_state.hidden > 0),
                 |d| d.child(self.activity_notice(p, cx)),
@@ -1907,7 +1960,10 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::{INITIAL, Row, adjacent, followed, replace_rows, replaced, shelf};
-    use gpui::{ListAlignment, ListOffset, ListState, px};
+    use gpui::{
+        Context, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Render,
+        ScrollDelta, ScrollEvent, Styled, TestAppContext, Window, div, list, point, px, size,
+    };
 
     /// The rows that list these Sessions, where `snapshot` places them.
     fn listed(snapshot: &[&str], sections: &[(&str, &[&str])]) -> Vec<Row> {
@@ -1985,6 +2041,36 @@ mod tests {
         list.scroll_to(place(0, 0.));
         assert!(replace_rows(&list, &new, &old));
         assert_eq!(top(), (0, px(0.)));
+    }
+
+    struct Rows(ListState);
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(34.)).into_any_element()
+                })
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_quick_scroll_goes_past_the_rows_that_were_drawn(cx: &mut TestAppContext) {
+        let ids: Vec<_> = (0..200).map(|id| id.to_string()).collect();
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        let rows = listed(&ids, &[("recent", &ids)]);
+        let state = ListState::new(0, ListAlignment::Top, px(240.));
+        assert!(replace_rows(&state, &[], &rows));
+        let (_, cx) = cx.add_window_view(|_, _| Rows(state.clone()));
+        cx.simulate_resize(size(px(300.), px(400.)));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(100.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1500.))),
+            ..Default::default()
+        });
+        assert_eq!(state.scroll_px_offset_for_scrollbar().y, px(-1500.));
     }
 
     #[test]

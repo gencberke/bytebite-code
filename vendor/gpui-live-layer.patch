@@ -24,6 +24,20 @@ spread. To upgrade, unpack the new crate over
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
 
+diff -ruN a/src/elements/list.rs b/src/elements/list.rs
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -1553,7 +1553,9 @@
+         {
+             let new_items = SumTree::from_iter(
+                 state.items.iter().map(|item| ListItem::Unmeasured {
+-                    size_hint: None,
++                    // The last height stays as a guess. Without one the item
++                    // counts as empty and a scroll stops where it begins.
++                    size_hint: item.size_hint(),
+                     focus_handle: item.focus_handle(),
+                 }),
+                 (),
 diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 --- a/src/scene/backdrop.rs
 +++ b/src/scene/backdrop.rs

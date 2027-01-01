@@ -46,8 +46,11 @@ impl Screen {
         }
         let index = self.top_row().unwrap_or(0);
         let count = self.page.rows.len();
-        // GPUI measures visible rows lazily and invalidates heights on resize.
-        let list = ListState::new(count, ListAlignment::Top, px(80.));
+        // GPUI measures a row when it is drawn. Until then it is as high as a
+        // row that does not wrap, so that a scroll can reach it.
+        let row = self.scroll.0.borrow().last_item_size;
+        let row = row.map_or(px(20.), |size| size.contents.height / count.max(1) as f32);
+        let list = ListState::new(count, ListAlignment::Top, px(80.)).with_uniform_item_height(row);
         list.scroll_to(ListOffset {
             item_ix: index.min(count - 1),
             offset_in_item: px(0.),
