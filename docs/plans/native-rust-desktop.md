@@ -494,6 +494,38 @@ the build to try and the decision needed. Require every supported row to
 match, zero unresolved discrepancies and owner acceptance before replacement.
 Keep publication separate under the [release workflow](../workflows/release.md).
 
+### Transfer and package, 1 January
+
+`bytebite-code-transfer` (feature `transfer` of `bytebite-code-native-client`)
+copies a beta profile into a new native one. It reads only copies of the two
+databases, holds the lock of the beta's history meanwhile and publishes the
+result in one rename. An interrupted run leaves no profile and can be repeated.
+
+```text
+bytebite-code-transfer <beta data folder> <localstorage.sqlite3> \
+  <new folder>/dev.bytebite.code.native --beside|--replace
+```
+
+| | `--beside` | `--replace` |
+| --- | --- | --- |
+| Use | Try the native app while the beta stays in use | The final switch |
+| Starts by itself in the copy | Nothing. Resume after a limit, archive, delete and idle compaction are off | As saved |
+| Worktrees from before the copy | Never removed by the copy | Removed when chosen, as before |
+
+- **Keep the beta's folder in both cases.** Provider sign-ins, older worktrees,
+  folders of Sessions without a Project and Skills are used from there by path.
+- **The two histories do not merge.** Continue a Session in one app only, or
+  fork it first. A later `--replace` starts from the beta again, and work done
+  in the copy is not in it. The owner picks the winner before parallel use.
+- **Left out:** the identity and drafts of paired computers, browser page guards
+  and diagnostics. The tool counts what it leaves out.
+- **Windows has no path yet.** WebView2 does not keep its storage in SQLite.
+- macOS asks again for folder access, because the app has a new identity. New
+  session waits with "Updating workspace…" until that question is answered.
+
+Still open for this step: updates and relaunch of the packaged app, Windows
+and Linux, the independent design review, and the owner's decision.
+
 ## Left open by the structure phase
 
 The [structure phase](../archive/native-rust-structure.md) closed on
