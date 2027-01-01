@@ -4,7 +4,7 @@ Status: agreed
 
 ## Purpose
 
-Capture a Git worktree for comparison. [Turn changes](turn-changes.md) owns capture timing. The [Changes panel](workspace-changes.md) reads current Git state independently. Restoring files is outside this contract.
+Capture a Git worktree for comparison. [Turn changes](turn-changes.md) owns capture timing. The [list of uncommitted files](workspace-changes.md) reads current Git state independently. Restoring files is outside this contract.
 
 The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from the panel. E4 in the [original plan](../archive/mock-first-m1-run.md) records the historical scope.
 

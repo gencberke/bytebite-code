@@ -20,6 +20,14 @@ identify what to compare and do not extend approval to every fixture.
 Archive styling, quick archive and Copy ID were accepted for **macOS daily use**.
 The retention decision on GEN-335 is separate.
 
+## Designs of 31 December and 1 January in the native app
+
+Built in the native app and not yet compared by eye in the running app: filled
+state marks (D-104), glass Session details (D-105), the model picker, its effort
+current and hidden models (D-106), open Session details (D-107), Project rows
+(D-108), and folded edits, Files and the file reader (D-109). Windows and Linux
+are unchecked for all of them. The approved pictures are the reference.
+
 ## Surface references
 
 **Activity filters and cards ([GEN-407](https://linear.app/gencberke/issue/GEN-407)).**

@@ -9,10 +9,9 @@ Source: [GEN-253](https://linear.app/gencberke/issue/GEN-253),
 [D-62 and its 2026-11-24 amendment](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
 [consolidation, part 6](../archive/pre-m2-chat-runtime-panel-2026-12-07.md#scope), and
 [the file tree and viewer findings](../reference/runtime-lifetime-and-right-panel-findings.md#file-tree-and-file-viewer).
-The approved GEN-250 drawings at `7c427ac` are the visual contract.
-[Panel tabs](../../apps/desktop/src/components/side-panel/panel-tabs.fixture.tsx),
-[Files and file viewer](../../apps/desktop/src/components/files-panel/files.fixture.tsx),
-[General settings](../../apps/desktop/src/components/settings/file-link-settings.fixture.tsx).
+[D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work) owns uncommitted work in Files and the view
+of each file type. The [checkpoint](../design/ui-implementation-checkpoint.md#surface-references)
+pins the drawings.
 
 Upstream reference (read-only): T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`. Paths and observed defaults are
@@ -23,15 +22,15 @@ tracks verification of the large-preview limits and installed editor positioning
 
 ## Purpose
 
-Browse and read files beside the conversation in a saved Session. Changes,
-Files and each opened file can have their own tab. A conversation file link
+Browse and read files beside the conversation in a saved Session. Files and
+each opened file can have their own tab. Files can narrow to
+[uncommitted work](workspace-changes.md). A conversation file link
 opens at its position in the side panel by default, and the user can send the
 file to their chosen external editor. The composer also offers relative file and folder links in an editable draft
 ([GEN-48](https://linear.app/gencberke/issue/GEN-48)). File editing, standalone
 workspace search, richer inline references and watching remain outside this scope.
 
-Slice 1 wired Changes and the Open page into the tabbed side panel; later
-slices route a conversation file link to the side panel unless the File links
+A conversation file link goes to the side panel unless the File links
 setting chooses the editor. The settings reader
 migrates saved visibility and tool selection into per-Session tabs.
 [Panel tab state](../../apps/desktop/src/components/side-panel/side-panels.ts),
@@ -61,9 +60,9 @@ attribute them to this Session.
 | Entity | Identity, ownership and lifecycle |
 | --- | --- |
 | Side panel | One per Session. Holds visibility, an ordered tab set and the current tab. It is independent of the window bar's Session tabs and the provider runtime. |
-| Tab | Changes and Files are singletons. A file tab represents a normalized path from that Session's workspace, with an optional one-based line or inclusive line range. Position is an instruction to reveal the source and does not identify a second tab. The Open page appears as **New tab**. |
+| Tab | Files is a singleton and remembers whether it is narrowed to uncommitted work. A file tab represents a normalized path from that Session's workspace, with an optional one-based line or inclusive line range. Position is an instruction to reveal the source and does not identify a second tab. The Open page appears as **New tab**. |
 | Files tree | Rooted at the Session's saved workspace, whether a Project's root, a worktree, a managed workspace or a non-Git folder. A row refers to a workspace-relative path and kind. Each folder has its own expansion, loading, page and error state. Focus and selected file are distinct. |
-| File preview | In-memory data for a particular tab, workspace binding and file revision. Its states include loading, text (complete or limited), Markdown source or preview, image, binary, missing, outside the workspace, and error. |
+| File preview | In-memory data for a particular tab, workspace binding and file revision. Its states include loading, text (complete or limited), Markdown read or source, image, binary, missing, outside the workspace, and error. |
 | File-link destination | A committed General setting, independent of the editor choice. **Open file links in** defaults to **Side panel**; the other option is **Preferred editor**, paired with a separate **Preferred editor** selector. |
 
 ## States and transitions
@@ -121,11 +120,11 @@ workspace and Git binding still match. No working-tree status scan is needed.
 | --- | --- |
 | First visit or window-bar panel button | A Session starts with the panel closed. Toggling it reopens the current tab, or the Open page when there are no tabs. Closing the panel retains its tabs and current choice and returns focus to its window-bar control if focus was inside. |
 | `+` or a visible panel with no content tabs | Show the Open page with Changes, Files and [Side chat](side-chat.md) for an active Session. Show known Changes counts or an honest availability state and the workspace name for Files. How the page is consumed and what closing the last tab does are in [Reviewed defaults](#reviewed-defaults). |
-| Choose Changes or Files, or explicitly open Changes from the conversation | Open and activate that tab, or activate its existing instance in place. Opening a new content tab appends it unless it replaces the Open page. Counts have the semantics of [Changes](workspace-changes.md). |
-| Activate a file in the tree, choose a file action in Changes, or follow a conversation file link routed to the side panel | Show the panel and activate the file tab. Open it at the requested position. Keep Files and Changes in the strip. A new position for an existing tab issues a fresh reveal even when the line is the same. Without a position, a new tab starts at the top and an existing tab keeps its reading anchor. The Changes file action reads the current workspace file, including when invoked from a staged row. |
+| Choose Changes or Files, or open Changes from Session details | Open or activate Files, narrowed for Changes and whole for Files. Opening a new content tab appends it unless it replaces the Open page. Counts have the semantics of [Changes](workspace-changes.md). |
+| Activate a file in the tree, choose an uncommitted file, or follow a conversation file link routed to the side panel | Show the panel and activate the file tab. Open it at the requested position. Keep Files in the strip. A new position for an existing tab issues a fresh reveal even when the line is the same. Without a position, a new tab starts at the top and an existing tab keeps its reading anchor. An uncommitted file opens with its changes shown. |
 | Select, close or reorder | Selecting a tab reveals it in the strip. Close acts on a single tab through its close button, middle click or Close in its context menu. Closing an inactive tab leaves selection alone. Closing the active tab selects its right neighbor, or the left neighbor if there is no tab on the right. A drag reorders tabs without changing the active tab. Provide an equivalent move action for keyboard users and keep focus on the moved tab. |
-| Press ⌘⇧D | Open or activate Changes. If Changes is already visible and current, hide the panel and retain its tab set. Bare-letter behavior is in [Reviewed defaults](#reviewed-defaults). |
-| Switch Sessions or restart | Restore visibility, content tabs in their saved order, the current tab and the last linked position of each file tab per Session. Revalidate all saved paths before reading and load content on activation. Restore a legacy saved Changes tool to its single tab and preserve the visibility flag. An unrecognized saved tool falls back to the Open page. Remove saved view state with a deleted Session. |
+| Press ⌘⇧D | Open Files narrowed to uncommitted work. If it is already visible and narrowed, hide the panel and retain its tab set. Bare-letter behavior is in [Reviewed defaults](#reviewed-defaults). |
+| Switch Sessions or restart | Restore visibility, content tabs in their saved order, the current tab and the last linked position of each file tab per Session. Revalidate all saved paths before reading and load content on activation. Files narrowed to uncommitted work is saved under the earlier Changes tool, which an earlier app still opens; a saved panel with both tools restores one Files tab, narrowed unless plain Files was current. An unrecognized saved tool falls back to the Open page. Remove saved view state with a deleted Session. |
 
 One header bar holds the horizontally scrollable strip, the reachable `+`,
 an open-tab picker when tabs overflow and Close side panel. Tabs size to their
@@ -154,14 +153,12 @@ is in [Reviewed defaults](#reviewed-defaults).
   header can collapse all open folders. Each folder shows its own loading
   state and a focusable Retry if its read fails. An empty listing is distinct
   from an unreadable workspace.
-- Join current Changes metadata to rows by workspace-relative path, without
-  loading patches. Use **A** for a Git addition, **U** for an untracked
-  path, and **M** for another tracked change with a present file. For a
-  staged deletion with a recreated file, mark the present row from its
-  present change and retain both entries in Changes. A folder gets a dot if
-  known Changes include descendants, even when its children are closed.
+- Join the [uncommitted list](workspace-changes.md#in-files) to rows by
+  workspace-relative path. Use **A** for an added or untracked file and **M**
+  for another change to a present file. A folder gets a dot if the list has
+  descendants, even when its children are closed.
   The proposal for **D** rows is in [Reviewed defaults](#reviewed-defaults).
-  Partial or unavailable Changes leave unmatched rows unmarked, with no
+  A partial or unavailable list leaves unmatched rows unmarked, with no
   claim that the tree is clean. A non-Git workspace has no Git marks.
 - A large folder has **Load more** at the page boundary. Expanding or paging
   one branch leaves its siblings usable. Safety limits surface a partial
@@ -174,7 +171,7 @@ is in [Reviewed defaults](#reviewed-defaults).
   the root and expanded folders while Files is on screen and reread the
   currently visible file when its tab is on screen. Hidden tabs become stale
   and reload when activated. Files has Refresh beside the search field, which also
-  reads Changes again for the tree's Git marks, and reopening the panel or
+  reads Git again for the tree's marks, and reopening the panel or
   focusing the window also refreshes a visible file. Watchers are deferred.
   Coalesce overlapping triggers and reject stale responses. Preserve the
   position, surviving expansion and selected row by path after a successful
@@ -187,13 +184,18 @@ is in [Reviewed defaults](#reviewed-defaults).
   and leaves the user's tabs in place with an unavailable state. Retry uses
   the recorded workspace and obtains fresh data if it returns. A changed
   workspace binding invalidates all saved file tabs and tree state for that
-  Session. Changes and Files may remain open for the new binding.
+  Session. Files may remain open for the new binding.
 
 ### File viewer
 
-- Text is read-only, selectable, line-numbered and unwrapped by default in the
-  approved drawings. Wrap is a per-tab override held until that tab closes
-  or the app restarts. Keep the reading anchor when toggling it. Copy path
+- Text is read-only, selectable, line-numbered and wrapped. **Wrap lines** in
+  File actions is a per-tab choice held until that tab closes or the app
+  restarts. Keep the reading anchor when toggling it. A line with an open
+  comment always wraps.
+- The header has the path, whose folders give way first, the changed line
+  counts, the one or two controls that the type needs, and Copy file for
+  complete text. File actions holds Open in editor, Copy path, Copy diff, Next
+  changed file, Expand and Wrap lines, each only where it works. Copy path
   copies the literal header path without the linked
   position. The header uses the workspace-relative path for a file inside the
   workspace and the supplied absolute path for outside-workspace feedback.
@@ -209,10 +211,9 @@ is in [Reviewed defaults](#reviewed-defaults).
   source line numbering across LF, CRLF and lone CR, including across byte
   boundaries. A column is forwarded to the editor. The side panel reveals
   the line.
-- Markdown defaults to source, offers a read-only preview for complete
-  text and saves the last explicitly chosen mode as the default for
-  unpositioned opens. A new positioned link returns to source without
-  changing that preference. Markdown preview treats raw HTML, task toggles
+- Complete Markdown opens as a document at a reading width, with **Read** and
+  **Source** in the header. A positioned link and a file from the uncommitted
+  list open its source. The choice belongs to that tab. The document treats raw HTML, task toggles
   and automatic subresource loads as inert. Images are previewed from
   bounded verified image data.
   Report unsupported encoding, binary, image decode failure and preview
@@ -232,7 +233,7 @@ is in [Reviewed defaults](#reviewed-defaults).
 ### Local previews and focus (GEN-397)
 
 A file opens in its existing read-only tab. Expand file enlarges the same
-viewer over the window. Escape returns to the tab and its expand button.
+viewer over the window. Escape or its close button returns to the tab.
 Images retain their zoom dialog. An HTML file starts as source and offers
 the isolated [page preview](visual-replies.md) on request. The Files tree
 uses compact rows, quiet type marks, capped indentation, visible extensions
@@ -263,11 +264,15 @@ the search and restores the tree.
   follows scrolling. A page number jumps to that page. Keep the page and
   relative reading position through zoom, expansion and tab changes.
   A page render failure offers Retry in that page’s space.
+  The page number, its steps and the zoom float over the foot of the pages.
   PDF uses local range reads up to a 256 MiB file size.
   DOCX, PPTX and XLSX use a bounded local copy up to 32 MiB,
   with separate expansion and worksheet limits. Font and layout differences
   are possible. Links and embedded playback are disabled.
 - CSV and TSV up to 1 MiB show at most 500 records and 4,000 cells.
+  The first row heads the columns and stays in sight, rows count from 1
+  below it, number columns stand right and the foot gives the size. Pressing
+  a cell copies it. Worksheets keep their own row numbers and column letters.
   The table toggle returns to source. Line links open in source mode.
   Wider or malformed inputs can fall back to source. ZIP, JAR and EPUB
   up to 16 MiB list up to 500 names without extracting members. Label
@@ -304,7 +309,7 @@ explicit editor action. One transient slot per Session presents this feedback
 and can replace its current tab even at the 32 saved-file limit. The side panel
 never probes the external path or automatically falls through to the editor. With the editor destination,
 activation directly invokes the existing `open_editor` command for that Session
-and path. Tree and Changes file actions still open their own tabs. The
+and path. Files opens its files in their own tabs. The
 destination autosaves, survives restart and takes effect when committed.
 A failed save keeps the committed destination in use and offers Retry.
 An absent or unrecognized `general.fileLinkTarget` defaults to Side panel even
@@ -429,7 +434,7 @@ The pinned source establishes the following defaults and boundaries.
 | Shortcuts | `packages/shared/src/keybindings.ts` binds Diff to ⌘D outside terminal focus. `rightPanelStore.ts` hides the panel when toggled with Diff already current. The ByteBite Code binding stays ⌘⇧D. `RightPanelTabs.tsx` handles bare D/F in the empty launcher and focused add menu, with typing and overlay guards in the empty launcher. |
 | Tree | `apps/web/src/components/files/FileBrowserPanel.tsx` starts with folders closed and loads an expanded folder through `useDirectoryEntries.ts`. It batches model updates to keep surviving paths, reveals an externally selected file's ancestors, and has manual and mutation-triggered refresh. `apps/web/src/hooks/useWorkspaceMutationRefresh.ts`, `apps/web/src/components/ChatView.tsx` and `packages/client-runtime/src/state/threadDetail.ts` tie refresh to a token from settled mutating Items or the last completed checkpoint. `apps/server/src/workspace/WorkspaceEntries.ts` includes dotfiles except `.git`, tags ignored paths via batched Git classification, and admits in-root symlink targets. Its direct-child listing returns a whole folder, and its workspace explorer feeds Pierre ignored status. ByteBite Code uses closed-on-first-open folders, lazy loads, visible ignored entries and manual and Turn refresh. The approved rows add Changes marks and folder Retry. |
 | Links | `apps/web/src/components/ChatMarkdown.tsx` and `apps/web/src/components/chat/MarkdownFileLink.tsx` route ordinary local file clicks into file tabs with their line; a modifier can open the preferred editor. `packages/shared/src/markdownLinks.ts` and `packages/shared/src/fileLinks.ts` parse local destinations and one-based positions. T3 Code also has basename/prefix lookup and routes some media and PDFs differently. ByteBite Code shares the normal click and one-based line behavior and uses D-62's persisted destination setting. |
-| Viewer | `apps/web/src/components/files/FilePreviewPanel.tsx` defaults Markdown to source and saves the view preference, reveals positioned links in source, toggles wrap in the current view and clamps a text line to EOF. `packages/contracts/src/settings.ts` defaults T3 Code's wrap preference on. `apps/server/src/workspace/WorkspaceFileSystem.ts` reads a 1 MiB UTF-8 prefix for ordinary text and uses a NUL-byte binary check. `apps/web/src/components/files/largeTextProtocol.ts` and `largeText.worker.ts` in the same directory define a separate indexed preview up to 256 MiB and 5 million rows, with a 1 MiB line or record limit. ByteBite Code keeps the Markdown preference, explicit wrap control and line reveal/clamp. The approved viewer opens unwrapped and is read-only. |
+| Viewer | `apps/web/src/components/files/FilePreviewPanel.tsx` defaults Markdown to source and saves the view preference, reveals positioned links in source, toggles wrap in the current view and clamps a text line to EOF. `packages/contracts/src/settings.ts` defaults T3 Code's wrap preference on. `apps/server/src/workspace/WorkspaceFileSystem.ts` reads a 1 MiB UTF-8 prefix for ordinary text and uses a NUL-byte binary check. `apps/web/src/components/files/largeTextProtocol.ts` and `largeText.worker.ts` in the same directory define a separate indexed preview up to 256 MiB and 5 million rows, with a 1 MiB line or record limit. ByteBite Code keeps an explicit wrap control and line reveal/clamp. The viewer opens wrapped and Markdown as a document, and it is read-only. |
 | Scope | The T3 Code host can read some absolute host paths outside the workspace. ByteBite Code's viewer and tree are workspace-scoped. Search, expand-all traversal, editing, other rich document tools, provider attachment previews and the reference's other side-panel tools are outside this slice. |
 
 ## Implementation slices and checks

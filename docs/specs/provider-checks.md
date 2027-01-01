@@ -208,11 +208,8 @@ check; the Providers header rechecks the checkable instances.
 
 The result for the provider instance determines the version and its warning.
 The last-successful catalog is labelled stale and cannot supply a usable selection.
-In the model picker, previewing an unavailable account shows its reason
-without changing the selected account. Choosing the selected account again,
-or the previewed account recovering or disappearing, ends that preview.
-A saved Session shows only its own provider mark. The picker still names
-the account when several accounts use the same provider.
+The [model picker](model-choice.md#picker) gives an unavailable account's reason in
+place of its models, and names the account when several use the same provider.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Named-profile creation, editing and removal use the same check projection.
 The launch Check action validates an edited or unconfirmed workspace and

@@ -113,7 +113,8 @@ Cargo uses the published `gpui-base` 1.1.0 from `vendor/gpui_base` with
 and puts the language of a code block beside Copy. `TextViewStyle::with_web_flow`
 gives each kind of block its own margins, where the larger of two neighbors
 counts, and `with_code_label` gives a code block a header row. Both are off for
-other callers.
+other callers. `Root::undecorated` leaves out the shadow and border that
+`gpui-component` draws around a Linux window, as the app draws its own frame.
 
 Cargo also uses the published `gpui_platform_apple` 0.3.0 from
 `vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).

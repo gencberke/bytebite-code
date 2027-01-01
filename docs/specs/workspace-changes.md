@@ -1,15 +1,10 @@
-# Current workspace Changes
+# Uncommitted changes
 
 Status: agreed
 
-For the D-43 query and panel, the owner accepted the
-scoped behavior and appearance on 2026-11-15
-([GEN-12](https://linear.app/gencberke/issue/GEN-12)). The redesigned Changes
-fixture/app pairs were approved on 2026-11-20
-([GEN-130](https://linear.app/gencberke/issue/GEN-130)). Actual screen-reader
-speech was outside the recorded verification. The
-[journey record](../journeys.md#a3-current-uncommitted-workspace-changes)
-retains the initial verification.
+[D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work) places them in Files. [Workspace files](workspace-files.md) owns
+the panel and the reader around them. This spec owns the Git read, what it shows
+and comments on lines.
 
 ## Purpose and boundary
 
@@ -18,8 +13,8 @@ native Git. Include external edits, staged/unstaged tracked paths and ordinary
 nonignored untracked files. Do not attribute edits to a provider or Turn. No
 checkpoint, staging, initialization, commit, branch or ref operation is added.
 
-The engine resolves the workspace from Session identity. The renderer selects a
-Session ID and whether it needs patch bodies. The query runs outside the engine
+The engine resolves the workspace from Session identity. The app selects a
+Session ID and the whole list or one path. The query runs outside the engine
 state lock and verifies the Session/epoch/workspace binding before returning.
 Rust generates the wire types.
 The existing checkpoint library supplies the Git boundary; capture is never used.
@@ -30,10 +25,12 @@ while opening the resolved path.
 
 ## Read semantics
 
-- Keep staged and unstaged comparisons separate, with stable layer+path identity
-  and visible compact labels. HEAD=A/index=B/worktree=A remains two changes.
-  A staged deletion and a recreated untracked file also remain separate entries.
-- Each row describes exactly its own repository path and layer. When a file is
+- Name each path once and compare the working tree with the last commit. Say
+  whether a path is staged, partly staged or not staged. A path whose index
+  differs while its file equals the last commit has no line changes. Without a
+  commit the comparison is with an empty tree. The layered read, which keeps
+  staged and unstaged apart, stays for the earlier desktop.
+- Each row describes exactly its own repository path. When a file is
   replaced by a directory or vice versa, each descendant has its own row. A
   tracked file changing to or from a symlink keeps both Git patch sections in
   the same row. Its counts include the lines removed and added in those sections.
@@ -83,61 +80,44 @@ while opening the resolved path.
   window are not torn reads: the result shows that file's earlier or later
   content.
 
-## Application and UI
+## In Files
 
-A per-Session cache is independent of history. Opening the side panel,
-entering Changes from its tool list, Refresh (in Changes or Files), relevant
-terminal work and window focus trigger a read. The tool list requests counts and availability without patch bodies.
-The same size, encoding and preview rules determine which counts it can show.
-Opening Changes requests current patch bodies. If a full read is in flight it
-serves both views. If a counts read is in flight and Changes is still open when
-it finishes, its result serves the panel when no file has a patch to show.
-Otherwise the source follows it with one full read. Coalesce
-overlapping refreshes with one trailing read per Session. During a refresh, keep
-the last result for the same Session and workspace visible, with Refresh busy,
-so open diffs keep their position. A failed refresh shows the error.
+- **Changed N** beside the search narrows Files to this list, and back. It shows
+  once Git has answered, and not in a folder without Git. The Changes shortcut,
+  New tab's Changes row and Session details open Files narrowed.
+- Files stand under their folder, the workspace root last. A row has its name,
+  known line counts and **A**, **M** or **D**; a deleted name is struck through.
+  Its tooltip has the path and the staged state. Untracked files are **A**.
+- The end of the list totals the files and lines. A cut list says so and gives a
+  lower bound. Unknown counts are left out, never shown or spoken as zero.
+- Up, Down, Home, End and Enter work in the list, and the search filters it. A
+  row opens the file with its changes shown.
+- Loading, clean, no Git, unavailable and failed are distinct. A failed refresh
+  keeps the last list and names the error.
 
-Each Session keeps its last result, up to eight Sessions, and has at most one
-read in flight; at most two reads run at once across Sessions. Switching to a
-Session shows its kept result, revalidated when it is ten seconds old or more,
-known to be out of date, or failed (T3 Code's live-refresh floor). Another
-Session's read never blocks the selected one beyond that shared limit. Its late
-reply is kept for that Session and never replaces the one shown. Settled work or
-a branch switch in a Session that is not shown marks its kept result out of
-date. Workspace replacement, removal, resync/epoch replacement, closing every
-reader and disposal clear the affected results and fence stale responses. A read
-with no reply 17 seconds after it starts, two more than the engine's deadline,
-ends in an error with Retry. A Session outside the active list, such as an
-archived one opened to read, uses the binding in the engine's reply.
+The list is read when Files or New tab opens, on Refresh, after settled work in
+the workspace and on window focus. Focus keeps an answer younger than ten
+seconds. It is read apart from folders, so a slow query does not hold up the
+tree. Nothing is read for a hidden panel or window. External edits are not
+watched.
 
-The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
-Revert action. Preserve file disclosure/counts and line wrapping, with real
-Pierre bodies and exact copy of complete raw patches. Both the display and
-the clipboard use standard Git `a/` and `b/` prefixes, including in
-repositories that customize or omit them. New-file patches
-include Git file-mode headers, preserving executable permission and symlink
-type when applied. Duplicate layer entries
-must have independent identities and the file count counts unique paths.
-A truncated list shows a lower bound on the number of distinct files in
-Changes, its tab, Open and the Session inspector.
-Omit the aggregate line count when some entries have unknown/limited counts.
-Unavailable file counts are also omitted from the disclosure's accessible text;
-unknown counts must not be announced as zero.
-Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
-states use the existing composites and tokens. A platform that cannot read
-changes yet says so in the no-Git presentation, without Retry
-(`PlatformUnavailable`; see [platforms](../platforms.md)).
+## In an open file
 
-External changes are revalidated on request, on reopen, on a Session switch and
-when the window regains focus while a panel or the inspector reads Changes, at
-most once per ten seconds for focus and switches, rather than continuously
-watched or polled. Configured clean/process filters make this first preview unavailable:
-on macOS any definition, including an unused global one; on Windows a
-definition in the repository's own config, or one in system or global config
-that a listed path's attributes request. The private context defines no
-filter, so none ever runs. Normal Session work remains usable. Very
-large files/patches are listed without a line body or Copy action. These are
-explicit initial limits, not complete Git UI support.
+- The header counts the file's added and removed lines. Pressing the counts
+  shows or hides them in place: added lines tinted and removed ones where they
+  were. From Markdown's reading view this leads to the source.
+- A deleted file opens as its removed lines.
+- The file's own change is read after the file, at most one path at a time, and
+  again when the file is checked. A part of a large file, a binary file and a
+  file above the patch limit show no changed lines.
+- File actions has **Copy diff**, which copies the complete patch with standard
+  Git `a/` and `b/` prefixes, and **Next changed file**.
+
+Configured clean/process filters make the read unavailable: on macOS any
+definition, including an unused global one; on Windows a definition in the
+repository's own config, or one in system or global config that a listed path's
+attributes request. Normal Session work remains usable. A platform that cannot
+read changes yet says so (see [platforms](../platforms.md)).
 
 ## Selected verification
 
@@ -149,33 +129,32 @@ the private context is prepared reaches no reader. SHA-256 and reftable
 repositories read in linked and unborn worktrees.
 Compare index, HEAD/refs and workspace bytes before/after. Verify bounded process
 timeout/cleanup. Source tests cover stale selection/epoch, overlapping refresh,
-settlement during a read, failure/retry and close. Native acceptance opens the
-actual panel, refreshes external edits, observes settled provider work, navigates/
-restarts, checks copy and honest failure states; independent images compare the
-supported light/dark/narrow states with fixtures.
+settlement during a read, failure/retry and close. Native acceptance narrows
+Files, opens a file from the list, comments on its lines, edits the workspace
+outside the app and stages a file.
 
 ## Acceptance
 
-Compare staged, unstaged and untracked entries against Git. Fail a read, retry and verify the panel stays bound to the selected workspace.
+Compare staged, partly staged and untracked files against `git diff HEAD`. Fail a read, retry and verify Files stays bound to the selected workspace.
 
-## Diff line comments
+## Line comments
 
-The [GEN-50](https://linear.app/gencberke/issue/GEN-50) extension is pending
-owner review. D-43 still governs which changes exist. Use a displayed patch
-in the selected Session's Changes panel. Binary, unavailable and unloaded
-patches have no selectable lines. The read-only Turn receipt stays separate.
+A comment belongs to lines of an open file, changed or not, and goes into the
+message draft ([GEN-50](https://linear.app/gencberke/issue/GEN-50)). Nothing is
+sent by adding it. An archived Session and a part of a file without lines take
+none.
 
-- Select a line or contiguous displayed range and use the gutter action. The
-  file heading also offers a keyboard route by section, side and line number.
-  Use the old number for removals, new for additions and context. Normalize
-  upward selection to display order. Across gaps include a hunk header for
-  each part, never unshown lines. Reject missing and ambiguous coordinates.
-- Preview the relative path, Git layer, range and selected lines. The editor
-  holds the patch it opened and warns when Changes no longer matches. Cancel
-  and Escape discard only the unadded comment. Add to draft or the platform
-  modifier with Enter appends the frozen excerpt and note to this Session.
-  Neither action sends. Do not retarget on Session change or while editing a
-  queued message. No file write or extra read supplies subsequent context.
+- "+" at a line, hovered, comments on it. Pressing a line number selects the
+  line, and dragging or Shift extends the selection. With the keyboard, the
+  arrow keys move, Shift extends, Enter comments and Escape clears. The copy
+  shortcut copies the selected lines.
+- The editor stands under the last line and holds the lines it opened on. When
+  the file is read again it follows them, and says when they no longer read the
+  same. Cancel discards only the unadded comment. Escape closes an empty one and
+  otherwise returns to the lines. Add, or the platform
+  modifier with Enter, appends the frozen lines and the note to this Session's
+  draft. One comment is written at a time, and another line takes over its text.
+  It waits while the user is in another file or Session.
 - Keep comments with the draft across reload. Preview and remove individually.
   The note has a 16,000 character limit and the excerpt a 32,000 character
   limit in UTF-16 code units. A storage refusal keeps the editor open or
@@ -191,10 +170,3 @@ patches have no selectable lines. The read-only Turn receipt stays separate.
   even across reload. Never silently omit those files.
   Editing the draft invalidates the old retry. Do not add attachments during
   dispatch. Repeated Enter during focus transfer cannot submit the message.
-
-Reference at T3 Code `bbdc7dca` in `apps/web/src` includes
-`components/diffs/AnnotatableCodeView.tsx`, `DiffCommentAnnotation.tsx`,
-`commentSubmitShortcut.ts`, `reviewCommentContext.ts` and
-`lib/composerContextRecords.ts`. The proposed dialog keeps the editor outside
-virtualized rows. The proposed readable sent text and draft pill differ from
-T3's persisted inline annotations and separate context representation.

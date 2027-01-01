@@ -146,15 +146,20 @@ Session is saved.
 ## List order
 
 1. Pinned Sessions from every Project, newest first.
-2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, without a count ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
+2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, and while folded what waits in it (below; [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
 3. Sessions without a Project, newest first, in a Recents section below the groups.
 
-A Project group and Recents list their five newest Sessions, then a "Show N more" row that
+A Project group and Recents list the five Sessions used last, in the order above, then a "Show N more" row that
 reveals the rest 25 at a time and a "Show less" row that folds back to five (GEN-290, after T3
 Code's settled shelf). The limit never hides the selected Session, one being renamed, or one that
 needs the user or is at work: a Request, a working Turn, background tasks, a paused queue, an
 error, or an unread failure. Pinned Sessions are not limited. How many a group shows is view state
 and is not stored.
+
+A folded Project shows how many of its Sessions wait on the user and the mark of its most pressing
+one ([D-108](../decisions.md#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits)).
+An approval, a question, an error, an unread failure and a usage limit count as waiting. A paused
+queue, work and background tasks show their mark without a count, then an unread result.
 
 A Project group or Recents is collapsed or expanded by clicking its header. The device remembers the
 collapsed ones, so they stay collapsed after relaunch and when a hidden sidebar shows again. Selecting

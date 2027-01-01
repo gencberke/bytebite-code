@@ -9,8 +9,8 @@ Source: [GEN-251](https://linear.app/gencberke/issue/GEN-251),
 [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
 and the 2026-11-24 shared-folder decision
 ([GEN-257](https://linear.app/gencberke/issue/GEN-257), D-30 and D-64).
-The [GEN-250](https://linear.app/gencberke/issue/GEN-250) drawing at
-`7c427ac` owns the timeline appearance.
+[D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)
+retired the line of changed files under a reply.
 
 Upstream reference (read-only): T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`. The paths and observed behavior
@@ -18,16 +18,16 @@ are listed under [Differences from the reference](#differences-from-the-referenc
 
 ## Purpose
 
-Show one line below a settled Turn's reply with the net file changes observed
-between its workspace checkpoints. The line opens the Session's current
-[Changes](workspace-changes.md) view. Provider tool receipts continue to
-describe individual operations. A checkpoint comparison describes the workspace
+Measure the net file changes between a Turn's workspace checkpoints, and name the
+documents, pictures and recordings that it left. Those stand as cards under the
+reply. Edits themselves show in the chat, in the run of the call that made them
+([below](#edits-in-the-chat)), and uncommitted work shows in
+[Files](workspace-changes.md). A checkpoint comparison describes the workspace
 during the Turn and cannot establish who made an individual edit.
 
 Historical patch browsing, inline file expansion from the older
 `TurnChangesCard` (retired, D-75), Git initialization, and Turn revert or restore are outside
-this scope. GEN-250 approved the `TurnChangesLine` drawing in
-[pending-turn.fixture.tsx](../../apps/desktop/src/components/session-timeline/pending-turn.fixture.tsx).
+this scope.
 
 ## Entities
 
@@ -163,38 +163,31 @@ measurement resolves or proven overlap invalidates a result. On repeat
 delivery, reconcile by Turn identity without duplicating rows or moving the
 reader's anchor.
 
-For a measured nonzero result, render one button in the existing
-Turn changes slot, below the reply: a box across the reply's column with a
-chevron at its end (owner, 2026-12-25, replacing GEN-250's quiet line). Use the literal workspace-relative
-path for one file or the formatted number and “files” for multiple files.
-The verb is “Created” for all added paths, “Deleted” for all deleted paths,
-and “Edited” otherwise. Show positive sides as colored, grouped `+42` and
-`−11`, omitting a zero side. A binary-only or mode-only change can have a
-file label by itself. Preserve the full label and spoken counts in the
-accessible name, followed by “Open current workspace changes”. The line's
-tooltip says the same on hover and keyboard focus, because the counts belong
-to the Turn while Changes shows the workspace as it is now
-([GEN-286](https://linear.app/gencberke/issue/GEN-286)). No row appears for
-zero, pending, absent, unavailable, or ambiguous results.
+The cards are the only reader of a measurement. Its counts, verb and path stay in
+the saved record and no surface shows them.
 
 Documents, pictures and recordings that the Turn added or changed are named one
-by one instead (owner, 2026-12-26): a card each above that button, with the
-name, type and size it had when the Turn ended. A card opens the file where the
-conversation's file links go. Four show at first and “Show all N files” reveals
-the rest. The button's counts, verb and path leave these files out, so nothing
-is listed twice; without other changes it is absent. The comparison names at
-most 24 files and 4 KiB of paths. Files past that, deleted files and symlinks
-stay ordinary changes. Markdown stays an ordinary change. Older records name
-no files. Ignored files and folders without Git are not measured, so they get
-no card.
+by one (owner, 2026-12-26): a card each below the reply, with the name, type and
+size it had when the Turn ended. A card opens the file where the conversation's
+file links go. Four show at first and “Show all N files” reveals the rest. The
+comparison names at most 24 files and 4 KiB of paths. Markdown, deleted files,
+symlinks and files past the limit get no card, and neither do ignored files and
+folders without Git. Older records name no files. A side chat shows none.
 
-Click, Enter or Space on the button opens or focuses Changes for that Session through the
-existing side-panel action. Use the Changes tab where the tabbed panel is
-connected. Keep conversation position and normal focus behavior. Changes
-reads and refreshes the current shared working tree, even when its contents
-no longer match the saved line. There is no per-file expansion, automatic
-historical diff, or path selection. A saved historical diff for an earlier
-Turn is a separate owner decision.
+## Edits in the chat
+
+A file edit is a call like any other and folds into the run around it.
+
+- The run's sentence names the edits first: one file by name, more by number. A
+  created file counts as edited. The heading ends with the line counts of its
+  edits.
+- An open run has a line per edited file with its folder and counts. It opens to
+  that call's own changed lines, which scroll in a box of their own, with **Copy
+  changed lines** and **Open in Files**.
+- The counts come with the saved call, from what the provider reported. An edit
+  without them shows none, never a zero.
+- These are the lines of that call as it happened. What the file is now shows in
+  Files.
 
 ## Invariants
 
@@ -217,7 +210,7 @@ overlap is known. Never publish partial or guessed totals. Capture failures
 can use existing local diagnostics. A SQLite write failure follows
 [durable history](durable-history.md#transactions-and-recovery) and
 withholds the uncommitted measurement. An unavailable result puts no
-additional notice in the timeline and does not hide a working Changes panel.
+additional notice in the timeline and does not affect Files.
 
 ## Differences from the reference
 
@@ -225,7 +218,7 @@ additional notice in the timeline and does not hide a working Changes panel.
 | --- | --- |
 | `apps/server/src/orchestration-v2/RunExecutionService.ts` attempts a baseline before dispatch. `CheckpointService.ts` reuses an existing ref for the previous ordinal. `CheckpointCaptureService.ts` finalizes waiting runs and can capture stopped runs. Its missing-baseline path materializes a baseline during finalization. | Capture immediately before each eligible Turn. Between-Turn edits belong in that Turn's baseline. An absent pre-work checkpoint or lost after boundary omits the measurement. Save settlement independently of capture. |
 | `apps/server/src/vcs/GitVcsDriver.ts` captures using a temporary index and synthetic commit refs. `CheckpointService.ts` compares with bounded `numstat`, filters clean Git imports by path, and emits modified-file records. `apps/server/src/checkpointing/Diffs.ts` parses binary counts as zero and supports the rename record format. | Reuse the local tree capture rules, bounded Git statistics, and import semantics. Keep only the summary and use the local path-based comparison and added/deleted kinds for the approved wording. |
-| The reference skips side-chat capture on a shared tree. It offers checkpoint diff browsing in `apps/web/src/components/DiffPanel.tsx` and retains refs for rollback. | Apply GEN-257 to all overlapping Turns on that worktree and decline measurements with known unfenced background work. GEN-250 routes the single line to today's Changes. Temporary trees suffice for this feature. |
+| The reference skips side-chat capture on a shared tree. It offers checkpoint diff browsing in `apps/web/src/components/DiffPanel.tsx` and retains refs for rollback. | Apply GEN-257 to all overlapping Turns on that worktree and decline measurements with known unfenced background work. Temporary trees suffice for this feature. |
 
 ## Implementation slices and checks
 
@@ -243,14 +236,9 @@ additional notice in the timeline and does not hide a working Changes panel.
    pending and legacy rows. Check live updates and a cold history page. Run
    focused engine and contract tests, `pnpm contracts:check` and applicable
    quick checks.
-3. **Timeline and Changes.** Connect the saved summary to the approved
-   fixture in light, dark, and narrow views. Verify keyboard activation,
-   absent states, path and plural wording, zero sides and scroll
-   preservation. Run component checks and `pnpm check:ui`. In the assembled
-   native app, verify both providers' summaries open current Changes and a
-   shared-folder overlap omits both lines while Changes still shows the
-   edits. Compare against GEN-250 via the
-   [parity workflow](../workflows/ui-parity.md).
+3. **Cards and edits.** In the assembled app verify the cards, a run with
+   edits closed and open, keyboard use, Find inside an edit, missing counts and
+   a kept reading position, in light and dark.
 
 ## Open questions
 

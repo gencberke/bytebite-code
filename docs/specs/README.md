@@ -32,6 +32,7 @@ and opt-in Part 2 cleanup (off by default).
 - [Message attachments](message-attachments.md)
 - [Turn progress](turn-progress.md)
 - [Visual replies](visual-replies.md)
+- [Model, effort and modes](model-choice.md)
 - [Slash menu](slash-menu.md)
 - [Idle compaction](idle-compaction.md)
 
@@ -54,7 +55,7 @@ and opt-in Part 2 cleanup (off by default).
 - [Branch switching](branch-switching.md)
 - [Workspace files](workspace-files.md)
 - [Editor links](editor-links.md)
-- [Current workspace Changes](workspace-changes.md)
+- [Uncommitted changes](workspace-changes.md)
 - [Changed files per Turn](turn-changes.md)
 - [Git capture](git-capture.md)
 
