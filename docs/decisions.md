@@ -2489,3 +2489,23 @@ surface, most of all in a translucent window.
   picture's zoom change it.
 
 No preview was drawn. The owner judges the result in the next package.
+
+## D-113: Side panel files open in one preview tab
+
+Status: accepted
+
+Owner, 2027-01-02, from the drawn proposal. Every opened file used to leave a tab, so
+the strip filled up and was hard to manage.
+
+- A file opens in one preview tab, also from a conversation link. The next file takes
+  its place until the user keeps it.
+- Files, Subagents and Side chat are icons at the left, so the strip is for files.
+- The number of open files is always in sight and opens a list with search and close.
+- A tab's menu closes the other files, those to its right, or all of them.
+
+The native app has it; the Tauri app keeps the earlier strip. A file that was not kept
+loses its tab and its reading position to the next one. Narrower tabs were tried and
+dropped, because names stopped being readable.
+[Workspace files](specs/workspace-files.md#preview-tab-and-open-files) owns the rules and
+the [checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
+pictures.

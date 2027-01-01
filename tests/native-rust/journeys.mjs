@@ -503,7 +503,15 @@ function disconnectedStop(alreadyPressed) {
 const fileAction = (focus, ...keys) => [{ op: focus }, press('space'), ...keys.map(press), press('popup_enter')]
 
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
-const crowdedTabs = ['bravo.txt', 'Files', 'baker.txt', 'alpha.txt', 'romero.txt']
+const crowdedTabs = ['Files', 'bravo.txt', 'baker.txt', 'alpha.txt', 'romero.txt']
+// Otherwise the next file takes this one's tab.
+const keepTab = (tab) => [
+  wait({ panel_preview: tab }),
+  panelPointer('context', tab),
+  press('down'),
+  press('popup_enter'),
+  wait({ panel_preview: null })
+]
 
 function documentPage(file, page, expanded = false) {
   return {
@@ -799,8 +807,8 @@ function reviewReceipt() {
       ...outputPage(2, 2, receiptPages[1]),
       // Inspect the same painted frame as the second page. The new answer
       // is still pending while both old answers appear with their labels.
-      receipt: ['Codex question', '→ Color: Violet', '→ Shape: Square', receiptPages[1]].map(
-        (text) => createHash('sha256').update(text).digest('hex')
+      receipt: ['Codex question', '→ Color: Violet', '→ Shape: Square', receiptPages[1]].map((text) =>
+        createHash('sha256').update(text).digest('hex')
       )
     },
     promptState(1, 1, 2),
@@ -2563,6 +2571,7 @@ export const journeys = {
       documentPage('Report.pdf', 2),
       wait({ focus_rendered: true, stop_armed: false }),
       capture,
+      ...keepTab('Report.pdf'),
       ...readTwoPages('Slides.pptx'),
       wait({ document_percent: 100 }),
       // Closing the presentation returns to the parked PDF, including its reading position.
@@ -2792,12 +2801,10 @@ export const journeys = {
       wait({ file_open: 'bravo.txt' }),
       panel('file'),
       wait({ panel_tab_focused: true }),
-      // Move the file before Files and back. Files opens only on Enter.
-      press('move_panel_left'),
-      wait({ panel_kind: 'file', panel_tab_focused: true, panel_tabs: ['bravo.txt', 'Files'] }),
-      press('end'),
+      // A file stays right of the tools. Files opens only on Enter.
       press('move_panel_left'),
       wait({ panel_kind: 'file', panel_tab_focused: true, panel_tabs: ['Files', 'bravo.txt'] }),
+      press('home'),
       press('panel_enter'),
       panel('files'),
       capture,
@@ -2830,6 +2837,7 @@ export const journeys = {
       press('escape'),
       wait({ file_expanded: false, file_open: 'bravo.txt', file_wrap: false, turns: 1 }),
       capture,
+      ...keepTab('bravo.txt'),
       { op: 'focus_new_panel' },
       press('space'),
       panel('new'),
@@ -2839,24 +2847,19 @@ export const journeys = {
       panel('file'),
       wait({ panel_tab_focused: true, file_open: 'baker.txt', turns: 1, draft_bytes: 0 }),
       capture,
-      // Drag an inactive tool across a file. The active document must not change.
-      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'] }),
-      panelPointer('press', 'Files'),
-      panelPointer('drag', 'Files'),
-      wait({ dragging: true }),
+      // Drag an inactive file across another. The active document must not change.
+      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'], panel_preview: 'baker.txt' }),
+      panelPointer('press', 'bravo.txt'),
       panelPointer('drag', 'bravo.txt'),
-      panelPointer('release', 'bravo.txt'),
-      wait({ dragging: false, panel_tabs: ['bravo.txt', 'Files', 'baker.txt'], file_open: 'baker.txt' }),
-      panelPointer('context', 'Files'),
-      press('up'),
+      wait({ dragging: true }),
+      panelPointer('drag', 'baker.txt'),
+      panelPointer('release', 'baker.txt'),
+      wait({ dragging: false, panel_tabs: ['Files', 'baker.txt', 'bravo.txt'], file_open: 'baker.txt' }),
+      panelPointer('context', 'baker.txt'),
       press('up'),
       capture,
       press('popup_enter'),
-      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'], panel_tab_focus: 'Files', file_open: 'baker.txt' }),
-      panelPointer('context', 'Files'),
-      press('up'),
-      press('popup_enter'),
-      wait({ panel_tabs: ['bravo.txt', 'Files', 'baker.txt'], panel_tab_focus: 'Files', file_open: 'baker.txt' }),
+      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'], panel_tab_focus: 'baker.txt', file_open: 'baker.txt' }),
       { op: 'action', action: 'toggle_sidebar' },
       wait({ sidebar: false, inspector: true, file_open: 'baker.txt' })
     ],
@@ -2873,11 +2876,13 @@ export const journeys = {
       wait({
         inspector: true,
         file_open: 'baker.txt',
-        panel_tabs: ['bravo.txt', 'Files', 'baker.txt'],
+        panel_tabs: ['Files', 'bravo.txt', 'baker.txt'],
+        panel_preview: 'baker.txt',
         turns: 1,
         draft_bytes: 0
       }),
       capture,
+      ...keepTab('baker.txt'),
       ...['alpha', 'romero'].flatMap((text) => [
         { op: 'focus_new_panel' },
         press('space'),
@@ -2885,11 +2890,13 @@ export const journeys = {
         { op: 'focus_panel_search' },
         { op: 'input', target: 'panel_search', text },
         { op: 'input', target: 'panel_search', text: '', submit: true },
-        wait({ panel_loaded: true, panel_tab_focus: text + '.txt', file_open: text + '.txt' })
+        wait({ panel_loaded: true, panel_tab_focus: text + '.txt', file_open: text + '.txt' }),
+        ...keepTab(text + '.txt')
       ]),
       { op: 'resize', width: 1104, height: 740 },
       wait({ width: 1104, height: 740, panel_tabs: crowdedTabs, panel_edges: [true, false] }),
       press('home'),
+      press('right'),
       wait({ panel_tab_focus: 'bravo.txt', file_open: 'romero.txt', panel_edges: [false, true] }),
       capture,
       press('panel_enter'),
@@ -2918,11 +2925,15 @@ export const journeys = {
       ...completedSession(),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      { op: 'focus_panel_tab_close' },
-      press('shift_space'),
-      panel('changes'),
+      // A tool is only its icon. New tab has the button.
+      { op: 'focus_new_panel' },
       press('space'),
       panel('new'),
+      { op: 'focus_panel_tab_close' },
+      press('shift_space'),
+      panel('new'),
+      press('space'),
+      panel('changes'),
       capture
     ]
   },

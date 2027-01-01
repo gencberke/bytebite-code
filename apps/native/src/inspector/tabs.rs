@@ -1,5 +1,6 @@
 //! Keep navigation separate from loaded content. A background file keeps its
 //! viewport and presentation choices, never the text, bitmap or player.
+mod open_files;
 mod overview;
 pub use overview::ChangeSummary;
 pub(crate) mod saved;
@@ -59,6 +60,13 @@ impl Key {
         }
         Self::file(path)
     }
+    /// The panel's tools stand left of its files and keep only their icons.
+    fn pinned(&self) -> bool {
+        match self {
+            Self::SideChat | Self::Tool(Tab::Files | Tab::Session) => true,
+            Self::Tool(Tab::New) | Self::File(_) => false,
+        }
+    }
     fn temporary(&self) -> bool {
         matches!(self,Self::File(path) if transient(path))
     }
@@ -96,8 +104,12 @@ pub(super) struct FileLink {
 }
 
 struct Deck {
+    /// The tools first, then the files and New tab.
     order: Vec<Key>,
     current: Key,
+    /// The next file that opens takes this one's tab, until the user keeps it.
+    /// A file from outside the workspace is never more than that.
+    preview: Option<Key>,
     positions: HashMap<Key, Position>,
     // A paged source window is not a new conversation link.
     links: HashMap<Key, FileLink>,
@@ -115,6 +127,7 @@ impl Default for Deck {
         Self {
             order: vec![NEW],
             current: NEW,
+            preview: None,
             positions: Default::default(),
             links: Default::default(),
             binding: None,
@@ -150,14 +163,26 @@ impl Deck {
                 .order
                 .iter()
                 .filter(|k| matches!(k, Key::File(_)) && !k.temporary())
+                // The file takes the preview's place.
+                .filter(|k| self.preview.as_ref() != Some(*k))
                 .count()
                 < MAX_FILES
     }
     fn show(&mut self, key: Key) {
-        if key.temporary() {
-            self.order.retain(|k| !k.temporary() || k == &key);
-            self.positions.retain(|k, _| !k.temporary() || k == &key);
-            self.links.retain(|k, _| !k.temporary() || k == &key);
+        if matches!(key, Key::File(_)) && !self.order.contains(&key) {
+            let old = self.preview.replace(key.clone());
+            if let Some(old) = old
+                && let Some(at) = self.order.iter().position(|k| k == &old)
+            {
+                self.positions.remove(&old);
+                self.links.remove(&old);
+                if self.current == NEW {
+                    // New tab's own place is free.
+                    self.order.remove(at);
+                } else {
+                    self.order[at] = key.clone();
+                }
+            }
         }
         let existing = self.order.contains(&key);
         if self.current == NEW && key != NEW {
@@ -173,6 +198,38 @@ impl Deck {
         }
         self.current = key;
         self.limited = false;
+        self.arrange();
+    }
+
+    fn arrange(&mut self) {
+        // Stable, so each group keeps the order that the user gave it.
+        self.order.sort_by_key(|key| !key.pinned());
+    }
+
+    /// Returns whether the file was a preview that can stay.
+    fn keep(&mut self, key: &Key) -> bool {
+        let keeps = self.preview.as_ref() == Some(key) && !key.temporary();
+        if keeps {
+            self.preview = None;
+        }
+        keeps
+    }
+
+    fn files(&self) -> Vec<Key> {
+        (self.order.iter())
+            .filter(|key| matches!(key, Key::File(_)))
+            .cloned()
+            .collect()
+    }
+
+    /// The other files, or only those right of this one.
+    fn files_beside(&self, key: &Key, right: bool) -> Vec<Key> {
+        let mut files = self.files();
+        if right && let Some(at) = files.iter().position(|k| k == key) {
+            files.drain(..at);
+        }
+        files.retain(|k| k != key);
+        files
     }
 
     // Returns true only when closing the sole Open page.
@@ -182,6 +239,9 @@ impl Deck {
         };
         self.positions.remove(key);
         self.links.remove(key);
+        if self.preview.as_ref() == Some(key) {
+            self.preview = None;
+        }
         if matches!(key, Key::File(_)) {
             self.limited = false;
         }
@@ -202,13 +262,20 @@ impl Deck {
         false
     }
     fn reorder(&mut self, from: usize, to: usize) {
-        if from < self.order.len() && to < self.order.len() && from != to {
+        if self.can_move(from, to) {
             let item = self.order.remove(from);
             self.order.insert(to, item);
         }
     }
+    /// A tool stays among the tools and a file among the files.
+    fn can_move(&self, from: usize, to: usize) -> bool {
+        from != to
+            && (self.order.get(from).zip(self.order.get(to)))
+                .is_some_and(|(a, b)| a.pinned() == b.pinned())
+    }
     fn forget_files(&mut self) {
         self.links.clear();
+        self.preview = None;
         self.positions
             .retain(|k, _| !matches!(k, Key::File(_) | Key::Tool(Tab::Files)));
         self.order.retain(|k| !matches!(k, Key::File(_)));
@@ -227,7 +294,10 @@ pub(super) struct Tabs {
     deck: Deck,
     saved: VecDeque<(String, String, Deck)>,
     strip: gpui::ScrollHandle,
-    overflow: bool,
+    /// Only reads where the tools stand. They never scroll.
+    pinned: gpui::ScrollHandle,
+    open_files: Option<open_files::OpenFiles>,
+    open_files_button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     tools: bool,
     side_status: &'static str,
     overview: overview::Overview,
@@ -259,7 +329,11 @@ impl Inspector {
         if !self.visible || matches.next().is_some() {
             return None;
         }
-        let bounds = tabs.strip.bounds_for_item(index)?;
+        let tools = tabs.pinned_count();
+        if index < tools {
+            return Some(tabs.pinned.bounds_for_item(index)?.center());
+        }
+        let bounds = tabs.strip.bounds_for_item(index - tools)?;
         let viewport = tabs.strip.bounds();
         let offset = tabs.strip.offset();
         let center = bounds.center() + offset;
@@ -278,6 +352,7 @@ impl Inspector {
         let tabs = &self.tabs;
         let order = &tabs.deck.order;
         state["panel_tabs"] = json!(order.iter().map(Key::title).collect::<Vec<_>>());
+        state["panel_preview"] = json!(tabs.deck.preview.as_ref().map(Key::title));
         state["panel_tab_focus"] = json!(
             order
                 .iter()
@@ -329,12 +404,14 @@ impl Tabs {
             }
         }
     }
-    fn active_index(&self) -> usize {
-        let deck = &self.deck;
-        deck.order
-            .iter()
-            .position(|key| key == &deck.current)
-            .unwrap_or_default()
+    fn pinned_count(&self) -> usize {
+        self.deck.order.iter().filter(|key| key.pinned()).count()
+    }
+    /// Scrolls the files to this tab. The tools are always in sight.
+    fn reveal(&self, index: usize) {
+        if let Some(index) = index.checked_sub(self.pinned_count()) {
+            self.strip.scroll_to_item(index);
+        }
     }
 }
 
@@ -389,6 +466,7 @@ impl Inspector {
     }
 
     pub(super) fn save_panel(&mut self, cx: &mut Context<Self>) {
+        self.tabs.open_files = None;
         if self.visible {
             self.park(cx);
         }
@@ -436,12 +514,16 @@ impl Inspector {
             .insert(self.tabs.deck.current.clone(), Position { screen, back });
     }
     pub(super) fn hide_panel(&mut self, cx: &mut Context<Self>) {
+        self.tabs.open_files = None;
         self.park(cx);
         self.visible = false;
         cx.notify();
     }
     fn reveal_tab(&mut self) {
-        self.tabs.strip.scroll_to_item(self.tabs.active_index());
+        let deck = &self.tabs.deck;
+        if let Some(index) = deck.order.iter().position(|key| key == &deck.current) {
+            self.tabs.reveal(index);
+        }
     }
     pub(super) fn focus_current_tab(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let key = self.tabs.deck.current.clone();
@@ -505,6 +587,33 @@ impl Inspector {
         self.resume_panel(w, cx);
         self.panel_changed(cx);
     }
+    /// A preview stays open from now on.
+    fn keep_tab(&mut self, key: &Key, cx: &mut Context<Self>) {
+        if self.tabs.deck.keep(key) {
+            self.panel_changed(cx);
+            cx.notify();
+        }
+    }
+    /// What the user writes in a file must not leave with its preview.
+    pub(super) fn keep_current_file(&mut self, cx: &mut Context<Self>) {
+        let key = self.tabs.deck.current.clone();
+        self.keep_tab(&key, cx);
+    }
+    /// Closes several files as one step, so none of them loads on the way.
+    fn close_files(&mut self, files: Vec<Key>, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || files.is_empty() {
+            return;
+        }
+        let active = files.contains(&self.tabs.deck.current);
+        if active {
+            self.park(cx);
+        }
+        for key in &files {
+            self.tabs.deck.close(key);
+        }
+        self.closed(active, w, cx);
+        self.focus_current_tab(w, cx);
+    }
     fn close_tab(&mut self, key: Key, restore_focus: bool, w: &mut Window, cx: &mut Context<Self>) {
         if !self.visible || !self.tabs.deck.order.contains(&key) {
             return;
@@ -522,7 +631,15 @@ impl Inspector {
         if self.tabs.deck.close(&key) {
             cx.emit(InspectorEvent::Close);
             return;
-        } else if active {
+        }
+        self.closed(active, w, cx);
+        if restore_focus {
+            self.focus_current_tab(w, cx);
+        }
+    }
+    /// Shows what is current after tabs closed.
+    fn closed(&mut self, active: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if active {
             if self.side_selected() && !self.tabs.tools {
                 self.tabs.deck.show(NEW);
             }
@@ -534,9 +651,6 @@ impl Inspector {
         self.panel_changed(cx);
         if active && self.side_selected() {
             self.request_side(cx);
-        }
-        if restore_focus {
-            self.focus_current_tab(w, cx);
         }
     }
     pub(super) fn show_tab(&mut self, location: Location, w: &mut Window, cx: &mut Context<Self>) {
@@ -723,6 +837,81 @@ mod tests {
         assert_eq!(deck.deletion_hint("gone", false), None);
     }
 
+    fn open_kept(deck: &mut Deck, path: &str) {
+        let key = Key::file(path);
+        deck.show(key.clone());
+        assert!(deck.keep(&key));
+    }
+
+    #[test]
+    fn files_take_the_preview_tab_until_it_is_kept() {
+        let mut deck = Deck::default();
+        let files = Key::Tool(Tab::Files);
+        deck.show(files.clone());
+        deck.show(Key::file("a"));
+        open_kept(&mut deck, "b");
+        assert_eq!(deck.order, [files.clone(), Key::file("b")]);
+        deck.show(Key::file("c"));
+        deck.show(Key::file("b"));
+        assert_eq!(deck.preview, Some(Key::file("c")));
+        // From a file, from a tool and from New tab alike.
+        deck.show(Key::file("d"));
+        deck.show(files.clone());
+        deck.show(Key::file("e"));
+        deck.show(NEW);
+        deck.show(Key::file("f"));
+        assert_eq!(deck.order, [files, Key::file("b"), Key::file("f")]);
+        assert_eq!(deck.current, Key::file("f"));
+        // A file from outside takes it too, and cannot stay.
+        let outside = Key::file("/outside");
+        deck.show(outside.clone());
+        assert!(!deck.keep(&outside));
+        deck.show(Key::file("g"));
+        assert!(!deck.order.contains(&outside));
+        deck.close(&Key::file("g"));
+        assert_eq!(deck.preview, None);
+    }
+
+    #[test]
+    fn tools_stay_left_of_the_files() {
+        let mut deck = Deck::default();
+        open_kept(&mut deck, "a");
+        open_kept(&mut deck, "b");
+        deck.show(Key::Tool(Tab::Session));
+        deck.show(Key::SideChat);
+        let tools = [Key::Tool(Tab::Session), Key::SideChat];
+        assert_eq!(deck.order[..2], tools);
+        deck.reorder(1, 2);
+        deck.reorder(3, 0);
+        assert_eq!(deck.order[..2], tools);
+        deck.reorder(3, 2);
+        assert_eq!(deck.order[2..], [Key::file("b"), Key::file("a")]);
+    }
+
+    #[test]
+    fn closing_beside_a_file_leaves_it_current() {
+        let mut deck = Deck::default();
+        deck.show(Key::Tool(Tab::Files));
+        for path in ["a", "b", "c", "d"] {
+            open_kept(&mut deck, path);
+        }
+        let b = Key::file("b");
+        for key in deck.files_beside(&b, true) {
+            deck.close(&key);
+        }
+        assert_eq!(deck.files(), [Key::file("a"), b.clone()]);
+        assert_eq!(deck.current, b);
+        deck.current = Key::file("a");
+        for key in deck.files_beside(&b, false) {
+            deck.close(&key);
+        }
+        assert_eq!(deck.current, b);
+        for key in deck.files() {
+            deck.close(&key);
+        }
+        assert_eq!(deck.order, [Key::Tool(Tab::Files)]);
+    }
+
     #[test]
     fn new_replaces_its_slot_or_disappears_for_an_existing_tool() {
         let mut deck = Deck::default();
@@ -742,7 +931,7 @@ mod tests {
     fn close_follows_neighbours_and_hides_only_on_last_new() {
         let mut deck = Deck::default();
         for path in ["a", "b", "c", "d"] {
-            deck.show(Key::file(path));
+            open_kept(&mut deck, path);
         }
         deck.current = Key::file("b");
         assert!(!deck.close(&Key::file("a")));
@@ -772,7 +961,7 @@ mod tests {
     fn limit_allows_refocus_and_one_transient_without_evicting_files() {
         let mut deck = Deck::default();
         for i in 0..32 {
-            deck.show(Key::file(&format!("src/{i}")));
+            open_kept(&mut deck, &format!("src/{i}"));
         }
         assert!(deck.can_show(&Key::file("src/./2")));
         assert!(!deck.can_show(&Key::file("extra")));

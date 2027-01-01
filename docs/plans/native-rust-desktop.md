@@ -574,7 +574,10 @@ The owner's first use of this version led to [D-112](../decisions.md#d-112-sessi
 and steadier menus: a model, effort or permission on its way to the engine no
 longer hides Import session or the project default, dims Send or moves the model
 card. This was changed from reading the source alone. It has not been compiled,
-tested or seen in the app; the next package has to do that first.
+tested or seen in the app; the next package has to do that first. The same holds
+for the side panel's preview tab and open files list
+([D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)) and for the
+journeys that were adapted to them.
 
 **Work that goes on without the Mac.** Codex continues on the Linux laptop
 (user unit `gen410-agent`) and on the Windows PC (task `GEN410-agent`). Each

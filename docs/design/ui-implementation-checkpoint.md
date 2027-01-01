@@ -69,6 +69,13 @@ and [light](../images/files-reader-light.png), the folded edits in
 `files-panel/file-reader-draft` and `session-timeline/edit-run-draft`. The PDF pages
 there are drawn samples, not a rendered PDF.
 
+**Side panel tabs ([D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)).**
+On 2027-01-02 the owner approved the preview tab, the tool icons and the list of open
+files. This approves the design; the native app has it in source and has not been
+compared yet. Pin `bae9b567`, neutral, 2×, in [dark](../images/panel-tabs-dark.png) and
+[light](../images/panel-tabs-light.png). Use `side-panel/panel-tabs-draft:comparison`,
+`previewSteps`, `openList`, `tabMenu`, `filesCurrent` and `narrowest`.
+
 **Open Session details ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).**
 On 2026-12-31 the owner approved the card that stays open. This approves the
 design; the native app has it. Pin `154e74db`, neutral, 2×, in

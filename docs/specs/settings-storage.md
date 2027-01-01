@@ -63,7 +63,9 @@ or enforce that restriction on arbitrary values.
   No secrets.
 - `sidePanels`: each Session's side panel by Session id,
   `{ open, tabs, activeTabId }` (where tabs hold singleton `changes`, `files`,
-  `subagents`, per-file `file` tabs and `new`), so a restart reopens every
+  `subagents`, per-file `file` tabs and `new`; the native app adds
+  `preview: true` to the one file that the next file replaces, which the Tauri
+  app reads as an ordinary tab), so a restart reopens every
   Session on the panel tabs it left, as T3 Code keeps its right panel per
   thread. View state: an entry that does not decode is dropped, a legacy
   `{ open, tool? }` entry migrates `changes` to a Changes tab and any other

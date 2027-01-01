@@ -43,6 +43,9 @@ pub struct Entry {
     column: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     end_line: Option<u32>,
+    /// The next file that opens takes this tab. The beta reads it as a tab to keep.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    preview: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -89,7 +92,15 @@ impl Entry {
             line: None,
             column: None,
             end_line: None,
+            preview: false,
         }
+    }
+    pub fn preview(&self) -> bool {
+        self.preview
+    }
+    pub fn with_preview(mut self, preview: bool) -> Self {
+        self.preview = preview && self.kind == "file";
+        self
     }
     pub fn file(
         path: &str,
@@ -108,6 +119,7 @@ impl Entry {
             line,
             column: column.filter(|n| *n > 0 && line.is_some()),
             end_line: end_line.filter(|n| line.is_some_and(|start| *n >= start)),
+            preview: false,
         })
     }
     fn parse(v: &Value) -> Option<Self> {
@@ -122,7 +134,8 @@ impl Entry {
                 number(&v["line"]),
                 number(&v["column"]),
                 number(&v["endLine"]),
-            ),
+            )
+            .map(|file| file.with_preview(v["preview"] == true)),
             _ => None,
         }
     }

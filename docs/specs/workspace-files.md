@@ -121,13 +121,13 @@ workspace and Git binding still match. No working-tree status scan is needed.
 | First visit or window-bar panel button | A Session starts with the panel closed. Toggling it reopens the current tab, or the Open page when there are no tabs. Closing the panel retains its tabs and current choice and returns focus to its window-bar control if focus was inside. |
 | `+` or a visible panel with no content tabs | Show the Open page with Files, Subagents and [Side chat](side-chat.md) for an active Session. Show the workspace name for Files. How the page is consumed and what closing the last tab does are in [Reviewed defaults](#reviewed-defaults). |
 | Choose Files, or open Changes from Session details | Open or activate Files, whole for Files and narrowed for Changes. Opening a new content tab appends it unless it replaces the Open page. Counts have the semantics of [Changes](workspace-changes.md). |
-| Activate a file in the tree, choose an uncommitted file, or follow a conversation file link routed to the side panel | Show the panel and activate the file tab. Open it at the requested position. Keep Files in the strip. A new position for an existing tab issues a fresh reveal even when the line is the same. Without a position, a new tab starts at the top and an existing tab keeps its reading anchor. An uncommitted file opens with its changes shown. |
+| Activate a file in the tree, choose an uncommitted file, or follow a conversation file link routed to the side panel | Show the panel and activate the file tab. Open it at the requested position. Keep Files in the strip. A new position for an existing tab issues a fresh reveal even when the line is the same. Without a position, a new tab starts at the top and an existing tab keeps its reading anchor. An uncommitted file opens with its changes shown. In the native app a new file opens in the [preview tab](#preview-tab-and-open-files). |
 | Select, close or reorder | Selecting a tab reveals it in the strip. Close acts on a single tab through its close button, middle click or Close in its context menu. Closing an inactive tab leaves selection alone. Closing the active tab selects its right neighbor, or the left neighbor if there is no tab on the right. A drag reorders tabs without changing the active tab. Provide an equivalent move action for keyboard users and keep focus on the moved tab. |
 | Press ⌘⇧D | Open Files narrowed to uncommitted work. If it is already visible and narrowed, hide the panel and retain its tab set. Bare-letter behavior is in [Reviewed defaults](#reviewed-defaults). |
 | Switch Sessions or restart | Restore visibility, content tabs in their saved order, the current tab and the last linked position of each file tab per Session. Revalidate all saved paths before reading and load content on activation. Files narrowed to uncommitted work is saved under the earlier Changes tool, which an earlier app still opens; a saved panel with both tools restores one Files tab, narrowed unless plain Files was current. An unrecognized saved tool falls back to the Open page. Remove saved view state with a deleted Session. |
 
 One header bar holds the horizontally scrollable strip, the reachable `+`,
-an open-tab picker when tabs overflow and Close side panel. Tabs size to their
+an open-tab picker (in the Tauri app only when tabs overflow) and Close side panel. Tabs size to their
 labels and reuse the tool and file icons. Use Left, Right, Home or End to
 focus a tab and Enter to activate it. Alt+Shift+Left/Right still moves it.
 The selected tab uses text tone,
@@ -138,6 +138,26 @@ activation from the tree, Open page or a conversation link can continue in
 the newly active tab. The conversation keeps its reading anchor. A refresh
 never opens a tab or pulls focus from the composer. The open file tab limit
 is in [Reviewed defaults](#reviewed-defaults).
+
+### Preview tab and open files
+
+The native app has these rules from
+[D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab). The Tauri app
+keeps a tab for every file.
+
+- A file that opens, from the tree, a search or a conversation link, takes the one
+  preview tab. Its name is in italics. The next file takes its place and drops its
+  reading position. A file that already has a tab only becomes current.
+- A double-click on the tab, Enter on it while it is current, Keep open in its menu, or
+  text in a line comment keeps it. A file from outside the workspace is always a
+  preview.
+- Files, Subagents and Side chat stand left of the files as icons with a tooltip. Their
+  menu, a middle click or Delete closes them. They reorder among themselves, and files
+  among files. A dot marks a side chat that needs a reply.
+- The number of open files is in sight while there are any. Its list searches them by
+  path, opens one, closes any and closes all. Up, Down and Enter choose, Escape returns
+  to the tab.
+- A file's menu also closes the others, those to its right, or all files. Tools stay.
 
 ### Files tree
 
@@ -499,7 +519,8 @@ Confirm the proposed preview budgets in the real viewer before finalizing them.
    including unavailable in-workspace files. Let existing tabs focus at the
    limit and tell the user to close a file tab before opening another; a
    refused open shows a closed panel so the notice is visible.
-   Preserve their tabs without automatic eviction. Bound content separately.
+   Preserve their tabs without automatic eviction, except for the preview tab.
+   Bound content separately.
 4. **How much tree state should restart restore?**
    Recommend keeping expansion and selection in memory per Session during
    navigation and refresh, and restarting Files at the root with folders

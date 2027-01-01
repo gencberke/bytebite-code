@@ -317,6 +317,11 @@ and Never (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip follows A and New tab follows B (GEN-310). The panel shares the main frame's transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Files shows the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens Files narrowed to [uncommitted work](../specs/workspace-changes.md), or hides the panel when it shows that already. Files lists the workspace in pages, and a file has its own read-only tab, shown [by its type](../specs/workspace-files.md#file-viewer). A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
+In the native app the open tools are icons at the left, files share one
+[preview tab](../specs/workspace-files.md#preview-tab-and-open-files) until they are
+kept, and the number of open files opens their list
+([D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)).
+
 [Side chat](../specs/side-chat.md) has one tab beside the main Session.
 The [approved layout](ui-implementation-checkpoint.md#surface-references)
 keeps the main draft in view. The side panel has its own timeline, composer

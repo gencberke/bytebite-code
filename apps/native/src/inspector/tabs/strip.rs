@@ -1,13 +1,9 @@
 use super::*;
 use crate::tooltip::Tooltip;
-use gpui::{
-    Anchor, ClickEvent, Div, KeyDownEvent, MouseButton, Render, Role, Stateful, div, px, svg,
-};
+use gpui::{ClickEvent, Div, KeyDownEvent, MouseButton, Render, Role, Stateful, div, px, svg};
 use gpui_component::{
-    Icon, Sizable,
-    button::{Button, ButtonVariants},
     input::{Input, InputEvent},
-    menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
+    menu::{ContextMenuExt, PopupMenuItem},
     scroll::ScrollableElement,
 };
 
@@ -79,11 +75,11 @@ impl Inspector {
         self.tabs.deck.limited
     }
     fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if to >= self.tabs.deck.order.len() || from == to {
+        if !self.tabs.deck.can_move(from, to) {
             return;
         }
         self.tabs.deck.reorder(from, to);
-        self.tabs.strip.scroll_to_item(to);
+        self.tabs.reveal(to);
         self.panel_changed(cx);
         cx.notify();
     }
@@ -92,7 +88,7 @@ impl Inspector {
             return;
         };
         self.focus_tab(&key, w, cx);
-        self.tabs.strip.scroll_to_item(index);
+        self.tabs.reveal(index);
     }
     fn tab_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         // The nested close button owns its keyboard click. Use the actually
@@ -169,24 +165,29 @@ impl Inspector {
         let generation = self.generation;
         self.tabs.sync_focus(cx);
         let deck = &self.tabs.deck;
+        let mut tools = div()
+            .id("panel-tools")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .h_full()
+            .track_scroll(&self.tabs.pinned);
         let mut strip = div()
-            .id("panel-tabs")
-            .key_context("PanelTabs")
-            .role(Role::TabList)
-            .aria_label("Panel tabs")
+            .id("panel-files")
             .flex()
             .items_center()
             .gap(px(2.))
             .h_full()
             .min_w_0()
             .overflow_x_scroll()
-            .track_scroll(&self.tabs.strip)
-            .on_key_down(cx.listener(Self::tab_key));
+            .track_scroll(&self.tabs.strip);
         if self.visible {
             for (i, key) in deck.order.iter().enumerate() {
                 let active = key == &deck.current;
                 let focus = &self.tabs.focus[key];
-                let title = if key == &Key::SideChat && self.tabs.side_status == "Needs reply" {
+                let waiting = key == &Key::SideChat && self.tabs.side_status == "Needs reply";
+                let title = if waiting {
                     "Side chat · Needs reply".to_owned()
                 } else {
                     key.title().to_owned()
@@ -208,16 +209,25 @@ impl Inspector {
                     .map(str::to_owned);
                 let label = label.to_owned();
                 let hover = gpui::SharedString::from(format!("panel-tab-{i}"));
-                let close_tip = if key == &Key::SideChat {
-                    "Discard side chat"
-                } else {
-                    "Close tab"
-                };
                 let select = key.clone();
                 let close = key.clone();
                 let middle = key.clone();
                 let menu_tab = key.clone();
-                let count = deck.order.len();
+                let file = matches!(key, Key::File(_));
+                let preview = deck.preview.as_ref() == Some(key);
+                let keeps = preview && !key.temporary();
+                let others = file && !deck.files_beside(key, false).is_empty();
+                let right = file && !deck.files_beside(key, true).is_empty();
+                let beside = |delta| {
+                    i.checked_add_signed(delta)
+                        .filter(|&at| deck.can_move(i, at))
+                };
+                let moves = [("Move left", beside(-1)), ("Move right", beside(1))];
+                let tip = if keeps {
+                    format!("{title} · Double-click to keep open")
+                } else {
+                    title.clone()
+                };
                 let weak = cx.weak_entity();
                 let drag = DragTab {
                     owner: cx.entity_id(),
@@ -233,71 +243,108 @@ impl Inspector {
                     .aria_selected(active)
                     .flex()
                     .h(px(28.))
-                    .min_w(px(64.))
                     .rounded(px(8.))
-                    .flex_none()
                     .items_center()
-                    .gap(px(6.))
-                    .pl(px(8.))
-                    // Room for the close button stays, so tabs do not shift when it shows.
-                    .pr(px(24.))
-                    .max_w(px(176.))
                     .cursor_default()
-                    .aria_label(title.clone())
+                    .aria_label(if preview {
+                        format!("{title}, preview")
+                    } else {
+                        title.clone()
+                    })
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
                     .focus_visible(move |style| style.shadow(p.focus_ring()))
                     .when(!active, |tab| {
                         tab.hover(move |tab| tab.bg(p.hover).text_color(p.foreground))
-                    })
-                    .when_some(key.glyph(), |tab, name| {
-                        tab.child(glyph(name, 14., p.muted))
-                    })
-                    .child(if matches!(key, Key::File(_)) {
-                        names::file_name(&label)
-                    } else {
-                        div().min_w_0().truncate().child(label.clone())
-                    })
-                    .children(parent.map(|parent| {
-                        div()
-                            .flex_none()
-                            .max_w(px(56.))
-                            .truncate()
-                            .text_size(px((p.ui_size - 2.).max(10.)))
-                            .text_color(p.muted)
-                            .child(parent)
-                    }))
-                    .child(
-                        control(
-                            "close-inspector-tab",
-                            format!("Close {title}"),
-                            p,
-                            cx,
-                            move |click, this, w, cx| {
-                                if this.generation == generation {
-                                    this.close_tab(close.clone(), click.is_keyboard(), w, cx);
-                                }
-                            },
-                        )
-                        .key_context("PanelTabClose")
-                        .tab_stop(active)
-                        .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .size(px(20.))
-                        .when(
-                            !active && !window.is_some_and(|w| focus.is_focused(w)),
-                            |close| {
-                                close
-                                    .opacity(0.)
-                                    .group_hover(hover, |close| close.opacity(1.))
-                            },
-                        )
-                        .child(glyph("x", 14., p.muted))
-                        .tooltip(move |w, cx| Tooltip::new(close_tip).build(w, cx)),
+                    });
+                let tab = if key.pinned() {
+                    let color = if active { p.foreground } else { p.muted };
+                    tab.flex_none()
+                        .w(px(28.))
+                        .justify_center()
+                        .children(key.glyph().map(|name| glyph(name, 16., color)))
+                        // The name says it in words. Here only its icon is left.
+                        .when(waiting, |tab| {
+                            tab.child(
+                                div()
+                                    .absolute()
+                                    .top(px(4.))
+                                    .right(px(4.))
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(p.agent_question()),
+                            )
+                        })
+                } else {
+                    let close_button = control(
+                        "close-inspector-tab",
+                        format!("Close {title}"),
+                        p,
+                        cx,
+                        move |click, this, w, cx| {
+                            if this.generation == generation {
+                                this.close_tab(close.clone(), click.is_keyboard(), w, cx);
+                            }
+                        },
                     )
-                    .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
-                    .on_click(cx.listener(move |this, _, w, cx| {
+                    .key_context("PanelTabClose")
+                    .tab_stop(active)
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(4.))
+                    .size(px(20.))
+                    .when(!active, |close| {
+                        // The name of another tab runs under its button.
+                        let close = close.bg(p.background.blend(p.hover));
+                        if window.is_some_and(|w| focus.is_focused(w)) {
+                            close
+                        } else {
+                            close
+                                .opacity(0.)
+                                .group_hover(hover, |close| close.opacity(1.))
+                        }
+                    })
+                    .child(glyph("x", 14., p.muted))
+                    .tooltip(|w, cx| Tooltip::new("Close tab").build(w, cx));
+                    tab.gap(px(6.))
+                        .pl(px(8.))
+                        // The current tab keeps its width, up to all there is. The
+                        // others give way first, as far as a name still reads.
+                        .map(|tab| {
+                            if active {
+                                tab.flex_none().max_w_full().pr(px(24.))
+                            } else {
+                                tab.flex_shrink_1().min_w(px(96.)).pr(px(8.))
+                            }
+                        })
+                        .children(key.glyph().map(|name| glyph(name, 14., p.muted)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(if parent.is_some() { 80. } else { 136. }))
+                                .truncate()
+                                .when(preview, |name| name.italic())
+                                .child(label.clone()),
+                        )
+                        .children(parent.map(|parent| {
+                            div()
+                                .flex_none()
+                                .max_w(px(56.))
+                                .truncate()
+                                .text_size(px((p.ui_size - 2.).max(10.)))
+                                .text_color(p.muted)
+                                .child(parent)
+                        }))
+                        .child(close_button)
+                };
+                let tab = tab
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .on_click(cx.listener(move |this, click: &ClickEvent, w, cx| {
+                        // A double-click keeps a preview, as Enter on its current tab does.
+                        let again = click.is_keyboard() && this.tabs.deck.current == select;
+                        if again || click.click_count() > 1 {
+                            this.keep_tab(&select, cx);
+                        }
                         if this.generation == generation {
                             this.switch_tab(select.clone(), w, cx);
                         }
@@ -333,20 +380,56 @@ impl Inspector {
                     } else {
                         "Close"
                     };
-                    let owner = weak.clone();
-                    let key = menu_tab.clone();
-                    let mut menu =
-                        menu.item(PopupMenuItem::new(close).on_click(move |_, w, cx| {
-                            let _ = owner.update(cx, |this, cx| {
-                                if this.generation == generation {
-                                    this.close_tab(key.clone(), true, w, cx)
-                                }
-                            });
-                        }));
-                    for (label, delta) in [("Move left", -1), ("Move right", 1)] {
+                    let entry = |label: &'static str,
+                                 enabled: bool,
+                                 run: fn(
+                        &mut Inspector,
+                        &Key,
+                        &mut Window,
+                        &mut Context<Inspector>,
+                    )| {
                         let owner = weak.clone();
                         let key = menu_tab.clone();
-                        let to = i.checked_add_signed(delta).filter(|&at| at < count);
+                        PopupMenuItem::new(label)
+                            .disabled(!enabled)
+                            .on_click(move |_, w, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if this.generation == generation {
+                                        run(this, &key, w, cx);
+                                    }
+                                });
+                            })
+                    };
+                    let mut menu = menu;
+                    if keeps {
+                        menu = menu
+                            .item(entry("Keep open", true, |this, key, _, cx| {
+                                this.keep_tab(key, cx)
+                            }))
+                            .separator();
+                    }
+                    menu = menu.item(entry(close, true, |this, key, w, cx| {
+                        this.close_tab(key.clone(), true, w, cx)
+                    }));
+                    if file {
+                        menu = menu
+                            .item(entry("Close others", others, |this, key, w, cx| {
+                                let files = this.tabs.deck.files_beside(key, false);
+                                this.close_files(files, w, cx);
+                            }))
+                            .item(entry("Close to the right", right, |this, key, w, cx| {
+                                let files = this.tabs.deck.files_beside(key, true);
+                                this.close_files(files, w, cx);
+                            }))
+                            .item(entry("Close all files", true, |this, _, w, cx| {
+                                let files = this.tabs.deck.files();
+                                this.close_files(files, w, cx);
+                            }));
+                    }
+                    menu = menu.separator();
+                    for (label, to) in moves {
+                        let owner = weak.clone();
+                        let key = menu_tab.clone();
                         menu =
                             menu.item(PopupMenuItem::new(label).disabled(to.is_none()).on_click(
                                 move |_, w, cx| {
@@ -355,7 +438,6 @@ impl Inspector {
                                             && this.generation == generation
                                             && let Some(to) = to
                                             && this.tabs.deck.order.get(i) == Some(&key)
-                                            && to < this.tabs.deck.order.len()
                                         {
                                             this.move_tab(i, to, cx);
                                             this.focus_tab(&key, w, cx);
@@ -366,7 +448,11 @@ impl Inspector {
                     }
                     menu
                 });
-                strip = strip.child(tab);
+                if key.pinned() {
+                    tools = tools.child(tab);
+                } else {
+                    strip = strip.child(tab);
+                }
             }
         }
         // A cut tab at a scrolled edge fades, so it reads as more to reach.
@@ -400,10 +486,18 @@ impl Inspector {
                         ))
                     }),
             );
-        let picker = self.visible && self.tabs.overflow && deck.order.len() > 1;
-        let strip_scroll = self.tabs.strip.clone();
-        let owner = cx.weak_entity();
-        let multiple = self.visible && deck.order.len() > 1;
+        let strip = div()
+            .id("panel-tabs")
+            .key_context("PanelTabs")
+            .role(Role::TabList)
+            .aria_label("Panel tabs")
+            .flex()
+            .gap(px(4.))
+            .h_full()
+            .min_w_0()
+            .on_key_down(cx.listener(Self::tab_key))
+            .when(deck.order.iter().any(Key::pinned), |tabs| tabs.child(tools))
+            .child(strip);
         let blank = |area: &std::rc::Rc<std::cell::Cell<_>>| {
             let area = area.clone();
             div().flex_1().min_w_0().h_full().child(
@@ -412,27 +506,7 @@ impl Inspector {
             )
         };
         let mut header = div()
-            .on_children_prepainted(move |children, w, cx| {
-                // Measure without the picker's own footprint, even while it is shown.
-                let reserved = if picker {
-                    children.get(2).map_or(px(0.), |b| b.size.width + px(4.))
-                } else {
-                    px(0.)
-                };
-                let overflow = multiple && strip_scroll.max_offset().x > reserved + px(1.);
-                if overflow != picker {
-                    let owner = owner.clone();
-                    w.defer(cx, move |_, cx| {
-                        let _ = owner.update(cx, |this, cx| {
-                            if this.generation == generation && this.tabs.overflow != overflow {
-                                this.tabs.overflow = overflow;
-                                this.tabs.strip.scroll_to_item(this.tabs.active_index());
-                                cx.notify();
-                            }
-                        });
-                    });
-                }
-            })
+            .relative()
             .flex()
             .items_center()
             .w_full()
@@ -466,50 +540,9 @@ impl Inspector {
                 .child(glyph("plus", 16., p.muted))
                 .tooltip(|w, cx| Tooltip::new("New tab").build(w, cx)),
             );
-            if picker {
-                let weak = cx.weak_entity();
-                let entries = deck.order.clone();
-                let selected = deck.current.clone();
-                header = header.child(
-                    Button::new("pick-panel-tab")
-                        .ghost()
-                        .small()
-                        .icon(
-                            Icon::empty()
-                                .path("icons/chevron-down-md.svg")
-                                .size(px(16.))
-                                .text_color(p.muted),
-                        )
-                        .tooltip("Show open tabs")
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, cx| {
-                            let _ = weak.update(cx, |this, cx| this.close_html(cx));
-                            menu = menu.max_h(px(320.)).scrollable(true);
-                            for key in &entries {
-                                let weak = weak.clone();
-                                let target = key.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(key.title().to_owned())
-                                        .checked(key == &selected)
-                                        .on_click(move |click, w, cx| {
-                                            let _ = weak.update(cx, |this, cx| {
-                                                if this.generation == generation {
-                                                    this.switch_tab(target.clone(), w, cx);
-                                                    if click.is_keyboard()
-                                                        && target != Key::SideChat
-                                                        && this.tabs.deck.current == target
-                                                    {
-                                                        this.focus_current_tab(w, cx);
-                                                    }
-                                                }
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
-                        }),
-                );
-            }
-            header = header.child(blank(&self.blank_header));
+            header = header
+                .child(blank(&self.blank_header))
+                .children(self.open_files_button(p, cx));
         }
         header
             .when(!self.visible, |header| {
@@ -523,6 +556,7 @@ impl Inspector {
                 .child(glyph("x", 16., p.muted))
                 .tooltip(|w, cx| Tooltip::new("Close side panel").build(w, cx)),
             )
+            .children(self.open_files_list(p, cx))
     }
 
     pub(super) fn start_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {

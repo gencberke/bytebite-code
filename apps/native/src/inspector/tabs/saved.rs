@@ -62,12 +62,16 @@ impl PanelDeck for SavedPanel {
             // A panel from before can hold both.
             deck.only_changed |= entry.kind() == CHANGES;
             if !deck.order.contains(&key) {
+                if entry.preview() {
+                    deck.preview = Some(key.clone());
+                }
                 deck.order.push(key);
             }
         }
         if deck.order.is_empty() {
             deck.order.push(NEW);
         }
+        deck.arrange();
         deck.current = self
             .active()
             .and_then(entry_key)
@@ -98,7 +102,7 @@ impl PanelDeck for SavedPanel {
                     ) else {
                         continue;
                     };
-                    file
+                    file.with_preview(deck.preview.as_ref() == Some(key))
                 }
             };
             if key == &deck.current {
@@ -167,6 +171,7 @@ impl Inspector {
                 let index = saved.tabs().iter().position(|t| t.kind() == SIDE).unwrap();
                 deck.order
                     .insert(index.min(deck.order.len()), Key::SideChat);
+                deck.arrange();
             }
             if let Some(key) = saved.active().and_then(entry_key) {
                 deck.show(key);
@@ -196,6 +201,7 @@ impl Inspector {
             .eq(restored.order.iter());
         if same
             && deck.links == restored.links
+            && deck.preview.as_ref().filter(|key| !key.temporary()) == restored.preview.as_ref()
             && deck.only_changed == restored.only_changed
             && (deck.current == restored.current || deck.current.temporary())
         {
@@ -233,7 +239,20 @@ mod tests {
             &json!({"open":true,"tabs":[{"kind":"new"},{"kind":"files"}],"activeTabId":"new"}),
         )
         .unwrap();
-        assert_eq!(page.deck().order, [NEW, Key::Tool(Tab::Files)]);
+        assert_eq!(page.deck().order, [Key::Tool(Tab::Files), NEW]);
+    }
+
+    #[test]
+    fn a_preview_is_still_one_after_a_restart() {
+        let mut deck = Deck::default();
+        deck.show(Key::file("kept"));
+        deck.keep(&Key::file("kept"));
+        deck.show(Key::file("glance"));
+        let saved = serde_json::to_value(SavedPanel::from_deck(&deck, "/root")).unwrap();
+        assert_eq!(saved["tabs"][0].get("preview"), None);
+        let mut deck = SavedPanel::parse(&saved).unwrap().deck();
+        deck.show(Key::file("next"));
+        assert_eq!(deck.order, [Key::file("kept"), Key::file("next")]);
     }
 
     #[test]
@@ -267,7 +286,7 @@ mod tests {
         let deck = panel.deck();
         assert_eq!(
             deck.order,
-            [Key::file("src/main.rs"), Key::Tool(Tab::Session)]
+            [Key::Tool(Tab::Session), Key::file("src/main.rs")]
         );
         assert!(matches!(
             deck.positions[&deck.current].screen.location,
@@ -279,7 +298,7 @@ mod tests {
             }
         ));
         let restored = SavedPanel::from_deck(&deck, "/root");
-        assert_eq!(restored.tabs()[0].position().2, Some(18));
+        assert_eq!(restored.tabs()[1].position().2, Some(18));
         let written = serde_json::to_value(&panel).unwrap();
         assert_eq!(
             written,

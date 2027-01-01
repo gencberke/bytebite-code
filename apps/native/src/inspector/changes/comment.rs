@@ -304,6 +304,9 @@ impl Inspector {
                     .placeholder("Ask for a change or leave a note")
             }),
         };
+        if !input.read(cx).value().is_empty() {
+            self.keep_current_file(cx);
+        }
         let owner = cx.weak_entity();
         input.update(cx, |input, cx| input.focus(window, cx));
         self.editor = Some(cx.new(|cx| CommentEditor {
@@ -315,8 +318,9 @@ impl Inspector {
             outdated: false,
             failed: false,
             back,
-            _typing: cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+            _typing: cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    let _ = (this.owner).update(cx, |owner, cx| owner.keep_current_file(cx));
                     cx.notify();
                 }
             }),
