@@ -1352,3 +1352,26 @@ bool has_border(Edges_ScaledPixels border_widths) {
 bool is_shaped(Quad quad) {
   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
 }
+
+// Rectangles of a kept frame, as left, top, right and bottom in pixels. They
+// replace what is beneath them.
+vertex float4 kept_rect_vertex(
+    uint vertex_id [[vertex_id]], uint rect_id [[instance_id]],
+    constant uint4 *rects [[buffer(2)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+  uint4 rect = rects[rect_id];
+  float2 position = float2((vertex_id & 1u) != 0u ? rect.z : rect.x,
+                           (vertex_id & 2u) != 0u ? rect.w : rect.y);
+  return to_device_position_impl(position, viewport_size);
+}
+
+fragment float4 kept_rect_copy_fragment(
+    float4 position [[position]],
+    texture2d<float, access::read> frame [[texture(0)]]) {
+  return frame.read(uint2(position.xy));
+}
+
+fragment float4 kept_rect_clear_fragment(constant float4 *color [[buffer(0)]]) {
+  return *color;
+}

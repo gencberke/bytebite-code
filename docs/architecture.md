@@ -105,7 +105,23 @@ Cargo also uses the published `gpui_platform_apple` 0.3.0 from
 `vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).
 It clears a frame to its backdrop instead of painting those quads. On an Apple
 GPU an opaque backdrop is cleared in an empty pass of its own, so the frame
-loads and stores only the tiles it draws in. The patch also reuses path scratch
+loads and stores only the tiles it draws in.
+
+A window keeps its last two or three frames in `IOSurface`s of its own and shows
+them in a layer above the empty Metal layer, because a Metal layer does not
+promise what an old drawable contains. `SceneChanges` compares each scene with
+the one before and knows in which frame every tile of 64 pixels changed last.
+Only tiles that the newest surface does not show as they are now are drawn. A
+picture that moves over the whole window is soon not compared any more, and
+neither is a scene that GPUI shows again. A frame is shown once its work is
+scheduled: in the open transaction while AppKit resizes or activates the window,
+and otherwise from the main run loop, which does not wait for it. So a busy main
+thread delays a frame that is already drawn. When a surface can't be had, the
+window goes back to drawables. The driver state `window_frames` counts both and
+the delays. Tests draw random scenes both ways and composite the layers with
+Core Animation offscreen, and require the same pixels.
+
+The Apple patch also reuses path scratch
 buffers and omits the opaque depth prepass and depth attachment on translucent
 windows, where the full-frame surfaces have alpha below 1. The layer keeps
 three drawables. With two, the main thread waited up to a display refresh for

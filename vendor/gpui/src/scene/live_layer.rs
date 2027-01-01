@@ -274,6 +274,7 @@ impl Scene {
     pub(crate) fn end_replacing_live_layer(&mut self, glyphs: LiveGlyphs) {
         self.monochrome_sprites = glyphs.monochrome.replaced();
         self.subpixel_sprites = glyphs.subpixel.replaced();
+        self.set_changed();
         self.find_animated_sprites();
     }
 }
@@ -427,11 +428,13 @@ mod tests {
         for textures in [1, 3] {
             for (from, to) in [([9, 7], [4, 12]), ([0, 5], [6, 0]), ([8, 8], [8, 8])] {
                 let mut replaced = scene(&panes, from, textures);
+                let version = replaced.version();
                 for (index, pane) in panes.iter().enumerate() {
                     let mut glyphs = replaced.begin_replacing_live_layer(pane).unwrap();
                     fill(&mut glyphs, index as f32 * 100., to[index], textures);
                     replaced.end_replacing_live_layer(glyphs);
                 }
+                assert!(version.is_some() && version != replaced.version());
                 let painted = drawn(&scene(&panes, to, textures));
                 assert_eq!(drawn(&replaced), painted, "{from:?} to {to:?}");
                 // A view drawn again replays them too.

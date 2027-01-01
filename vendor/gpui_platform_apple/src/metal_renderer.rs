@@ -17,27 +17,38 @@ use objc2_core_video::{
     CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
 };
 use objc2_foundation::{NSRange, NSString};
-#[cfg(any(test, feature = "bench-support"))]
-use objc2_metal::MTLCommandBufferStatus;
 #[cfg(target_os = "macos")]
 use objc2_metal::MTLCopyAllDevices;
 use objc2_metal::{
     MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCreateSystemDefaultDevice,
-    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLGPUFamily,
-    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage, MTLViewport,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction,
+    MTLCreateSystemDefaultDevice, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
+    MTLDrawable, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect, MTLStorageMode, MTLStoreAction,
+    MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
 use parking_lot::Mutex;
+
+#[cfg(target_os = "macos")]
+mod kept_frames;
 
 #[cfg(feature = "bench-support")]
 use std::collections::VecDeque;
-use std::{cell::Cell, mem, mem::MaybeUninit, ops::Range, ptr, slice, sync::Arc};
+use std::{
+    cell::Cell,
+    mem,
+    mem::MaybeUninit,
+    ops::Range,
+    ptr, slice,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+};
 
 #[cfg(not(feature = "runtime_shaders"))]
 const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
@@ -221,7 +232,8 @@ impl BatchPipelines {
     }
 }
 
-/// How long the main thread waited for the layer to hand out a drawable.
+/// How long the main thread waited for something to draw a frame in, or for its
+/// work to be scheduled where it has to show the frame itself.
 #[cfg(feature = "test-support")]
 pub mod drawable_waits {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -237,7 +249,7 @@ pub mod drawable_waits {
         LONGEST_US.fetch_max(wait.as_micros() as u64, Relaxed);
     }
 
-    /// The drawables asked for since the start of the process, how many of
+    /// The frames drawn since the start of the process, how many of
     /// them took more than two milliseconds, and the longest wait.
     pub fn totals() -> (u64, u64, Duration) {
         (
@@ -245,6 +257,65 @@ pub mod drawable_waits {
             LONG.load(Relaxed),
             Duration::from_micros(LONGEST_US.load(Relaxed)),
         )
+    }
+}
+
+/// How long kept frames waited for the main thread after they were drawn. It
+/// has to be free for a frame to appear, which it has not for a drawable.
+#[cfg(feature = "test-support")]
+pub mod kept_frame_delays {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Duration;
+
+    const STEP: Duration = Duration::from_micros(100);
+    /// The delays by length, a step each. The last has all longer ones too.
+    static COUNTS: [AtomicU64; 1000] = [const { AtomicU64::new(0) }; 1000];
+    static LONGEST_US: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn record(delay: Duration) {
+        let step = (delay.as_micros() / STEP.as_micros()) as usize;
+        COUNTS[step.min(COUNTS.len() - 1)].fetch_add(1, Relaxed);
+        LONGEST_US.fetch_max(delay.as_micros() as u64, Relaxed);
+    }
+
+    pub struct Totals {
+        pub frames: u64,
+        /// To the next tenth of a millisecond.
+        pub median: Duration,
+        /// The frames that missed at least one refresh of a 60 Hz display.
+        pub over_16_ms: u64,
+        pub longest: Duration,
+    }
+
+    /// The frames since the start of the process that did not appear at once.
+    pub fn totals() -> Totals {
+        let counts = COUNTS.each_ref().map(|count| count.load(Relaxed));
+        let frames = counts.iter().sum::<u64>();
+        let mut seen = 0;
+        let middle = counts.iter().position(|count| {
+            seen += count;
+            seen * 2 > frames
+        });
+        Totals {
+            frames,
+            median: STEP * middle.map_or(0, |step| step as u32 + 1),
+            over_16_ms: counts[160..].iter().sum(),
+            longest: Duration::from_micros(LONGEST_US.load(Relaxed)),
+        }
+    }
+}
+
+/// Frames drawn since the start of the process, by where they went.
+#[cfg(feature = "test-support")]
+pub mod frame_targets {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub(super) static KEPT: AtomicU64 = AtomicU64::new(0);
+    pub(super) static DRAWABLES: AtomicU64 = AtomicU64::new(0);
+
+    /// The frames drawn to kept surfaces, and those drawn to drawables.
+    pub fn totals() -> (u64, u64) {
+        (KEPT.load(Relaxed), DRAWABLES.load(Relaxed))
     }
 }
 
@@ -273,6 +344,12 @@ pub struct MetalRenderer {
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     path_scratch: PathScratch,
+    /// For the layer of a window on an Apple GPU, until showing them fails.
+    kept: Option<kept_frames::KeptFrames>,
+    /// What still shows the last frame after that failed, until a drawable does.
+    retired: Option<kept_frames::KeptFrames>,
+    /// Whether the GPU gave up a frame since this was last looked at.
+    has_failed_work: Arc<AtomicBool>,
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
@@ -436,6 +513,13 @@ impl MetalRenderer {
             reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
         )]
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
+        let kept = if layer.is_some() && is_apple_gpu {
+            kept_frames::KeptFrames::new(&device, &library)
+                .inspect_err(|error| log::error!("unable to keep frames: {error:#}"))
+                .ok()
+        } else {
+            None
+        };
         let mut cache = ptr::null_mut();
         // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
         let status = unsafe {
@@ -465,6 +549,9 @@ impl MetalRenderer {
             depth_test_state,
             depth_texture: None,
             path_scratch: PathScratch::default(),
+            kept,
+            retired: None,
+            has_failed_work: Arc::default(),
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
@@ -533,6 +620,24 @@ impl MetalRenderer {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
         }
+        if self.kept.is_some() {
+            match objc2::rc::autoreleasepool(|_| self.draw_kept(scene, &layer)) {
+                Ok(()) => return,
+                Err(error) => {
+                    log::error!("showing whole frames from now on: {error:#}");
+                    self.retired = self.kept.take();
+                    #[cfg(feature = "test-support")]
+                    if let Some(kept) = &self.retired {
+                        drawable_waits::record(kept.waited());
+                    }
+                }
+            }
+        }
+        // The first drawable takes the place of a kept frame in one transaction.
+        let with_transaction = self.presents_with_transaction || self.retired.is_some();
+        if layer.presentsWithTransaction() != with_transaction {
+            layer.setPresentsWithTransaction(with_transaction);
+        }
         #[cfg(feature = "test-support")]
         let asked = std::time::Instant::now();
         let drawable = layer.nextDrawable();
@@ -545,6 +650,8 @@ impl MetalRenderer {
             );
             return;
         };
+        #[cfg(feature = "test-support")]
+        frame_targets::DRAWABLES.fetch_add(1, Relaxed);
         // The drawable was sized when the layer handed it out, which can be
         // before a resize the layer has since taken.
         let texture = drawable.texture();
@@ -553,18 +660,20 @@ impl MetalRenderer {
             (texture.height() as i32).into(),
         );
 
-        let command_buffer = match self.render_frame(scene, &drawable.texture(), viewport_size) {
-            Ok(command_buffer) => command_buffer,
-            Err(error) => {
-                log::error!("failed to render: {error:#}");
-                return;
-            }
-        };
+        let command_buffer =
+            match self.render_frame(scene, &drawable.texture(), viewport_size, None) {
+                Ok(command_buffer) => command_buffer,
+                Err(error) => {
+                    log::error!("failed to render: {error:#}");
+                    return;
+                }
+            };
 
-        if self.presents_with_transaction {
+        if with_transaction {
             command_buffer.commit();
             command_buffer.waitUntilScheduled();
             drawable.present();
+            self.retired = None;
         } else {
             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
             command_buffer.commit();
@@ -576,6 +685,7 @@ impl MetalRenderer {
         scene: &Scene,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
+        part: Option<kept_frames::Part>,
     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let mut writer = InstanceBufferWriter::new(
             &self.device,
@@ -606,14 +716,21 @@ impl MetalRenderer {
             &instance_bindings,
             texture,
             viewport_size,
+            part,
             &mut surface_textures,
         )?;
 
+        let has_failed_work = self.has_failed_work.clone();
         let instance_buffer_pool = self.instance_buffer_pool.clone();
         let atlas_frame = self.sprite_atlas.begin_frame();
         let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
         let block = RcBlock::new(
-            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            move |command_buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                // SAFETY: Metal passes the live command buffer.
+                let status = unsafe { command_buffer.as_ref() }.status();
+                if status == MTLCommandBufferStatus::Error {
+                    has_failed_work.store(true, Relaxed);
+                }
                 if let Some((instance_buffer, _surface_textures, atlas_frame)) =
                     frame_resources.take()
                 {
@@ -701,7 +818,7 @@ impl MetalRenderer {
             .newTextureWithDescriptor(&texture_descriptor)
             .context("allocating offscreen render target")?;
 
-        let command_buffer = self.render_frame(scene, &target_texture, size)?;
+        let command_buffer = self.render_frame(scene, &target_texture, size, None)?;
 
         // Managed textures require an explicit blit synchronize before the CPU
         // can read back the rendered data. Without this, get_bytes returns
@@ -763,7 +880,7 @@ impl MetalRenderer {
                 .clone()
                 .context("retrieving headless render target")?;
 
-            let command_buffer = self.render_frame(scene, &target_texture, size)?;
+            let command_buffer = self.render_frame(scene, &target_texture, size, None)?;
 
             // Commit without waiting, mirroring presentation to a real window where
             // the CPU doesn't block on the GPU.
@@ -772,6 +889,7 @@ impl MetalRenderer {
         })
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn draw_primitives_to_texture(
         &mut self,
         scene: &Scene,
@@ -779,14 +897,32 @@ impl MetalRenderer {
         instance_bindings: &InstanceBindings,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
+        part: Option<kept_frames::Part>,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
+        let [red, green, blue, alpha] = clear_color.map(|level| level as f64 / 255.);
+        let clear_color = MTLClearColor {
+            red,
+            green,
+            blue,
+            alpha,
+        };
+        if let Some(part) = part {
+            return self.draw_part(
+                scene,
+                part,
+                clear_color,
+                instance_bindings,
+                texture,
+                viewport_size,
+                surface_textures,
+            );
+        }
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue
             .commandBuffer()
             .context("creating command buffer")?;
-        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
-        let [red, green, blue, alpha] = clear_color.map(|level| level as f64 / 255.);
         // A translucent window's full-frame surfaces have alpha < 1, so the
         // opaque depth prepass occludes nothing while costing tile depth SRAM,
         // a depth clear, an extra quad pass and per-batch viewport switches.
@@ -807,12 +943,7 @@ impl MetalRenderer {
             texture,
             depth_texture.as_deref(),
             viewport_size,
-            MTLClearColor {
-                red,
-                green,
-                blue,
-                alpha,
-            },
+            clear_color,
             clear_first,
         )?;
         let depth_scale = if use_depth {
@@ -845,10 +976,55 @@ impl MetalRenderer {
             &self.flat_pipelines
         };
 
+        if let Err(error) = self.draw_batches(
+            scene,
+            pipelines,
+            use_depth.then_some(depth_scale),
+            None,
+            instance_bindings,
+            viewport_size,
+            &command_encoder,
+            surface_textures,
+        ) {
+            command_encoder.endEncoding();
+            return Err(error);
+        }
+        command_encoder.endEncoding();
+
+        Ok(command_buffer)
+    }
+
+    /// Draws the batches, or what touches a part of the frame. The quads of a pass
+    /// with depth are culled at `depth_scale`.
+    #[expect(clippy::too_many_arguments)]
+    fn draw_batches(
+        &self,
+        scene: &Scene,
+        pipelines: &BatchPipelines,
+        depth_scale: Option<f32>,
+        part: Option<Bounds<ScaledPixels>>,
+        instance_bindings: &InstanceBindings,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+    ) -> Result<()> {
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
         for batch in scene.batches() {
-            if use_depth {
+            let batch = if let Some(part) = part {
+                let path_tiles = match &batch {
+                    PrimitiveBatch::Paths(range) => count_path_tiles(scene, range.clone()),
+                    _ => 0,
+                };
+                let Some(batch) = scene.touching(batch, part) else {
+                    path_tile_cursor += path_tiles;
+                    continue;
+                };
+                batch
+            } else {
+                batch
+            };
+            if let Some(depth_scale) = depth_scale {
                 // Quad shaders assign each quad its own depth.
                 // In every other batch type, the depth is fixed to the position of the quad cursor.
                 let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
@@ -869,27 +1045,24 @@ impl MetalRenderer {
 
             match batch {
                 PrimitiveBatch::Shadows(range) => {
-                    Self::draw_shadows(pipelines, range, instance_bindings, &command_encoder)
+                    Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
                 }
                 PrimitiveBatch::Quads(range) => {
                     quad_cursor += range.len() as u32;
-                    Self::draw_quads(pipelines, range, instance_bindings, &command_encoder)
+                    Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
                 }
                 PrimitiveBatch::Paths(range) => {
                     let tiles_start = path_tile_cursor;
-                    path_tile_cursor += scene.paths[range]
-                        .iter()
-                        .map(PaintedPath::tile_count)
-                        .sum::<usize>();
+                    path_tile_cursor += count_path_tiles(scene, range);
                     Self::draw_path_tiles(
                         pipelines,
                         tiles_start..path_tile_cursor,
                         instance_bindings,
-                        &command_encoder,
+                        command_encoder,
                     )
                 }
                 PrimitiveBatch::Underlines(range) => {
-                    Self::draw_underlines(pipelines, range, instance_bindings, &command_encoder)
+                    Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
                 }
                 PrimitiveBatch::MonochromeSprites { texture_id, range } => {
                     Self::draw_monochrome_sprites(
@@ -898,7 +1071,7 @@ impl MetalRenderer {
                         texture_id,
                         range,
                         instance_bindings,
-                        &command_encoder,
+                        command_encoder,
                     )
                 }
                 PrimitiveBatch::PolychromeSprites { texture_id, range } => {
@@ -908,33 +1081,28 @@ impl MetalRenderer {
                         texture_id,
                         range,
                         instance_bindings,
-                        &command_encoder,
+                        command_encoder,
                     )
                 }
                 PrimitiveBatch::Surfaces(range) => {
-                    if let Err(error) = Self::draw_surfaces(
+                    Self::draw_surfaces(
                         pipelines,
                         &self.core_video_texture_cache,
                         &scene.surfaces[range.clone()],
                         range.start,
                         instance_bindings,
-                        &command_encoder,
+                        command_encoder,
                         surface_textures,
-                    ) {
-                        command_encoder.endEncoding();
-                        return Err(error);
-                    }
+                    )?;
                 }
                 PrimitiveBatch::NativeViews(range) => {
-                    Self::draw_native_views(pipelines, range, instance_bindings, &command_encoder)
+                    Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
                 }
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
             }
         }
 
-        command_encoder.endEncoding();
-
-        Ok(command_buffer)
+        Ok(())
     }
 
     fn depth_texture_matching(
@@ -1388,6 +1556,10 @@ impl MetalRenderer {
         }
         Ok(())
     }
+}
+
+fn count_path_tiles(scene: &Scene, paths: Range<usize>) -> usize {
+    scene.paths[paths].iter().map(PaintedPath::tile_count).sum()
 }
 
 fn new_command_encoder_for_texture(
@@ -2023,6 +2195,7 @@ mod tests {
                 &scene,
                 &target_texture,
                 size(DevicePixels(16), DevicePixels(16)),
+                None,
             )
             .unwrap();
         if !uses_shared_storage {

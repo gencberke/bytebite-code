@@ -10,14 +10,23 @@ use crate::{
     bounds_tree::BoundsTree,
 };
 pub use backdrop::Backdrop;
+pub use changes::{CHANGE_TILE, SceneChanges};
 pub(crate) use live_layer::LiveGlyphs;
 use live_layer::PlacedLiveLayer;
 use smallvec::SmallVec;
 use std::{
-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
+    collections::VecDeque,
+    fmt::Debug,
+    iter::Peekable,
+    ops::Range,
+    rc::Rc,
+    slice,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 mod backdrop;
+mod changes;
 mod live_layer;
 
 #[expect(missing_docs)]
@@ -72,11 +81,26 @@ pub struct Scene {
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
     live_layers: Vec<PlacedLiveLayer>,
+    /// What the scene draws now, or zero while it is being painted.
+    version: u64,
 }
 
 #[expect(missing_docs)]
 impl Scene {
+    /// Tells what the scene draws from what any scene drew before. `None` while
+    /// that isn't known: it is being painted, or shows pixels that change in
+    /// place.
+    pub fn version(&self) -> Option<u64> {
+        (self.version != 0 && self.surfaces.is_empty()).then_some(self.version)
+    }
+
+    fn set_changed(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.version = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    }
+
     pub fn clear(&mut self) {
+        self.version = 0;
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
@@ -126,6 +150,10 @@ impl Scene {
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
     /// synced animation clock, without the scene being rebuilt.
     pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
+        if self.animations.is_empty() {
+            return;
+        }
+        self.set_changed();
         for animation in &self.animations {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
@@ -261,6 +289,7 @@ impl Scene {
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
+        self.version = 0;
         match primitive {
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
@@ -334,6 +363,7 @@ impl Scene {
         self.keep_first_painted_native_views();
 
         self.find_animated_sprites();
+        self.set_changed();
     }
 
     /// Sorting moved the sprites, so animations learn where theirs ended up.

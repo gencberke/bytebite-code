@@ -1,6 +1,8 @@
 //! After fast input GPUI shows the same frame again for a second, which keeps
 //! a display with a variable refresh rate from slowing down. A display with a
-//! single rate gains nothing, so there it only costs GPU time.
+//! single rate gains nothing, so there it only costs GPU time. On macOS the
+//! window drops a repeat of the frame it shows, so there the display may slow
+//! down between inputs.
 
 use gpui::Window;
 

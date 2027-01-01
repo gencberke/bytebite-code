@@ -1,12 +1,2528 @@
 Our change to gpui_platform_apple 0.3.0. `vendor/gpui_platform_apple` is the
 published crate with this patch applied. It clears a frame to its backdrop
-instead of painting it, reuses path scratch buffers, omits the depth prepass
+instead of painting it, keeps the last frames of a window and draws only what
+changed in them, reuses path scratch buffers, omits the depth prepass
 and depth attachment on translucent frames and counts the waits for a drawable
 in test builds. To upgrade, unpack the new crate over
 `vendor/gpui_platform_apple`, run `patch -p1 < ../gpui-platform-apple.patch`
 there and write the result back here with `diff -ruN a b | sed 's/^ $//'`, as
 our whitespace check refuses the space that marks an empty line.
 
+diff -ruN a/src/metal_atlas.rs b/src/metal_atlas.rs
+--- a/src/metal_atlas.rs
++++ b/src/metal_atlas.rs
+@@ -59,6 +59,7 @@
+             next_frame_id: 0,
+             in_flight_frames: Vec::new(),
+             pending_deallocations: Vec::new(),
++            changes: 0,
+         });
+         let glyphs_invalidated = state.glyphs_invalidated_flag();
+         MetalAtlas {
+@@ -85,6 +86,13 @@
+         self.state.lock().backend.finish_frame(frame);
+     }
+
++    /// Grows with each tile removed and each texture added. A new tile in a
++    /// freed slot is not counted: the removal was, and no frame since then drew
++    /// what the slot has now.
++    pub(crate) fn changes(&self) -> u64 {
++        self.state.lock().backend.changes
++    }
++
+     /// Returns the GPU texture backing `id`, or `None` once every tile in it
+     /// has been removed. A scene can still reference such a texture when a
+     /// cached view replays a paint from before the image was dropped, so
+@@ -113,6 +121,8 @@
+     next_frame_id: u64,
+     in_flight_frames: Vec<u64>,
+     pending_deallocations: Vec<PendingTileDeallocation>,
++    /// Tiles removed and textures added.
++    changes: u64,
+ }
+
+ impl PlatformAtlas for MetalAtlas {
+@@ -159,6 +169,7 @@
+     }
+
+     fn remove(&mut self, tile: AtlasTile) {
++        self.changes += 1;
+         let id = tile.texture_id;
+         let required_frame = self.in_flight_frames.last().copied();
+
+@@ -296,6 +307,7 @@
+         dedicated: bool,
+         is_image: bool,
+     ) -> Result<&mut MetalAtlasTexture> {
++        self.changes += 1;
+         let size = if dedicated {
+             min_size.min(&MAX_ATLAS_SIZE)
+         } else {
+diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_frames/pace.rs
+--- a/src/metal_renderer/kept_frames/pace.rs
++++ b/src/metal_renderer/kept_frames/pace.rs
+@@ -0,0 +1,102 @@
++use std::time::{Duration, Instant};
++
++/// After so many frames in a row that had to be drawn whole, looking for what
++/// changed is given up for a while.
++const WHOLE: u32 = 2;
++const MOST_SKIPPED: u32 = 32;
++/// A picture that moves has the next frame sooner.
++const STILL: Duration = Duration::from_millis(400);
++
++/// Decides which frames are compared with the one before. That costs about the
++/// same for every frame, and gains nothing while a picture over the whole
++/// window moves.
++#[derive(Default)]
++pub(super) struct Pace {
++    /// The frames drawn whole since the last one that was not.
++    whole: u32,
++    /// The frames still to come that are not compared.
++    skipped: u32,
++    /// How many primitives the last whole frame had.
++    primitives: usize,
++    last: Option<Instant>,
++}
++
++impl Pace {
++    /// Whether to compare the next frame. It starts anew once the window was
++    /// still for a moment or shows clearly more or less than while it moved.
++    pub(super) fn compares(&mut self, primitives: usize, now: Instant) -> bool {
++        let was_still = self
++            .last
++            .is_some_and(|last| now.duration_since(last) >= STILL);
++        self.last = Some(now);
++        if was_still || primitives.abs_diff(self.primitives) * 8 > self.primitives {
++            self.whole = 0;
++            self.skipped = 0;
++        }
++        if self.skipped == 0 {
++            return true;
++        }
++        self.skipped -= 1;
++        false
++    }
++
++    /// Takes what the comparison of a frame came to.
++    pub(super) fn found(&mut self, is_whole: bool, primitives: usize) {
++        self.primitives = primitives;
++        if !is_whole {
++            self.whole = 0;
++            return;
++        }
++        self.whole += 1;
++        if self.whole >= WHOLE {
++            // Twice as many after each look, as a look takes two frames.
++            self.skipped = (4 << (self.whole - WHOLE).min(8)).min(MOST_SKIPPED);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Runs frames and returns which were compared.
++    fn run(pace: &mut Pace, now: &mut Instant, frames: &[(bool, usize, u64)]) -> Vec<bool> {
++        let mut known = false;
++        frames
++            .iter()
++            .map(|&(is_whole, primitives, after)| {
++                *now += Duration::from_millis(after);
++                let compares = pace.compares(primitives, *now);
++                if compares && known {
++                    pace.found(is_whole, primitives);
++                }
++                known = compares;
++                compares
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_moving_picture_is_hardly_looked_at() {
++        let (mut pace, mut now) = (Pace::default(), Instant::now());
++        let compared = run(&mut pace, &mut now, &[(true, 6000, 125); 400]);
++        let count = compared.iter().filter(|compares| **compares).count();
++        assert!(count < 36, "{count} of 400");
++        // A moment without a frame, or another view, ends that at once.
++        assert!(run(&mut pace, &mut now, &[(false, 6000, 500)])[0]);
++        run(&mut pace, &mut now, &[(true, 6000, 125); 50]);
++        assert!(run(&mut pace, &mut now, &[(false, 2000, 16)])[0]);
++        assert_eq!(run(&mut pace, &mut now, &[(false, 2000, 16); 9]), [true; 9]);
++    }
++
++    #[test]
++    fn a_growing_reply_is_always_looked_at() {
++        let (mut pace, mut now) = (Pace::default(), Instant::now());
++        let frames: Vec<_> = (0..400).map(|at| (at % 4 == 3, 900 + at, 60)).collect();
++        assert!(
++            run(&mut pace, &mut now, &frames)
++                .into_iter()
++                .all(|compares| compares)
++        );
++    }
++}
+diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_frames/shown.rs
+--- a/src/metal_renderer/kept_frames/shown.rs
++++ b/src/metal_renderer/kept_frames/shown.rs
+@@ -0,0 +1,331 @@
++//! The layer that shows the kept frames of a window.
++//!
++//! All of this runs on the main thread. Nothing here commits a transaction: a
++//! commit can draw the views of a window, which would come back here with the
++//! window locked. The changes join the transaction that is open, as when AppKit
++//! resizes the window, or the one that the run loop commits when it is done.
++use super::*;
++use objc2::runtime::NSObject;
++use objc2_core_foundation::CGRect;
++
++/// Two refreshes of a 60 Hz display. After that nothing shows the frame that
++/// was replaced.
++const REPLACED: Duration = Duration::from_millis(34);
++
++#[link(name = "AppKit", kind = "framework")]
++unsafe extern "C" {
++    static NSWindowDidChangeScreenProfileNotification: &'static NSString;
++    static kCFRunLoopCommonModes: &'static CFString;
++    fn CFRunLoopGetMain() -> *const c_void;
++    fn CFRunLoopPerformBlock(
++        run_loop: *const c_void,
++        mode: &CFString,
++        block: &block2::Block<dyn Fn()>,
++    );
++    fn CFRunLoopWakeUp(run_loop: *const c_void);
++    fn CFEqual(one: *const c_void, other: *const c_void) -> u8;
++    fn CGDisplayCopyColorSpace(display: u32) -> *mut CGColorSpace;
++    fn CGColorSpaceCopyPropertyList(space: *const CGColorSpace) -> *const CFType;
++    fn IOSurfaceSetValue(surface: *const IoSurface, key: &CFString, value: &CFType);
++    static kIOSurfaceColorSpace: &'static CFString;
++}
++
++/// A drawn frame, and what the window was like for it.
++#[derive(Clone)]
++pub(super) struct Frame {
++    /// Grows with each frame.
++    pub(super) number: u64,
++    pub(super) surface: Retained<AnyObject>,
++    pub(super) scale: f64,
++    pub(super) opaque: bool,
++}
++
++pub(super) struct Shown {
++    parent: Retained<CAMetalLayer>,
++    layer: Retained<CALayer>,
++    pub(super) on_layer: Option<Frame>,
++    /// Drawn, but its work may not be scheduled yet.
++    pub(super) waiting: Option<Frame>,
++    /// Since when it waits.
++    #[cfg(feature = "test-support")]
++    waiting_since: Instant,
++    replaced: Option<(u64, Instant)>,
++    /// The colors of the surfaces, and how often these changed.
++    space: Option<Retained<CGColorSpace>>,
++    spaces: u64,
++    observer: Option<Retained<AnyObject>>,
++}
++
++impl Drop for Shown {
++    fn drop(&mut self) {
++        if let Some(observer) = &self.observer {
++            // SAFETY: The observer came from this center.
++            unsafe {
++                let center: Retained<AnyObject> =
++                    msg_send![class!(NSNotificationCenter), defaultCenter];
++                let () = msg_send![&*center, removeObserver: &**observer];
++            }
++        }
++        // What is beneath shows the window from now on.
++        self.layer.removeFromSuperlayer();
++    }
++}
++
++impl Shown {
++    #[expect(
++        clippy::arc_with_non_send_sync,
++        reason = "only its address crosses threads, in a block for the main one"
++    )]
++    pub(super) fn new(parent: &CAMetalLayer) -> Arc<Mutex<Self>> {
++        let layer = CALayer::new();
++        // SAFETY: These are methods of the classes with these arguments. A null
++        // object is how a layer is told not to animate a change.
++        unsafe {
++            let actions: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), new];
++            let nothing: Retained<AnyObject> = msg_send![class!(NSNull), null];
++            for key in [
++                "contents",
++                "contentsScale",
++                "bounds",
++                "position",
++                "opaque",
++                "onOrderIn",
++                "onOrderOut",
++            ] {
++                let key = NSString::from_str(key);
++                let () = msg_send![&*actions, setObject: &*nothing, forKey: &*key];
++            }
++            let () = msg_send![&*layer, setActions: &*actions];
++        }
++        layer.setAutoresizingMask(
++            objc2_quartz_core::CAAutoresizingMask::LayerWidthSizable
++                | objc2_quartz_core::CAAutoresizingMask::LayerHeightSizable,
++        );
++        layer.setFrame(parent.bounds());
++        let shown = Arc::new(Mutex::new(Self {
++            parent: parent.retain(),
++            layer,
++            on_layer: None,
++            waiting: None,
++            #[cfg(feature = "test-support")]
++            waiting_since: Instant::now(),
++            replaced: None,
++            space: None,
++            spaces: 0,
++            observer: None,
++        }));
++        let observed = Arc::downgrade(&shown);
++        let changed = RcBlock::new(move |_: NonNull<AnyObject>| {
++            if let Some(shown) = observed.upgrade()
++                && let Some(mut shown) = shown.try_lock()
++            {
++                shown.follow_colors();
++            }
++        });
++        // SAFETY: The center copies the block, which takes the notification.
++        // AppKit posts it on the main thread.
++        let observer = unsafe {
++            let center: Retained<AnyObject> =
++                msg_send![class!(NSNotificationCenter), defaultCenter];
++            msg_send![
++                &*center,
++                addObserverForName: NSWindowDidChangeScreenProfileNotification,
++                object: ptr::null::<NSObject>(),
++                queue: ptr::null::<NSObject>(),
++                usingBlock: &*changed
++            ]
++        };
++        shown.lock().observer = Some(observer);
++        shown
++    }
++
++    /// Whether the frame can replace the one on the layer in a transaction of
++    /// its own: nothing else of the window changes with it.
++    pub(super) fn is_like(&self, frame: &Frame) -> bool {
++        let size = |frame: &Frame| -> (isize, isize) {
++            // SAFETY: Both are surfaces, which have these properties.
++            unsafe {
++                (
++                    msg_send![&*frame.surface, width],
++                    msg_send![&*frame.surface, height],
++                )
++            }
++        };
++        self.on_layer.as_ref().is_some_and(|on_layer| {
++            on_layer.scale == frame.scale
++                && on_layer.opaque == frame.opaque
++                && size(on_layer) == size(frame)
++        })
++    }
++
++    /// Shows a frame whose work is scheduled, unless a later one is shown.
++    pub(super) fn show(&mut self, frame: Frame) {
++        if self
++            .waiting
++            .as_ref()
++            .is_some_and(|waiting| waiting.number <= frame.number)
++        {
++            self.waiting = None;
++        }
++        if let Some(on_layer) = &self.on_layer {
++            if on_layer.number >= frame.number {
++                return;
++            }
++            self.replaced = Some((on_layer.number, Instant::now()));
++        } else {
++            self.parent.addSublayer(&self.layer);
++        }
++        let bounds: CGRect = self.parent.bounds();
++        if self.layer.frame() != bounds {
++            self.layer.setFrame(bounds);
++        }
++        self.layer.setContentsScale(frame.scale);
++        self.layer.setOpaque(frame.opaque);
++        // SAFETY: A layer takes a surface for its contents, and retains it.
++        unsafe {
++            let () = msg_send![&*self.layer, setContents: &*frame.surface];
++        }
++        self.on_layer = Some(frame);
++    }
++
++    /// Lets the frame wait until [`Self::show_waiting`].
++    pub(super) fn wait(&mut self, frame: Frame) {
++        debug_assert!(self.waiting.is_none(), "one frame waits at a time");
++        self.waiting = Some(frame);
++        #[cfg(feature = "test-support")]
++        {
++            self.waiting_since = Instant::now();
++        }
++    }
++
++    pub(super) fn is_waiting(&self) -> bool {
++        self.waiting.is_some()
++    }
++
++    /// Shows the frame that waits, once its work is scheduled. One that was
++    /// shown meanwhile does not wait any more.
++    pub(super) fn show_waiting(&mut self, number: Option<u64>) {
++        if let Some(frame) = self
++            .waiting
++            .take_if(|frame| number.is_none_or(|n| n == frame.number))
++        {
++            self.show(frame);
++            #[cfg(feature = "test-support")]
++            kept_frame_delays::record(self.waiting_since.elapsed());
++        }
++    }
++
++    /// Whether the surface of a frame may still be on the screen or get there,
++    /// as far as this layer knows.
++    pub(super) fn needs(&self, number: u64) -> bool {
++        let is = |frame: &Option<Frame>| frame.as_ref().is_some_and(|frame| frame.number == number);
++        is(&self.on_layer)
++            || is(&self.waiting)
++            || self
++                .replaced
++                .is_some_and(|(replaced, at)| replaced == number && at.elapsed() < REPLACED)
++    }
++
++    /// Takes the colors of the screen that the window is on now, and gives them
++    /// to what it shows. Returns how often they changed: surfaces from before a
++    /// change have other colors.
++    pub(super) fn follow_colors(&mut self) -> u64 {
++        let space = self
++            .parent
++            .colorspace()
++            .or_else(|| screen_colors(&self.parent))
++            // A window can be on no screen for a while.
++            .or_else(|| self.space.clone())
++            // SAFETY: The call returns an object that is ours to release.
++            .or_else(|| unsafe { Retained::from_raw(CGDisplayCopyColorSpace(CGMainDisplayID())) });
++        let is_same = match (&self.space, &space) {
++            (Some(one), Some(other)) => {
++                let (one, other) = (Retained::as_ptr(one), Retained::as_ptr(other));
++                // SAFETY: Both are alive.
++                one == other || unsafe { CFEqual(one.cast(), other.cast()) } != 0
++            }
++            (None, None) => true,
++            _ => false,
++        };
++        if !is_same {
++            self.space = space;
++            self.spaces += 1;
++            if let Some(frame) = &self.waiting {
++                self.color(&frame.surface);
++            }
++            if let Some(frame) = &self.on_layer {
++                self.color(&frame.surface);
++                // The layer reads the colors when it is given contents.
++                // SAFETY: As in `show`. No contents are allowed too.
++                unsafe {
++                    let () = msg_send![&*self.layer, setContents: ptr::null::<AnyObject>()];
++                    let () = msg_send![&*self.layer, setContents: &*frame.surface];
++                }
++            }
++        }
++        self.spaces
++    }
++
++    /// Marks a surface as having the colors that the Metal layer would have:
++    /// those of its color space, or the screen's own without one.
++    pub(super) fn color(&self, surface: &AnyObject) {
++        let Some(space) = &self.space else {
++            return;
++        };
++        // SAFETY: The objects are alive, and the property list is ours to release.
++        unsafe {
++            let list = NonNull::new(CGColorSpaceCopyPropertyList(&**space).cast_mut());
++            if let Some(list) = list.map(|list| CFRetained::from_raw(list)) {
++                IOSurfaceSetValue(ptr::from_ref(surface).cast(), kIOSurfaceColorSpace, &list);
++            }
++        }
++    }
++}
++
++/// The colors of the screen that shows most of the layer's window, if any.
++fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
++    // SAFETY: AppKit makes a view the delegate of its layer. Messages to nil
++    // give nil.
++    unsafe {
++        let view: Option<Retained<AnyObject>> = msg_send![layer, delegate];
++        let view = view.filter(|view| msg_send![&**view, respondsToSelector: objc2::sel!(window)]);
++        let window: Option<Retained<AnyObject>> = view.and_then(|view| msg_send![&*view, window]);
++        let screen: Option<Retained<AnyObject>> =
++            window.and_then(|window| msg_send![&*window, screen]);
++        let space: Option<Retained<AnyObject>> =
++            screen.and_then(|screen| msg_send![&*screen, colorSpace]);
++        space.and_then(|space| {
++            let space: *mut CGColorSpace = msg_send![&*space, CGColorSpace];
++            Retained::retain(space)
++        })
++    }
++}
++
++/// Shows the waiting frame once the work is scheduled, without holding the main
++/// thread for it. Metal tells so on a thread of its own, where a change of the
++/// layer could be committed between two halves of what the main thread changes.
++/// So that thread only asks the main run loop, in every mode a window is drawn
++/// in and also within a block of the main queue.
++pub(super) fn show_when_scheduled(
++    shown: &Arc<Mutex<Shown>>,
++    number: u64,
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++) {
++    let shown = Arc::downgrade(shown);
++    let show = RcBlock::new(move || {
++        if let Some(shown) = shown.upgrade() {
++            shown.lock().show_waiting(Some(number));
++        }
++    });
++    let scheduled = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++        // SAFETY: The run loop copies the block and calls it on the main thread.
++        // All that the block holds is a weak reference.
++        unsafe {
++            let main = CFRunLoopGetMain();
++            CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &show);
++            CFRunLoopWakeUp(main);
++        }
++    });
++    // SAFETY: Metal copies the block and calls it once.
++    unsafe { command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled)) };
++}
+diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_renderer/kept_frames/tests/composited.rs
+--- a/src/metal_renderer/kept_frames/tests/composited.rs
++++ b/src/metal_renderer/kept_frames/tests/composited.rs
+@@ -0,0 +1,544 @@
++//! What Core Animation makes of the layers, without a window or a screen.
++use super::*;
++use objc2_core_foundation::{CGPoint, CGRect};
++
++#[link(name = "QuartzCore", kind = "framework")]
++unsafe extern "C" {
++    static kCARendererColorSpace: &'static NSString;
++    static kCARendererMetalCommandQueue: &'static NSString;
++}
++#[link(name = "CoreGraphics", kind = "framework")]
++unsafe extern "C" {
++    static kCGColorSpaceSRGB: &'static CFString;
++}
++
++fn colors(name: &CFString) -> Retained<CGColorSpace> {
++    CGColorSpace::with_name(Some(name)).unwrap().into()
++}
++
++/// The renderer's layer as a window of this many points and this scale has it.
++fn resize(renderer: &mut MetalRenderer, width: i32, height: i32, scale: i32) {
++    let layer = renderer.layer.clone().unwrap();
++    layer.setContentsScale(scale as f64);
++    layer.setBounds(CGRect::new(
++        CGPoint::ZERO,
++        CGSize::new(width as f64, height as f64),
++    ));
++    renderer.update_drawable_size(target(width * scale, height * scale));
++}
++
++/// The pixels of the renderer's layer, as composited on nothing.
++fn composite(renderer: &MetalRenderer) -> RgbaImage {
++    // A compositor that is gone uses no surfaces.
++    let image = objc2::rc::autoreleasepool(|_| composite_once(renderer));
++    flush();
++    image
++}
++
++/// The window server waits for the work on a surface. This process does not.
++fn finish_work(renderer: &MetalRenderer) {
++    let last = renderer.command_queue.commandBuffer().unwrap();
++    last.commit();
++    last.waitUntilCompleted();
++}
++
++fn composite_once(renderer: &MetalRenderer) -> RgbaImage {
++    finish_work(renderer);
++    let layer = renderer.layer.clone().unwrap();
++    let scale = layer.contentsScale();
++    let size = layer.bounds().size;
++    let (width, height) = (size.width * scale, size.height * scale);
++    let descriptor = MTLTextureDescriptor::new();
++    unsafe {
++        descriptor.setWidth(width as usize);
++        descriptor.setHeight(height as usize);
++    }
++    descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++    descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++    descriptor.setStorageMode(MTLStorageMode::Shared);
++    let texture = renderer
++        .device
++        .newTextureWithDescriptor(&descriptor)
++        .unwrap();
++    let bounds = CGRect::new(CGPoint::ZERO, CGSize::new(width, height));
++    unsafe {
++        let root = CALayer::new();
++        root.setBounds(bounds);
++        root.setPosition(CGPoint::new(width / 2., height / 2.));
++        let options: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), new];
++        let space = colors(kCGColorSpaceSRGB);
++        let space: &AnyObject = &*Retained::as_ptr(&space).cast::<AnyObject>();
++        let () = msg_send![&*options, setObject: space, forKey: kCARendererColorSpace];
++        let () = msg_send![&*options, setObject: &*renderer.command_queue, forKey: kCARendererMetalCommandQueue];
++        layer.removeFromSuperlayer();
++        layer.setPosition(CGPoint::new(width / 2., height / 2.));
++        let number: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: scale];
++        let () = msg_send![&*layer, setValue: &*number, forKeyPath: &*NSString::from_str("transform.scale")];
++        root.addSublayer(&layer);
++        let compositor: Retained<AnyObject> =
++            msg_send![class!(CARenderer), rendererWithMTLTexture: &*texture, options: &*options];
++        let () = msg_send![&*compositor, setLayer: &*root];
++        let () = msg_send![&*compositor, setBounds: bounds];
++        flush();
++        let () = msg_send![&*compositor, beginFrameAtTime: 1f64, timeStamp: ptr::null::<objc2_core_video::CVTimeStamp>()];
++        let () = msg_send![&*compositor, addUpdateRect: bounds];
++        let () = msg_send![&*compositor, render];
++        let () = msg_send![&*compositor, endFrame];
++        finish_work(renderer);
++        layer.removeFromSuperlayer();
++        flush();
++    }
++    // Core Animation counts rows from the bottom.
++    image::imageops::flip_vertical(&read_texture_to_image(&texture).unwrap())
++}
++
++/// Four different corners and a mark at `at`, over the whole target.
++fn scene(width: f32, height: f32, at: f32, alpha: f32) -> Scene {
++    let mut scene = Scene::default();
++    let full = area(0., 0., width, height);
++    let mut quad = |bounds, color: Hsla| {
++        scene.insert_primitive(Quad {
++            bounds,
++            content_mask: ContentMask { bounds: full },
++            background: color.into(),
++            ..Default::default()
++        })
++    };
++    quad(full, hsla(0.6, 0.3, 0.3, alpha));
++    quad(area(0., 0., 40., 30.), hsla(0.1, 0.9, 0.5, 1.));
++    quad(area(width - 40., 0., 40., 30.), hsla(0.3, 0.9, 0.5, 1.));
++    quad(area(0., height - 30., 40., 30.), hsla(0.5, 0.9, 0.5, 1.));
++    quad(
++        area(width - 50., height - 50., 40., 30.),
++        hsla(0.8, 0.9, 0.5, 1.),
++    );
++    quad(area(at, 90., 21., 33.), hsla(0., 0., 1., 1.));
++    scene.finish();
++    scene
++}
++
++impl MetalRenderer {
++    fn shown(&self) -> Arc<Mutex<Shown>> {
++        self.kept.as_ref().unwrap().shown.clone().unwrap()
++    }
++
++    /// Shows a frame that waits, as the main run loop would.
++    pub(super) fn run_loop(&self) {
++        let kept = self.kept.as_ref().unwrap();
++        kept.last_work.as_ref().unwrap().waitUntilScheduled();
++        let number = kept.surfaces[kept.newest.unwrap()].number;
++        self.shown().lock().show_waiting(Some(number));
++        flush();
++    }
++
++    fn whole(&mut self, scene: &Scene) -> RgbaImage {
++        let size = self.layer.as_ref().unwrap().drawableSize();
++        let size = target(size.width as i32, size.height as i32);
++        self.render_scene_to_image(scene, size).unwrap()
++    }
++}
++
++fn assert_same(image: &RgbaImage, whole: &RgbaImage, what: &str) {
++    assert_eq!(image.dimensions(), whole.dimensions(), "{what}");
++    let wrong = image
++        .enumerate_pixels()
++        .find(|(x, y, pixel)| *pixel != whole.get_pixel(*x, *y));
++    assert!(wrong.is_none(), "{what}: {wrong:?}");
++}
++
++/// Kept frames look like drawables do today: upright, in place, not stretched
++/// and with the same alpha, at either scale and through every resize.
++#[test]
++fn kept_frames_look_like_drawables() {
++    let _alone = COMPOSITOR.lock();
++    for opaque in [true, false] {
++        for scale in [1, 2] {
++            let mut new = renderer(opaque);
++            let sizes = [
++                (300, 200),
++                (300, 200),
++                (341, 207),
++                (340, 260),
++                (250, 170),
++                (250, 170),
++                (290, 170),
++                (290, 210),
++            ];
++            for (step, (width, height)) in sizes.into_iter().enumerate() {
++                let alpha = if opaque { 1. } else { 0.5 };
++                let (right, bottom) = ((width * scale) as f32, (height * scale) as f32);
++                let scene = scene(right, bottom, 60. + 9. * step as f32, alpha);
++                // AppKit asks for a frame within its transaction while it
++                // resizes. Otherwise frames wait for the run loop.
++                new.set_presents_with_transaction(step == 2 || step == 3);
++                // A Metal layer can hand out a drawable of its last size, so
++                // each is a new one.
++                let mut old = renderer(opaque);
++                old.kept = None;
++                old.set_presents_with_transaction(true);
++                for renderer in [&mut old, &mut new] {
++                    resize(renderer, width, height, scale);
++                    objc2::rc::autoreleasepool(|_| renderer.draw(&scene));
++                }
++                let what = format!("opaque {opaque}, scale {scale}, step {step}");
++                let waits = step == 1 || step == 5;
++                assert_eq!(new.shown().lock().is_waiting(), waits, "{what}");
++                if waits {
++                    new.run_loop();
++                }
++                let image = composite(&new);
++                let whole = new.whole(&scene);
++                if opaque {
++                    assert_same(&image, &whole, &what);
++                }
++                assert_same(&image, &composite(&old), &what);
++            }
++        }
++    }
++}
++
++/// GPUI can put off the frame for a new size, as in Low Power Mode. Until it
++/// comes the old one fills the window, as the last drawable does.
++#[test]
++fn a_resize_without_a_frame_looks_like_a_drawable() {
++    let _alone = COMPOSITOR.lock();
++    for opaque in [true, false] {
++        for (width, height, scale) in [(360, 260, 1), (240, 150, 1), (300, 200, 2)] {
++            let (mut old, mut new) = (renderer(opaque), renderer(opaque));
++            old.kept = None;
++            old.set_presents_with_transaction(true);
++            let scene = scene(300., 200., 100., if opaque { 1. } else { 0.5 });
++            let images = [&mut old, &mut new].map(|renderer| {
++                resize(renderer, 300, 200, 1);
++                objc2::rc::autoreleasepool(|_| renderer.draw(&scene));
++                resize(renderer, width, height, scale);
++                composite(renderer)
++            });
++            let corner = images[1].get_pixel(images[1].width() - 1, images[1].height() - 1);
++            assert_ne!(corner.0[3], 0, "nothing in the corner");
++            let what = format!("opaque {opaque}, {width} by {height}, scale {scale}");
++            assert_same(&images[1], &images[0], &what);
++        }
++    }
++}
++
++/// GPUI shows the same scene again after fast input. That costs no comparison,
++/// also while a moving picture is not compared.
++#[test]
++fn the_same_scene_again_is_not_looked_at() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    renderer.set_presents_with_transaction(true);
++    for step in 0..12 {
++        let moving = scene(300., 200., 60., 1. - step as f32 / 100.);
++        renderer.draw(&moving);
++        let frame = |renderer: &MetalRenderer| renderer.kept.as_ref().unwrap().changes.frame();
++        let drawn = frame(&renderer);
++        renderer.draw(&moving);
++        assert_eq!(frame(&renderer), drawn, "step {step}");
++        // What the scene does not say still counts.
++        if step == 11 {
++            renderer.update_transparency(true);
++            renderer.draw(&moving);
++            assert_ne!(frame(&renderer), drawn);
++            renderer.has_failed_work.store(true, Relaxed);
++            let drawn = frame(&renderer);
++            renderer.draw(&moving);
++            assert_ne!(frame(&renderer), drawn);
++        }
++    }
++}
++
++#[link(name = "CoreFoundation", kind = "framework")]
++unsafe extern "C" {
++    static kCFRunLoopDefaultMode: &'static CFString;
++    fn CFRunLoopRunInMode(mode: &CFString, seconds: f64, return_after_one: u8) -> i32;
++    fn pthread_main_np() -> i32;
++}
++
++/// A frame appears through Metal's scheduled handler and the main run loop. The
++/// test harness keeps the main thread to itself, so another process of this
++/// program has the run loop, before the harness starts there.
++#[test]
++fn the_main_run_loop_shows_a_scheduled_frame() {
++    let output = std::process::Command::new(std::env::current_exe().unwrap())
++        .env(ON_MAIN_THREAD, "1")
++        .output()
++        .unwrap();
++    let said = String::from_utf8_lossy(&output.stderr).into_owned()
++        + &String::from_utf8_lossy(&output.stdout);
++    assert!(output.status.success(), "{said}");
++    assert_eq!(said, "the run loop showed both\n");
++}
++
++const ON_MAIN_THREAD: &str = "KEPT_FRAMES_ON_MAIN_THREAD";
++
++#[used]
++#[unsafe(link_section = "__DATA,__mod_init_func")]
++static BEFORE_MAIN: extern "C" fn() = {
++    extern "C" fn before_main() {
++        if std::env::var_os(ON_MAIN_THREAD).is_some() {
++            // A panic here ends the process with an error.
++            show_scheduled_frames();
++            println!("the run loop showed both");
++            std::process::exit(0);
++        }
++    }
++    before_main
++};
++
++fn show_scheduled_frames() {
++    assert_ne!(unsafe { pthread_main_np() }, 0);
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let frames = [60., 80., 100.].map(|at| scene(300., 200., at, 1.));
++    renderer.draw(&frames[0]);
++    let before = kept_frame_delays::totals();
++    for (step, frame) in frames[1..].iter().enumerate() {
++        renderer.draw(frame);
++        assert!(renderer.shown().lock().is_waiting(), "step {step}");
++        let last = Instant::now() + Duration::from_secs(5);
++        while renderer.shown().lock().is_waiting() && Instant::now() < last {
++            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 1) };
++        }
++        assert!(!renderer.shown().lock().is_waiting(), "step {step} waits");
++        assert_same(
++            &composite(&renderer),
++            &renderer.whole(frame),
++            "on the layer",
++        );
++    }
++    let delays = kept_frame_delays::totals();
++    assert_eq!(delays.frames, before.frames + 2);
++    assert!(delays.median > Duration::ZERO && delays.longest >= delays.median / 2);
++}
++
++/// Frames that come before the run loop does are shown in their sequence, and a
++/// late one never replaces a later one.
++#[test]
++fn frames_are_shown_in_their_sequence() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let frames = [60., 80., 100., 120., 140.].map(|at| scene(300., 200., at, 1.));
++    renderer.draw(&frames[0]);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[0]),
++        "the first at once",
++    );
++    renderer.draw(&frames[1]);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[0]),
++        "the second waits",
++    );
++    let late = renderer.shown().lock().waiting.clone().unwrap();
++    // The second is shown before the third is drawn.
++    renderer.draw(&frames[2]);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[1]),
++        "the third waits",
++    );
++    // AppKit wants one at once, such as when it shows a hidden window.
++    renderer.set_presents_with_transaction(true);
++    renderer.draw(&frames[3]);
++    renderer.set_presents_with_transaction(false);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[3]),
++        "the fourth at once",
++    );
++    // The run loop gets to the second and the third now.
++    renderer.shown().lock().show_waiting(Some(late.number));
++    renderer.shown().lock().show(late);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[3]),
++        "a late one",
++    );
++    // The same once more needs no frame.
++    let shown = renderer.shown().lock().on_layer.as_ref().unwrap().number;
++    renderer.draw(&frames[3]);
++    assert!(!renderer.shown().lock().is_waiting());
++    assert_eq!(
++        renderer.shown().lock().on_layer.as_ref().unwrap().number,
++        shown
++    );
++}
++
++/// A surface is not drawn in while it may be on the screen.
++#[test]
++fn surfaces_on_the_screen_are_left_alone() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let (mut last, mut before) = (None, None);
++    for step in 0..40 {
++        renderer.draw(&scene(300., 200., 60. + step as f32, 1.));
++        let kept = renderer.kept.as_ref().unwrap();
++        let newest = Retained::as_ptr(&kept.surfaces[kept.newest.unwrap()].surface);
++        assert!(
++            Some(newest) != last && Some(newest) != before,
++            "step {step}"
++        );
++        assert!(kept.surfaces.len() <= MAX_SURFACES);
++        (before, last) = (last, Some(newest));
++        if step > 0 {
++            renderer.run_loop();
++        }
++        std::thread::sleep(Duration::from_millis(4));
++    }
++}
++
++/// The window moves to a screen with other colors, or its profile changes.
++#[test]
++fn colors_follow_the_screen() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let frames = [60., 80.].map(|at| scene(300., 200., at, 1.));
++    let layer = renderer.layer.clone().unwrap();
++    let srgb = colors(unsafe { kCGColorSpaceSRGB });
++    layer.setColorspace(Some(&srgb));
++    renderer.draw(&frames[0]);
++    let narrow = composite(&renderer);
++    assert_same(
++        &narrow,
++        &renderer.whole(&frames[0]),
++        "in the screen's colors",
++    );
++
++    // A window on no screen keeps the last colors, not those of the main one.
++    layer.setColorspace(None);
++    renderer.shown().lock().follow_colors();
++    assert_same(&composite(&renderer), &narrow, "on no screen");
++
++    // As the notification does, without a new frame.
++    let wide = colors(unsafe { kCGColorSpaceDisplayP3 });
++    layer.setColorspace(Some(&wide));
++    renderer.shown().lock().follow_colors();
++    let recolored = composite(&renderer);
++    assert_ne!(recolored, narrow);
++    // And a frame drawn for it has the same colors.
++    let old_surfaces = renderer.kept.as_ref().unwrap().spaces;
++    renderer.set_presents_with_transaction(true);
++    renderer.draw(&frames[0]);
++    assert_ne!(renderer.kept.as_ref().unwrap().spaces, old_surfaces);
++    assert_same(
++        &composite(&renderer),
++        &recolored,
++        "drawn for the new colors",
++    );
++
++    let mut old = super::renderer(true);
++    old.kept = None;
++    old.set_presents_with_transaction(true);
++    resize(&mut old, 300, 200, 1);
++    old.layer.clone().unwrap().setColorspace(Some(&wide));
++    for frame in &frames {
++        renderer.draw(frame);
++        objc2::rc::autoreleasepool(|_| old.draw(frame));
++        assert_same(&composite(&renderer), &composite(&old), "like a drawable");
++    }
++
++    // A frame that waits when the colors change gets the new ones.
++    layer.setColorspace(Some(&srgb));
++    renderer.draw(&frames[0]);
++    renderer.set_presents_with_transaction(false);
++    renderer.draw(&frames[1]);
++    assert!(renderer.shown().lock().is_waiting());
++    layer.setColorspace(Some(&wide));
++    renderer.shown().lock().follow_colors();
++    renderer.run_loop();
++    assert_same(&composite(&renderer), &composite(&old), "that waited");
++}
++
++/// The GPU gives up a frame: nothing of what it may have drawn is used again.
++#[test]
++fn the_frame_after_failed_work_is_right() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    renderer.set_presents_with_transaction(true);
++    for step in 0..4 {
++        renderer.draw(&scene(300., 200., 60. + step as f32, 1.));
++    }
++    // What failed work leaves behind, in every surface.
++    let noise = scene(300., 200., 10., 0.3);
++    for index in 0..renderer.kept.as_ref().unwrap().surfaces.len() {
++        let texture = renderer.kept.as_ref().unwrap().surfaces[index]
++            .texture
++            .clone();
++        let work = renderer
++            .render_frame(&noise, &texture, target(300, 200), None)
++            .unwrap();
++        work.commit();
++        work.waitUntilCompleted();
++    }
++    renderer.has_failed_work.store(true, Relaxed);
++    let next = scene(300., 200., 90., 1.);
++    renderer.draw(&next);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&next),
++        "the next frame",
++    );
++    assert!(renderer.kept.is_some());
++}
++
++/// Without a surface to draw in, the window goes on with drawables. The last
++/// kept frame stays until the first of them is there. When surfaces only did
++/// not come back in time, it tries new ones first.
++#[test]
++fn drawables_take_over_without_a_gap() {
++    let _alone = COMPOSITOR.lock();
++    for busy in [false, true] {
++        let mut renderer = renderer(true);
++        resize(&mut renderer, 300, 200, 1);
++        let frames = [60., 80., 100., 120.].map(|at| scene(300., 200., at, 1.));
++        renderer.draw(&frames[0]);
++        let kept = renderer.kept.as_mut().unwrap();
++        kept.refuses_surfaces = !busy;
++        kept.is_all_in_use = busy;
++        if busy {
++            let size = target(300, 200);
++            for _ in 1..MAX_SURFACES {
++                let surface = new_surface(&renderer.device, size).unwrap();
++                renderer.kept.as_mut().unwrap().surfaces.push(surface);
++            }
++        }
++        let start = Instant::now();
++        if busy {
++            renderer.set_presents_with_transaction(true);
++            renderer.draw(&frames[2]);
++            let what = "in a new surface";
++            assert_same(&composite(&renderer), &renderer.whole(&frames[2]), what);
++            assert_eq!(renderer.kept.as_ref().unwrap().surfaces.len(), 1);
++            for _ in 1..MAX_SURFACES {
++                let surface = new_surface(&renderer.device, target(300, 200)).unwrap();
++                renderer.kept.as_mut().unwrap().surfaces.push(surface);
++            }
++            renderer.set_presents_with_transaction(false);
++        }
++        renderer.draw(&frames[1]);
++        assert!(start.elapsed() < Duration::from_millis(400));
++        assert!(renderer.kept.is_none() && renderer.retired.is_none());
++        assert_same(
++            &composite(&renderer),
++            &renderer.whole(&frames[1]),
++            "the same frame",
++        );
++        renderer.set_presents_with_transaction(true);
++        for frame in &frames[2..] {
++            renderer.draw(frame);
++            assert_same(
++                &composite(&renderer),
++                &renderer.whole(frame),
++                "a later frame",
++            );
++        }
++    }
++}
+diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/kept_frames/tests/cost.rs
+--- a/src/metal_renderer/kept_frames/tests/cost.rs
++++ b/src/metal_renderer/kept_frames/tests/cost.rs
+@@ -0,0 +1,301 @@
++//! What a frame of the app costs, whole and in parts. Run it in release.
++use super::*;
++
++const WIDTH: f32 = 2560.;
++const HEIGHT: f32 = 1700.;
++
++fn glyph(renderer: &MetalRenderer, index: usize) -> AtlasTile {
++    let dims = target(20, 30);
++    renderer
++        .sprite_atlas
++        .get_or_insert_with(
++            AtlasKey::Svg(RenderSvgParams {
++                path: format!("glyph {index}").into(),
++                size: dims,
++            }),
++            &mut || {
++                let mut bytes = vec![0u8; 600];
++                for y in 4..26usize {
++                    for x in 2..18usize {
++                        if x / 3 % 3 == index % 3 || y / 3 % 4 == index % 4 {
++                            bytes[y * 20 + x] = [255, 255, 120][(x + y + index) % 3];
++                        }
++                    }
++                }
++                Ok(Some((dims, Cow::Owned(bytes))))
++            },
++        )
++        .unwrap()
++        .unwrap()
++}
++
++#[derive(Clone, Copy)]
++struct App {
++    alpha: f32,
++    scrolled: usize,
++    last_line: usize,
++    typed: usize,
++    moved: usize,
++}
++
++impl App {
++    fn scene(&self, renderer: &MetalRenderer, scene: &mut Scene) {
++        scene.clear();
++        let full = area(0., 0., WIDTH, HEIGHT);
++        let mut quad = |bounds, lightness, alpha, radius: f32, border: f32| {
++            scene.insert_primitive(Quad {
++                bounds,
++                content_mask: ContentMask { bounds: full },
++                background: hsla(0., 0., lightness, alpha).into(),
++                border_color: hsla(0., 0., 0.3, 1.),
++                corner_radii: Corners::all(ScaledPixels(radius)),
++                border_widths: Edges::all(ScaledPixels(border)),
++                ..Default::default()
++            })
++        };
++        quad(full, 0.104, self.alpha, 0., 0.);
++        quad(area(0., 0., 560., 1700.), 0.05, self.alpha, 0., 0.);
++        quad(area(560., 0., 1040., 1700.), 0.104, self.alpha, 0., 0.);
++        quad(area(1600., 0., 960., 1700.), 0.104, self.alpha, 0., 0.);
++        quad(area(16., 432., 528., 64.), 0.15, 1., 16., 0.);
++        quad(area(16., 1532., 528., 72.), 0.12, 1., 16., 0.);
++        quad(area(576., 8., 448., 56.), 0.18, 1., 16., 0.);
++        quad(area(584., 1446., 992., 228.), 0.17, 1., 48., 2.);
++        let conversation = area(560., 68., 1040., 1370.);
++        let mut line = |x: f32, y: f32, count: usize, text: usize, mask| {
++            for index in (0..count).filter(|index| index % 6 != 5) {
++                let bounds = area(x + index as f32 * 15.5, y, 20., 30.);
++                scene.insert_primitive(MonochromeSprite {
++                    order: 0,
++                    animation: Default::default(),
++                    tile: glyph(renderer, (index * 7 + text * 5) % 61),
++                    bounds,
++                    content_mask: ContentMask { bounds: mask },
++                    color: hsla(0., 0., 0.93, 1.),
++                    transformation: TransformationMatrix::unit(),
++                });
++            }
++        };
++        for row in 0..27 {
++            line(
++                656.,
++                70. + row as f32 * 48.,
++                58,
++                row + self.scrolled,
++                conversation,
++            );
++        }
++        line(
++            656.,
++            70. + 27. * 48.,
++            self.last_line,
++            27 + self.scrolled,
++            conversation,
++        );
++        for row in 0..16 {
++            line(76., 30. + row as f32 * 64., 22, row, full);
++        }
++        line(620., 1500., self.typed, 3, full);
++        line(640., 1610., 50, 4, full);
++        for row in 0..4 {
++            line(1640., 30. + row as f32 * 64., 30, row, full);
++        }
++        // A picture over the whole window, as in a new session.
++        if self.moved > 0 {
++            for row in 0..56 {
++                line(4., row as f32 * 30., 160, row + self.moved, full);
++            }
++        }
++        scene.finish();
++    }
++}
++
++/// The thread's time, or that of the whole process.
++fn cpu(clock: u32) -> f64 {
++    unsafe extern "C" {
++        fn clock_gettime_nsec_np(clock: u32) -> u64;
++    }
++    unsafe { clock_gettime_nsec_np(clock) as f64 / 1e3 }
++}
++
++/// What the process is charged for, in MiB.
++fn footprint() -> f64 {
++    let mut usage = unsafe { mem::zeroed::<libc::rusage_info_v4>() };
++    let status = unsafe {
++        libc::proc_pid_rusage(
++            std::process::id() as i32,
++            libc::RUSAGE_INFO_V4,
++            ptr::from_mut(&mut usage).cast(),
++        )
++    };
++    assert_eq!(status, 0);
++    usage.ri_phys_footprint as f64 / 1024. / 1024.
++}
++
++fn median(mut values: Vec<f64>) -> f64 {
++    values.sort_by(f64::total_cmp);
++    values[values.len() / 2]
++}
++
++#[test]
++#[ignore = "a measurement"]
++fn cost() {
++    let pause = Duration::from_millis(60);
++    for (name, alpha) in [("opaque", 1f32), ("translucent", 0.9)] {
++        for (mix, kinds) in [
++            ("one line", &[0][..]),
++            ("scroll", &[1]),
++            ("typing", &[2]),
++            ("3 lines, 1 scroll", &[0, 0, 0, 1]),
++            ("moving picture", &[3]),
++        ] {
++            let mut whole = renderer(alpha == 1.);
++            whole.kept = None;
++            let whole_layer = whole.layer.clone().unwrap();
++            whole_layer.setDrawableSize(CGSize::new(WIDTH as f64, HEIGHT as f64));
++            let mut kept = renderer(alpha == 1.);
++            let mut app = App {
++                alpha,
++                scrolled: 0,
++                last_line: 6,
++                typed: 3,
++                moved: 0,
++            };
++            let [mut whole_gpu, mut kept_gpu, mut whole_cpu, mut kept_cpu] =
++                [const { Vec::new() }; 4];
++            let mut scene = Scene::default();
++            for frame in 0..68 {
++                match kinds[frame % kinds.len()] {
++                    0 => {
++                        app.last_line = if app.last_line > 50 {
++                            6
++                        } else {
++                            app.last_line + 2
++                        }
++                    }
++                    1 => app.scrolled += 1,
++                    3 => app.moved += 1,
++                    _ => app.typed = app.typed % 40 + 1,
++                }
++                let time = |command_buffer: &ProtocolObject<dyn MTLCommandBuffer>| {
++                    command_buffer.commit();
++                    command_buffer.waitUntilCompleted();
++                    assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
++                    (command_buffer.GPUEndTime() - command_buffer.GPUStartTime()) * 1e3
++                };
++                objc2::rc::autoreleasepool(|_| {
++                    app.scene(&whole, &mut scene);
++                    let drawable = whole_layer.nextDrawable().unwrap();
++                    let texture = drawable.texture();
++                    let start = cpu(16);
++                    let command_buffer = whole
++                        .render_frame(&scene, &texture, target(2560, 1700), None)
++                        .unwrap();
++                    whole_cpu.push(cpu(16) - start);
++                    whole_gpu.push(time(&command_buffer));
++                });
++                std::thread::sleep(pause);
++                objc2::rc::autoreleasepool(|_| {
++                    app.scene(&kept, &mut scene);
++                    let start = cpu(16);
++                    let drawn = kept.render_kept(&scene, target(2560, 1700), 1.).unwrap();
++                    kept_cpu.push(cpu(16) - start);
++                    // A space changes nothing.
++                    let Some((index, command_buffer)) = drawn else {
++                        return kept_gpu.push(0.);
++                    };
++                    kept_gpu.push(time(&command_buffer));
++                    let _ = index;
++                });
++                std::thread::sleep(pause);
++            }
++            // What it takes to find the changes, for the next frames of this kind.
++            let mut changes = SceneChanges::default();
++            changes.follow(&scene, target(2560, 1700), 0);
++            let mut finding = Vec::new();
++            for frame in 0..40 {
++                match kinds[frame % kinds.len()] {
++                    0 => app.last_line = app.last_line % 50 + 2,
++                    1 => app.scrolled += 1,
++                    3 => app.moved += 1,
++                    _ => app.typed = app.typed % 40 + 1,
++                }
++                app.scene(&whole, &mut scene);
++                let start = cpu(16);
++                changes.follow(&scene, target(2560, 1700), 0);
++                finding.push(cpu(16) - start);
++                std::thread::sleep(Duration::from_millis(20));
++            }
++            print!("finding {:.0} us  ", finding.iter().sum::<f64>() / 40.);
++            let mean = |values: &[f64]| values[8..].iter().sum::<f64>() / (values.len() - 8) as f64;
++            println!(
++                "{name:12} {mix:18} GPU ms whole {:.3} kept {:.3} ({:+.0} %)  encoding CPU us whole {:.0} kept {:.0}  surfaces {}",
++                mean(&whole_gpu),
++                mean(&kept_gpu),
++                (mean(&kept_gpu) / mean(&whole_gpu) - 1.) * 100.,
++                median(whole_cpu),
++                median(kept_cpu),
++                kept.kept.as_ref().unwrap().surfaces.len(),
++            );
++        }
++    }
++}
++
++/// `draw` as a window calls it, for a layer that is in none. It presents, but
++/// nothing composites it.
++#[test]
++#[ignore = "a measurement"]
++fn cost_of_presenting() {
++    for round in 0..2 {
++        for keep in [false, true] {
++            let mut renderer = renderer(true);
++            if !keep {
++                renderer.kept = None;
++            }
++            renderer.update_drawable_size(target(2560, 1700));
++            let mut app = App {
++                alpha: 1.,
++                scrolled: 0,
++                last_line: 6,
++                typed: 3,
++                moved: 0,
++            };
++            let mut scene = Scene::default();
++            let empty = footprint();
++            let [mut thread, mut process, mut wall] = [const { Vec::new() }; 3];
++            for frame in 0..90 {
++                if frame % 4 == 3 {
++                    app.scrolled += 1;
++                } else {
++                    app.last_line = if app.last_line > 50 {
++                        6
++                    } else {
++                        app.last_line + 2
++                    };
++                }
++                app.scene(&renderer, &mut scene);
++                let start = (cpu(16), cpu(12), Instant::now());
++                objc2::rc::autoreleasepool(|_| renderer.draw(&scene));
++                wall.push(start.2.elapsed().as_secs_f64() * 1e6);
++                flush();
++                if let Some(kept) = &renderer.kept
++                    && kept.shown.as_ref().unwrap().lock().is_waiting()
++                {
++                    renderer.run_loop();
++                }
++                thread.push(cpu(16) - start.0);
++                std::thread::sleep(Duration::from_millis(50));
++                process.push(cpu(12) - start.1);
++            }
++            println!(
++                "round {round}, {}: a frame takes {:.0} us of the thread, {:.0} us of the process, {:.0} us of time; {:.1} MiB in {} surfaces",
++                if keep { "kept" } else { "whole" },
++                median(thread),
++                median(process),
++                median(wall),
++                footprint() - empty,
++                renderer.kept.as_ref().map_or(0, |kept| kept.surfaces.len()),
++            );
++        }
++    }
++}
+diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_frames/tests.rs
+--- a/src/metal_renderer/kept_frames/tests.rs
++++ b/src/metal_renderer/kept_frames/tests.rs
+@@ -0,0 +1,545 @@
++use super::*;
++use gpui::{
++    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, MonochromeSprite, NativeViewId,
++    PaintNativeView, PathBuilder, Pixels, PlatformAtlas as _, Point, PolychromeSprite, Primitive,
++    Radians, RenderImageParams, RenderSvgParams, Shadow, TransformationMatrix, Underline, hsla,
++    linear_color_stop, linear_gradient, pattern_slash, px,
++};
++use std::borrow::Cow;
++
++fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
++    Bounds {
++        origin: Point::new(ScaledPixels(x), ScaledPixels(y)),
++        size: size(ScaledPixels(width), ScaledPixels(height)),
++    }
++}
++
++fn target(width: i32, height: i32) -> Size<DevicePixels> {
++    size(DevicePixels(width), DevicePixels(height))
++}
++
++/// A renderer with a layer of no window.
++fn renderer(opaque: bool) -> MetalRenderer {
++    MetalRenderer::new(Default::default(), !opaque, false).unwrap()
++}
++
++/// What a kept surface shows, once its frame is drawn.
++fn shown(renderer: &MetalRenderer, index: usize) -> RgbaImage {
++    let source = &renderer.kept.as_ref().unwrap().surfaces[index].texture;
++    let descriptor = MTLTextureDescriptor::new();
++    unsafe {
++        descriptor.setWidth(source.width());
++        descriptor.setHeight(source.height());
++    }
++    descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++    descriptor.setStorageMode(MTLStorageMode::Shared);
++    let copy = renderer
++        .device
++        .newTextureWithDescriptor(&descriptor)
++        .unwrap();
++    let command_buffer = renderer.command_queue.commandBuffer().unwrap();
++    let blit = command_buffer.blitCommandEncoder().unwrap();
++    unsafe { blit.copyFromTexture_toTexture(source, &copy) };
++    blit.endEncoding();
++    command_buffer.commit();
++    command_buffer.waitUntilCompleted();
++    read_texture_to_image(&copy).unwrap()
++}
++
++/// Commits what was changed, as a run loop does.
++fn flush() {
++    let () = unsafe { msg_send![class!(CATransaction), flush] };
++}
++
++/// Held by what changes layers. An app does so on its main thread only. When
++/// another test did meanwhile, an image composited here had holes at times,
++/// though the surface was right and the next image too.
++static COMPOSITOR: Mutex<()> = Mutex::new(());
++
++struct Dice(u64);
++
++impl Dice {
++    fn next(&mut self) -> u64 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
++    }
++    fn below(&mut self, count: usize) -> usize {
++        (self.next() >> 33) as usize % count
++    }
++    fn one_in(&mut self, count: usize) -> bool {
++        self.below(count) == 0
++    }
++    fn between(&mut self, low: f32, high: f32) -> f32 {
++        low + (high - low) * (self.below(1 << 20) as f32 / (1 << 20) as f32)
++    }
++    fn color(&mut self) -> Hsla {
++        let alpha = if self.one_in(2) {
++            1.
++        } else {
++            self.between(0., 1.)
++        };
++        hsla(
++            self.between(0., 1.),
++            self.between(0., 1.),
++            self.between(0., 1.),
++            alpha,
++        )
++    }
++    /// Mostly small, sometimes over much of the target or beyond its edges.
++    fn bounds(&mut self, width: f32, height: f32) -> Bounds<ScaledPixels> {
++        let most = if self.one_in(5) { 1.2 } else { 0.2 };
++        let mut bounds = area(
++            self.between(-40., width),
++            self.between(-40., height),
++            self.between(0.5, width * most),
++            self.between(0.5, height * most),
++        );
++        if self.one_in(2) {
++            bounds = bounds.map(|side| ScaledPixels(side.0.round()));
++        }
++        bounds
++    }
++}
++
++fn tile(renderer: &MetalRenderer, index: usize, filling: u64, colored: bool) -> AtlasTile {
++    let dims = target(20 + index as i32 % 3 * 9, 30);
++    let key = if colored {
++        AtlasKey::Image(RenderImageParams {
++            image_id: ImageId(index),
++            frame_index: 0,
++        })
++    } else {
++        AtlasKey::Svg(RenderSvgParams {
++            path: format!("{index}").into(),
++            size: dims,
++        })
++    };
++    let bytes = dims.width.0 as usize * dims.height.0 as usize * if colored { 4 } else { 1 };
++    let mut dice = Dice(filling * 977 + index as u64 + 1);
++    renderer
++        .sprite_atlas
++        .get_or_insert_with(key, &mut || {
++            let bytes = (0..bytes).map(|_| dice.next() as u8).collect::<Vec<_>>();
++            Ok(Some((dims, Cow::Owned(bytes))))
++        })
++        .unwrap()
++        .unwrap()
++}
++
++fn buffer() -> CFRetained<CVPixelBuffer> {
++    let attributes = CFDictionary::from_slices(
++        &[unsafe { kCVPixelBufferIOSurfacePropertiesKey }],
++        &[&*CFDictionary::<CFString, CFNumber>::empty()],
++    );
++    let mut buffer = ptr::null_mut();
++    unsafe {
++        CVPixelBufferCreate(
++            ptr::null(),
++            16,
++            16,
++            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
++            ptr::from_ref(&*attributes).cast(),
++            &mut buffer,
++        );
++        CFRetained::from_raw(NonNull::new(buffer).unwrap())
++    }
++}
++
++/// Paints into a video frame, which stays the same object.
++fn repaint(buffer: &CVPixelBuffer, level: u8) {
++    use objc2_core_video::{
++        CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
++        CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
++    };
++    unsafe {
++        CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::empty());
++        for plane in 0..2 {
++            let bytes = CVPixelBufferGetBaseAddressOfPlane(buffer, plane).cast::<u8>();
++            let length = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
++                * CVPixelBufferGetHeightOfPlane(buffer, plane);
++            slice::from_raw_parts_mut(bytes, length).fill(level);
++        }
++        CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::empty());
++    }
++}
++
++/// Something random of any kind a scene can hold on this platform.
++fn primitive(
++    dice: &mut Dice,
++    tiles: &[[AtlasTile; 2]],
++    video: &CFRetained<CVPixelBuffer>,
++    width: f32,
++    height: f32,
++    scale: f32,
++) -> Primitive {
++    let bounds = dice.bounds(width, height);
++    let content_mask = ContentMask {
++        bounds: if dice.one_in(3) {
++            dice.bounds(width, height)
++        } else {
++            area(0., 0., width, height)
++        },
++    };
++    let corner_radii = match dice.below(3) {
++        0 => Corners::default(),
++        1 => Corners::all(ScaledPixels(dice.between(0., 20.))),
++        _ => Corners {
++            top_left: ScaledPixels(dice.between(0., 30.)),
++            bottom_right: ScaledPixels(dice.between(0., 9.)),
++            ..Default::default()
++        },
++    };
++    let background = match dice.below(6) {
++        0 => linear_gradient(
++            dice.between(0., 360.),
++            linear_color_stop(dice.color(), 0.),
++            linear_color_stop(dice.color(), 1.),
++        ),
++        1 => pattern_slash(dice.color(), 3., 5.),
++        _ => dice.color().into(),
++    };
++    match dice.below(16) {
++        0..4 => Primitive::Quad(Quad {
++            border_style: if dice.one_in(3) {
++                gpui::BorderStyle::Dashed
++            } else {
++                gpui::BorderStyle::Solid
++            },
++            bounds,
++            content_mask,
++            background,
++            border_color: dice.color(),
++            corner_radii,
++            border_widths: if dice.one_in(2) {
++                Edges::default()
++            } else {
++                Edges::all(ScaledPixels(dice.between(0., 6.)))
++            },
++            ..Default::default()
++        }),
++        4..6 => {
++            let blur = if dice.one_in(3) {
++                0.
++            } else {
++                dice.between(0., 30.)
++            };
++            let inset = dice.one_in(3);
++            Primitive::Shadow(Shadow {
++                order: 0,
++                blur_radius: ScaledPixels(blur),
++                bounds: if inset {
++                    bounds
++                } else {
++                    bounds.dilate(ScaledPixels(3. * blur))
++                },
++                corner_radii,
++                content_mask,
++                color: dice.color(),
++                shape_bounds: if inset {
++                    bounds.dilate(ScaledPixels(-4.))
++                } else {
++                    bounds
++                },
++                shape_corner_radii: corner_radii,
++                inset: inset.into(),
++                pad: 0,
++            })
++        }
++        6 => Primitive::Underline(Underline {
++            order: 0,
++            pad: 0,
++            bounds: Bounds {
++                origin: bounds.origin,
++                size: size(bounds.size.width, ScaledPixels(9.)),
++            },
++            content_mask,
++            color: dice.color(),
++            thickness: ScaledPixels(dice.between(1., 4.)),
++            wavy: dice.one_in(2).into(),
++        }),
++        7..12 => {
++            let tile = tiles[dice.below(tiles.len())][0];
++            let bounds = Bounds {
++                origin: bounds.origin,
++                size: tile
++                    .bounds
++                    .size
++                    .map(|side| ScaledPixels(i32::from(side) as f32)),
++            };
++            let center = bounds.center();
++            let transformation = if dice.one_in(3) {
++                let back = Point::new(ScaledPixels(-center.x.0), ScaledPixels(-center.y.0));
++                TransformationMatrix::unit()
++                    .translate(center)
++                    .rotate(Radians(dice.between(0., 6.)))
++                    .scale(size(dice.between(0.3, 3.), 1.))
++                    .translate(back)
++            } else {
++                TransformationMatrix::unit()
++            };
++            Primitive::MonochromeSprite(MonochromeSprite {
++                order: 0,
++                animation: Default::default(),
++                tile,
++                bounds,
++                content_mask,
++                color: dice.color(),
++                transformation,
++            })
++        }
++        12 => Primitive::PolychromeSprite(PolychromeSprite {
++            order: 0,
++            pad: 0,
++            tile: tiles[dice.below(tiles.len())][1],
++            grayscale: dice.one_in(3).into(),
++            opacity: dice.between(0.2, 1.),
++            bounds,
++            content_mask,
++            corner_radii,
++        }),
++        13 => {
++            let mut path = if dice.one_in(2) {
++                PathBuilder::fill()
++            } else {
++                PathBuilder::stroke(px(3.))
++            };
++            let mut at = || {
++                Point::new(
++                    px(dice.between(0., width) / scale),
++                    px(dice.between(0., height) / scale),
++                )
++            };
++            path.move_to(at());
++            path.line_to(at());
++            path.curve_to(at(), at());
++            path.close();
++            let mask = content_mask.bounds.map(|side| Pixels::from(side.0 / scale));
++            Primitive::Path(PaintedPath::new(
++                path.build().unwrap(),
++                scale,
++                ContentMask { bounds: mask },
++                background,
++            ))
++        }
++        14 => Primitive::Surface(PaintSurface {
++            order: 0,
++            bounds,
++            content_mask,
++            image_buffer: video.clone(),
++        }),
++        _ => Primitive::NativeView(PaintNativeView {
++            order: 0,
++            id: NativeViewId::for_test(dice.next()),
++            hitbox_id: HitboxId::placeholder(),
++            bounds,
++            content_mask,
++            background: Hsla::default(),
++        }),
++    }
++}
++
++/// Every kept frame has the pixels of the same frame drawn whole, however the
++/// scene, the size, the scale and the atlas change from one to the next.
++#[test]
++fn kept_frames_match_whole_ones() {
++    let steps = std::env::var("KEPT_STEPS")
++        .ok()
++        .and_then(|n| n.parse().ok())
++        .unwrap_or(250);
++    let (mut frames, mut parts, mut same, mut copies, mut most) = (0, 0, 0, 0, 0);
++    for seed in
++        std::env::var("KEPT_SEED").map_or(1..=8u64, |s| s.parse().unwrap()..=s.parse().unwrap())
++    {
++        let opaque = seed % 2 == 0;
++        let mut dice = Dice(seed * 0x9e37_79b9);
++        let mut renderer = renderer(opaque);
++        let parent = renderer.layer.clone().unwrap();
++        renderer.kept.as_mut().unwrap().shown = Some(Shown::new(&parent));
++        let video = buffer();
++        repaint(&video, 90);
++        let mut filling = 0;
++        let mut tiles: Vec<_> = (0..12)
++            .map(|index| {
++                [
++                    tile(&renderer, index, 0, false),
++                    tile(&renderer, index, 0, true),
++                ]
++            })
++            .collect();
++        let (mut width, mut height, mut scale) = (600, 420, 2.);
++        let mut painted: Vec<Primitive> = Vec::new();
++        let backdrop = hsla(0.6, 0.2, 0.2, if opaque { 1. } else { 0.8 });
++        for step in 0..steps {
++            let (right, bottom, factor) = (width as f32, height as f32, scale);
++            let add = |dice: &mut Dice, painted: &mut Vec<Primitive>, tiles: &[[AtlasTile; 2]]| {
++                let new = primitive(dice, tiles, &video, right, bottom, factor);
++                let at = dice.below(painted.len() + 1);
++                painted.insert(if dice.one_in(2) { at } else { painted.len() }, new);
++            };
++            if step == 0 {
++                (0..40).for_each(|_| add(&mut dice, &mut painted, &tiles));
++            }
++            for _ in 0..1 + dice.below(2) {
++                match dice.below(26) {
++                    0..8 => add(&mut dice, &mut painted, &tiles),
++                    8..16 if !painted.is_empty() => {
++                        painted.remove(dice.below(painted.len()));
++                    }
++                    16..19 if painted.len() > 1 => {
++                        let (a, b) = (dice.below(painted.len()), dice.below(painted.len()));
++                        painted.swap(a, b);
++                    }
++                    19 => repaint(&video, dice.next() as u8),
++                    20 if dice.one_in(3) => {
++                        // Another picture takes the place of an evicted one.
++                        filling += 1;
++                        let index = dice.below(tiles.len());
++                        let old = tiles[index];
++                        renderer.sprite_atlas.remove_where(&mut |key| match key {
++                            AtlasKey::Svg(svg) => svg.path.as_ref() == index.to_string(),
++                            AtlasKey::Image(image) => image.image_id == ImageId(index),
++                            AtlasKey::Glyph(_) => false,
++                        });
++                        tiles[index] = [
++                            tile(&renderer, index, filling, false),
++                            tile(&renderer, index, filling, true),
++                        ];
++                        // Replayed sprites refer to where it was.
++                        if dice.one_in(2) {
++                            for primitive in &mut painted {
++                                match primitive {
++                                    Primitive::MonochromeSprite(s) if s.tile == old[0] => {
++                                        s.tile = tiles[index][0]
++                                    }
++                                    Primitive::PolychromeSprite(s) if s.tile == old[1] => {
++                                        s.tile = tiles[index][1]
++                                    }
++                                    _ => {}
++                                }
++                            }
++                        }
++                    }
++                    21 if dice.one_in(4) => {
++                        (width, height) = (300 + dice.below(400), 200 + dice.below(300));
++                    }
++                    22 if dice.one_in(4) => {
++                        scale = if scale == 2. { 1. } else { 2. };
++                        painted.clear();
++                        (0..30).for_each(|_| {
++                            painted.push(primitive(
++                                &mut dice,
++                                &tiles,
++                                &video,
++                                width as f32,
++                                height as f32,
++                                scale,
++                            ));
++                        });
++                    }
++                    23 => {
++                        // A scroll of some.
++                        let by = ScaledPixels(dice.between(-30., 30.).round());
++                        let from = dice.below(painted.len().max(1));
++                        for primitive in painted.iter_mut().skip(from).take(12) {
++                            match primitive {
++                                Primitive::Quad(quad) => quad.bounds.origin.y += by,
++                                Primitive::MonochromeSprite(sprite) => sprite.bounds.origin.y += by,
++                                Primitive::Shadow(shadow) => {
++                                    shadow.bounds.origin.y += by;
++                                    shadow.shape_bounds.origin.y += by;
++                                }
++                                _ => {}
++                            }
++                        }
++                    }
++                    _ => {}
++                }
++            }
++            let _alone = COMPOSITOR.lock();
++            let mut scene = Scene::default();
++            if !dice.one_in(20) {
++                scene.insert_primitive(Quad {
++                    bounds: area(0., 0., width as f32, height as f32),
++                    content_mask: ContentMask {
++                        bounds: area(0., 0., width as f32, height as f32),
++                    },
++                    background: backdrop.into(),
++                    ..Default::default()
++                });
++            }
++            for (index, primitive) in painted.iter().enumerate() {
++                // Some are painted as one layer, which draws them by kind.
++                if index % 16 == 4 {
++                    scene.push_layer();
++                }
++                scene.insert_primitive(primitive.clone());
++                if index % 16 == 9
++                    || (index % 16 > 3 && index % 16 < 9 && index + 1 == painted.len())
++                {
++                    scene.pop_layer();
++                }
++            }
++            scene.finish();
++
++            // Long enough for the frame before the last to come back first.
++            if dice.one_in(6) {
++                std::thread::sleep(Duration::from_millis(35));
++            }
++            let size = target(width as i32, height as i32);
++            // Most runs look at every frame.
++            if seed % 4 != 0 {
++                renderer.kept.as_mut().unwrap().pace = Pace::default();
++            }
++            let drawn = objc2::rc::autoreleasepool(|_| {
++                let drawn = renderer.render_kept(&scene, size, 1.).unwrap();
++                drawn.map(|(index, command_buffer)| {
++                    command_buffer.commit();
++                    command_buffer.waitUntilCompleted();
++                    assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
++                    index
++                })
++            });
++            let whole = renderer.render_scene_to_image(&scene, size).unwrap();
++            let kept = renderer.kept.as_mut().unwrap();
++            frames += 1;
++            match drawn {
++                Some(index) => {
++                    let covered: usize = kept.draw.iter().chain(&kept.copy).map(super::area).sum();
++                    parts += usize::from(covered > 0 && covered < kept.changes.tiles() / 2);
++                    copies += usize::from(!kept.copy.is_empty());
++                    most = most.max(kept.surfaces.len());
++                    let frame = Frame {
++                        number: kept.surfaces[index].number,
++                        surface: kept.surfaces[index].surface.clone(),
++                        scale: 1.,
++                        opaque,
++                    };
++                    kept.shown.as_ref().unwrap().lock().show(frame);
++                    flush();
++                }
++                None => same += 1,
++            }
++            let newest = kept.newest.unwrap();
++            let image = shown(&renderer, newest);
++            if image != whole {
++                let wrong: Vec<_> = image
++                    .enumerate_pixels()
++                    .filter(|(x, y, pixel)| *pixel != whole.get_pixel(*x, *y))
++                    .collect();
++                panic!(
++                    "seed {seed}, step {step}: {} pixels differ, first {:?} instead of {:?}",
++                    wrong.len(),
++                    wrong[0],
++                    whole.get_pixel(wrong[0].0, wrong[0].1)
++                );
++            }
++        }
++    }
++    println!("{frames} frames, {parts} in small parts, {copies} with copies, {same} unchanged");
++    assert!(parts > frames / 5 && copies > frames / 20 && same > 0 && most == MAX_SURFACES);
++}
++
++mod composited;
++mod cost;
+diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.rs
+--- a/src/metal_renderer/kept_frames.rs
++++ b/src/metal_renderer/kept_frames.rs
+@@ -0,0 +1,618 @@
++//! Frames a window keeps, so that the next one draws only what changed.
++//!
++//! A `CAMetalLayer` does not promise what an old drawable contains, and copying
++//! a whole kept frame into a new one costs more than it saves. So the window
++//! shows `IOSurface`s of its own in a layer above the empty Metal layer. Each
++//! remembers which frame it shows, and [`SceneChanges`] knows in which frame
++//! every tile changed last. A new frame goes to a surface that is not on the
++//! screen. Tiles that the newest surface already shows are copied from there
++//! and the rest is drawn.
++use super::*;
++use gpui::{CHANGE_TILE, SceneChanges};
++use objc2::{
++    class,
++    encode::{Encoding, RefEncode},
++    msg_send,
++    runtime::AnyObject,
++};
++use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
++use objc2_core_graphics::CGMainDisplayID;
++use objc2_core_video::{CVPixelBuffer, kCVPixelBufferIOSurfacePropertiesKey};
++use std::{
++    ffi::c_void,
++    ptr::NonNull,
++    time::{Duration, Instant},
++};
++
++/// Losslessly compressed BGRA, as the drawables of a Metal layer are.
++const COMPRESSED_BGRA: u32 = u32::from_be_bytes(*b"&BGA");
++/// More rectangles than this are joined, as each is drawn on its own.
++const MAX_RECTS: usize = 4;
++const MAX_SURFACES: usize = 3;
++/// How long to wait for the screen to let go of a surface.
++const LONGEST_WAIT: Duration = Duration::from_millis(50);
++/// When waiting that long was in vain twice within this time, the window goes
++/// back to drawables.
++const WAITS_APART: Duration = Duration::from_secs(10);
++
++mod pace;
++mod shown;
++
++use pace::Pace;
++use shown::{Frame, Shown, show_when_scheduled};
++
++#[repr(C)]
++struct IoSurface([u8; 0]);
++
++// SAFETY: This is how Objective-C encodes an `IOSurfaceRef`.
++unsafe impl RefEncode for IoSurface {
++    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__IOSurface", &[]));
++}
++
++#[link(name = "IOSurface", kind = "framework")]
++unsafe extern "C" {
++    fn CVPixelBufferCreate(
++        allocator: *const c_void,
++        width: usize,
++        height: usize,
++        format: u32,
++        attributes: *const c_void,
++        buffer: *mut *mut CVPixelBuffer,
++    ) -> i32;
++    fn CVPixelBufferGetIOSurface(buffer: *const CVPixelBuffer) -> *mut IoSurface;
++    fn IOSurfaceIsInUse(surface: *const IoSurface) -> u8;
++}
++
++struct Kept {
++    /// An `IOSurface`.
++    surface: Retained<AnyObject>,
++    texture: Retained<ProtocolObject<dyn MTLTexture>>,
++    /// The frame it was given last.
++    number: u64,
++    /// Whether it shows that frame, as far as known.
++    is_drawn: bool,
++}
++
++/// A frame to draw into kept pixels.
++#[derive(Clone, Copy)]
++pub(super) struct Part<'a> {
++    /// Left, top, right and bottom, in tiles.
++    draw: &'a [[usize; 4]],
++    copy: &'a [[usize; 4]],
++    newest: Option<&'a ProtocolObject<dyn MTLTexture>>,
++    pipelines: &'a Pipelines,
++}
++
++struct Pipelines {
++    copy: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    clear: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++}
++
++pub(super) struct KeptFrames {
++    pipelines: Pipelines,
++    shown: Option<Arc<Mutex<Shown>>>,
++    surfaces: Vec<Kept>,
++    newest: Option<usize>,
++    /// What the newest shows: the version of its scene, and the seed.
++    drawn: Option<(u64, u64)>,
++    /// When no surface came back in time.
++    waited_in_vain: Option<Instant>,
++    /// Which colors the surfaces have.
++    spaces: u64,
++    changes: SceneChanges,
++    pace: Pace,
++    marks: Vec<bool>,
++    draw: Vec<[usize; 4]>,
++    copy: Vec<[usize; 4]>,
++    last_work: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
++    /// How long the last frame held the main thread.
++    waited: Duration,
++    #[cfg(test)]
++    refuses_surfaces: bool,
++    #[cfg(test)]
++    is_all_in_use: bool,
++}
++
++impl KeptFrames {
++    pub(super) fn new(
++        device: &ProtocolObject<dyn MTLDevice>,
++        library: &ProtocolObject<dyn MTLLibrary>,
++    ) -> Result<Self> {
++        let pipeline = |label, fragment| {
++            build_pipeline_state(
++                device,
++                library,
++                label,
++                "kept_rect_vertex",
++                fragment,
++                MTLPixelFormat::BGRA8Unorm,
++                MTLPixelFormat::Invalid,
++                false,
++            )
++        };
++        Ok(Self {
++            pipelines: Pipelines {
++                copy: pipeline("kept_rect_copy", "kept_rect_copy_fragment")?,
++                clear: pipeline("kept_rect_clear", "kept_rect_clear_fragment")?,
++            },
++            shown: None,
++            surfaces: Vec::new(),
++            newest: None,
++            drawn: None,
++            waited_in_vain: None,
++            spaces: 0,
++            changes: SceneChanges::default(),
++            pace: Pace::default(),
++            marks: Vec::new(),
++            draw: Vec::new(),
++            copy: Vec::new(),
++            last_work: None,
++            waited: Duration::ZERO,
++            #[cfg(test)]
++            refuses_surfaces: false,
++            #[cfg(test)]
++            is_all_in_use: false,
++        })
++    }
++
++    /// How long the last frame held the main thread.
++    #[cfg(feature = "test-support")]
++    pub(super) fn waited(&self) -> Duration {
++        self.waited
++    }
++
++    /// Waits until the work of the last frame is scheduled.
++    fn wait_until_scheduled(&mut self) {
++        let start = Instant::now();
++        if let Some(work) = &self.last_work {
++            work.waitUntilScheduled();
++        }
++        self.waited += start.elapsed();
++    }
++
++    fn forget(&mut self) {
++        self.surfaces.clear();
++        self.newest = None;
++        self.drawn = None;
++    }
++
++    /// The surface for the next frame: the one drawn last of those that are
++    /// not on the screen, as it shows most of the frame already.
++    fn next_surface(
++        &mut self,
++        device: &ProtocolObject<dyn MTLDevice>,
++        size: Size<DevicePixels>,
++    ) -> Result<usize> {
++        let mut start = Instant::now();
++        let index = loop {
++            let free = (0..self.surfaces.len())
++                .filter(|&index| self.is_free(index))
++                .max_by_key(|&index| self.surfaces[index].number);
++            if let Some(index) = free {
++                break index;
++            }
++            if self.surfaces.len() < MAX_SURFACES {
++                #[cfg(test)]
++                anyhow::ensure!(!self.refuses_surfaces, "no memory for a surface");
++                let surface = new_surface(device, size)?;
++                if let Some(shown) = &self.shown {
++                    shown.lock().color(&surface.surface);
++                }
++                self.surfaces.push(surface);
++                break self.surfaces.len() - 1;
++            }
++            if start.elapsed() >= LONGEST_WAIT {
++                self.waited += start.elapsed();
++                let last = self.waited_in_vain.replace(Instant::now());
++                anyhow::ensure!(
++                    last.is_none_or(|last| last.elapsed() >= WAITS_APART),
++                    "no surface came back from the screen"
++                );
++                // Something held it up once, as when the display wakes. Whatever
++                // still shows the old surfaces keeps them alive.
++                self.forget();
++                start = Instant::now();
++                continue;
++            }
++            std::thread::sleep(Duration::from_millis(1));
++        };
++        self.waited += start.elapsed();
++        Ok(index)
++    }
++
++    fn is_free(&self, index: usize) -> bool {
++        #[cfg(test)]
++        if self.is_all_in_use {
++            return false;
++        }
++        let kept = &self.surfaces[index];
++        let needs = |shown: &Arc<Mutex<Shown>>| shown.lock().needs(kept.number);
++        Some(index) != self.newest
++            && !self.shown.as_ref().is_some_and(needs)
++            // SAFETY: The surface is alive.
++            && unsafe { IOSurfaceIsInUse(ptr::from_ref(&*kept.surface).cast()) } == 0
++    }
++
++    /// Finds the rectangles to draw and to copy, and returns whether keeping
++    /// the surface's pixels is worth it.
++    fn plan(&mut self, index: usize) -> bool {
++        self.draw.clear();
++        self.copy.clear();
++        let changes = &self.changes;
++        let Some(newest) = self.newest.map(|newest| self.surfaces[newest].number) else {
++            return false;
++        };
++        let (tiles, columns) = (0..changes.tiles(), changes.columns());
++        self.marks.clear();
++        self.marks
++            .extend(tiles.clone().map(|tile| !changes.is_same(tile, newest)));
++        join(&self.marks, columns, &mut self.draw);
++        // What this one shows as it is now the newest does too, being later. So
++        // a copied rectangle can only bring old pixels to tiles that are drawn.
++        let old = &self.surfaces[index];
++        let old = old.is_drawn.then_some(old.number);
++        let is_old = |tile| old.is_none_or(|old| !changes.is_same(tile, old));
++        self.marks.clear();
++        self.marks
++            .extend(tiles.map(|tile| changes.is_same(tile, newest) && is_old(tile)));
++        join(&self.marks, columns, &mut self.copy);
++        let area = |rects: &[[usize; 4]]| rects.iter().map(area).sum::<usize>();
++        // A copied pixel costs about a third of a drawn one.
++        (area(&self.draw) * 3 + area(&self.copy)) * 4 < changes.tiles() * 3 * 3
++    }
++}
++
++fn area([left, top, right, bottom]: &[usize; 4]) -> usize {
++    (right - left) * (bottom - top)
++}
++
++fn around(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
++    [
++        a[0].min(b[0]),
++        a[1].min(b[1]),
++        a[2].max(b[2]),
++        a[3].max(b[3]),
++    ]
++}
++
++/// Covers the marked tiles with a few rectangles.
++fn join(marks: &[bool], columns: usize, rects: &mut Vec<[usize; 4]>) {
++    for (row, marks) in marks.chunks(columns.max(1)).enumerate() {
++        let mut from = 0;
++        while let Some(start) = marks[from..].iter().position(|mark| *mark) {
++            let left = from + start;
++            let length = marks[left..].iter().position(|mark| !mark);
++            from = length.map_or(columns, |length| left + length);
++            let run = [left, row, from, row + 1];
++            // Into the rectangle that grows least for it, when that is less
++            // than a new one costs or there are enough.
++            let growth = |rect: &[usize; 4]| {
++                area(&around(*rect, run)).saturating_sub(area(rect) + area(&run))
++            };
++            let best = rects.iter_mut().min_by_key(|rect| growth(rect));
++            match best {
++                Some(rect) if growth(rect) <= 4 => *rect = around(*rect, run),
++                _ => rects.push(run),
++            }
++            while rects.len() > MAX_RECTS {
++                let mut best = (usize::MAX, 0, 1);
++                for a in 0..rects.len() {
++                    for b in a + 1..rects.len() {
++                        let joined = area(&around(rects[a], rects[b]));
++                        let grown = joined.saturating_sub(area(&rects[a]) + area(&rects[b]));
++                        best = best.min((grown, a, b));
++                    }
++                }
++                let other = rects.swap_remove(best.2);
++                rects[best.1] = around(rects[best.1], other);
++            }
++        }
++    }
++}
++
++fn new_surface(device: &ProtocolObject<dyn MTLDevice>, size: Size<DevicePixels>) -> Result<Kept> {
++    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
++    let attributes = CFDictionary::from_slices(
++        // SAFETY: The constant is extern, from Core Video.
++        &[unsafe { kCVPixelBufferIOSurfacePropertiesKey }],
++        &[&*CFDictionary::<CFString, CFNumber>::empty()],
++    );
++    let mut buffer = ptr::null_mut();
++    // SAFETY: The attributes live through the call and the output is writable.
++    let status = unsafe {
++        CVPixelBufferCreate(
++            ptr::null(),
++            width,
++            height,
++            COMPRESSED_BGRA,
++            ptr::from_ref(&*attributes).cast(),
++            &mut buffer,
++        )
++    };
++    let buffer = NonNull::new(buffer).with_context(|| format!("creating a surface: {status}"))?;
++    // SAFETY: The create call transfers ownership of the buffer.
++    let buffer = unsafe { CFRetained::from_raw(buffer) };
++    // SAFETY: The buffer is alive.
++    let surface = unsafe { CVPixelBufferGetIOSurface(&*buffer) };
++    // A pixel buffer counts as a use of its surface, so only the surface is kept.
++    // SAFETY: The surface is an Objective-C object too, and alive.
++    let retained = unsafe { Retained::retain(surface.cast::<AnyObject>()) }
++        .context("retrieving the surface of a buffer")?;
++    let descriptor = MTLTextureDescriptor::new();
++    // SAFETY: The size is that of a window's target.
++    unsafe {
++        descriptor.setWidth(width);
++        descriptor.setHeight(height);
++    }
++    descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++    descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++    descriptor.setStorageMode(MTLStorageMode::Shared);
++    // SAFETY: The surface has one plane of this size and format.
++    let texture: Option<Retained<ProtocolObject<dyn MTLTexture>>> = unsafe {
++        msg_send![device, newTextureWithDescriptor: &*descriptor, iosurface: surface, plane: 0usize]
++    };
++    Ok(Kept {
++        texture: texture.context("creating the texture of a surface")?,
++        surface: retained,
++        number: 0,
++        is_drawn: false,
++    })
++}
++
++impl MetalRenderer {
++    /// Draws the scene to a kept surface and shows that.
++    pub(super) fn draw_kept(&mut self, scene: &Scene, parent: &CAMetalLayer) -> Result<()> {
++        let size = parent.drawableSize();
++        let size = Size {
++            width: DevicePixels(size.width as i32),
++            height: DevicePixels(size.height as i32),
++        };
++        if size.width.0 <= 0 || size.height.0 <= 0 {
++            return Ok(());
++        }
++        let scale = parent.contentsScale();
++        let opaque = self.opaque && !self.shows_native_views;
++        let at_once = self.presents_with_transaction;
++
++        let kept = self.kept.as_mut().context("keeping frames")?;
++        kept.waited = Duration::ZERO;
++        let shown = kept.shown.get_or_insert_with(|| Shown::new(parent)).clone();
++        // At most one frame waits, so the last one is due now.
++        if shown.lock().is_waiting() {
++            kept.wait_until_scheduled();
++            shown.lock().show_waiting(None);
++        }
++        let spaces = shown.lock().follow_colors();
++        if kept.spaces != spaces {
++            kept.spaces = spaces;
++            kept.forget();
++        }
++
++        let Some((index, command_buffer)) = self.render_kept(scene, size, scale)? else {
++            return Ok(());
++        };
++        let kept = self.kept.as_mut().context("keeping frames")?;
++        let frame = Frame {
++            number: kept.surfaces[index].number,
++            surface: kept.surfaces[index].surface.clone(),
++            scale,
++            opaque,
++        };
++        // The window server waits for the work on a surface once that is
++        // scheduled, and not before.
++        if at_once || !shown.lock().is_like(&frame) {
++            command_buffer.commit();
++            kept.wait_until_scheduled();
++            shown.lock().show(frame);
++        } else {
++            show_when_scheduled(&shown, frame.number, &command_buffer);
++            shown.lock().wait(frame);
++            command_buffer.commit();
++        }
++        #[cfg(feature = "test-support")]
++        {
++            drawable_waits::record(kept.waited);
++            frame_targets::KEPT.fetch_add(1, Relaxed);
++        }
++        Ok(())
++    }
++
++    /// Draws the scene to a kept surface, or returns `None` when the newest one
++    /// shows it already.
++    pub(super) fn render_kept(
++        &mut self,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++        scale: f64,
++    ) -> Result<Option<(usize, Retained<ProtocolObject<dyn MTLCommandBuffer>>)>> {
++        let mut kept = self.kept.take().context("keeping frames")?;
++        let result = self.render_to(&mut kept, scene, size, scale);
++        self.kept = Some(kept);
++        result
++    }
++
++    fn render_to(
++        &mut self,
++        kept: &mut KeptFrames,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++        scale: f64,
++    ) -> Result<Option<(usize, Retained<ProtocolObject<dyn MTLCommandBuffer>>)>> {
++        // Work that failed, as when the GPU was lost, drew nothing known, and
++        // later frames may have copied from it.
++        if self.has_failed_work.swap(false, Relaxed) {
++            kept.forget();
++        }
++        if kept.surfaces.first().is_some_and(|kept| {
++            kept.texture.width() != size.width.0 as usize
++                || kept.texture.height() != size.height.0 as usize
++        }) {
++            kept.forget();
++        }
++        // The scale changes no pixel, but what shows them.
++        let seed = self.sprite_atlas.changes() << 1 | u64::from(self.opaque);
++        let seed = seed ^ scale.to_bits();
++        // GPUI shows the same scene again after fast input.
++        let drawn = scene.version().map(|version| (version, seed));
++        if drawn.is_some() && drawn == kept.drawn {
++            return Ok(None);
++        }
++        let has_newest = kept.newest.is_some();
++        let is_known = if kept.pace.compares(scene.primitives(), Instant::now()) {
++            kept.changes.follow(scene, size, seed)
++        } else {
++            kept.changes.skip(size);
++            false
++        };
++        if let Some(newest) = kept.newest.map(|newest| &kept.surfaces[newest])
++            && kept.changes.is_all_same(newest.number)
++        {
++            kept.drawn = drawn;
++            return Ok(None);
++        }
++        let index = kept.next_surface(&self.device, size)?;
++        let is_part = kept.plan(index);
++        if is_known && has_newest {
++            kept.pace.found(!is_part, scene.primitives());
++        }
++        let surface = &mut kept.surfaces[index];
++        let texture = surface.texture.clone();
++        surface.number = kept.changes.frame();
++        // Until the work is encoded, and when that fails, it shows nothing known.
++        surface.is_drawn = false;
++        let part = is_part.then(|| Part {
++            draw: &kept.draw,
++            copy: &kept.copy,
++            newest: kept.newest.map(|newest| &*kept.surfaces[newest].texture),
++            pipelines: &kept.pipelines,
++        });
++        let command_buffer = self.render_frame(scene, &texture, size, part)?;
++        kept.surfaces[index].is_drawn = true;
++        kept.newest = Some(index);
++        kept.drawn = drawn;
++        kept.last_work = Some(command_buffer.clone());
++        Ok(Some((index, command_buffer)))
++    }
++
++    /// Draws the parts of a frame that its texture does not show yet.
++    #[expect(clippy::too_many_arguments)]
++    pub(super) fn draw_part(
++        &self,
++        scene: &Scene,
++        part: Part,
++        clear_color: MTLClearColor,
++        instance_bindings: &InstanceBindings,
++        texture: &ProtocolObject<dyn MTLTexture>,
++        viewport_size: Size<DevicePixels>,
++        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
++    ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
++        let command_buffer = self
++            .command_queue
++            .commandBuffer()
++            .context("creating command buffer")?;
++        let descriptor = MTLRenderPassDescriptor::new();
++        // SAFETY: Index zero is within the render pass's color attachment array.
++        let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++        color.setTexture(Some(texture));
++        color.setLoadAction(MTLLoadAction::Load);
++        color.setStoreAction(MTLStoreAction::Store);
++        let encoder = command_buffer
++            .renderCommandEncoderWithDescriptor(&descriptor)
++            .context("creating render command encoder")?;
++        let (width, height) = (texture.width(), texture.height());
++        let pixels = |[left, top, right, bottom]: [usize; 4]| {
++            [
++                left * CHANGE_TILE,
++                top * CHANGE_TILE,
++                (right * CHANGE_TILE).min(width),
++                (bottom * CHANGE_TILE).min(height),
++            ]
++            .map(|side| side as u32)
++        };
++        let fill = |rects: &[[u32; 4]]| {
++            // SAFETY: Metal copies the rectangles, which match the shader's.
++            unsafe {
++                encoder.setVertexBytes_length_atIndex(
++                    NonNull::from(rects).cast(),
++                    mem::size_of_val(rects),
++                    2,
++                );
++                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
++                    MTLPrimitiveType::TriangleStrip,
++                    0,
++                    4,
++                    rects.len(),
++                );
++            }
++        };
++        let depth_scale = 0f32;
++        let MTLClearColor {
++            red,
++            green,
++            blue,
++            alpha,
++        } = clear_color;
++        let clear_color = [red, green, blue, alpha].map(|level| level as f32);
++        // SAFETY: As in `draw_primitives_to_texture`. The color matches the
++        // shader's, and no other fragment shader reads the slot.
++        unsafe {
++            encoder.setVertexBytes_length_atIndex(
++                NonNull::from(&viewport_size).cast(),
++                mem::size_of_val(&viewport_size),
++                GlobalInputIndex::ViewportSize as usize,
++            );
++            encoder.setVertexBytes_length_atIndex(
++                NonNull::from(&depth_scale).cast(),
++                mem::size_of_val(&depth_scale),
++                GlobalInputIndex::DepthScale as usize,
++            );
++            encoder.setFragmentBytes_length_atIndex(
++                NonNull::from(&clear_color).cast(),
++                mem::size_of_val(&clear_color),
++                0,
++            );
++        }
++        if let Some(newest) = part.newest
++            && !part.copy.is_empty()
++        {
++            encoder.setRenderPipelineState(&part.pipelines.copy);
++            // SAFETY: The shader reads the texture at pixels both have.
++            unsafe { encoder.setFragmentTexture_atIndex(Some(newest), 0) };
++            for rect in part.copy {
++                fill(&[pixels(*rect)]);
++            }
++        }
++        for rect in part.draw {
++            let area @ [left, top, right, bottom] = pixels(*rect);
++            encoder.setScissorRect(MTLScissorRect {
++                x: left as usize,
++                y: top as usize,
++                width: (right - left) as usize,
++                height: (bottom - top) as usize,
++            });
++            encoder.setRenderPipelineState(&part.pipelines.clear);
++            fill(&[area]);
++            if let Err(error) = self.draw_batches(
++                scene,
++                &self.flat_pipelines,
++                None,
++                Some(Bounds::from_corners(
++                    gpui::point(ScaledPixels(left as f32), ScaledPixels(top as f32)),
++                    gpui::point(ScaledPixels(right as f32), ScaledPixels(bottom as f32)),
++                )),
++                instance_bindings,
++                viewport_size,
++                &encoder,
++                surface_textures,
++            ) {
++                encoder.endEncoding();
++                return Err(error);
++            }
++        }
++        encoder.endEncoding();
++        Ok(command_buffer)
++    }
++}
++
++#[cfg(test)]
++mod tests;
 diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 --- a/src/metal_renderer.rs
 +++ b/src/metal_renderer.rs
@@ -22,7 +2538,56 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  };
  #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
  use image::RgbaImage;
-@@ -117,6 +118,143 @@
+@@ -16,27 +17,38 @@
+     CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
+ };
+ use objc2_foundation::{NSRange, NSString};
+-#[cfg(any(test, feature = "bench-support"))]
+-use objc2_metal::MTLCommandBufferStatus;
+ #[cfg(target_os = "macos")]
+ use objc2_metal::MTLCopyAllDevices;
+ use objc2_metal::{
+     MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
+-    MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCreateSystemDefaultDevice,
+-    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLGPUFamily,
+-    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
+-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+-    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+-    MTLTextureUsage, MTLViewport,
++    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction,
++    MTLCreateSystemDefaultDevice, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
++    MTLDrawable, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
++    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
++    MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect, MTLStorageMode, MTLStoreAction,
++    MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+ };
+ #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+ use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
+-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
++use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
+ use parking_lot::Mutex;
+
++#[cfg(target_os = "macos")]
++mod kept_frames;
++
+ #[cfg(feature = "bench-support")]
+ use std::collections::VecDeque;
+-use std::{cell::Cell, mem, mem::MaybeUninit, ops::Range, ptr, slice, sync::Arc};
++use std::{
++    cell::Cell,
++    mem,
++    mem::MaybeUninit,
++    ops::Range,
++    ptr, slice,
++    sync::{
++        Arc,
++        atomic::{AtomicBool, Ordering::Relaxed},
++    },
++};
+
+ #[cfg(not(feature = "runtime_shaders"))]
+ const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
+@@ -117,6 +129,203 @@
      }
  }
 
@@ -129,7 +2694,8 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +    }
 +}
 +
-+/// How long the main thread waited for the layer to hand out a drawable.
++/// How long the main thread waited for something to draw a frame in, or for its
++/// work to be scheduled where it has to show the frame itself.
 +#[cfg(feature = "test-support")]
 +pub mod drawable_waits {
 +    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -145,7 +2711,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +        LONGEST_US.fetch_max(wait.as_micros() as u64, Relaxed);
 +    }
 +
-+    /// The drawables asked for since the start of the process, how many of
++    /// The frames drawn since the start of the process, how many of
 +    /// them took more than two milliseconds, and the longest wait.
 +    pub fn totals() -> (u64, u64, Duration) {
 +        (
@@ -153,6 +2719,65 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +            LONG.load(Relaxed),
 +            Duration::from_micros(LONGEST_US.load(Relaxed)),
 +        )
++    }
++}
++
++/// How long kept frames waited for the main thread after they were drawn. It
++/// has to be free for a frame to appear, which it has not for a drawable.
++#[cfg(feature = "test-support")]
++pub mod kept_frame_delays {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    use std::time::Duration;
++
++    const STEP: Duration = Duration::from_micros(100);
++    /// The delays by length, a step each. The last has all longer ones too.
++    static COUNTS: [AtomicU64; 1000] = [const { AtomicU64::new(0) }; 1000];
++    static LONGEST_US: AtomicU64 = AtomicU64::new(0);
++
++    pub(super) fn record(delay: Duration) {
++        let step = (delay.as_micros() / STEP.as_micros()) as usize;
++        COUNTS[step.min(COUNTS.len() - 1)].fetch_add(1, Relaxed);
++        LONGEST_US.fetch_max(delay.as_micros() as u64, Relaxed);
++    }
++
++    pub struct Totals {
++        pub frames: u64,
++        /// To the next tenth of a millisecond.
++        pub median: Duration,
++        /// The frames that missed at least one refresh of a 60 Hz display.
++        pub over_16_ms: u64,
++        pub longest: Duration,
++    }
++
++    /// The frames since the start of the process that did not appear at once.
++    pub fn totals() -> Totals {
++        let counts = COUNTS.each_ref().map(|count| count.load(Relaxed));
++        let frames = counts.iter().sum::<u64>();
++        let mut seen = 0;
++        let middle = counts.iter().position(|count| {
++            seen += count;
++            seen * 2 > frames
++        });
++        Totals {
++            frames,
++            median: STEP * middle.map_or(0, |step| step as u32 + 1),
++            over_16_ms: counts[160..].iter().sum(),
++            longest: Duration::from_micros(LONGEST_US.load(Relaxed)),
++        }
++    }
++}
++
++/// Frames drawn since the start of the process, by where they went.
++#[cfg(feature = "test-support")]
++pub mod frame_targets {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++
++    pub(super) static KEPT: AtomicU64 = AtomicU64::new(0);
++    pub(super) static DRAWABLES: AtomicU64 = AtomicU64::new(0);
++
++    /// The frames drawn to kept surfaces, and those drawn to drawables.
++    pub fn totals() -> (u64, u64) {
++        (KEPT.load(Relaxed), DRAWABLES.load(Relaxed))
 +    }
 +}
 +
@@ -166,7 +2791,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  pub struct MetalRenderer {
      device: Retained<ProtocolObject<dyn MTLDevice>>,
      layer: Option<Retained<CAMetalLayer>>,
-@@ -128,18 +266,13 @@
+@@ -128,18 +337,19 @@
      /// Whether the last scene drawn to the layer let native views show through it.
      shows_native_views: bool,
      command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -185,10 +2810,16 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
      depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
      depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
 +    path_scratch: PathScratch,
++    /// For the layer of a window on an Apple GPU, until showing them fails.
++    kept: Option<kept_frames::KeptFrames>,
++    /// What still shows the last frame after that failed, until a drawable does.
++    retired: Option<kept_frames::KeptFrames>,
++    /// Whether the GPU gave up a frame since this was last looked at.
++    has_failed_work: Arc<AtomicBool>,
      instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
      sprite_atlas: Arc<MetalAtlas>,
      core_video_texture_cache: CFRetained<CVMetalTextureCache>,
-@@ -280,33 +413,8 @@
+@@ -280,33 +490,8 @@
          // https://developer.apple.com/documentation/metal/mtlgpufamily
          let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
@@ -224,7 +2855,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          let opaque_quads_pipeline_state = build_pipeline_state(
              &device,
              &library,
-@@ -314,54 +422,9 @@
+@@ -314,54 +499,9 @@
              "opaque_quad_vertex",
              "opaque_quad_fragment",
              MTLPixelFormat::BGRA8Unorm,
@@ -280,7 +2911,21 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
          let depth_write_state = build_depth_stencil_state(&device, true)?;
          let depth_test_state = build_depth_stencil_state(&device, false)?;
-@@ -395,18 +458,13 @@
+@@ -373,6 +513,13 @@
+             reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
+         )]
+         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
++        let kept = if layer.is_some() && is_apple_gpu {
++            kept_frames::KeptFrames::new(&device, &library)
++                .inspect_err(|error| log::error!("unable to keep frames: {error:#}"))
++                .ok()
++        } else {
++            None
++        };
+         let mut cache = ptr::null_mut();
+         // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
+         let status = unsafe {
+@@ -395,18 +542,16 @@
              opaque,
              shows_native_views: false,
              command_queue,
@@ -299,14 +2944,35 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              depth_test_state,
              depth_texture: None,
 +            path_scratch: PathScratch::default(),
++            kept,
++            retired: None,
++            has_failed_work: Arc::default(),
              instance_buffer_pool,
              sprite_atlas,
              core_video_texture_cache,
-@@ -475,7 +533,12 @@
+@@ -475,13 +620,38 @@
              self.shows_native_views = shows_native_views;
              layer.setOpaque(self.opaque && !shows_native_views);
          }
 -        let Some(drawable) = layer.nextDrawable() else {
++        if self.kept.is_some() {
++            match objc2::rc::autoreleasepool(|_| self.draw_kept(scene, &layer)) {
++                Ok(()) => return,
++                Err(error) => {
++                    log::error!("showing whole frames from now on: {error:#}");
++                    self.retired = self.kept.take();
++                    #[cfg(feature = "test-support")]
++                    if let Some(kept) = &self.retired {
++                        drawable_waits::record(kept.waited());
++                    }
++                }
++            }
++        }
++        // The first drawable takes the place of a kept frame in one transaction.
++        let with_transaction = self.presents_with_transaction || self.retired.is_some();
++        if layer.presentsWithTransaction() != with_transaction {
++            layer.setPresentsWithTransaction(with_transaction);
++        }
 +        #[cfg(feature = "test-support")]
 +        let asked = std::time::Instant::now();
 +        let drawable = layer.nextDrawable();
@@ -316,7 +2982,51 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              log::error!(
                  "failed to retrieve next drawable, drawable size: {:?}",
                  layer.drawableSize()
-@@ -519,7 +582,12 @@
+             );
+             return;
+         };
++        #[cfg(feature = "test-support")]
++        frame_targets::DRAWABLES.fetch_add(1, Relaxed);
+         // The drawable was sized when the layer handed it out, which can be
+         // before a resize the layer has since taken.
+         let texture = drawable.texture();
+@@ -490,18 +660,20 @@
+             (texture.height() as i32).into(),
+         );
+
+-        let command_buffer = match self.render_frame(scene, &drawable.texture(), viewport_size) {
+-            Ok(command_buffer) => command_buffer,
+-            Err(error) => {
+-                log::error!("failed to render: {error:#}");
+-                return;
+-            }
+-        };
++        let command_buffer =
++            match self.render_frame(scene, &drawable.texture(), viewport_size, None) {
++                Ok(command_buffer) => command_buffer,
++                Err(error) => {
++                    log::error!("failed to render: {error:#}");
++                    return;
++                }
++            };
+
+-        if self.presents_with_transaction {
++        if with_transaction {
+             command_buffer.commit();
+             command_buffer.waitUntilScheduled();
+             drawable.present();
++            self.retired = None;
+         } else {
+             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
+             command_buffer.commit();
+@@ -513,13 +685,19 @@
+         scene: &Scene,
+         texture: &ProtocolObject<dyn MTLTexture>,
+         viewport_size: Size<DevicePixels>,
++        part: Option<kept_frames::Part>,
+     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+         let mut writer = InstanceBufferWriter::new(
+             &self.device,
              &self.instance_buffer_pool,
              self.is_unified_memory,
          )?;
@@ -330,7 +3040,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              format!(
                  "writing instance data: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                  scene.paths.len(),
-@@ -534,6 +602,7 @@
+@@ -534,17 +712,25 @@
          let mut surface_textures = Vec::new();
          let command_buffer = self.draw_primitives_to_texture(
              scene,
@@ -338,7 +3048,48 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              &instance_bindings,
              texture,
              viewport_size,
-@@ -706,6 +775,7 @@
++            part,
+             &mut surface_textures,
+         )?;
+
++        let has_failed_work = self.has_failed_work.clone();
+         let instance_buffer_pool = self.instance_buffer_pool.clone();
+         let atlas_frame = self.sprite_atlas.begin_frame();
+         let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
+         let block = RcBlock::new(
+-            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++            move |command_buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++                // SAFETY: Metal passes the live command buffer.
++                let status = unsafe { command_buffer.as_ref() }.status();
++                if status == MTLCommandBufferStatus::Error {
++                    has_failed_work.store(true, Relaxed);
++                }
+                 if let Some((instance_buffer, _surface_textures, atlas_frame)) =
+                     frame_resources.take()
+                 {
+@@ -632,7 +818,7 @@
+             .newTextureWithDescriptor(&texture_descriptor)
+             .context("allocating offscreen render target")?;
+
+-        let command_buffer = self.render_frame(scene, &target_texture, size)?;
++        let command_buffer = self.render_frame(scene, &target_texture, size, None)?;
+
+         // Managed textures require an explicit blit synchronize before the CPU
+         // can read back the rendered data. Without this, get_bytes returns
+@@ -694,7 +880,7 @@
+                 .clone()
+                 .context("retrieving headless render target")?;
+
+-            let command_buffer = self.render_frame(scene, &target_texture, size)?;
++            let command_buffer = self.render_frame(scene, &target_texture, size, None)?;
+
+             // Commit without waiting, mirroring presentation to a real window where
+             // the CPU doesn't block on the GPU.
+@@ -703,34 +889,68 @@
+         })
+     }
+
++    #[expect(clippy::too_many_arguments)]
      fn draw_primitives_to_texture(
          &mut self,
          scene: &Scene,
@@ -346,14 +3097,34 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          instance_bindings: &InstanceBindings,
          texture: &ProtocolObject<dyn MTLTexture>,
          viewport_size: Size<DevicePixels>,
-@@ -715,22 +785,41 @@
++        part: Option<kept_frames::Part>,
+         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
++        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
++        let [red, green, blue, alpha] = clear_color.map(|level| level as f64 / 255.);
++        let clear_color = MTLClearColor {
++            red,
++            green,
++            blue,
++            alpha,
++        };
++        if let Some(part) = part {
++            return self.draw_part(
++                scene,
++                part,
++                clear_color,
++                instance_bindings,
++                texture,
++                viewport_size,
++                surface_textures,
++            );
++        }
+         let command_queue = self.command_queue.clone();
          let command_buffer = command_queue
              .commandBuffer()
              .context("creating command buffer")?;
 -        let alpha = if self.opaque { 1. } else { 0. };
 -        let depth_texture = self.depth_texture_matching(texture)?;
-+        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
-+        let [red, green, blue, alpha] = clear_color.map(|level| level as f64 / 255.);
 +        // A translucent window's full-frame surfaces have alpha < 1, so the
 +        // opaque depth prepass occludes nothing while costing tile depth SRAM,
 +        // a depth clear, an extra quad pass and per-batch viewport switches.
@@ -375,15 +3146,13 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 -            &depth_texture,
 +            depth_texture.as_deref(),
              viewport_size,
-             MTLClearColor {
+-            MTLClearColor {
 -                red: 0.,
 -                green: 0.,
 -                blue: 0.,
-+                red,
-+                green,
-+                blue,
-                 alpha,
-             },
+-                alpha,
+-            },
++            clear_color,
 +            clear_first,
          )?;
 -        let depth_scale = quad_depth_scale(scene.quads.len());
@@ -395,7 +3164,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: Metal copies both values, which match every vertex shader's
          // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
          unsafe {
-@@ -746,36 +835,45 @@
+@@ -746,88 +966,143 @@
              );
          }
 
@@ -411,6 +3180,38 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +            &self.flat_pipelines
 +        };
 
++        if let Err(error) = self.draw_batches(
++            scene,
++            pipelines,
++            use_depth.then_some(depth_scale),
++            None,
++            instance_bindings,
++            viewport_size,
++            &command_encoder,
++            surface_textures,
++        ) {
++            command_encoder.endEncoding();
++            return Err(error);
++        }
++        command_encoder.endEncoding();
++
++        Ok(command_buffer)
++    }
++
++    /// Draws the batches, or what touches a part of the frame. The quads of a pass
++    /// with depth are culled at `depth_scale`.
++    #[expect(clippy::too_many_arguments)]
++    fn draw_batches(
++        &self,
++        scene: &Scene,
++        pipelines: &BatchPipelines,
++        depth_scale: Option<f32>,
++        part: Option<Bounds<ScaledPixels>>,
++        instance_bindings: &InstanceBindings,
++        viewport_size: Size<DevicePixels>,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
++    ) -> Result<()> {
          let mut quad_cursor: u32 = 0;
          let mut path_tile_cursor = 0;
          for batch in scene.batches() {
@@ -418,10 +3219,21 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 -            // In every other batch type, the depth is fixed to the position of the quad cursor.
 -            let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
 -                (0.0, 1.0)
--            } else {
++            let batch = if let Some(part) = part {
++                let path_tiles = match &batch {
++                    PrimitiveBatch::Paths(range) => count_path_tiles(scene, range.clone()),
++                    _ => 0,
++                };
++                let Some(batch) = scene.touching(batch, part) else {
++                    path_tile_cursor += path_tiles;
++                    continue;
++                };
++                batch
+             } else {
 -                let depth = quad_depth(quad_cursor, depth_scale) as f64;
 -                (depth, depth)
--            };
++                batch
+             };
 -            command_encoder.setViewport(MTLViewport {
 -                originX: 0.0,
 -                originY: 0.0,
@@ -430,7 +3242,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 -                znear,
 -                zfar,
 -            });
-+            if use_depth {
++            if let Some(depth_scale) = depth_scale {
 +                // Quad shaders assign each quad its own depth.
 +                // In every other batch type, the depth is fixed to the position of the quad cursor.
 +                let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
@@ -452,30 +3264,32 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              match batch {
                  PrimitiveBatch::Shadows(range) => {
 -                    self.draw_shadows(range, instance_bindings, &command_encoder)
-+                    Self::draw_shadows(pipelines, range, instance_bindings, &command_encoder)
++                    Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
                  }
                  PrimitiveBatch::Quads(range) => {
                      quad_cursor += range.len() as u32;
 -                    self.draw_quads(range, instance_bindings, &command_encoder)
-+                    Self::draw_quads(pipelines, range, instance_bindings, &command_encoder)
++                    Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
                  }
                  PrimitiveBatch::Paths(range) => {
                      let tiles_start = path_tile_cursor;
-@@ -783,31 +881,40 @@
-                         .iter()
-                         .map(PaintedPath::tile_count)
-                         .sum::<usize>();
+-                    path_tile_cursor += scene.paths[range]
+-                        .iter()
+-                        .map(PaintedPath::tile_count)
+-                        .sum::<usize>();
 -                    self.draw_path_tiles(
++                    path_tile_cursor += count_path_tiles(scene, range);
 +                    Self::draw_path_tiles(
 +                        pipelines,
                          tiles_start..path_tile_cursor,
                          instance_bindings,
-                         &command_encoder,
+-                        &command_encoder,
++                        command_encoder,
                      )
                  }
                  PrimitiveBatch::Underlines(range) => {
 -                    self.draw_underlines(range, instance_bindings, &command_encoder)
-+                    Self::draw_underlines(pipelines, range, instance_bindings, &command_encoder)
++                    Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
                  }
 -                PrimitiveBatch::MonochromeSprites { texture_id, range } => self
 -                    .draw_monochrome_sprites(
@@ -486,10 +3300,11 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
                          texture_id,
                          range,
                          instance_bindings,
-                         &command_encoder,
+-                        &command_encoder,
 -                    ),
 -                PrimitiveBatch::PolychromeSprites { texture_id, range } => self
 -                    .draw_polychrome_sprites(
++                        command_encoder,
 +                    )
 +                }
 +                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
@@ -499,28 +3314,44 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
                          texture_id,
                          range,
                          instance_bindings,
-                         &command_encoder,
+-                        &command_encoder,
 -                    ),
++                        command_encoder,
 +                    )
 +                }
                  PrimitiveBatch::Surfaces(range) => {
 -                    if let Err(error) = self.draw_surfaces(
-+                    if let Err(error) = Self::draw_surfaces(
++                    Self::draw_surfaces(
 +                        pipelines,
 +                        &self.core_video_texture_cache,
                          &scene.surfaces[range.clone()],
                          range.start,
                          instance_bindings,
-@@ -819,7 +926,7 @@
-                     }
+-                        &command_encoder,
++                        command_encoder,
+                         surface_textures,
+-                    ) {
+-                        command_encoder.endEncoding();
+-                        return Err(error);
+-                    }
++                    )?;
                  }
                  PrimitiveBatch::NativeViews(range) => {
 -                    self.draw_native_views(range, instance_bindings, &command_encoder)
-+                    Self::draw_native_views(pipelines, range, instance_bindings, &command_encoder)
++                    Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
                  }
                  PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
              }
-@@ -900,7 +1007,7 @@
+         }
+
+-        command_encoder.endEncoding();
+-
+-        Ok(command_buffer)
++        Ok(())
+     }
+
+     fn depth_texture_matching(
+@@ -900,7 +1175,7 @@
      }
 
      fn draw_native_views(
@@ -529,7 +3360,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          native_views: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -909,7 +1016,7 @@
+@@ -909,7 +1184,7 @@
              return;
          }
 
@@ -538,7 +3369,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The SurfaceBounds instances match the shader layout and slot.
          // Metal retains the buffer, and writer.finish publishes its writes.
          unsafe {
-@@ -929,7 +1036,7 @@
+@@ -929,7 +1204,7 @@
      }
 
      fn draw_path_tiles(
@@ -547,7 +3378,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          tiles: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -938,7 +1045,7 @@
+@@ -938,7 +1213,7 @@
              return;
          }
 
@@ -556,7 +3387,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's tile range and its curves and paints match the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -978,7 +1085,7 @@
+@@ -978,7 +1253,7 @@
      }
 
      fn draw_shadows(
@@ -565,7 +3396,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          shadows: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -987,7 +1094,7 @@
+@@ -987,7 +1262,7 @@
              return;
          }
 
@@ -574,7 +3405,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's shadow range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1012,7 +1119,7 @@
+@@ -1012,7 +1287,7 @@
      }
 
      fn draw_quads(
@@ -583,7 +3414,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          quads: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -1021,7 +1128,7 @@
+@@ -1021,7 +1296,7 @@
              return;
          }
 
@@ -592,7 +3423,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's quad range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1046,7 +1153,7 @@
+@@ -1046,7 +1321,7 @@
      }
 
      fn draw_underlines(
@@ -601,7 +3432,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          underlines: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -1055,7 +1162,7 @@
+@@ -1055,7 +1330,7 @@
              return;
          }
 
@@ -610,7 +3441,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's underline range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1080,7 +1187,8 @@
+@@ -1080,7 +1355,8 @@
      }
 
      fn draw_monochrome_sprites(
@@ -620,7 +3451,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          texture_id: AtlasTextureId,
          sprites: Range<usize>,
          instance_bindings: &InstanceBindings,
-@@ -1090,14 +1198,14 @@
+@@ -1090,14 +1366,14 @@
              return;
          }
 
@@ -637,7 +3468,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's sprite range and copied sizes match the shader layouts and slots.
          // Metal retains the buffers and texture, and writer.finish publishes the instance writes.
          unsafe {
-@@ -1111,11 +1219,6 @@
+@@ -1111,11 +1387,6 @@
                  mem::size_of_val(&texture_size),
                  SpriteInputIndex::AtlasTextureSize as usize,
              );
@@ -649,7 +3480,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              command_encoder.setFragmentTexture_atIndex(
                  Some(&texture),
                  SpriteInputIndex::AtlasTexture as usize,
-@@ -1131,7 +1234,8 @@
+@@ -1131,7 +1402,8 @@
      }
 
      fn draw_polychrome_sprites(
@@ -659,7 +3490,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          texture_id: AtlasTextureId,
          sprites: Range<usize>,
          instance_bindings: &InstanceBindings,
-@@ -1141,14 +1245,14 @@
+@@ -1141,14 +1413,14 @@
              return;
          }
 
@@ -676,7 +3507,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's sprite range and copied sizes match the shader layouts and slots.
          // Metal retains the buffers and texture, and writer.finish publishes the instance writes.
          unsafe {
-@@ -1182,7 +1286,8 @@
+@@ -1182,7 +1454,8 @@
      }
 
      fn draw_surfaces(
@@ -686,7 +3517,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          surfaces: &[PaintSurface],
          first_surface: usize,
          instance_bindings: &InstanceBindings,
-@@ -1193,7 +1298,7 @@
+@@ -1193,7 +1466,7 @@
              return Ok(());
          }
 
@@ -695,7 +3526,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The SurfaceBounds instances match the shader layout and slot.
          // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
          unsafe {
-@@ -1225,7 +1330,7 @@
+@@ -1225,7 +1498,7 @@
                  let status = unsafe {
                      CVMetalTextureCache::create_texture_from_image(
                          None,
@@ -704,7 +3535,14 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
                          image_buffer,
                          None,
                          format,
-@@ -1288,9 +1393,10 @@
+@@ -1285,12 +1558,17 @@
+     }
+ }
+
++fn count_path_tiles(scene: &Scene, paths: Range<usize>) -> usize {
++    scene.paths[paths].iter().map(PaintedPath::tile_count).sum()
++}
++
  fn new_command_encoder_for_texture(
      command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
      texture: &ProtocolObject<dyn MTLTexture>,
@@ -716,7 +3554,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
      let render_pass_descriptor = MTLRenderPassDescriptor::new();
      // SAFETY: Index zero is within the render pass's color attachment array.
-@@ -1303,13 +1409,22 @@
+@@ -1303,13 +1581,22 @@
      color_attachment.setStoreAction(MTLStoreAction::Store);
      color_attachment.setLoadAction(MTLLoadAction::Clear);
      color_attachment.setClearColor(clear_color);
@@ -745,7 +3583,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
      let command_encoder = command_buffer
          .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
-@@ -1357,6 +1472,7 @@
+@@ -1357,6 +1644,7 @@
      RgbaImage::from_raw(width, height, pixels).context("creating RGBA image from pixel data")
  }
 
@@ -753,7 +3591,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  fn build_pipeline_state(
      device: &ProtocolObject<dyn MTLDevice>,
      library: &ProtocolObject<dyn MTLLibrary>,
-@@ -1364,6 +1480,7 @@
+@@ -1364,6 +1652,7 @@
      vertex_fn_name: &str,
      fragment_fn_name: &str,
      pixel_format: MTLPixelFormat,
@@ -761,7 +3599,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
      blending: bool,
  ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
      let vertex_fn = library
-@@ -1387,7 +1504,7 @@
+@@ -1387,7 +1676,7 @@
      color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
      color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
      color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
@@ -770,7 +3608,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
      device
          .newRenderPipelineStateWithDescriptor_error(&descriptor)
-@@ -1425,18 +1542,23 @@
+@@ -1425,18 +1714,23 @@
      native_views: InstanceBinding,
  }
 
@@ -803,7 +3641,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          shadows: writer.write(&scene.shadows)?,
          underlines: writer.write(&scene.underlines)?,
          monochrome_sprites: writer.write(&scene.monochrome_sprites)?,
-@@ -1520,6 +1642,27 @@
+@@ -1520,6 +1814,27 @@
          Ok(binding)
      }
 
@@ -831,7 +3669,15 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
      fn write_iter<T>(
          &mut self,
          values: impl ExactSizeIterator<Item = T>,
-@@ -1893,5 +2036,136 @@
+@@ -1880,6 +2195,7 @@
+                 &scene,
+                 &target_texture,
+                 size(DevicePixels(16), DevicePixels(16)),
++                None,
+             )
+             .unwrap();
+         if !uses_shared_storage {
+@@ -1893,5 +2209,136 @@
          command_buffer.waitUntilCompleted();
          assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
          assert_eq!(read_texture_to_image(&target_texture).unwrap(), image);
@@ -1008,3 +3854,31 @@ diff -ruN a/src/shaders.metal b/src/shaders.metal
    );
 
    // Convert linear sRGB to non-linear sRGB
+@@ -1351,4 +1351,27 @@
+
+ bool is_shaped(Quad quad) {
+   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
++}
++
++// Rectangles of a kept frame, as left, top, right and bottom in pixels. They
++// replace what is beneath them.
++vertex float4 kept_rect_vertex(
++    uint vertex_id [[vertex_id]], uint rect_id [[instance_id]],
++    constant uint4 *rects [[buffer(2)]],
++    constant Size_DevicePixels *viewport_size
++    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  uint4 rect = rects[rect_id];
++  float2 position = float2((vertex_id & 1u) != 0u ? rect.z : rect.x,
++                           (vertex_id & 2u) != 0u ? rect.w : rect.y);
++  return to_device_position_impl(position, viewport_size);
++}
++
++fragment float4 kept_rect_copy_fragment(
++    float4 position [[position]],
++    texture2d<float, access::read> frame [[texture(0)]]) {
++  return frame.read(uint2(position.xy));
++}
++
++fragment float4 kept_rect_clear_fragment(constant float4 *color [[buffer(0)]]) {
++  return *color;
+ }

@@ -2756,6 +2756,16 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             let waits =
                 json!({"asked":asked,"over_2_ms":long,"longest_ms":longest.as_secs_f64() * 1e3});
             values.insert("drawable_waits".into(), waits);
+            let (kept, drawables) = gpui_platform_apple::metal_renderer::frame_targets::totals();
+            let delays = gpui_platform_apple::metal_renderer::kept_frame_delays::totals();
+            // Kept frames appear once the main thread is free after drawing.
+            let frames = json!({
+                "kept":kept,"drawables":drawables,
+                "delayed":delays.frames,"delayed_over_16_ms":delays.over_16_ms,
+                "median_delay_ms":delays.median.as_secs_f64() * 1e3,
+                "longest_delay_ms":delays.longest.as_secs_f64() * 1e3,
+            });
+            values.insert("window_frames".into(), frames);
         }
         values.extend([
             ("accessibility_active".into(), json!(w.is_a11y_active())),
