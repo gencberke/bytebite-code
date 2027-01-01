@@ -126,7 +126,7 @@ impl Details {
                     move |s, _, cx| s.show_task(&id, cx),
                 )
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(command.clone()).build(window, cx)
+                    bytebite_code_native::tooltip::Tooltip::new(command.clone()).build(window, cx)
                 })
                 .w_full()
                 .px(px(8.))

@@ -192,7 +192,11 @@ impl Desktop {
                         );
                     }
                     SearchEvent::Open { session_id, hit } => {
-                        if !SearchContext::available(&this.model.read(cx).snapshot, session_id)
+                        // Find in an archive names a Session that no list holds.
+                        let archive = finding.is_some()
+                            && (this.tab(focused, cx)).is_some_and(|t| t.archive.is_some());
+                        if !(archive
+                            || SearchContext::available(&this.model.read(cx).snapshot, session_id))
                             || finding.is_some_and(|id| id != session_id)
                         {
                             source.update(cx, |view, cx| view.unavailable(window, cx));

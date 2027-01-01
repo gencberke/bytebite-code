@@ -49,7 +49,6 @@ impl FocusChecks {
 #[derive(Default)]
 pub(in crate::desktop) struct InitialProvider {
     pub(super) deferred: bool,
-    pub(super) confirming_permissions: bool,
     primary: Option<String>,
     locked: bool,
     named: Option<String>,
@@ -85,7 +84,7 @@ impl InitialProvider {
                 .iter()
                 .any(|c| &c.provider_instance == id && !c.checking)
         });
-        let can_select = can_select && self.pending.is_none() && !self.confirming_permissions;
+        let can_select = can_select && self.pending.is_none();
         let selected = draft.provider_instance.as_str();
         let current = snapshot
             .provider_checks
@@ -380,9 +379,6 @@ mod tests {
             &[],
             "default",
         );
-        policy.confirming_permissions = true;
-        assert_eq!(policy.observe(true, &snap), None);
-        policy.confirming_permissions = false;
         let selection = policy.observe(true, &snap).unwrap();
         assert_eq!(selection.provider_instance, "a");
         policy.submitted("auto".into(), selection);

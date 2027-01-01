@@ -29,7 +29,7 @@ impl Indicator {
         Self::for_state(state, expires.filter(|&at| at > now), p)
     }
 
-    pub(super) fn for_state(state: SessionState, expires: Option<i64>, p: Palette) -> Option<Self> {
+    pub fn for_state(state: SessionState, expires: Option<i64>, p: Palette) -> Option<Self> {
         use SessionState::*;
         // --agent-working and --agent-question are independent of the accent and
         // warning colors. These are the sRGB values of main.css's Tailwind tokens.

@@ -12,6 +12,7 @@ struct Tile {
     number: Option<(usize, Palette)>,
     /// A hidden overflow cuts square, so the picture rounds itself.
     corner: Pixels,
+    fit: ObjectFit,
 }
 
 impl RenderOnce for Tile {
@@ -23,6 +24,7 @@ impl RenderOnce for Tile {
             fallback,
             number,
             corner,
+            fit,
         } = self;
         if w.visibility() != WindowVisibility::Visible {
             return fallback;
@@ -65,27 +67,90 @@ impl RenderOnce for Tile {
                 .child(
                     img(data.clone())
                         .size_full()
-                        .object_fit(ObjectFit::Contain)
+                        .object_fit(fit)
                         .rounded(corner),
                 )
                 .when_some(number, |frame, (index, p)| {
-                    frame.child(
-                        caption(format!("#{index}"), p)
-                            .absolute()
-                            .bottom(px(2.))
-                            .left(px(2.))
-                            .px(px(2.))
-                            .rounded(px(3.))
-                            .bg(p.background.opacity(0.8))
-                            .text_color(p.foreground),
-                    )
+                    frame.child(image_number(index, p, cx))
                 }),
             _ => frame.child(fallback),
         }
     }
 }
 
+fn is_picture(name: &str) -> bool {
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind);
+    kind.is_some_and(|kind| {
+        ["png", "jpg", "jpeg", "gif", "webp"]
+            .iter()
+            .any(|known| kind.eq_ignore_ascii_case(known))
+    })
+}
+
+fn image_number(index: usize, p: Palette, cx: &App) -> Div {
+    caption(format!("#{index}"), p)
+        .absolute()
+        .bottom(px(2.))
+        .left(px(2.))
+        .px(px(2.))
+        .rounded(px(4.))
+        .bg(p.background.opacity(0.8))
+        .font_family(crate::scene::mono_font_family(cx))
+        .text_color(p.foreground)
+}
+
+fn tile_frame(p: Palette) -> Div {
+    div()
+        .size(px(80.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .bg(p.code)
+}
+
+/// What a tile shows without a preview.
+fn tile_face(name: &str, index: usize, p: Palette, cx: &App) -> Div {
+    let face = column()
+        .relative()
+        .size_full()
+        .items_center()
+        .justify_center();
+    if is_picture(name) {
+        return face
+            .child(mark("image-square", 16., p.muted))
+            .child(image_number(index, p, cx));
+    }
+    face.gap(px(4.))
+        .child(mark("file-document", 16., p.muted))
+        .child(caption(name.to_owned(), p).max_w(px(80.)).truncate())
+}
+
 impl Conversation {
+    /// A file on its way into the draft.
+    pub(in crate::desktop) fn preparing_tile(
+        name: &str,
+        index: usize,
+        p: Palette,
+        cx: &App,
+    ) -> Div {
+        tile_frame(p)
+            .flex_none()
+            .relative()
+            .w(px(96.))
+            .child(tile_face(name, index, p, cx))
+            .child(
+                row()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(p.background.opacity(0.6))
+                    .child(mark("clock", 16., p.muted)),
+            )
+    }
+
     pub(super) fn image_tile(
         &self,
 
@@ -111,13 +176,18 @@ impl Conversation {
             }
             Request::Viewer(_) => unreachable!("The viewer owns its sample"),
         };
-        let corner = px(if matches!(&request, Request::Queued(_)) {
-            4.
-        } else {
-            0.
+        let fit = match &request {
+            Request::Draft { .. } | Request::Queued(_) => ObjectFit::Cover,
+            _ => ObjectFit::Contain,
+        };
+        let corner = px(match &request {
+            Request::Draft { .. } => 8.,
+            Request::Queued(_) => 4.,
+            _ => 0.,
         });
         Tile {
             corner,
+            fit,
             key: format!(
                 "thumb/{key}/{}/{:?}/{scope}",
                 self.generation,
@@ -138,32 +208,11 @@ impl Conversation {
         p: Palette,
         cx: &App,
     ) -> Div {
-        let fallback = column()
-            .items_center()
-            .gap(px(4.))
-            .w_full()
-            .child(mark("file-document", 16., p.muted))
-            .child(caption(label, p).max_w_full().truncate());
-        let frame = div()
-            .size(px(80.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .overflow_hidden()
-            .bg(p.code);
-        if !self.services.submissions.read(cx).online
-            || self.closing(cx)
-            || self.state(cx).covered()
-            || !self.visible_conversation(cx)
-            || self.state(cx).attachment
-            || self.archive.is_some()
-            || id.is_empty()
-            || self
-                .session
-                .as_deref()
-                .is_some_and(|session| !self.local_attachment_session(session, cx))
-        {
+        let picture = is_picture(&label);
+        let fallback = tile_face(&label, index, p, cx);
+        // A picture keeps its square. Everything else takes the wider tile.
+        let frame = tile_frame(p).when(!picture, |tile| tile.w(px(96.)));
+        if self.state(cx).attachment || !self.local_draft_file(id, cx) {
             return frame.child(fallback);
         }
         frame.child(self.image_tile(
@@ -199,7 +248,7 @@ impl Conversation {
             Request::Detail(Target {
                 session: session.into(),
                 item: item.into(),
-                queued: false,
+                place: Place::Message,
                 file: file.clone(),
             }),
             fallback,
@@ -234,7 +283,7 @@ impl Conversation {
             Request::Queued(Target {
                 session: session.into(),
                 item: message.into(),
-                queued: true,
+                place: Place::Queue,
                 file: file.clone(),
             }),
             fallback,

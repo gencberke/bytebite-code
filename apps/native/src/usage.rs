@@ -16,6 +16,7 @@ pub use limits::UsageView;
 mod resources;
 mod ui;
 pub(crate) use ui::installer_output;
+pub(crate) use updates::{outdated_update_label, update_impact};
 mod updates;
 pub use updates::UpdatedNotice;
 

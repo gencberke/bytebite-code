@@ -5,8 +5,10 @@ mod references;
 use std::{cmp::Ordering, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
+    AnyElement, App, AppContext, BorderStyle, Bounds, Context, Div, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, outline, point, px, relative, size,
 };
 use gpui_base::text::{TableData, TextView};
 use gpui_component::{
@@ -15,8 +17,8 @@ use gpui_component::{
 };
 
 use super::{
-    FileLinks, READING_LINE_HEIGHT, copy_button, export_table_csv, is_decimal, markdown_extensions,
-    message_style, secure_view, table_markdown,
+    CELL_PADDING, CopyWords, FileLinks, READING_LINE_HEIGHT, copy_button, export_table_csv,
+    is_decimal, markdown_extensions, message_style, secure_view, table_markdown,
 };
 use crate::theme::Palette;
 
@@ -48,35 +50,193 @@ pub(super) fn actions(
         snapshot.update(cx, |data, _| *data = capture());
     }
     let source = snapshot.read(cx).1.clone();
-    let expand = Button::new("expand-table");
+    let shown = source.clone();
+    let edges = edges(table, palette, window, cx);
+    let expand = div().id("expand-table");
     #[cfg(feature = "driver")]
     let expand = expand.children(super::table_target("expand-table", cx));
-    copy_actions(&id, &source, palette, window, cx)
-        .child(
-            expand
-                .ghost()
-                .xsmall()
-                .label("Expand")
-                .accessibility_label("Expand table")
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let view = cx.new(|_| Expanded {
-                        markdown: table_markdown(&source).into(),
-                        source: source.clone(),
-                        sorted: None,
-                        files: files.clone(),
-                        palette,
-                    });
-                    window.open_dialog(cx, move |dialog, window, _| {
-                        dialog
-                            .title("Table")
-                            .centered()
-                            .w(window.viewport_size().width - px(32.))
-                            .child(view.clone())
-                    });
-                }),
-        )
+    let expand = expand
+        .flex()
+        .items_center()
+        .h(px(ACTIONS))
+        .px(px(8.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px((palette.ui_size - 2.).max(10.)))
+        .text_color(palette.chat_faint())
+        .role(Role::Button)
+        .aria_label("Expand table")
+        .tab_index(0)
+        .hover(move |style| style.bg(palette.hover))
+        .active(move |style| style.bg(palette.pressed))
+        .focus_visible(move |style| style.shadow(palette.focus_ring()))
+        .child("Expand")
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let view = cx.new(|_| Expanded {
+                markdown: table_markdown(&source).into(),
+                source: source.clone(),
+                sorted: None,
+                files: files.clone(),
+                palette,
+            });
+            window.open_dialog(cx, move |dialog, window, _| {
+                dialog
+                    .title("Table")
+                    .centered()
+                    .w(window.viewport_size().width - px(32.))
+                    .child(view.clone())
+            });
+        });
+    let row = copy_actions(&id, &shown, palette, window, cx)
+        .gap_0()
+        .child(expand)
+        .into_any_element();
+    div()
+        .child(above(row, table, window, cx))
+        .child(edges)
         .into_any_element()
+}
+
+/// The room that a settled table leaves above itself for its actions.
+pub(super) const ACTIONS: f32 = 24.;
+
+/// TextView puts the actions below a table. The beta has them above it, where
+/// the margin of the table leaves their room.
+fn above(mut row: AnyElement, table: &TableData, window: &mut Window, cx: &mut App) -> AnyElement {
+    let Some(scroll) = scroll(table, window, cx) else {
+        return row;
+    };
+    canvas(
+        move |place, window, cx| {
+            let origin = point(place.left(), scroll.bounds().top() - px(ACTIONS));
+            row.prepaint_as_root(
+                origin,
+                size(place.size.width, px(ACTIONS)).into(),
+                window,
+                cx,
+            );
+            row
+        },
+        |_, mut row, window, cx| row.paint(window, cx),
+    )
+    .w_full()
+    .h_0()
+    .into_any_element()
+}
+
+/// The scroll position that TextView keeps for a table, under its own name.
+fn scroll(table: &TableData, window: &mut Window, cx: &mut App) -> Option<ScrollHandle> {
+    let start = table.span.as_ref()?.start;
+    let name = ("table-scroll", start);
+    let state = window.use_keyed_state(name, cx, |_, _| ScrollHandle::default());
+    Some(state.read(cx).clone())
+}
+
+/// An edge of a table that hides columns fades, and the scrolled part then takes
+/// the focus. TextView draws the table and keeps its scroll position under the
+/// name used here; this draws over it, as the row below a table comes later.
+pub(super) fn edges(
+    table: &TableData,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(start) = table.span.as_ref().map(|span| span.start) else {
+        return div().into_any_element();
+    };
+    let Some(scroll) = scroll(table, window, cx) else {
+        return div().into_any_element();
+    };
+    let region = window.use_keyed_state(("table-region", start), cx, |_, cx| {
+        (cx.focus_handle(), false)
+    });
+    let (focus, scrolls) = region.read(cx).clone();
+    let shown = scrolls && focus.is_focused(window) && window.last_input_was_keyboard();
+    let page = cx
+        .has_global::<crate::appearance::Appearance>()
+        .then(|| crate::appearance::page(cx))
+        .filter(|page| !page.is_transparent());
+    let moved = scroll.clone();
+    let fades = canvas(
+        move |_, _, cx| {
+            // Known only after the layout, so the first frame draws once more.
+            let hides = scroll.max_offset().x > px(1.);
+            if hides != scrolls {
+                cx.defer(move |cx| {
+                    region.update(cx, |region, cx| {
+                        region.1 = hides;
+                        cx.notify();
+                    })
+                });
+            }
+            scroll
+        },
+        move |_, scroll, window, _| {
+            let area = scroll.bounds();
+            let area = Bounds::from_corners(
+                area.origin + point(px(CELL_PADDING), px(0.)),
+                area.bottom_right() - point(px(CELL_PADDING), px(0.)),
+            );
+            if let Some(page) = page {
+                let width = area.size.width * 0.1;
+                let clear = linear_color_stop(page.opacity(0.), 0.);
+                let solid = linear_color_stop(page, 1.);
+                let [start, end] = hidden(scroll.offset().x, scroll.max_offset().x);
+                let strip = size(width, area.size.height);
+                if start {
+                    let fade = linear_gradient(270., clear, solid);
+                    window.paint_quad(fill(Bounds::new(area.origin, strip), fade));
+                }
+                if end {
+                    let at = point(area.right() - width, area.top());
+                    let fade = linear_gradient(90., clear, solid);
+                    window.paint_quad(fill(Bounds::new(at, strip), fade));
+                }
+            }
+            if shown {
+                window.paint_quad(outline(area, p.ring, BorderStyle::Solid).border_widths(px(2.)));
+            }
+        },
+    )
+    .absolute()
+    .size_0();
+    let edges = div()
+        .id(("table-edges", start))
+        .absolute()
+        .size_0()
+        .child(fades);
+    if !scrolls {
+        return edges.into_any_element();
+    }
+    edges
+        .role(Role::Region)
+        .aria_label("Scrollable table")
+        .track_focus(&focus.tab_index(0).tab_stop(true))
+        .on_key_down(move |event, window, cx| {
+            let offset = moved.offset();
+            let max = moved.max_offset();
+            let next = match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "end" => point(-max.x, offset.y),
+                key @ ("left" | "right" | "home") => {
+                    crate::reading::scroll_target(key, offset, max, px(0.))
+                }
+                _ => return,
+            };
+            cx.stop_propagation();
+            if next != offset {
+                moved.set_offset(next);
+                window.refresh();
+            }
+        })
+        .into_any_element()
+}
+
+/// Whether columns are out of sight at the start and at the end.
+fn hidden(offset: Pixels, max: Pixels) -> [bool; 2] {
+    [-offset > px(1.), max + offset > px(1.)]
 }
 
 fn copy_actions(
@@ -88,6 +248,14 @@ fn copy_actions(
 ) -> Div {
     // The exports are built on a click, not whenever the table is drawn.
     let (markdown, csv) = (table.clone(), table.clone());
+    // The dialog of a table always shows them.
+    let pointed = id != "expanded";
+    let words = |label, copied| CopyWords {
+        label,
+        copied,
+        icon: false,
+        pointed,
+    };
     div()
         .flex()
         .items_center()
@@ -98,8 +266,7 @@ fn copy_actions(
             id,
             "table-markdown",
             move || table_markdown(&markdown),
-            "Copy as Markdown",
-            "Markdown copied",
+            words("Copy as Markdown", "Markdown copied"),
             palette,
             window,
             cx,
@@ -108,8 +275,7 @@ fn copy_actions(
             id,
             "table-csv",
             move || export_table_csv(&csv),
-            "Copy as CSV",
-            "CSV copied",
+            words("Copy as CSV", "CSV copied"),
             palette,
             window,
             cx,
@@ -222,6 +388,7 @@ impl Render for Expanded {
                 .tab_index(0)
                 .max_h(window.viewport_size().height - px(208.))
                 .w_full()
+                .overflow_x_hidden()
                 .overflow_y_scroll()
                 .text_size(px(palette.chat_size))
                 .line_height(relative(READING_LINE_HEIGHT))
@@ -309,6 +476,7 @@ fn natural_cmp(mut a: &str, mut b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::VisualTestContext;
 
     #[test]
     fn sorted_exports_keep_targets_with_labels_and_leave_inline_order_alone() {
@@ -349,5 +517,43 @@ mod tests {
         let mut labels = ["item10", "2", "item2", "-3.5", "+1e-2", "10"];
         labels.sort_by(|a, b| compare(a, b));
         assert_eq!(labels, ["-3.5", "+1e-2", "2", "10", "item2", "item10"]);
+    }
+
+    struct Reply(SharedString);
+
+    impl Render for Reply {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = crate::theme::Palette::from_preferences(&Default::default(), true);
+            div().w(px(300.)).child(crate::message::assistant(
+                "reply", &self.0, true, p, window, cx,
+            ))
+        }
+    }
+
+    fn regions(cx: &mut VisualTestContext) -> usize {
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        tree.matches("Scrollable table").count()
+    }
+
+    #[gpui::test]
+    fn only_a_table_with_hidden_columns_takes_the_focus(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        for (columns, expected) in [(2, 0), (40, 1)] {
+            let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(columns));
+            let text = row("Column") + &row("---") + &row("Value");
+            let (_, cx) = cx.add_window_view(|_, _| Reply(text.into()));
+            cx.simulate_accessibility_activation();
+            cx.run_until_parked();
+            assert_eq!(regions(cx), expected, "{columns} columns");
+        }
+    }
+
+    #[test]
+    fn an_edge_fades_only_while_it_hides_columns() {
+        let at = |offset: f32| hidden(px(offset), px(200.));
+        assert_eq!(at(0.), [false, true]);
+        assert_eq!(at(-90.), [true, true]);
+        assert_eq!(at(-200.), [true, false]);
+        assert_eq!(hidden(px(0.), px(0.)), [false, false]);
     }
 }

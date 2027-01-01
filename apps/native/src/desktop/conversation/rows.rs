@@ -83,6 +83,21 @@ impl Rows {
     }
 }
 
+/// Which items of a Turn a row draws.
+#[derive(Clone, PartialEq)]
+struct Spot {
+    items: Range<usize>,
+    pref: SessionViewPreferences,
+    /// An item of an open run, whose header is a row of its own.
+    member: bool,
+}
+
+impl Spot {
+    fn heads(&self, items: &[HistoryItem]) -> bool {
+        !self.member && work::headed(items)
+    }
+}
+
 /// A row of a Turn at work, or a whole settled Turn. It keeps its last frame
 /// while nothing but a reply grows, which draws itself. All else that changes a
 /// transcript notifies its body, and then every part is drawn again.
@@ -90,7 +105,7 @@ impl Rows {
 pub(super) struct Part {
     turn: usize,
     /// None for the whole Turn.
-    row: Option<(Range<usize>, SessionViewPreferences)>,
+    row: Option<Spot>,
     width: f32,
     changes: u64,
 }
@@ -113,7 +128,7 @@ pub(super) struct Parts {
     settled: HashMap<String, (u64, HashMap<String, PartRegion>)>,
     watch: Option<gpui::Subscription>,
     #[cfg(test)]
-    states: HashMap<String, EntityId>,
+    pub(super) states: HashMap<String, EntityId>,
 }
 
 impl Parts {
@@ -384,13 +399,13 @@ impl Conversation {
     fn draw_part(&self, part: &Part, window: &mut Window, cx: &mut ViewCx) -> AnyElement {
         match &part.row {
             None => self.turn(part.turn, part.width, window, cx),
-            Some((items, pref)) => self
-                .built_row(part.turn, items.clone(), *pref, window, cx)
+            Some(spot) => self
+                .built_row(part.turn, spot, window, cx)
                 .unwrap_or_else(|| Empty.into_any_element()),
         }
     }
 
-    fn new_part(&self, turn: usize, row: Option<(Range<usize>, SessionViewPreferences)>) -> Part {
+    fn new_part(&self, turn: usize, row: Option<Spot>) -> Part {
         let parts = self.conversation.parts.borrow();
         Part {
             turn,
@@ -412,6 +427,7 @@ impl Conversation {
             return div().into_any_element();
         };
         let still = !turn.status.is_active()
+            && !(index == 0 && self.edge_waits())
             && self.only_seen(window, cx)
             && self.conversation.shown.borrow_mut().keep_turn(&turn.id, cx);
         let id = format!("turn-{}-{}", self.key, turn.id);
@@ -426,7 +442,8 @@ impl Conversation {
         self.part(id, self.new_part(index, None), still, window, cx)
     }
 
-    /// A row of a Turn. At work it is a part for the same reason.
+    /// A row of a Turn. Each line of an open run is a row too, so that one
+    /// which changes leaves the others as they are.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn row(
         &self,
@@ -438,28 +455,75 @@ impl Conversation {
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Option<AnyElement> {
+        let row = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
+        let start = items.start;
+        let spot = |items, member| Spot {
+            items,
+            pref,
+            member,
+        };
+        let line = self.line(h, turn, spot(items, false), seen, window, cx)?;
+        if !work::headed(row) || !self.run_fold(row, pref).open {
+            return Some(line);
+        }
+        let mut below = work::below(transcript(Palette::current(cx)));
+        for (at, item) in row.iter().enumerate() {
+            if work::member(item, pref) {
+                let at = start + at;
+                below =
+                    below.children(self.line(h, turn, spot(at..at + 1, true), seen, window, cx));
+            }
+        }
+        Some(
+            column()
+                .w_full()
+                .child(line)
+                .child(below)
+                .into_any_element(),
+        )
+    }
+
+    /// At work it is a part for the same reason as a Turn.
+    fn line(
+        &self,
+        h: &History,
+        turn: usize,
+        spot: Spot,
+        seen: Seen,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<AnyElement> {
+        let row = h
+            .items
+            .get(&h.turns.get(turn)?.id)?
+            .get(spot.items.clone())?;
+        let first = row.first()?;
+        let id = self.row_id(&spot, row)?;
         let hold = match seen {
             Seen::Settled => {
-                let first = h.items.get(&h.turns.get(turn)?.id)?.get(items.start)?;
-                return self.in_place(first, window, cx, |window, cx| {
-                    self.built_row(turn, items, pref, window, cx)
+                return self.in_place(&first.turn_id, id, window, cx, |window, cx| {
+                    self.built_row(turn, &spot, window, cx)
                 });
             }
             Seen::All => None,
             Seen::Near { hold } => Some(hold),
         };
         if let Some(hold) = hold
-            && let Some(row) = self.sparse_row(h, turn, items.clone(), pref, hold, cx)
+            && let Some(row) = self.sparse_row(h, turn, spot.clone(), hold, cx)
         {
             return Some(row.into_any_element());
         }
-        let row = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
-        let first = row.first()?;
-        // An open call keeps its place in the window and needs no height.
-        let call = work::tool(first) || first.kind == ItemKind::FileChange;
-        let still = hold.is_some() && call && row.iter().all(|item| item.completed);
-        let id = self.row_id(first);
-        let part = self.new_part(turn, Some((items, pref)));
+        // What is open keeps its place in the window and needs no height.
+        let kept = match first.kind {
+            _ if spot.heads(row) => true,
+            // The document of an open thought lives by the frames that name it.
+            ItemKind::Reasoning => {
+                first.text.complete && self.conversation.shown.borrow_mut().keep(&id, cx)
+            }
+            kind => spot.member || kind == ItemKind::FileChange,
+        };
+        let still = hold.is_some() && kept && row.iter().all(|item| item.completed);
+        let part = self.new_part(turn, Some(spot));
         Some(window.with_id(self.turn_name(&first.turn_id), |window| {
             self.part(id, part, still, window, cx)
         }))
@@ -469,12 +533,12 @@ impl Conversation {
     /// work, or an open page in it would close as the Turn ends.
     pub(super) fn in_place(
         &self,
-        first: &HistoryItem,
+        turn: &str,
+        row: String,
         window: &mut Window,
         cx: &mut ViewCx,
         build: impl FnOnce(&mut Window, &mut ViewCx) -> Option<AnyElement>,
     ) -> Option<AnyElement> {
-        let (turn, row) = (&first.turn_id, self.row_id(first));
         let view = (self.conversation.parts.borrow_mut())
             .settled_row(turn, &row)
             .map(|region| {
@@ -502,9 +566,9 @@ impl Conversation {
         parts.states.insert(id.to_owned(), state.entity_id());
     }
 
-    fn row_id(&self, first: &HistoryItem) -> String {
-        let kind = if work::tool(first) { "run" } else { "item" };
-        format!("{kind}-{}-{}", self.key, first.id)
+    fn row_id(&self, spot: &Spot, items: &[HistoryItem]) -> Option<String> {
+        let kind = if spot.heads(items) { "run" } else { "item" };
+        Some(format!("{kind}-{}-{}", self.key, items.first()?.id))
     }
 
     /// Whether a call keeps nothing in the window that leaving it out would
@@ -540,32 +604,33 @@ impl Conversation {
     }
 
     /// A row that is built only near the viewport, or `None` for one that has
-    /// to be there. `items` names its items in the Turn.
+    /// to be there.
     fn sparse_row(
         &self,
         h: &History,
         turn: usize,
-        items: Range<usize>,
-        pref: SessionViewPreferences,
+        spot: Spot,
         hold: bool,
         cx: &ViewCx,
     ) -> Option<Row> {
         use std::hash::{DefaultHasher, Hash, Hasher};
-        let rows = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
+        let pref = spot.pref;
+        let rows = h
+            .items
+            .get(&h.turns.get(turn)?.id)?
+            .get(spot.items.clone())?;
         let first = rows.first()?;
         let mut content = DefaultHasher::new();
-        let id = self.row_id(first);
-        if work::tool(first) {
-            let open = self
-                .conversation
-                .detail(&id, pref.tool_calls == ToolDetail::Open)
-                .open;
-            if open && !rows.iter().all(|item| self.plain_call(h, item, pref)) {
-                return None;
-            }
-            open.hash(&mut content);
-        } else {
+        let id = self.row_id(&spot, rows)?;
+        // A line in a run is narrower than one of its own.
+        spot.member.hash(&mut content);
+        if !spot.heads(rows) {
             match first.kind {
+                _ if work::tool(first) => {
+                    if !self.plain_call(h, first, pref) {
+                        return None;
+                    }
+                }
                 ItemKind::FileChange if first.work.is_some() => {
                     if !self.plain_call(h, first, pref) {
                         return None;
@@ -596,7 +661,7 @@ impl Conversation {
         let build: Build = Box::new(move |window, cx| {
             owner
                 .update(cx, |this, cx| {
-                    let part = this.new_part(turn, Some((items, pref)));
+                    let part = this.new_part(turn, Some(spot));
                     this.part(name, part, still, window, cx)
                 })
                 .unwrap_or_else(|_| Empty.into_any_element())
@@ -615,18 +680,18 @@ impl Conversation {
     fn built_row(
         &self,
         turn: usize,
-        items: Range<usize>,
-        pref: SessionViewPreferences,
+        spot: &Spot,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Option<AnyElement> {
+        let pref = spot.pref;
         let h = self.history.as_ref()?;
         let turn = h.turns.get(turn)?;
-        let items = h.items.get(&turn.id)?.get(items)?;
+        let items = h.items.get(&turn.id)?.get(spot.items.clone())?;
         let first = items.first()?;
-        Some(if work::tool(first) {
-            self.tool_run(items, pref, window, cx).into_any_element()
-        } else if first.kind == ItemKind::FileChange {
+        Some(if spot.heads(items) {
+            self.run_heading(items, pref, cx).into_any_element()
+        } else if first.kind == ItemKind::FileChange || work::tool(first) {
             let live = turn.status.is_active();
             self.tool_line(first, pref, live, window, cx)
                 .into_any_element()
@@ -913,7 +978,7 @@ mod selected {
 }
 
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
-mod parts {
+pub(super) mod parts {
     use super::super::super::test_window::{Shown, on_a_window};
     use bytebite_code_contracts::EngineEvent;
     use core::prelude::v1::test;
@@ -995,7 +1060,7 @@ mod parts {
     }
 
     /// How often the transcript was drawn, and its parts together.
-    fn drawn(shown: &mut Shown) -> (u64, u64) {
+    pub(in crate::desktop::conversation) fn drawn(shown: &mut Shown) -> (u64, u64) {
         shown.read(|this, cx| {
             let tab = this.tabs[&this.state(cx).active].read(cx);
             let parts = tab.conversation.parts.borrow();
@@ -1123,10 +1188,9 @@ mod parts {
             shown.act(|this, _, cx| {
                 let active = this.state(cx).active;
                 this.tabs[&active].update(cx, |tab, cx| {
-                    for row in ["run", "item"] {
-                        let id = format!("{row}-{}-call", tab.key);
-                        tab.conversation.details.insert(id, true);
-                    }
+                    let id = format!("item-{}-call", tab.key);
+                    tab.conversation.details.insert(id, true);
+                    tab.conversation.runs.set("next", 6..=6, Some(true));
                     cx.notify();
                 });
             });
@@ -1140,17 +1204,23 @@ mod parts {
             // Two frames after a change every part knows its place.
             reply.steps(shown, 3);
             let before = drawn(shown);
-            reply.steps(shown, 20);
-            let after = drawn(shown);
-            assert_eq!(after.0 - before.0, 20);
-            // Five parts move when the reply takes a new line, and only then.
-            let parts = after.1 - before.1;
-            assert!(parts <= 15, "{parts} drawings of finished parts");
+            let moved: Vec<_> = (0..20)
+                .map(|_| {
+                    let before = drawn(shown).1;
+                    reply.steps(shown, 1);
+                    drawn(shown).1 - before
+                })
+                .collect();
+            assert_eq!(drawn(shown).0 - before.0, 20);
+            // The six finished parts move together when the reply takes a new
+            // line, which these words do twice, and rest in the other steps.
+            assert!(moved.iter().all(|n| [0, 6].contains(n)), "{moved:?}");
+            assert_eq!(moved.iter().sum::<u64>(), 12, "{moved:?}");
             let still = shown.read(|this, cx| {
                 let tab = this.tabs[&this.state(cx).active].read(cx);
                 tab.conversation.parts.borrow().still
             });
-            assert_eq!(still, 5);
+            assert_eq!(still, 6);
             matches_a_full_frame(shown, "steps");
 
             // The window draws other things and replays the transcript, whose

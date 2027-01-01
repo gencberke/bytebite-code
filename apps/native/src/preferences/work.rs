@@ -249,7 +249,7 @@ impl Preferences {
                     "Shown when the provider shares it.",
                     SESSION_VIEW_SETTING_KEY,
                     &["reasoning"],
-                    &[("folded", "Folded"), ("hidden", "Hidden"), ("open", "Open")],
+                    &[("hidden", "Hidden"), ("folded", "Folded"), ("open", "Open")],
                     cx,
                 ))
                 .child(self.setting_choices(

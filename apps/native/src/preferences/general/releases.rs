@@ -2,7 +2,7 @@ use super::*;
 use crate::app_updates::Offer;
 use gpui_base::text::{MarkdownExtensions, TextView, TextViewStyle};
 use gpui_base::{Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger};
-use gpui_component::{Icon, WindowExt};
+use gpui_component::{WindowExt, scroll::ScrollableElement};
 use std::sync::{Arc, OnceLock};
 
 const HISTORY: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/release_notes.rs"));
@@ -86,9 +86,9 @@ impl Render for Releases {
                 cx.notify();
             });
             let marker = if open {
-                IconName::ChevronDown
+                "chevron-down-md"
             } else {
-                IconName::ChevronRight
+                "chevron-right-md"
             };
             let trigger = AccordionTrigger::new(("release-trigger", index))
                 .open(open)
@@ -107,7 +107,7 @@ impl Render for Releases {
                 .cursor_pointer()
                 .font_weight(FontWeight::MEDIUM)
                 .child(
-                    Icon::new(marker)
+                    crate::preferences::dialog::glyph(marker)
                         .size(px(14.))
                         .flex_shrink_0()
                         .text_color(p.muted),
@@ -179,7 +179,7 @@ impl Render for Releases {
             .w_full()
             .mt(px(8.))
             .max_h((window.viewport_size().height - px(160.)).max(px(60.)))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .text_size(px(p.ui_size))
             .line_height(relative(1.5))
             .text_color(p.foreground)

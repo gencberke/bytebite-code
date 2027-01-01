@@ -454,14 +454,6 @@ impl Inspector {
             {
                 return;
             }
-        } else if matches!(self.screen.location, Location::Root(Tab::Session))
-            || matches!(&self.screen.location,Location::Detail(Detail::Tool{item,turn})
-                if task.item_id.as_ref()==Some(item) && task.turn_id.as_ref().is_none_or(|origin|origin==turn))
-        {
-            let note = status(&task.state);
-            if self.screen.page.rows.iter().any(|row|{
-                matches!(&row.action,Some(Action::Open(Location::Detail(Detail::Task(id)))) if id==&task.id) && row.note==note
-            }){return;}
         } else {
             return;
         }
@@ -474,8 +466,7 @@ impl Inspector {
             && !self.side_selected()
             && matches!(
                 self.screen.location,
-                Location::Root(Tab::Session)
-                    | Location::Detail(Detail::Task(_) | Detail::Tool { .. })
+                Location::Root(Tab::Session) | Location::Detail(Detail::Task(_))
             )
     }
 

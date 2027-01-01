@@ -991,6 +991,9 @@ pub(crate) struct TooltipBounds {
 pub(crate) struct TooltipRequest {
     id: TooltipId,
     tooltip: AnyTooltip,
+    /// The element that the tooltip names. The tooltip is centered above it, or
+    /// below it when there is no room. Without one it stays beside the mouse.
+    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
 }
 
 /// The ids of the elements being drawn, root first, with the hash of every
@@ -4681,6 +4684,23 @@ impl Window {
                 }
             }
 
+            if let Some(anchor) = &tooltip_request.anchor {
+                let anchor = anchor.get();
+                let gap = px(6.);
+                let last = (window_bounds.right() - tooltip_size.width - gap).max(gap);
+                let above = anchor.top() - tooltip_size.height - gap;
+                let under = anchor.bottom() + gap;
+                let fits_under = under + tooltip_size.height <= window_bounds.bottom();
+                tooltip_bounds.origin = point(
+                    (anchor.center().x - tooltip_size.width / 2.).clamp(gap, last),
+                    if above >= Pixels::ZERO || !fits_under {
+                        above.max(Pixels::ZERO)
+                    } else {
+                        under
+                    },
+                );
+            }
+
             // It's possible for an element to have an active tooltip while not being painted (e.g.
             // via the `visible_on_hover` method). Since mouse listeners are not active in this
             // case, instead update the tooltip's visibility here.
@@ -5016,11 +5036,23 @@ impl Window {
     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
     /// during the paint phase of element drawing.
     pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {
+        self.set_anchored_tooltip(tooltip, None)
+    }
+
+    pub(crate) fn set_anchored_tooltip(
+        &mut self,
+        tooltip: AnyTooltip,
+        anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
+    ) -> TooltipId {
         self.invalidator.debug_assert_prepaint();
         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
         self.next_frame
             .tooltip_requests
-            .push(Some(TooltipRequest { id, tooltip }));
+            .push(Some(TooltipRequest {
+                id,
+                tooltip,
+                anchor,
+            }));
         id
     }
 

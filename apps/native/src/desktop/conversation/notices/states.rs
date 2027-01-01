@@ -7,14 +7,14 @@ use crate::desktop::test_window::{Shown, on_a_window};
 use ::core::prelude::v1::test;
 use serde_json::{Value, json};
 
-fn value(text: &str, id: &str) -> Value {
+pub(in crate::desktop) fn value(text: &str, id: &str) -> Value {
     json!({
         "preview":text, "complete":true, "byteLength":text.len().to_string(),
         "textRef":{"id":id, "revision":"1"}
     })
 }
 
-fn item(id: &str, kind: &str, text: &str) -> Value {
+pub(in crate::desktop) fn item(id: &str, kind: &str, text: &str) -> Value {
     json!({
         "id":id, "sessionId":"one", "turnId":"turn", "position":1, "kind":kind,
         "completed":true, "createdAtMs":1, "text":value(text, id)
@@ -28,7 +28,13 @@ fn merge(value: &mut Value, more: Value) {
 }
 
 /// Shows one Turn that has ended. `offers` is merged into the snapshot.
-fn show(shown: &mut Shown, turn: Value, summary: Value, items: Vec<Value>, restart: Value) {
+pub(in crate::desktop) fn show(
+    shown: &mut Shown,
+    turn: Value,
+    summary: Value,
+    items: Vec<Value>,
+    restart: Value,
+) {
     let mut session = json!({
         "id":"one", "title":"One", "workspace":"/test", "provider":"codex",
         "providerInstance":"codex", "createdAtMs":1, "lastActivityAtMs":1,
@@ -82,7 +88,7 @@ fn show(shown: &mut Shown, turn: Value, summary: Value, items: Vec<Value>, resta
     }
 }
 
-fn picture(shown: &mut Shown, name: &str) {
+pub(in crate::desktop) fn picture(shown: &mut Shown, name: &str) {
     if let Some(folder) = std::env::var_os("BYTEBITE_CODE_NOTICE_PICTURES") {
         let image = shown.cx.capture_screenshot(shown.window.into()).unwrap();
         let path = std::path::PathBuf::from(folder).join(format!("{name}.png"));

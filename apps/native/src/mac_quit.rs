@@ -44,6 +44,12 @@ fn reply(allow: bool) -> bool {
     true
 }
 
+pub(super) fn show_about() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanel(None);
+    }
+}
+
 pub(super) fn install() -> anyhow::Result<()> {
     // GPUI 0.3 registers this class at load time. Add the optional delegate
     // method before NSApplication caches its selectors in setDelegate:.

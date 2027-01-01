@@ -6,14 +6,13 @@ use gpui_base::{LogicalStyledExt, Switch, SwitchThumb, SwitchTrack, spring};
 use gpui_component::ActiveTheme;
 
 #[derive(IntoElement)]
-pub(super) struct SettingsSwitch {
+pub(crate) struct SettingsSwitch {
     control: Switch,
     id: ElementId,
 
     motion: bytebite_code_contracts::MotionPreference,
     checked: bool,
     disabled: bool,
-    small: bool,
 }
 
 impl Preferences {
@@ -23,33 +22,35 @@ impl Preferences {
         label: impl Into<SharedString>,
         checked: bool,
     ) -> SettingsSwitch {
-        let id = id.into();
-        SettingsSwitch {
-            control: Switch::new(id.clone())
-                .accessibility_label(label)
-                .checked(checked),
-            id,
-
-            motion: self.appearance.motion,
-            checked,
-            disabled: false,
-            small: false,
-        }
+        SettingsSwitch::new(id, label, checked, self.appearance.motion)
     }
 }
 
 impl SettingsSwitch {
-    pub(super) fn small(mut self) -> Self {
-        self.small = true;
-        self
+    pub(crate) fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        checked: bool,
+        motion: bytebite_code_contracts::MotionPreference,
+    ) -> Self {
+        let id = id.into();
+        Self {
+            control: Switch::new(id.clone())
+                .accessibility_label(label)
+                .checked(checked),
+            id,
+            motion,
+            checked,
+            disabled: false,
+        }
     }
 
-    pub(super) fn disabled(mut self, disabled: bool) -> Self {
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    pub(super) fn on_change(
+    pub(crate) fn on_change(
         mut self,
         handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -69,7 +70,7 @@ impl RenderOnce for SettingsSwitch {
             .clone();
         let focused =
             !self.disabled && focus.is_focused(window) && window.last_input_was_keyboard();
-        let size = if self.small { px(12.) } else { px(16.) };
+        let size = px(16.);
         let offset = spring(
             (self.id.clone(), "thumb"),
             if self.checked { size } else { px(0.) },

@@ -176,9 +176,7 @@ impl Preferences {
             ""
         };
         let switch = |title: &'static str, checked: bool, disabled: bool| {
-            self.switch(title, title, checked)
-                .small()
-                .disabled(disabled)
+            self.switch(title, title, checked).disabled(disabled)
         };
         let categories_off = !options.enabled || denied || unavailable;
         let card = if unavailable && !options.enabled {
@@ -186,7 +184,7 @@ impl Preferences {
                 .child(self.row("Notifications", description, div(), cx))
         } else {
             let pending = state.enabling.then(|| {
-                gpui_component::Icon::new(IconName::Clock)
+                super::dialog::glyph("clock")
                     .with_size(px(14.))
                     .text_color(Palette::current(cx).muted)
             });
@@ -238,14 +236,10 @@ impl Preferences {
                     cx,
                 ))
         };
-        self.section(
+        self.described_section(
             "Desktop notifications",
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.note("Shown only while ByteBite Code is in the background.", cx))
-                .child(card),
+            "Shown only while ByteBite Code is in the background.",
+            card,
             cx,
         )
     }

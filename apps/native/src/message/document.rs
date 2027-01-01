@@ -115,7 +115,7 @@ impl Document {
     /// Text that was already there when the message appeared is shown whole.
     pub fn new(text: &str, cx: &mut Context<Self>) -> Self {
         Self {
-            view: cx.new(|cx| TextViewState::markdown(text, cx)),
+            view: cx.new(|cx| TextViewState::markdown(text, cx).hit_testable(true)),
             text: Source::whole(text),
             run: None,
             revision: None,
@@ -368,6 +368,7 @@ mod tests {
                     &self.document,
                     &self.text,
                     self.completed,
+                    None,
                     palette,
                     window,
                     cx,

@@ -1,9 +1,10 @@
 //! A completed setup is a receipt. A retry is a new review against the latest inventory.
 use super::operations::{accepts_servers, change};
-use super::render::{button, column, title};
+use super::render::{button, column, mark, title};
 use super::*;
 use bytebite_code_provider::extensions::endpoint;
-use gpui::Div;
+use gpui::{Div, div, px};
+use gpui_component::button::{Button, ButtonVariants};
 
 impl Setup {
     pub(super) fn review<'a>(
@@ -139,25 +140,50 @@ impl Report {
 
 impl Extensions {
     pub(super) fn server_results(&self, report: &Report, cx: &Context<Self>) -> Div {
-        let mut body = column().child(title(format!("Setup results for {}", report.setup.name)));
+        let p = Palette::current(cx);
+        let failed = report
+            .destinations
+            .iter()
+            .any(|dest| !matches!(dest.result, Some(Ok(()))));
         let count = report.destinations.len();
-        for (index, dest) in self.on_page(count, report.destinations.iter().enumerate()) {
-            let mut card = self.card(cx).child(title(dest.label.clone()));
-            card = match &dest.result {
-                Some(Ok(())) => card.child(self.note("Added", cx)),
-                None => card.child(self.note("Not attempted", cx)),
-                Some(Err(error)) => {
-                    let card = card.child(
-                        self.note(error.clone(), cx)
-                            .text_color(Palette::current(cx).danger),
-                    );
-                    match report.retry(dest, &self.inventory, self.proposal.as_ref()) {
-                        Err(message) => card.child(self.note(message, cx)),
-                        Ok(_) => {
-                            let generation = self.generation;
-                            card.child(button(
+        let list = div()
+            .flex()
+            .flex_col()
+            .children(report.destinations.iter().enumerate().map(|(index, dest)| {
+                let line = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .min_h(px(44.))
+                    .gap(px(12.))
+                    .py(px(4.))
+                    .when(index + 1 < count, |line| {
+                        line.border_b_1().border_color(p.border)
+                    })
+                    .children(dest.readers.iter().map(|id| self.harness_mark(id, 16., cx)))
+                    .child(div().flex_1().min_w_0().child(dest.label.clone()));
+                match &dest.result {
+                    Some(Ok(())) => line.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_color(p.muted)
+                            .child(mark("check-lg", 14., p.muted))
+                            .child("Added"),
+                    ),
+                    None => line.child(div().text_color(p.muted).child("Not attempted")),
+                    Some(Err(error)) => {
+                        let (retry, reason) =
+                            match report.retry(dest, &self.inventory, self.proposal.as_ref()) {
+                                Ok(_) => (true, None),
+                                Err(message) => (false, Some(message)),
+                            };
+                        let generation = self.generation;
+                        line.when(retry, |line| {
+                            line.child(button(
                                 ("retry-server", index),
-                                "Review retry",
+                                "Try again",
                                 cx,
                                 move |v, _, cx| {
                                     if v.generation != generation || v.loading || v.review.is_some()
@@ -176,20 +202,42 @@ impl Extensions {
                                     }
                                 },
                             ))
-                        }
+                        })
+                        .child(div().w_full().text_color(p.danger).child(error.clone()))
+                        .children(
+                            reason.map(|reason| div().w_full().text_color(p.muted).child(reason)),
+                        )
                     }
                 }
-            };
-            body = body.child(card);
-        }
-        body.child(self.pager(count, cx)).child(button(
-            "server-results-done",
-            "Done",
-            cx,
-            |v, window, cx| {
-                v.back(window, cx);
-            },
-        ))
+            }));
+        column()
+            .gap(px(16.))
+            .child(
+                column()
+                    .gap(px(6.))
+                    .pr(px(24.))
+                    .child(title(if failed {
+                        "Some harnesses need attention".to_owned()
+                    } else {
+                        format!("{} is added", report.setup.name)
+                    }))
+                    .child(
+                        div().text_color(p.muted).child(
+                            "New sessions can use it. Restart open sessions to use it there.",
+                        ),
+                    ),
+            )
+            .child(list)
+            .child(
+                div().flex().justify_end().child(
+                    Button::new("server-results-done")
+                        .primary()
+                        .label("Done")
+                        .on_click(cx.listener(|v, _, window, cx| {
+                            v.back(window, cx);
+                        })),
+                ),
+            )
     }
 }
 
@@ -216,6 +264,7 @@ mod tests {
             name: "docs".into(),
             url: "https://docs.invalid/mcp".into(),
             proposal: None,
+            project: None,
             selected: ["profile".into(), "project".into()].into(),
         };
         let mut report = Report::new(&inventory, setup, |file| file.id.clone());

@@ -153,7 +153,6 @@ impl Preferences {
                     label(scope),
                     selected.contains(&scope),
                 )
-                .small()
                 .disabled(disabled)
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     if !disabled {

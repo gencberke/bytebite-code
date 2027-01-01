@@ -802,6 +802,21 @@ fn normalize(parts: &[&str]) -> Option<String> {
     (!out.is_empty()).then(|| out.join("/"))
 }
 
+/// The mark of a file by its name, as the beta draws it.
+pub fn file_glyph(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or_default();
+    match ext.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "apng" => "image-square",
+        "mp4" | "mov" | "m4v" | "webm" | "ogv" => "play-sm",
+        "wav" | "mp3" | "m4a" | "ogg" | "opus" | "flac" | "aac" => "sound-on",
+        "xlsx" | "csv" | "tsv" => "grid",
+        "zip" | "jar" | "epub" => "archive",
+        "js" | "jsx" | "ts" | "tsx" | "py" | "rs" | "go" | "json" | "css" | "html" | "java"
+        | "cpp" | "sh" => "code-square-slash",
+        _ => "file-document",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -65,7 +65,6 @@ pub(super) struct Row {
     pub project: String,
     pub provider: String,
     pub state: SessionState,
-    pub unread: bool,
 }
 
 pub struct SearchContext {
@@ -122,7 +121,6 @@ impl SearchContext {
                         provider: s.provider.clone(),
                         project,
                         state: session_state(s, background),
-                        unread: s.unread,
                     },
                 )
             })

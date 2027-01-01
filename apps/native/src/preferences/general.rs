@@ -25,6 +25,8 @@ pub(super) struct GeneralState {
     log: Log,
     log_opener: FocusHandle,
     log_reader: FocusHandle,
+    /// The log arrived and its text has not been focused yet.
+    log_ready: bool,
     log_scroll: ScrollHandle,
     log_generation: u64,
     folder: Folder,
@@ -68,6 +70,7 @@ impl GeneralState {
             log: Log::Closed,
             log_opener: cx.focus_handle().tab_stop(true),
             log_reader: cx.focus_handle().tab_stop(true),
+            log_ready: false,
             log_scroll: ScrollHandle::new(),
             log_generation: 0,
             folder: Folder::Idle,
@@ -78,6 +81,10 @@ impl GeneralState {
             pending: Vec::new(),
             saves: Default::default(),
         }
+    }
+
+    pub(super) fn log_open(&self) -> bool {
+        !matches!(self.log, Log::Closed)
     }
 
     pub(super) fn dismiss(&mut self) {
@@ -276,14 +283,13 @@ impl Preferences {
         self.section("App updates", card, cx)
     }
 
-    fn read_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn read_log(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.general_state;
         if matches!(state.log, Log::Loading) {
             return;
         }
         state.log = Log::Loading;
         state.log_scroll.set_offset(point(px(0.), px(0.)));
-        state.log_reader.focus(window, cx);
         let generation = state.log_generation;
         let diagnostics = state.diagnostics.clone();
         let read = tokio::task::spawn_blocking(move || diagnostics.read());
@@ -295,6 +301,7 @@ impl Preferences {
                 if this.general_state.log_generation == generation
                     && matches!(this.general_state.log, Log::Loading)
                 {
+                    this.general_state.log_ready = result.is_ok();
                     this.general_state.log = Log::Read(result);
                     cx.notify();
                 }
@@ -351,53 +358,45 @@ impl Preferences {
         })
     }
 
-    pub(super) fn diagnostics(&self, cx: &Context<Self>) -> Div {
+    /// The text of the log, once when it arrives.
+    pub(super) fn arrived_log(&mut self) -> Option<FocusHandle> {
+        std::mem::take(&mut self.general_state.log_ready)
+            .then(|| self.general_state.log_reader.clone())
+    }
+
+    /// The error log in its dialog.
+    pub(super) fn log_body(&self, cx: &Context<Self>) -> Option<Div> {
+        let p = Palette::current(cx);
         let state = &self.general_state;
-        let log = &state.log;
-        let mut commands = actions();
-        if !matches!(log, Log::Loading) {
-            let label = match log {
-                Log::Read(Err(_)) => "Retry reading log",
-                Log::Read(Ok(_)) => "Refresh",
-                _ => "Open log",
-            };
-            let open = button("open-error-log", label, cx, |this, window, cx| {
-                this.read_log(window, cx)
-            })
-            .track_focus(&state.log_opener);
-            #[cfg(feature = "driver")]
-            let open = open.key_context("DriverOpenLog");
-            commands = commands.child(open);
-        }
-        if !matches!(log, Log::Closed) {
-            let close = button("close-error-log", "Close log", cx, |this, window, cx| {
-                this.dismiss_general(window, cx);
-                cx.notify();
-            })
-            .ghost();
-            #[cfg(feature = "driver")]
-            let close = close.key_context("DriverCloseLog");
-            commands = commands.child(close);
-        }
-        let mut card = self.card(cx).child(self.row(
-            "Local error log",
-            "Application errors stored on this computer.",
-            commands,
-            cx,
-        ));
-        let focus = Palette::current(cx).focus_ring();
+        let path = match &state.log {
+            Log::Closed => return None,
+            Log::Read(Ok(snapshot)) => snapshot.path.clone(),
+            _ => String::new(),
+        };
+        let body = column()
+            .gap_4()
+            .child(
+                self.dialog_head("Local error log", "", cx)
+                    .children((!path.is_empty()).then(|| {
+                        self.note(path, cx)
+                            .font_family(crate::scene::mono_font_family(cx))
+                    })),
+            );
+        let focus = p.focus_ring();
         let reader = div()
             .id("local-error-log")
             .role(Role::Region)
-            .aria_label("Local error log")
+            .aria_label("Error log contents")
             .track_focus(&state.log_reader)
             .track_scroll(&state.log_scroll)
             .max_h(px(320.))
             .overflow_y_scroll()
-            .mx_4()
-            .mb_2()
             .p_3()
-            .rounded_md()
+            .rounded(px(12.))
+            .bg(p.code)
+            .font_family(crate::scene::mono_font_family(cx))
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .line_height(px(p.ui_size + 2.))
             .focus_visible(move |style| style.shadow(focus.clone()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let state = &this.general_state;
@@ -417,10 +416,27 @@ impl Preferences {
                     cx.notify();
                 }
             }));
-        card = match log {
-            Log::Closed => card,
-            Log::Loading => card.child(reader.child(self.note("Reading log…", cx))),
-            Log::Read(Err(message)) => card.child(reader.child(self.error(message.clone(), cx))),
+        Some(match &state.log {
+            Log::Closed => return None,
+            Log::Loading => body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(p.muted)
+                    .child(super::dialog::glyph("clock").size(px(16.)))
+                    .child("Reading log…"),
+            ),
+            Log::Read(Err(message)) => body
+                .child(div().text_color(p.danger).child(message.clone()))
+                .child(
+                    actions().child(
+                        button("retry-error-log", "Retry reading log", cx, |this, _, cx| {
+                            this.read_log(cx)
+                        })
+                        .outline(),
+                    ),
+                ),
             Log::Read(Ok(snapshot)) => {
                 let content = if !snapshot.content.is_empty() {
                     snapshot.content.clone()
@@ -429,18 +445,44 @@ impl Preferences {
                 } else {
                     "No errors recorded.".into()
                 };
-                card.child(self.note(snapshot.path.clone(), cx).px_4().pb_2())
-                    .when_some(snapshot.warning.clone(), |card, warning| {
-                        card.child(self.note(warning, cx).px_4().pb_2())
-                    })
-                    .child(
-                        reader
-                            .bg(Palette::current(cx).code)
-                            .text_sm()
-                            .child(content),
+                body.when_some(snapshot.warning.clone(), |body, warning| {
+                    body.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_color(p.warning)
+                            .child(
+                                super::dialog::glyph("exclamation-mark-circle")
+                                    .size(px(14.))
+                                    .flex_shrink_0(),
+                            )
+                            .child(warning),
                     )
+                })
+                .child(
+                    div()
+                        .relative()
+                        .child(reader.child(content))
+                        .vertical_scrollbar(&state.log_scroll),
+                )
             }
-        };
+        })
+    }
+
+    pub(super) fn diagnostics(&self, cx: &Context<Self>) -> Div {
+        let state = &self.general_state;
+        let open = button("open-error-log", "Open log", cx, |this, _, cx| {
+            this.read_log(cx)
+        })
+        .track_focus(&state.log_opener);
+        #[cfg(feature = "driver")]
+        let open = open.key_context("DriverOpenLog");
+        let card = self.card(cx).child(self.row(
+            "Local error log",
+            "Application errors stored on this computer.",
+            open,
+            cx,
+        ));
         self.section(
             "Diagnostics",
             card.child(

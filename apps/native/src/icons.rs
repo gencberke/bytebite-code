@@ -34,18 +34,69 @@ fn glyph(path: &str) -> Option<&'static [u8]> {
         "icons/rotate-ccw.svg" => "icons/arrow-rotate-ccw.svg",
         "icons/trash-2.svg" => "icons/trash.svg",
         "icons/hand.svg" => "icons/hand-raised.svg",
+        "icons/close.svg" => "icons/x.svg",
+        "icons/refresh-cw.svg" => "icons/arrow-rotate-cw.svg",
+        "icons/file.svg" | "icons/file-text.svg" => "icons/file-document.svg",
+        "icons/bot.svg" => "icons/robot.svg",
+        "icons/square-code.svg" => "icons/code-square-slash.svg",
+        "icons/maximize-2.svg" => "icons/expand.svg",
+        "icons/loader-circle.svg" => "icons/clock.svg",
+        "icons/circle-check.svg" => "icons/check-circle.svg",
+        "icons/circle-alert.svg" => "icons/exclamation-mark-circle.svg",
+        "icons/circle-x.svg" => "icons/x-circle.svg",
+        "icons/triangle-alert.svg" => "icons/warning.svg",
+        "icons/chevrons-up-down.svg" => "icons/chevron-up-down.svg",
+        "icons/play.svg" => "icons/play-sm.svg",
+        "icons/pause.svg" => "icons/pause-sm.svg",
         other => other,
     };
     let index = ICONS.binary_search_by(|(path, _)| path.cmp(&name)).ok()?;
     Some(ICONS[index].1)
 }
 
+/// Drawings of the toolkit that only its own controls ask for. The approved
+/// set has no counterpart for them. The Lucide drawings that the desktop
+/// itself keeps (text wrap, monitor, coffee, blocks and the linked worktree)
+/// are in the set already, as `icons.tsx` names them.
+#[cfg(test)]
+const TOOLKIT: &[&str] = &[
+    "icons/asterisk.svg",
+    "icons/ban.svg",
+    "icons/calendar.svg",
+    "icons/case-sensitive.svg",
+    "icons/delete.svg",
+    "icons/eye-off.svg",
+    "icons/inbox.svg",
+    "icons/loader.svg",
+    "icons/maximize.svg",
+    "icons/mic.svg",
+    "icons/minimize.svg",
+    "icons/replace.svg",
+    "icons/sort-ascending.svg",
+    "icons/sort-descending.svg",
+    "icons/square.svg",
+    "icons/star-fill.svg",
+    "icons/star.svg",
+    "icons/undo-2.svg",
+    "icons/whole-word.svg",
+    "icons/window-close.svg",
+    "icons/window-maximize.svg",
+    "icons/window-minimize.svg",
+    "icons/window-restore.svg",
+];
+
 impl AssetSource for DesktopIcons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match glyph(path) {
-            Some(data) => Ok(Some(Cow::Borrowed(data))),
-            None => AllAssets.load(path),
+        if let Some(data) = glyph(path) {
+            return Ok(Some(Cow::Borrowed(data)));
         }
+        // Every test that draws the desktop stops at a glyph nobody approved.
+        #[cfg(test)]
+        assert!(
+            !path.starts_with("icons/") || TOOLKIT.contains(&path),
+            "{path} is not in the approved set"
+        );
+        AllAssets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

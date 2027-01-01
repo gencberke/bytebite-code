@@ -1,13 +1,10 @@
 //! Soft wraps change layout only. Both lists use the same row indices,
 //! selectable text and copy actions.
-use super::{Inspector, Location, Screen};
+use super::{Inspector, Location, Screen, viewer};
+use crate::theme::Palette;
 #[cfg(feature = "driver")]
 use gpui::InteractiveElement;
-use gpui::{Context, ListAlignment, ListOffset, ListState, ScrollStrategy, px};
-use gpui_component::{
-    Selectable, Sizable,
-    button::{Button, ButtonVariants},
-};
+use gpui::{Context, Div, ListAlignment, ListOffset, ListState, ScrollStrategy, Stateful, px};
 
 impl Screen {
     pub(super) fn can_wrap(&self) -> bool {
@@ -60,18 +57,16 @@ impl Screen {
 }
 
 impl Inspector {
-    pub(super) fn wrap_button(&self, cx: &Context<Self>) -> Button {
+    pub(super) fn wrap_button(&self, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let generation = self.generation;
-        let button = Button::new("wrap-lines");
-        #[cfg(feature = "driver")]
-        let button = button.key_context("DriverWrapLines");
-        button
-            .small()
-            .ghost()
-            .label("Wrap lines")
-            .selected(self.screen.wrap)
-            .toggled(self.screen.wrap)
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let button = viewer::tool(
+            "wrap-lines",
+            "text-wrap",
+            "Wrap lines",
+            Some(self.screen.wrap),
+            p,
+            cx,
+            move |this, _, cx| {
                 if this.generation != generation || !this.screen.can_wrap() {
                     return;
                 }
@@ -83,7 +78,11 @@ impl Inspector {
                     screen.release_wrapped();
                 }
                 cx.notify();
-            }))
+            },
+        );
+        #[cfg(feature = "driver")]
+        let button = button.key_context("DriverWrapLines");
+        button
     }
 }
 

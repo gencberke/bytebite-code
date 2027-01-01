@@ -1,13 +1,14 @@
 use super::*;
+use crate::tooltip::Tooltip;
 use gpui::{
     Anchor, ClickEvent, Div, KeyDownEvent, MouseButton, Render, Role, Stateful, div, px, svg,
 };
 use gpui_component::{
-    IconName, Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent},
     menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
-    tooltip::Tooltip,
+    scroll::ScrollableElement,
 };
 
 pub(in crate::inspector) fn glyph(name: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
@@ -52,7 +53,7 @@ impl Key {
             Self::Tool(Tab::Files) => "folders",
             Self::Tool(Tab::Session) => "robot",
             Self::SideChat => "chats",
-            Self::File(_) => "file-document",
+            Self::File(path) => names::file_glyph(path),
         })
     }
 }
@@ -156,6 +157,15 @@ impl Inspector {
         cx.stop_propagation();
     }
     pub fn tabs(&mut self, cx: &mut Context<Self>) -> Div {
+        self.tab_strip(None, cx)
+    }
+
+    /// With the window, a tab also shows its close button while it has focus.
+    pub(in crate::inspector) fn tab_strip(
+        &mut self,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = Palette::current(cx);
         let generation = self.generation;
         self.tabs.sync_focus(cx);
@@ -182,7 +192,23 @@ impl Inspector {
                 } else {
                     key.title().to_owned()
                 };
-                let label = title.rsplit('/').next().unwrap_or(&title).to_owned();
+                let (folder, label) = match key {
+                    Key::File(path) => names::split_path(path),
+                    _ => ("", title.as_str()),
+                };
+                // Files of the same name show the folder that tells them apart.
+                let duplicate = matches!(key, Key::File(_)) && deck.order.iter().any(|other| {
+                    other != key
+                        && matches!(other, Key::File(path) if names::split_path(path).1 == label)
+                });
+                let parent = folder
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .filter(|parent| duplicate && !parent.is_empty())
+                    .map(str::to_owned);
+                let label = label.to_owned();
+                let hover = gpui::SharedString::from(format!("panel-tab-{i}"));
                 // A read that failed vouches for no count.
                 let changed = deck
                     .changed
@@ -195,6 +221,11 @@ impl Inspector {
                 let spoken = match (&changed, &deck.summary) {
                     (Some(_), Some(summary)) => format!("{title}, {summary}"),
                     _ => title.clone(),
+                };
+                let close_tip = if key == &Key::SideChat {
+                    "Discard side chat"
+                } else {
+                    "Close tab"
                 };
                 let select = key.clone();
                 let close = key.clone();
@@ -209,6 +240,8 @@ impl Inspector {
                 };
                 let tab = div()
                     .id(focus)
+                    .group(hover.clone())
+                    .relative()
                     .track_focus(focus)
                     .role(Role::Tab)
                     .aria_selected(active)
@@ -218,23 +251,39 @@ impl Inspector {
                     .rounded(px(8.))
                     .flex_none()
                     .items_center()
-                    .pl_2()
-                    .pr_1()
+                    .gap(px(6.))
+                    .pl(px(8.))
+                    // Room for the close button stays, so tabs do not shift when it shows.
+                    .pr(px(24.))
                     .max_w(px(176.))
                     .cursor_pointer()
                     .aria_label(spoken)
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
                     .focus_visible(move |style| style.shadow(p.focus_ring()))
-                    .when(!active, |tab| tab.hover(move |tab| tab.bg(p.hover)))
-                    .when_some(key.glyph(), |tab, name| {
-                        tab.child(div().mr(px(6.)).child(glyph(name, 14., p.muted)))
+                    .when(!active, |tab| {
+                        tab.hover(move |tab| tab.bg(p.hover).text_color(p.foreground))
                     })
-                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .when_some(key.glyph(), |tab, name| {
+                        tab.child(glyph(name, 14., p.muted))
+                    })
+                    .child(if matches!(key, Key::File(_)) {
+                        names::file_name(&label)
+                    } else {
+                        div().min_w_0().truncate().child(label.clone())
+                    })
+                    .children(parent.map(|parent| {
+                        div()
+                            .flex_none()
+                            .max_w(px(56.))
+                            .truncate()
+                            .text_size(px((p.ui_size - 2.).max(10.)))
+                            .text_color(p.muted)
+                            .child(parent)
+                    }))
                     .children(changed.map(|count| {
                         div()
                             .flex_none()
-                            .ml(px(6.))
                             .text_size(px((p.ui_size - 2.).max(10.)))
                             .text_color(p.muted)
                             .child(count)
@@ -253,9 +302,20 @@ impl Inspector {
                         )
                         .key_context("PanelTabClose")
                         .tab_stop(active)
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(4.))
                         .size(px(20.))
-                        .child(glyph("x", 14., if active { p.foreground } else { p.muted }))
-                        .tooltip(|w, cx| Tooltip::new("Close tab").build(w, cx)),
+                        .when(
+                            !active && !window.is_some_and(|w| focus.is_focused(w)),
+                            |close| {
+                                close
+                                    .opacity(0.)
+                                    .group_hover(hover, |close| close.opacity(1.))
+                            },
+                        )
+                        .child(glyph("x", 14., p.muted))
+                        .tooltip(move |w, cx| Tooltip::new(close_tip).build(w, cx)),
                     )
                     .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -330,10 +390,48 @@ impl Inspector {
                 strip = strip.child(tab);
             }
         }
+        // A cut tab at a scrolled edge fades, so it reads as more to reach.
+        let page = crate::appearance::page(cx);
+        let scrolled = -self.tabs.strip.offset().x;
+        let hidden = [
+            scrolled > px(1.),
+            self.tabs.strip.max_offset().x - scrolled > px(1.),
+        ];
+        let strip = div()
+            .relative()
+            .flex()
+            .h_full()
+            .min_w_0()
+            .child(strip)
+            .children(
+                [false, true]
+                    .into_iter()
+                    .filter(|end| hidden[usize::from(*end)])
+                    .map(|end| {
+                        let fade = div().absolute().top_0().bottom_0().w(gpui::relative(0.1));
+                        let (fade, angle) = if end {
+                            (fade.right_0(), 90.)
+                        } else {
+                            (fade.left_0(), 270.)
+                        };
+                        fade.bg(gpui::linear_gradient(
+                            angle,
+                            gpui::linear_color_stop(page.opacity(0.), 0.),
+                            gpui::linear_color_stop(page, 1.),
+                        ))
+                    }),
+            );
         let picker = self.visible && self.tabs.overflow && deck.order.len() > 1;
         let strip_scroll = self.tabs.strip.clone();
         let owner = cx.weak_entity();
         let multiple = self.visible && deck.order.len() > 1;
+        let blank = |area: &std::rc::Rc<std::cell::Cell<_>>| {
+            let area = area.clone();
+            div().flex_1().min_w_0().h_full().child(
+                gpui::canvas(move |bounds, _, _| area.set(Some(bounds)), |_, _, _, _| ())
+                    .size_full(),
+            )
+        };
         let mut header = div()
             .on_children_prepainted(move |children, w, cx| {
                 // Measure without the picker's own footprint, even while it is shown.
@@ -397,8 +495,13 @@ impl Inspector {
                     Button::new("pick-panel-tab")
                         .ghost()
                         .small()
-                        .icon(IconName::ChevronDown)
-                        .tooltip("Open tabs")
+                        .icon(
+                            Icon::empty()
+                                .path("icons/chevron-down-md.svg")
+                                .size(px(16.))
+                                .text_color(p.muted),
+                        )
+                        .tooltip("Show open tabs")
                         .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, cx| {
                             let _ = weak.update(cx, |this, cx| this.close_html(cx));
                             menu = menu.max_h(px(320.)).scrollable(true);
@@ -427,8 +530,7 @@ impl Inspector {
                         }),
                 );
             }
-            header = header.child(div().flex_1().min_w_0());
-            let files = deck.current == Key::Tool(Tab::Files);
+            header = header.child(blank(&self.blank_header));
             if deck.current == Key::Tool(Tab::Changes) {
                 // A busy refresh keeps its place and ignores another press.
                 let busy = self.loading;
@@ -452,33 +554,12 @@ impl Inspector {
                     ))
                     .tooltip(|w, cx| Tooltip::new("Refresh changes").build(w, cx)),
                 );
-            } else if deck.current != NEW && !self.side_selected() && (files || !self.loading) {
-                header = header.child(
-                    Button::new("refresh")
-                        .ghost()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .tooltip(
-                            if matches!(deck.current, Key::File(_)) && self.error.is_some() {
-                                "Retry"
-                            } else if files && self.loading {
-                                "Refreshing files…"
-                            } else if files {
-                                "Refresh files"
-                            } else {
-                                "Refresh"
-                            },
-                        )
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            if this.generation == generation && !this.loading {
-                                this.reload(w, cx)
-                            }
-                        })),
-                );
             }
         }
         header
-            .when(!self.visible, |header| header.child(div().flex_1()))
+            .when(!self.visible, |header| {
+                header.child(blank(&self.blank_header))
+            })
             .child(
                 control("close", "Close side panel", p, cx, |_, _, _, cx| {
                     cx.emit(InspectorEvent::Close)
@@ -607,13 +688,14 @@ impl Inspector {
         );
         if !input.read(cx).value().trim().is_empty() {
             let paths = self.matches(cx);
+            let small = px((p.ui_size - 2.).max(10.));
             let mut list = div()
                 .id("inspector-matches")
                 .min_w_0()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .child(div().text_color(p.muted).p_2().child(
+                .overflow_y_scrollbar()
+                .child(div().text_size(small).text_color(p.muted).pb(px(4.)).child(
                     if paths.is_empty() && self.loading {
                         "Loading files…"
                     } else if paths.is_empty() {
@@ -646,6 +728,8 @@ impl Inspector {
             }
             return page.child(list).child(
                 div()
+                    .text_size(small)
+                    .line_height(px(16.))
                     .text_color(p.muted)
                     .child("Search includes opened files, changes and loaded folders."),
             );
@@ -662,7 +746,7 @@ impl Inspector {
             .flex_col()
             .gap(px(4.))
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scrollbar();
         let overview = &self.tabs.overview;
         for (key, summary) in [
             (Key::Tool(Tab::Changes), self.overview_label()),

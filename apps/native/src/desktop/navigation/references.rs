@@ -82,14 +82,95 @@ impl Conversation {
         }
     }
 
-    pub(in crate::desktop) fn reference_target(&self, body: Div, cx: &ViewCx) -> Div {
+    /// The sessions that the draft names, in the message frame.
+    pub(in crate::desktop) fn reference_row(
+        &self,
+        read_only: bool,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Option<AnyElement> {
         let key = self.key;
-        let p = Palette::current(cx);
         let (_, ids) = split_session_references(&self.draft.text);
+        if ids.is_empty() {
+            return None;
+        }
+        let fixed = read_only || self.sending.is_some();
+        let mut tray = row()
+            .id(format!("references-{key}"))
+            .role(Role::List)
+            .aria_label("Session references")
+            .flex_wrap()
+            .gap(px(6.))
+            .px(px(4.))
+            .py(px(4.));
+        for (index, id) in ids.into_iter().enumerate() {
+            let known = self.services.model.read(cx).session(id);
+            let title = known.map_or_else(
+                || format!("Unavailable session ({id})"),
+                |session| session.title.clone(),
+            );
+            let name: SharedString = format!("reference-{key}-{index}").into();
+            let target = id.to_owned();
+            let remove = target.clone();
+            let chip = composer::pill(p).font_weight(FontWeight::MEDIUM);
+            let chip = if known.is_some() {
+                chip.child(
+                    action(
+                        name.clone(),
+                        format!("Open session {title}"),
+                        within_row(p),
+                        cx,
+                        move |_, _, cx| cx.emit(Event::Open(target.clone())),
+                    )
+                    .group(name.clone())
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .gap(px(4.))
+                    .child(mark("chat", 14., p.foreground))
+                    .child(
+                        div()
+                            .truncate()
+                            .group_hover(name, |title| title.underline())
+                            .child(title.clone()),
+                    ),
+                )
+            } else {
+                chip.child(
+                    row()
+                        .min_w_0()
+                        .h(px(24.))
+                        .px(px(6.))
+                        .gap(px(4.))
+                        .opacity(0.5)
+                        .child(mark("chat", 14., p.foreground))
+                        .child(div().truncate().child(title.clone())),
+                )
+            };
+            tray = tray.child(chip.when(!fixed, |chip| {
+                chip.child(
+                    composer::pill_cross(
+                        format!("remove-reference-{key}-{index}"),
+                        format!("Remove session reference {title}"),
+                        "Remove",
+                        p,
+                        cx,
+                        move |this, _, cx| this.edit_reference(&remove, Some(index), cx),
+                    )
+                    .size(px(24.)),
+                )
+            }));
+        }
+        Some(tray.into_any_element())
+    }
+
+    /// Takes a session from the sidebar into the draft.
+    pub(in crate::desktop) fn reference_target(&self, body: Div, cx: &ViewCx) -> Div {
+        let p = Palette::current(cx);
         let enabled = !self.is_side(cx);
-        let mut content = column()
+        column()
             .w_full()
-            .gap(px(4.))
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<TabDrag>, _, cx| {
                 if e.bounds.contains(&e.event.position)
                     && this
@@ -113,51 +194,8 @@ impl Conversation {
                 if let TabDrag::Sidebar(id) = drag {
                     this.edit_reference(id, None, cx);
                 }
-            }));
-        if !ids.is_empty() {
-            let mut tray = row().flex_wrap().gap(px(4.));
-            for (index, id) in ids.into_iter().enumerate() {
-                let title = self.services.model.read(cx).session(id).map_or_else(
-                    || format!("Unavailable session ({id})"),
-                    |s| s.title.clone(),
-                );
-                let name = format!("reference-{key}-{index}");
-                let target = id.to_owned();
-                let remove = target.clone();
-                let mut chip = row().max_w_full().rounded(px(8.)).bg(p.selected).px(px(4.));
-                if self.services.model.read(cx).session(id).is_some() {
-                    chip = chip.child(
-                        action(
-                            name,
-                            format!("Open session {title}"),
-                            p,
-                            cx,
-                            move |_, _, cx| cx.emit(Event::Open(target.clone())),
-                        )
-                        .flex_shrink(1.)
-                        .child(mark("message-circle", 14., p.muted))
-                        .child(div().truncate().child(title.clone())),
-                    );
-                } else {
-                    chip = chip.child(caption(title.clone(), p).truncate());
-                }
-                tray = tray.child(
-                    chip.child(
-                        icon(
-                            format!("remove-reference-{key}-{index}"),
-                            format!("Remove session reference {title}"),
-                            "x",
-                            p,
-                            cx,
-                            move |this, _, cx| this.edit_reference(&remove, Some(index), cx),
-                        )
-                        .size(px(20.)),
-                    ),
-                );
-            }
-            content = content.child(tray);
-        }
-        content.child(body)
+            }))
+            .child(body)
     }
 }
 

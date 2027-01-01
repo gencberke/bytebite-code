@@ -13,6 +13,20 @@ pub(super) enum Edit {
     },
 }
 
+impl Sidebar {
+    pub(in crate::desktop) fn editing_project(&self) -> bool {
+        self.sidebar_state.edit.is_some()
+    }
+
+    /// The name field of the project that is renamed in its heading.
+    pub(super) fn project_name_field(&self, id: &str) -> Option<&Entity<InputState>> {
+        match self.sidebar_state.edit.as_ref()? {
+            Edit::Rename { project, field, .. } if project.id == id => Some(field),
+            _ => None,
+        }
+    }
+}
+
 fn neighbor<'a>(projects: &'a [Project], current: &Project, up: bool) -> Option<&'a Project> {
     let order = |p: &Project| (p.position, p.id.as_str().cmp(&current.id));
     let current_order = order(current);
@@ -56,19 +70,12 @@ impl Sidebar {
         cx.notify();
     }
 
-    fn rename_project(&mut self, cx: &mut Cx) {
+    pub(super) fn rename_project(&mut self, cx: &mut Cx) {
         let Some(Edit::Rename { project, field, .. }) = &self.sidebar_state.edit else {
             return;
         };
         let name = field.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            self.services
-                .notices
-                .show("Enter a project name.".into(), cx);
-            cx.notify();
-            return;
-        }
-        if name == project.name {
+        if name.is_empty() || name == project.name {
             cx.emit(SidebarEvent::Dismiss);
             return;
         }
@@ -95,14 +102,16 @@ impl Sidebar {
     ) -> Stateful<Div> {
         action(key, label, p, cx, handler)
             .w_full()
-            .h(px(30.))
+            .h(px(28.))
             .px_2()
-            .child(mark(glyph, 15., p.muted))
+            .gap_2()
+            .child(mark(glyph, 16., p.muted))
             .child(label)
     }
 
     pub(in crate::desktop) fn project_menu(&self, project_id: &str, p: Palette, cx: &Cx) -> Div {
-        let menu = panel(p).w(px(292.)).max_h(px(410.));
+        let editing = self.sidebar_state.edit.is_some();
+        let menu = panel(p).w(px(if editing { 420. } else { 208. }));
         let Some(item) = self
             .services
             .model
@@ -186,16 +195,7 @@ impl Sidebar {
                 }
             }
         }
-        let mut menu = menu
-            .child(
-                div()
-                    .px_2()
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate()
-                    .child(item.name.clone()),
-            )
-            .child(caption(item.root.clone(), p).px_2().truncate())
-            .child(separator(p));
+        let mut menu = menu.gap_0().p(px(4.));
         let project = item.clone();
         menu = menu.child(self.project_action(
             "rename-project",
@@ -210,7 +210,8 @@ impl Sidebar {
                 let field =
                     cx.new(|cx| InputState::new(window, cx).default_value(project.name.clone()));
                 let listener = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
+                    let left = matches!(event, InputEvent::Blur) && this.renames_in_row(cx);
+                    if left || matches!(event, InputEvent::PressEnter { .. }) {
                         this.rename_project(cx);
                     }
                 });
@@ -230,7 +231,7 @@ impl Sidebar {
         menu = menu.child(self.project_action(
             "pin-project",
             if item.pinned { "Unpin" } else { "Pin" },
-            if item.pinned { "pin-off" } else { "pin" },
+            if item.pinned { "unpin" } else { "pin" },
             p,
             cx,
             move |this, _, cx| {
@@ -252,6 +253,12 @@ impl Sidebar {
             let Some(other) =
                 neighbor(&self.services.model.read(cx).snapshot.projects, item, up).cloned()
             else {
+                menu = menu.child(
+                    self.project_action(glyph, label, glyph, within_row(p), cx, |_, _, _| {})
+                        .tab_stop(false)
+                        .cursor_default()
+                        .opacity(0.5),
+                );
                 continue;
             };
             let project = item.clone();
@@ -286,8 +293,8 @@ impl Sidebar {
         menu.child(separator(p)).child(
             self.project_action(
                 "remove-project",
-                "Remove from sidebar…",
-                "folder-minus",
+                "Remove…",
+                "trash",
                 p,
                 cx,
                 move |this, _, cx| {

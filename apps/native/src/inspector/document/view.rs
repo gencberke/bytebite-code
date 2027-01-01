@@ -2,7 +2,7 @@
 //! rasters. A parked tab keeps a revision-bound page and offset, not a worker.
 mod text_layer;
 use super::{Frame, LocalWorkspace, Position, Zoom, navigation, selection::Selection};
-use crate::inspector::{Inspector, Screen};
+use crate::inspector::{Inspector, Screen, viewer};
 use gpui::{
     AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
     Subscription, Task, WeakEntity, Window, canvas, div, img, list, prelude::*, px,
@@ -419,9 +419,7 @@ impl Render for View {
             weak.update(cx, |this, cx| this.row(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
-        .flex_1()
-        .min_h_0()
-        .w_full();
+        .size_full();
         div()
             .id("pdf-reader")
             .flex()
@@ -439,7 +437,7 @@ impl Render for View {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, _| this.finish_selection()),
             )
-            .child(pages)
+            .child(viewer::scroll_area(pages, &self.list))
             .child(settle)
     }
 }

@@ -3,7 +3,10 @@ use bytebite_code_contracts::{
     ArchiveBlocker, ArchiveDelegatedTasks, ArchiveWaitState, RunningDelegatedTask,
 };
 use bytebite_code_native::submissions::Submit as _;
-use gpui_component::input::{Input, InputState};
+use gpui_component::{
+    Sizable as _,
+    input::{Input, InputState},
+};
 
 mod deletion;
 mod keys;
@@ -38,8 +41,11 @@ impl Edit {
     fn current(&self, model: &Model) -> bool {
         self.epoch == model.snapshot.epoch
             && model.session(&self.session).is_some_and(|s| {
+                // A title that the provider gives meanwhile does not take the
+                // typed one away.
+                let renames = matches!(self.action, SessionAction::Rename { .. });
                 s.archive.is_none()
-                    && self.title == s.title
+                    && (renames || self.title == s.title)
                     && match &self.action {
                         SessionAction::Delete(d) => {
                             d.path.as_deref() == s.worktree.as_ref().map(|w| w.path.as_str())
@@ -116,6 +122,61 @@ impl Sidebar {
         self.sidebar_state.session_edit.is_some()
     }
 
+    /// The title field of the Session that is renamed.
+    fn session_title_field(&self, id: &str) -> Option<&Entity<InputState>> {
+        let edit = self.sidebar_state.session_edit.as_ref()?;
+        match &edit.action {
+            SessionAction::Rename { field, .. } if edit.session == id => Some(field),
+            _ => None,
+        }
+    }
+
+    pub(in crate::desktop) fn renames_in_row(&self, cx: &App) -> bool {
+        if !self.state(cx).sidebar && !self.state(cx).peeking() {
+            return false;
+        }
+        match &self.state(cx).popover {
+            Some(Popover::Session(id)) => self.session_title_field(id).is_some()
+                && self.sidebar_rows.iter().any(
+                    |row| matches!(row, Row::Session { source: 0, session, .. } if session == id),
+                ),
+            Some(Popover::Project(id)) => self.project_name_field(id).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The field that stands in this Session's row. Without the row, a dialog
+    /// asks for the title.
+    pub(super) fn title_in_row(&self, id: &str, cx: &App) -> Option<&Entity<InputState>> {
+        self.session_title_field(id)
+            .filter(|_| self.renames_in_row(cx))
+    }
+
+    /// The same for the row of a project.
+    pub(super) fn name_in_row(&self, id: &str, cx: &App) -> Option<&Entity<InputState>> {
+        self.project_name_field(id)
+            .filter(|_| self.renames_in_row(cx))
+    }
+
+    /// The field of a title in the sidebar. Leaving it saves.
+    pub(super) fn title_field(field: &Entity<InputState>, label: &'static str, p: Palette) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            // The row under it opens the Session.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Input::new(field)
+                    .aria_label(label)
+                    .with_size(gpui_component::Size::XSmall)
+                    .text_size(px(p.ui_size)),
+            )
+    }
+
+    pub(in crate::desktop) fn save_session_title(&mut self, cx: &mut Cx) {
+        self.submit_session_action(Submit::Rename, cx);
+    }
+
     fn begin_session_action(&mut self, session: &str, action: SessionAction, cx: &mut Cx) {
         let Some(s) = self
             .services
@@ -151,6 +212,16 @@ impl Sidebar {
         let Some(edit) = self.sidebar_state.session_edit.as_ref() else {
             return;
         };
+        if matches!(edit.action, SessionAction::Rename { .. })
+            && !edit.current(self.services.model.read(cx))
+        {
+            self.services.notices.show(
+                "The session changed. Reopen its menu and try again.".into(),
+                cx,
+            );
+            cx.emit(SidebarEvent::Dismiss);
+            return;
+        }
         if edit.pending.is_some()
             || !edit.current(self.services.model.read(cx))
             || !matches!(&self.state(cx).popover,Some(Popover::Session(id)) if id==&edit.session)
@@ -162,13 +233,7 @@ impl Sidebar {
         let command = match (&edit.action, choice) {
             (SessionAction::Rename { field, .. }, Submit::Rename) => {
                 let title = field.read(cx).value().trim().to_owned();
-                if title.is_empty() {
-                    self.sidebar_state.session_edit.as_mut().unwrap().error =
-                        Some("Enter a session title.".into());
-                    cx.notify();
-                    return;
-                }
-                if title == edit.title {
+                if title.is_empty() || title == edit.title {
                     cx.emit(SidebarEvent::Dismiss);
                     return;
                 }
@@ -410,14 +475,20 @@ impl Sidebar {
         }
         body.child(footer)
     }
-    fn rename_session_input(&mut self, target: &str, w: &mut Window, cx: &mut Cx) {
+    pub(in crate::desktop) fn rename_session_input(
+        &mut self,
+        target: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
         let Some(s) = self.services.model.read(cx).session(target) else {
             return;
         };
         let title = s.title.clone();
         let field = cx.new(|cx| InputState::new(w, cx).default_value(title));
         let listener = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            let left = matches!(event, InputEvent::Blur) && this.renames_in_row(cx);
+            if left || matches!(event, InputEvent::PressEnter { .. }) {
                 this.submit_session_action(Submit::Rename, cx);
             }
         });
@@ -427,6 +498,7 @@ impl Sidebar {
         });
         self.unfold_session(target, w, cx);
         self.rebuild_sidebar(cx);
+        self.reveal_row(target);
         self.begin_session_action(
             target,
             SessionAction::Rename {
@@ -528,11 +600,7 @@ impl Sidebar {
             .menu_trigger
             .as_ref()
             .is_some_and(|id| id.starts_with("tab-actions-"));
-        let menu_width = if from_tab {
-            (214. * p.ui_size / 14.).max(208.)
-        } else {
-            244.
-        };
+        let menu_width = (214. * p.ui_size / 14.).max(208.);
         let mut menu = panel(p)
             .w(px(menu_width))
             .gap_0()
@@ -543,6 +611,19 @@ impl Sidebar {
         };
         let pinned = s.pinned;
         let unread = s.unread;
+        if self.state(cx).menu_trigger.is_none() {
+            // At the pointer, the menu names what it acts on.
+            menu = menu
+                .child(
+                    caption(s.title.clone(), p)
+                        .font_weight(FontWeight::MEDIUM)
+                        .px_2()
+                        .pt(px(6.))
+                        .pb(px(4.))
+                        .truncate(),
+                )
+                .child(separator(p));
+        }
 
         let folder = s.project_id.is_none().then(|| s.workspace.clone());
         let thread = s.provider_conversation_reference.clone();
@@ -649,7 +730,7 @@ impl Sidebar {
                 menu_item(
                     "open-tab",
                     "Open in new tab",
-                    "panels-top-left",
+                    "chat",
                     p,
                     cx,
                     move |_, _, cx| {
@@ -722,7 +803,7 @@ impl Sidebar {
                         session
                     ),
                     "Cancel archive",
-                    "archive-restore",
+                    "archive",
                     p,
                     cx,
                     cancel,

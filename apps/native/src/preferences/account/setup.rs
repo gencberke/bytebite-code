@@ -33,7 +33,7 @@ fn google_available(reply: &Reply, requested: &str, current: Option<&str>) -> bo
     matches!(reply, Reply::GoogleStatus { enabled: true }) && current == Some(requested)
 }
 
-fn allowed(status: &Status) -> bool {
+pub(super) fn allowed(status: &Status) -> bool {
     status.host.host_id.is_some() && !matches!(status.host.mode, Mode::Off)
 }
 
@@ -150,6 +150,60 @@ impl Preferences {
         )
     }
 
+    /// First run shows only what the stage asks for. The step's heading names it.
+    pub(super) fn step_card(
+        &self,
+        status: &Status,
+        stage: Option<Stage>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let card = self.card(cx).p_4();
+        match stage {
+            Some(Stage::Name) => card.child(self.name_computer(cx)),
+            Some(Stage::Add) if allowed(status) => card.child(self.add_device(status, cx)),
+            _ => {
+                let p = Palette::current(cx);
+                let username = status
+                    .client
+                    .username
+                    .as_ref()
+                    .or(status.host.username.as_ref());
+                card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            crate::preferences::dialog::glyph("laptop")
+                                .size(px(16.))
+                                .text_color(p.muted)
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(computer_name(status).to_owned()),
+                        )
+                        .child(
+                            crate::preferences::dialog::glyph("check-circle")
+                                .size(px(14.))
+                                .text_color(p.success)
+                                .flex_shrink_0(),
+                        )
+                        .child(self.note(
+                            username.map_or_else(
+                                || "Signed in".to_owned(),
+                                |name| format!("Signed in as {name}"),
+                            ),
+                            cx,
+                        )),
+                )
+            }
+        }
+    }
+
     pub(super) fn setup(&self, status: &Status, stage: Stage, cx: &Context<Self>) -> Div {
         let username = if stage != Stage::SignIn {
             status
@@ -234,7 +288,6 @@ impl Preferences {
                 "Allow connections to this computer",
                 a.setup_allow,
             )
-            .small()
             .disabled(busy)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
                 this.account.setup_allow = *on;

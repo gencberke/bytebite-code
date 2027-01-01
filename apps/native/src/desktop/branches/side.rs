@@ -19,6 +19,22 @@ pub(super) struct Cards {
     retired: HashSet<String>,
 }
 
+/// What kept a message of the chat from being sent.
+fn failure(
+    key: TabId,
+    error: impl Into<SharedString>,
+    actions: Vec<Stateful<Div>>,
+    p: Palette,
+) -> Stateful<Div> {
+    let said = notices::Said {
+        body: Some(error.into().into_any_element()),
+        actions,
+        details: None,
+    };
+    let id = format!("side-failure-{key}");
+    notices::toned(id, notices::Tone::Error, "Side chat", said, p)
+}
+
 impl Desktop {
     pub(in crate::desktop) fn composing_initial_side(&self, cx: &Cx) -> bool {
         self.branches
@@ -165,94 +181,120 @@ impl Desktop {
         !allowed
     }
 
+    /// The message frame that both of Side chat's fields stand in.
+    fn side_frame(
+        &self,
+        key: TabId,
+        rows: Vec<AnyElement>,
+        field: Textarea,
+        in_use: bool,
+        send: Stateful<Div>,
+        cx: &App,
+    ) -> Div {
+        let p = Palette::current(cx);
+        let body = composer::composer_frame(cx)
+            .children(composer::above_field(rows))
+            .child(
+                composer::field_frame(p)
+                    .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                    .child(field.aria_label("Side chat message")),
+            )
+            .child(self.side_settings(key, p, cx).child(send));
+        composer::lifted(in_use, body, p, cx)
+    }
+
+    /// Whether Send in a Side chat would reach the engine.
+    fn side_ready(&self, key: TabId, cx: &App) -> bool {
+        let (Some(chat), Some(tab)) = (self.summary(key, cx), self.tab(key, cx)) else {
+            return false;
+        };
+        let parent = chat.side_chat_parent_id.as_deref().unwrap_or_default();
+        let configuration = &self.submissions.read(cx).configuration;
+        tab.editor.loaded()
+            && tab.refusal(cx).is_none()
+            && configuration.blocked(Some(parent)).is_none()
+            && !self.closing_side(&chat.id)
+            && self.branches.pending(parent, false).is_none()
+            && tab.sending.is_none()
+            && !tab.uncertain
+            && can_follow_up(chat, &tab.draft)
+            && !tab.draft.outgoing_text().trim().is_empty()
+    }
+
     pub(in crate::desktop) fn side_composer(
         &self,
         key: TabId,
+        tray: Option<AnyElement>,
         p: Palette,
         cx: &mut Cx,
-    ) -> Option<Div> {
+    ) -> Div {
         let recovery = self.tabs[&key].update(cx, |tab, cx| {
             (!tab.editor.loaded()).then(|| tab.draft_recovery(p, cx))
         });
-        let chat = self.summary(key, cx)?;
-        let parent = chat.side_chat_parent_id.as_deref()?;
+        let mut status = column().w_full().gap(px(6.));
+        let Some(chat) = self.summary(key, cx) else {
+            return status;
+        };
+        let parent = chat.side_chat_parent_id.as_deref().unwrap_or_default();
         let pending = self.branches.pending(parent, false).is_some();
         let tab = self.tabs[&key].read(cx);
-        let mut body = panel(p).w_full().p(px(10.)).gap(px(6.));
         if chat.side_chat_expires_at_ms.is_some() {
-            return Some(body.child(caption(
-                "Side chat closed. Undo from the main session before it expires.",
-                p,
-            )));
-        }
-        if let Some(error) = &tab.fault {
-            body = body.child(caption(error.clone(), p).text_color(p.danger));
-        }
-        body = body.children(recovery);
-        for (index, comment) in tab.draft.comments.iter().enumerate() {
-            let expected = comment.clone();
-            let label = match comment {
-                edits::ReviewComment::Reply { quote, .. } => quote,
-                edits::ReviewComment::Diff { label, .. } => label,
-            };
-            body = body.child(
-                row()
-                    .child(caption(label.clone(), p).truncate().flex_1())
-                    .child(icon(
-                        format!("side-quote-{key}-{index}"),
-                        "Remove comment",
-                        "x",
-                        p,
-                        cx,
-                        move |this, _, cx| {
-                            if this.active_conversation(key, cx)
-                                && let Some(tab) = this.tab(key, cx)
-                                && !tab.uncertain
-                                && tab.sending.is_none()
-                                && tab.draft.comments.get(index) == Some(&expected)
-                            {
-                                this.tabs[&key].as_mut(cx).draft.comments.remove(index);
-                                cx.notify();
-                            }
-                        },
-                    )),
+            return status.child(
+                caption(
+                    "Side chat closed. Undo from the main session before it expires.",
+                    p,
+                )
+                .px(px(8.)),
             );
         }
+        if let Some(error) = &tab.fault {
+            status = status.child(failure(key, error.clone(), vec![], p));
+        }
+        status = status.children(recovery);
         let closing = self.closing_side(&chat.id);
-        body = body.child(
-            div()
-                .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-                .child(
-                    Textarea::new(&tab.input)
-                        .disabled(
-                            !tab.editor.loaded()
-                                || closing
-                                || pending
-                                || tab.uncertain
-                                || tab.sending.is_some(),
-                        )
-                        .aria_label("Side chat message")
-                        .appearance(false)
-                        .bordered(false),
-                ),
-        );
-        let mut controls = row().gap(px(5.)).flex_wrap().child(fill());
-        if closing {
-            return Some(body.child(self.close_controls(key, p, cx)));
+        let fixed = closing || tab.uncertain || tab.sending.is_some();
+        let mut quotes = vec![];
+        for (index, comment) in tab.draft.comments.iter().enumerate() {
+            let expected = comment.clone();
+            quotes.push(
+                composer::pill(p)
+                    .child(conversation::quote::comment_face(comment, p))
+                    .when(!fixed, |pill| {
+                        pill.pr(px(4.)).child(composer::pill_cross(
+                            format!("side-quote-{key}-{index}"),
+                            format!("Remove quote {}", index + 1),
+                            "Remove quote",
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                if this.active_conversation(key, cx)
+                                    && let Some(tab) = this.tab(key, cx)
+                                    && !tab.uncertain
+                                    && tab.sending.is_none()
+                                    && tab.draft.comments.get(index) == Some(&expected)
+                                {
+                                    this.tabs[&key].as_mut(cx).draft.comments.remove(index);
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                    }),
+            );
         }
         let block = self
             .submissions
             .read(cx)
             .configuration
             .blocked(Some(parent));
-        if let Some(reason) = block {
-            controls = controls.child(caption(reason, p));
+        let refusal = tab.refusal(cx);
+        if closing {
+            status = status.child(self.close_controls(key, p, cx).px(px(8.)));
+        } else if let Some(reason) = block {
+            status = status.child(caption(reason, p).px(px(8.)));
         } else if tab.checking_delivery {
-            controls = controls.child(caption("Checking delivery…", p));
-        } else if tab.sending.is_some() {
-            controls = controls.child(caption("Sending…", p));
-        } else if tab.uncertain {
-            controls = controls.child(button(
+            status = status.child(caption("Checking delivery…", p).px(px(8.)));
+        } else if tab.uncertain && tab.sending.is_none() {
+            let check = button(
                 format!("side-retry-{key}"),
                 "Check send",
                 p,
@@ -263,29 +305,47 @@ impl Desktop {
                         this.focus_conversation(key, w, cx);
                     }
                 },
-            ));
+            );
+            let actions = vec![notices::outlined(check, p)];
+            let error = "The earlier delivery is unconfirmed.";
+            status = status.child(failure(key, error, actions, p));
+        } else if let Some(reason) = refusal.clone() {
+            status = status.child(caption(reason, p).px(px(8.)));
         }
-        let active = self.tabs[&key].read(cx).side_stop_turn(cx);
-        if active.is_some_and(|turn| {
+        let drafted = !tab.draft.outgoing_text().trim().is_empty();
+        let active = tab.side_stop_turn(cx);
+        let stopping = active.is_some_and(|turn| {
             self.submissions
                 .read(cx)
                 .stops
                 .stopping_turn_id(&turn.session_id, turn)
                 .is_some()
-        }) {
-            controls = controls.child(caption("Stopping…", p));
-        } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
-            if let Some(hint) = tab.offline_stop_hint(p, cx) {
-                body = body.child(hint);
-            }
-            let turn = turn.id.clone();
-            controls = controls.child(button(
-                format!("side-stop-{key}"),
-                "Stop",
+        });
+        let send = if stopping {
+            composer::round_button(
+                format!("side-stopping-{key}"),
+                "Stopping…",
+                "clock",
+                false,
                 p,
                 cx,
-                move |this, _, cx| {
-                    if this.active_conversation(key, cx)
+                |_: &mut Self, _, _| {},
+            )
+        } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
+            if !closing && let Some(hint) = tab.offline_stop_hint(p, cx) {
+                status = status.child(hint.px(px(8.)));
+            }
+            let turn = turn.id.clone();
+            composer::round_button(
+                format!("side-stop-{key}"),
+                "Stop the agent",
+                "stop",
+                !closing,
+                p,
+                cx,
+                move |this: &mut Self, _, cx| {
+                    if !closing
+                        && this.active_conversation(key, cx)
                         && this
                             .tab(key, cx)
                             .and_then(|tab| tab.side_stop_turn(cx))
@@ -294,41 +354,84 @@ impl Desktop {
                         this.stop_turn(key, &turn, cx);
                     }
                 },
-            ));
-        } else if chat.latest_turn_status == TurnStatus::Working {
-            controls = controls.child(button(
-                format!("side-control-{key}"),
-                "Check stop status",
-                p,
-                cx,
-                move |this, w, cx| {
-                    if this.active_conversation(key, cx) {
-                        this.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(w, cx));
-                    }
-                },
-            ));
-        } else if tab.editor.loaded()
-            && !pending
-            && block.is_none()
-            && tab.sending.is_none()
-            && !tab.uncertain
-            && can_follow_up(chat, &tab.draft)
-            && !tab.draft.outgoing_text().trim().is_empty()
-        {
-            controls = controls.child(
-                button(
-                    format!("side-send-{key}"),
-                    "Send",
+            )
+            .when(drafted, |stop| {
+                stop.tooltip(|w, cx| {
+                    bytebite_code_native::tooltip::Tooltip::new(
+                        "Wait for the answer or stop it to send this.",
+                    )
+                    .build(w, cx)
+                })
+            })
+        } else {
+            let unread = chat.latest_turn_status == TurnStatus::Working;
+            if unread && !closing {
+                status = status.child(row().px(px(8.)).child(button(
+                    format!("side-control-{key}"),
+                    "Check stop status",
                     p,
                     cx,
-                    move |this, w, cx| this.submit(key, false, w, cx),
-                )
-                .bg(p.accent)
-                .text_color(p.accent_text),
-            );
-        }
-        Some(body.child(self.side_settings(key, p, cx)).child(controls))
+                    move |this, w, cx| {
+                        if this.active_conversation(key, cx) {
+                            this.tabs[&key].update(cx, |tab, cx| tab.read_fallback_control(w, cx));
+                        }
+                    },
+                )));
+            }
+            let ready = self.side_ready(key, cx);
+            let reason = if tab.uncertain && tab.sending.is_none() {
+                Some("Check the previous send first.".to_owned())
+            } else if chat.latest_turn_status.is_active() {
+                Some("Waiting for Side chat.".to_owned())
+            } else {
+                block.map(str::to_owned).or(refusal)
+            };
+            let sending = tab.sending.is_some();
+            composer::round_button(
+                format!("side-send-{key}"),
+                if sending { "Sending…" } else { "Send" },
+                if sending { "clock" } else { "arrow-up" },
+                ready,
+                p,
+                cx,
+                move |this: &mut Self, w, cx| {
+                    if ready {
+                        this.submit(key, false, w, cx)
+                    }
+                },
+            )
+            .when_some(reason, |send, reason| {
+                send.tooltip(move |w, cx| {
+                    bytebite_code_native::tooltip::Tooltip::new(reason.clone()).build(w, cx)
+                })
+            })
+        };
+        let field = composer::field_text(&tab.input, p, cx).disabled(
+            !tab.editor.loaded() || closing || pending || tab.uncertain || tab.sending.is_some(),
+        );
+        let card = self.side_frame(key, quote_row(quotes), field, tab.in_use, send, cx);
+        status.children(tray).child(card)
     }
+}
+
+fn quote_row(quotes: Vec<Div>) -> Vec<AnyElement> {
+    if quotes.is_empty() {
+        return vec![];
+    }
+    vec![
+        row()
+            .id("side-quotes")
+            .role(Role::List)
+            .aria_label("Review comments")
+            .max_h(px(128.))
+            .overflow_y_scroll()
+            .flex_wrap()
+            .gap(px(6.))
+            .px(px(8.))
+            .pt(px(6.))
+            .children(quotes)
+            .into_any_element(),
+    ]
 }
 
 impl Desktop {
@@ -793,5 +896,54 @@ mod tests {
         row.queue.paused = false;
         row.side_chat_expires_at_ms = Some(10.);
         assert!(!can_follow_up(&row, &draft));
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod window {
+    use super::super::super::test_window::{Shown, on_a_window};
+    use serde_json::{Value, json};
+
+    fn chat(extra: Value) -> Value {
+        let mut session = json!({
+            "id":"one","title":"One","workspace":"/test","provider":"codex",
+            "providerInstance":"codex","createdAtMs":1,"lastActivityAtMs":2,
+            "latestTurnStatus":"completed","pendingRequests":0,
+            "latestModelSelection":{"provider":"codex","model":"test"},
+            "sideChatParentId":"main","providerConversationReference":"thread"
+        });
+        let fields = extra.as_object().unwrap().clone();
+        session.as_object_mut().unwrap().extend(fields);
+        json!({"kind":"sessionChanged","session":session})
+    }
+
+    #[test]
+    fn a_side_chat_that_cannot_send_never_offers_it() {
+        let name = "desktop::branches::side::window::a_side_chat_that_cannot_send_never_offers_it";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.event(chat(json!({})));
+            shown.act(|this, _, cx| {
+                let key = this.state(cx).active;
+                this.tabs[&key].update(cx, |tab, _| tab.draft.text = "Why?".into());
+            });
+            let ready = |shown: &mut Shown| {
+                shown.read(|this, cx| {
+                    let key = this.state(cx).active;
+                    let refusal = this.tabs[&key].read(cx).refusal(cx);
+                    (this.side_ready(key, cx), refusal)
+                })
+            };
+            let connect = |shown: &mut Shown, online: bool| {
+                shown.act(|this, _, cx| this.submissions.update(cx, |sub, _| sub.online = online));
+            };
+            assert_eq!(ready(shown), (true, None));
+            connect(shown, false);
+            let reason = Some("Connecting to the engine…".to_owned());
+            assert_eq!(ready(shown), (false, reason));
+            connect(shown, true);
+            shown.event(chat(json!({"continuationUnavailableReason":"It ended."})));
+            assert_eq!(ready(shown), (false, Some("It ended.".to_owned())));
+        });
     }
 }

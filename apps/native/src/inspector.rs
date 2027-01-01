@@ -9,16 +9,22 @@ mod editor;
 pub use editor::{EditorAttempt, EditorOrigin, EditorStatus};
 mod files;
 mod html;
+mod names;
 pub use html::{HtmlFile, HtmlFrame};
 mod picture;
 mod refresh;
 mod render;
 mod session;
-pub use session::agents::AgentChanges;
+pub use session::{agents::AgentChanges, marks};
+mod shared;
 mod tabs;
+mod viewer;
 mod wrapping;
+pub use changes::change_counts;
+pub use tabs::ChangeSummary;
 pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
 
+use crate::message::syntax::Token;
 use crate::theme::Palette;
 use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
 use bytebite_code_native_client::delivery::ReviewComment;
@@ -101,7 +107,6 @@ enum Action {
     Open(Location),
     Folder { path: String, expanded: bool },
     More(files::More),
-    Session(String),
     Copy,
     Task(session::TaskAction),
 }
@@ -115,10 +120,12 @@ enum Style {
     File,
     Folder,
     Agent,
-    Tool,
     Code,
     Deleted,
 }
+
+/// The longest row in bytes.
+const MAX_ROW: usize = 4096;
 
 #[derive(Default)]
 struct Row {
@@ -128,6 +135,10 @@ struct Row {
     action: Option<Action>,
     depth: usize,
     cells: Option<Vec<String>>,
+    /// Git leaves this entry of the tree out.
+    ignored: bool,
+    /// Code colors within `text`, ordered and apart.
+    tokens: Box<[(std::ops::Range<usize>, Token)]>,
 }
 
 impl Row {
@@ -155,6 +166,7 @@ struct Page {
     task_header: Option<session::Header>,
     child_history: Option<session::ChildHistory>,
     agent_changes: AgentChanges,
+    agents: Option<session::list::Agents>,
     title: String,
     subtitle: String,
     rows: Vec<Row>,
@@ -163,7 +175,6 @@ struct Page {
     image: Option<picture::Picture>,
     raster: Option<document::Frame>,
     image_size: (u32, u32),
-    zoom: u8,
     document: Option<document::Position>,
     office: document::office::Content,
     binding: Option<String>,
@@ -182,7 +193,6 @@ struct Page {
     deleted: bool,
     audio: bool,
     highlight: Option<std::ops::Range<usize>>,
-    file: Option<String>,
     previous: Option<u32>,
     next: Option<u32>,
 }
@@ -198,7 +208,7 @@ impl Page {
     // Never ask the text shaper to lay out a megabyte-long source line.
     fn source_line(&mut self, mut line: &str, mut number: String) {
         loop {
-            let mut end = line.len().min(4096);
+            let mut end = line.len().min(MAX_ROW);
             while !line.is_char_boundary(end) {
                 end -= 1
             }
@@ -237,6 +247,8 @@ struct Screen {
     reveal: bool,
     source_anchor: Option<u32>,
     video: Option<html::Bookmark>,
+    agents_scroll: gpui::ScrollHandle,
+    expanded_agent: Option<String>,
 }
 
 impl Screen {
@@ -289,6 +301,8 @@ impl Screen {
             reveal: false,
             source_anchor: None,
             video: None,
+            agents_scroll: Default::default(),
+            expanded_agent: None,
         }
     }
 }
@@ -302,10 +316,14 @@ struct Selection {
 
 pub struct Inspector {
     engine: LocalWorkspace,
+    shared: shared::Shared,
+    agent_clock: Option<Task<()>>,
     media: Entity<crate::media::Media>,
     measured_code_size: f32,
     #[cfg(feature = "driver")]
     pub renders: u64,
+    /// The empty part of the header, which moves the window.
+    pub blank_header: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     session: Option<Selection>,
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
@@ -322,6 +340,7 @@ pub struct Inspector {
     slide_task: Option<(usize, Task<()>)>,
     document_number: Option<document::navigation::Number>,
     document_expanded: bool,
+    picture_view: Option<Entity<crate::media::viewer::PictureView>>,
     preview_focus: gpui::FocusHandle,
     expand_button: gpui::FocusHandle,
     tasks: session::Watch,
@@ -390,10 +409,11 @@ impl Inspector {
         };
         // Inspect actual actionable links without deduplication or a second history read.
         let child_links = (kind == "session" && !self.loading && self.error.is_none()).then(|| {
-            page.rows
+            page.agents
                 .iter()
-                .filter_map(|row| match &row.action {
-                    Some(Action::Open(Location::Detail(session::Detail::Child(target, _)))) => {
+                .flat_map(|agents| &agents.entries)
+                .filter_map(|entry| match &entry.target {
+                    Some(session::Detail::Child(target, _)) => {
                         Some((&target.session, &target.task, &target.item))
                     }
                     _ => None,
@@ -420,7 +440,7 @@ impl Inspector {
                 row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
-            "zoom":page.zoom, "document_percent":self.document_index().map(|_|self.screen.document_zoom.percent()),
+            "document_percent":self.document_index().map(|_|self.screen.document_zoom.percent()),
             "file_match":self.driver_file_match(), "file_wrap": self.screen.wrap,
             "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
             "file_first_line":if kind == "file" && !self.loading && self.error.is_none() {
@@ -460,10 +480,13 @@ impl Inspector {
         .detach();
         Self {
             engine,
+            shared: Default::default(),
+            agent_clock: None,
             media,
             measured_code_size: 0.,
             #[cfg(feature = "driver")]
             renders: 0,
+            blank_header: Default::default(),
             session: None,
             tabs: Default::default(),
             file_search: None,
@@ -480,6 +503,7 @@ impl Inspector {
             slide_task: None,
             document_number: None,
             document_expanded: false,
+            picture_view: None,
             preview_focus: cx.focus_handle(),
             expand_button: cx.focus_handle().tab_stop(true),
             tasks: Default::default(),
@@ -555,6 +579,7 @@ impl Inspector {
             status: session.latest_turn_status,
         });
         if switching || !self.visible {
+            self.share(model, cx);
             self.restore_saved(saved, session);
             self.visible = true;
             self.resume_panel(window, cx);
@@ -654,6 +679,7 @@ impl Inspector {
         self.slide_task = None;
         self.document_number = None;
         self.document_expanded = false;
+        self.picture_view = None;
         self.tasks.cancel_read();
         self.loading = false;
         self.copied = None;
@@ -669,7 +695,11 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         use bytebite_code_contracts::EngineUpdate::*;
-        if !self.visible || self.side_selected() {
+        if !self.visible {
+            return;
+        }
+        self.shared_updates(events, cx);
+        if self.side_selected() {
             return;
         }
         // Nobody sees a hidden panel. These two read everything on a return,
@@ -685,9 +715,19 @@ impl Inspector {
             if shown
                 && let Some(parent) = &self.session
                 && self.error.is_none()
-                && self.screen.page.agent_changes.changed(&parent.id, events)
             {
-                self.refresh_visible(window, cx);
+                let parent = parent.id.clone();
+                let page = &mut self.screen.page;
+                let listed = page.agent_changes.changed(&parent, events);
+                let (changed, read) = page
+                    .agents
+                    .as_mut()
+                    .map_or((false, false), |agents| agents.apply(&parent, events));
+                if listed || read {
+                    self.refresh_visible(window, cx);
+                } else if changed {
+                    cx.notify();
+                }
             }
             return;
         }
@@ -802,6 +842,17 @@ impl Inspector {
             }
             self.open(Location::Detail(detail), window, cx);
         }
+    }
+
+    /// The subagent whose page this panel shows now, and its Session.
+    pub fn shown_child(&self) -> Option<(&str, &str)> {
+        let session = self.session.as_ref().filter(|_| self.visible)?;
+        let item = match &self.screen.location {
+            Location::Detail(session::Detail::Child(child, _)) => &child.item,
+            Location::Detail(session::Detail::Agent { item, .. }) => item,
+            _ => return None,
+        };
+        Some((&session.id, item))
     }
 
     pub fn show_subagents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1005,9 +1056,6 @@ impl Inspector {
                 files::Status::Unknown
             };
         }
-        if page.image.is_some() {
-            page.zoom = self.screen.page.zoom;
-        }
         if page.markdown.is_some() {
             page.preview_markdown = self.screen.page.preview_markdown;
         }
@@ -1172,7 +1220,6 @@ impl Inspector {
         match action {
             Action::Task(action) => self.task_action(action, window, cx),
             Action::Open(location) => self.open(location, window, cx),
-            Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
             Action::Copy => crate::clipboard::write(row.text.clone(), cx),
             Action::Folder { path, expanded } => self.folder(index, path, expanded, window, cx),
             Action::More(more) => self.load_more(index, more, window, cx),

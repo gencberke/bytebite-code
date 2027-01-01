@@ -1,31 +1,30 @@
+use super::viewer::{PictureView, Source};
 use super::*;
-use gpui::{MouseButton, ObjectFit, Pixels, Point, Role, StyledImage, img, px, relative};
+use gpui::Role;
 use gpui_base::FocusTrapElement;
-use gpui_component::{
-    IconName, Sizable,
-    button::{Button, ButtonVariants},
-};
 
 pub(super) struct Selection {
     pub path: String,
     original: String,
     opener: gpui::WeakEntity<gpui::FocusHandle>,
-    zoom: f32,
-    x: f32,
-    y: f32,
-    drag: Option<Point<Pixels>>,
+    view: Entity<PictureView>,
 }
 
 impl Selection {
-    pub fn new(path: String, opener: gpui::WeakEntity<gpui::FocusHandle>) -> Self {
+    pub fn new(
+        path: String,
+        opener: gpui::WeakEntity<gpui::FocusHandle>,
+        cx: &mut Context<Media>,
+    ) -> Self {
+        let media = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = media.update(cx, |media, cx| media.key("escape", window, cx));
+        };
         Self {
             original: path.clone(),
             path,
             opener,
-            zoom: 1.,
-            x: 0.,
-            y: 0.,
-            drag: None,
+            view: cx.new(|_| PictureView::new(close)),
         }
     }
 
@@ -33,52 +32,6 @@ impl Selection {
     pub(super) fn keeps(&self, path: &str) -> bool {
         path == self.path || path == self.original
     }
-
-    fn select(&mut self, path: String) {
-        self.path = path;
-        self.scale(0.);
-        self.drag = None;
-    }
-
-    fn clamp(&mut self, window: &Window) {
-        let bounds = window.viewport_size();
-        let dx = (bounds.width.as_f32() - 40.).max(0.) * (self.zoom - 1.) / 2.;
-        let dy = (bounds.height.as_f32() - 120.).max(0.) * (self.zoom - 1.) / 2.;
-        self.x = self.x.clamp(-dx, dx);
-        self.y = self.y.clamp(-dy, dy);
-    }
-
-    fn scale(&mut self, factor: f32) {
-        let next = (self.zoom * factor).clamp(1., 8.);
-        if next == 1. {
-            self.x = 0.;
-            self.y = 0.;
-        } else {
-            let ratio = (next - 1.) / (self.zoom - 1.).max(0.001);
-            self.x *= ratio;
-            self.y *= ratio;
-        }
-        self.zoom = next;
-    }
-}
-
-fn action(
-    id: &'static str,
-    icon: IconName,
-    tip: &'static str,
-    key: &'static str,
-    cx: &Context<Media>,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .icon(icon)
-        .tooltip(tip)
-        .accessibility_label(tip)
-        .on_click(cx.listener(move |view, _, window, cx| {
-            cx.stop_propagation();
-            view.key(key, window, cx);
-        }))
 }
 
 impl Media {
@@ -135,20 +88,18 @@ impl Media {
                     };
                     let path = available[next].clone();
                     if let Some(selection) = self.selection.as_mut() {
-                        selection.select(path);
+                        selection.path = path;
+                        selection.view.update(cx, |view, cx| view.turn(cx));
                     }
                 }
             }
-            "+" | "=" | "-" | "0" => {
-                if let Some(selection) = self.selection.as_mut() {
-                    selection.scale(match key {
-                        "-" => 0.8,
-                        "0" => 0.,
-                        _ => 1.25,
-                    });
-                }
+            _ => {
+                let view = self.selection.as_ref().map(|s| s.view.clone());
+                view.inspect(|view| {
+                    view.update(cx, |view, cx| view.key(key, window, cx));
+                });
+                return;
             }
-            _ => return,
         }
         cx.notify();
     }
@@ -174,186 +125,30 @@ impl Media {
             .is_some_and(|s| self.pictures.contains_key(&s.path))
     }
 
-    /// Append last in the same root as the timeline so the gallery occludes
-    /// pointer events for controls behind it.
-    pub fn gallery(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Append last in the window, so the picture occludes what is behind it.
+    pub fn gallery(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let selected = self.selection.as_ref()?;
         let picture = self.pictures.get(&selected.path)?;
-        let available = self.available();
-        let index = available.iter().position(|path| **path == selected.path);
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .gap_2()
-            .min_w_0()
-            .px_3()
-            .py_2()
-            .bg(p.panel);
-        if available.len() > 1
-            && let Some(index) = index
-        {
-            bar = bar
-                .child(action(
-                    "previous-image",
-                    IconName::ChevronLeft,
-                    "Previous image",
-                    "left",
-                    cx,
-                ))
-                .child(format!("{} / {}", index + 1, available.len()))
-                .child(action(
-                    "next-image",
-                    IconName::ChevronRight,
-                    "Next image",
-                    "right",
-                    cx,
-                ));
+        let file = selected.path.rsplit('/').next().unwrap_or(&selected.path);
+        let label = self.labels.get(&selected.path).map(String::as_str);
+        let title = label.unwrap_or(file).to_owned();
+        let mut detail = format!("{file} · {} × {}", picture.width, picture.height);
+        if picture.animated {
+            detail.push_str(" · Still frame");
         }
-        bar = bar
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(selected.path.clone()),
-            )
-            .child(action("zoom-out", IconName::Minus, "Zoom out", "-", cx))
-            .child(
-                Button::new("fit-image")
-                    .small()
-                    .ghost()
-                    .label(format!("{:.0}%", selected.zoom * 100.))
-                    .tooltip("Fit image")
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.key("0", window, cx);
-                    })),
-            )
-            .child(action("zoom-in", IconName::Plus, "Zoom in", "+", cx))
-            .child(action(
-                "close-gallery",
-                IconName::Close,
-                "Close gallery",
-                "escape",
-                cx,
-            ));
-        let image = div()
-            .relative()
-            .size_full()
-            .left(px(selected.x))
-            .top(px(selected.y))
-            .child(
-                img(picture.data.clone())
-                    .absolute()
-                    .left(relative((1. - selected.zoom) / 2.))
-                    .top(relative((1. - selected.zoom) / 2.))
-                    .w(relative(selected.zoom))
-                    .h(relative(selected.zoom))
-                    .object_fit(ObjectFit::Contain),
-            );
-        let viewer = div()
-            .id("media-viewport")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_hidden()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(selection) = view.selection.as_mut() {
-                        if event.click_count == 2 {
-                            selection.scale(if selection.zoom > 1. { 0. } else { 2. });
-                            cx.notify();
-                        }
-                        selection.drag = Some(event.position);
-                    }
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(|view, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.dragging()
-                        && let Some(selection) = view.selection.as_mut()
-                        && let Some(last) = selection.drag.replace(event.position)
-                        && selection.zoom > 1.
-                    {
-                        selection.x += (event.position.x - last.x).as_f32();
-                        selection.y += (event.position.y - last.y).as_f32();
-                        selection.clamp(window);
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, _, _, _| {
-                    if let Some(selection) = view.selection.as_mut() {
-                        selection.drag = None;
-                    }
-                }),
-            )
-            .on_pinch(cx.listener(|view, event: &gpui::PinchEvent, window, cx| {
-                cx.stop_propagation();
-                if let Some(selection) = view.selection.as_mut() {
-                    selection.scale(1. + event.delta);
-                    selection.clamp(window);
-                    cx.notify();
-                }
-            }))
-            .on_scroll(cx.listener(|view, event: &gpui::ScrollEvent, window, cx| {
-                cx.stop_propagation();
-                if let Some(selection) = view.selection.as_mut() {
-                    let delta = event.delta.pixel_delta(px(18.));
-                    if event.modifiers.control {
-                        selection.scale((delta.y.as_f32() * 0.01).exp());
-                    } else {
-                        selection.x += delta.x.as_f32();
-                        selection.y += delta.y.as_f32();
-                    }
-                    selection.clamp(window);
-                    cx.notify();
-                }
-            }))
-            .child(image);
-        let detail = format!(
-            "{} × {}{}",
-            picture.width,
-            picture.height,
-            if picture.animated {
-                " · Still frame"
-            } else {
-                ""
-            }
-        );
+        let source = Source::Still(picture.data.clone());
+        selected
+            .view
+            .update(cx, |view, _| view.show(source, title, detail));
         Some(
             div()
                 .id("chat-gallery")
                 .tab_group()
                 .role(Role::Dialog)
-                .aria_label("Image gallery")
+                .aria_label("Image preview")
                 .absolute()
                 .inset_0()
-                .occlude()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .bg(p.background.opacity(0.98))
-                .text_color(p.foreground)
-                .text_size(px(p.ui_size))
-                .child(bar)
-                .child(viewer)
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .gap_3()
-                        .py_2()
-                        .px_3()
-                        .child(div().text_color(p.muted).child(detail))
-                        .child(self.link(&selected.path, "Open file", p, cx)),
-                )
+                .child(selected.view.clone())
                 .focus_trap("chat-gallery", &self.gallery_focus)
                 .into_any_element(),
         )

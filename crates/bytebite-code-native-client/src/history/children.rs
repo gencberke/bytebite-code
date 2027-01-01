@@ -1,6 +1,6 @@
 //! Session-wide child identities survive transcript paging. Keep only the
 //! identity and bounded line excerpts, never full message or output bodies.
-use super::{History, HistoryItem, HistoryWindow, LocalWorkspace};
+use super::{History, HistoryItem, HistoryWindow, LocalWorkspace, child_words};
 use bytebite_code_contracts::{BackgroundTaskKind, ItemKind, SubagentOrigin, SubagentState};
 use std::collections::HashMap;
 
@@ -8,6 +8,11 @@ const CAPACITY: usize = 500;
 
 pub struct Child {
     pub title: String,
+    /// What its provider calls its kind. A delegated child has its title only.
+    pub role: Option<String>,
+    pub background: bool,
+    pub started_at_ms: f64,
+    pub ended_at_ms: Option<f64>,
     pub provider: Option<String>,
     pub preview: String,
     pub state: SubagentState,
@@ -134,10 +139,10 @@ impl Children {
                 || row.delegated.as_deref() != delegated
                 || row.task != agent.task_id;
         }
-        let preview = match agent.state {
-            SubagentState::Running => agent.last_message.as_ref(),
-            SubagentState::Failed => agent.failure.as_ref(),
-            _ => agent.result.as_ref().or(agent.last_message.as_ref()),
+        let own = agent.origin != Some(SubagentOrigin::Delegated);
+        let title = match own {
+            true => child_words::title(&agent.title, agent.brief.as_deref()),
+            false => agent.title.clone(),
         };
         self.rows.insert(
             item.id.clone(),
@@ -148,9 +153,15 @@ impl Children {
                 delegated: delegated.map(str::to_owned),
                 task: agent.task_id.clone(),
                 state: agent.state,
-                title: excerpt(&agent.title),
+                title: excerpt(&title),
+                role: (agent.role.as_deref())
+                    .filter(|role| own && !role.is_empty())
+                    .map(excerpt),
+                background: agent.background,
+                started_at_ms: agent.started_at_ms,
+                ended_at_ms: agent.ended_at_ms,
                 provider: agent.provider.clone(),
-                preview: preview.map(|s| excerpt(s)).unwrap_or_default(),
+                preview: child_words::preview(agent).unwrap_or_default(),
             },
         );
         recount

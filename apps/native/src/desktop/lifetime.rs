@@ -1,7 +1,9 @@
 //! Make the first interactive frame and the final admission check explicit.
 use super::*;
+mod question;
 mod quit;
 use bytebite_code_native_client::app_updates::Restart;
+pub(super) use question::Question;
 use quit::QuitRisks;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -226,19 +228,13 @@ impl Desktop {
 
     fn confirm_quit(&mut self, raced: bool, window: &mut Window, cx: &mut Cx) {
         let risks = self.quit_risks(raced, cx);
-        let Some((title, detail, confirm)) = risks.prompt() else {
+        let Some(question) = risks.prompt() else {
             return self.quit(risks, None, window, cx);
         };
         self.set_close_phase(Phase::Confirming, window, cx);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            title,
-            Some(&detail),
-            &[PromptButton::cancel("Cancel"), PromptButton::new(confirm)],
-            cx,
-        );
+        let answer = self.ask(question, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let confirmed = answer.await == Ok(1);
+            let confirmed = answer.recv().await == Ok(true);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.set_close_phase(Phase::Open, window, cx);
                 if confirmed && this.can_finish_close(false, cx) {

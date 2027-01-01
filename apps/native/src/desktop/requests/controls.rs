@@ -19,6 +19,12 @@ pub(super) struct Target {
 }
 
 impl Target {
+    /// The delegated session that asks.
+    pub(super) fn child(&self) -> Option<&str> {
+        let request = self.request.child_title.as_deref();
+        request.or(self.title.as_deref())
+    }
+
     #[cfg(feature = "driver")]
     pub(super) fn driver_owner(&self) -> &str {
         &self.key.session

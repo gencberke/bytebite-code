@@ -165,7 +165,6 @@ enum Step {
     FocusExpandHtml,
     FocusExpandReply,
     FocusOpenLog,
-    FocusCloseLog,
     FocusSessionsPage,
     FocusLargerConversation,
     FocusContinue,
@@ -844,29 +843,19 @@ impl Plan {
                 }
                 #[cfg(target_os = "macos")]
                 Step::CancelQuit => loop {
-                    let cancelled = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| {
-                            if d.close_phase != super::lifetime::Phase::Confirming {
-                                return false;
+                    let cancelled = cx.update(|window, cx| {
+                        desktop.update(cx, |d, cx| {
+                            let asked = d.close_phase == super::lifetime::Phase::Confirming;
+                            if asked {
+                                d.answer_question(false, window, cx);
                             }
-                            let app = objc2_app_kit::NSApplication::sharedApplication(
-                                objc2::MainThreadMarker::new().expect("main window thread"),
-                            );
-                            // Only a sheet inside this private driver process can
-                            // be dismissed. GPUI tags the Cancel answer with 0.
-                            for window in app.windows().iter() {
-                                if let Some(sheet) = window.attachedSheet() {
-                                    window.endSheet_returnCode(&sheet, 0);
-                                    return true;
-                                }
-                            }
-                            false
+                            asked
                         })
-                    })??;
-                    if cancelled {
+                    })?;
+                    if cancelled? {
                         break;
                     }
-                    ensure!(Instant::now() < deadline, "no Quit confirmation sheet");
+                    ensure!(Instant::now() < deadline, "no Quit confirmation");
                     pause(cx).await;
                 },
                 Step::HoldHistory => {
@@ -1946,7 +1935,6 @@ impl Plan {
                 | Step::FocusExpandHtml
                 | Step::FocusExpandReply
                 | Step::FocusOpenLog
-                | Step::FocusCloseLog
                 | Step::FocusSessionsPage
                 | Step::FocusLargerConversation
                 | Step::FocusContinue
@@ -1990,7 +1978,6 @@ impl Plan {
                         Step::FocusExpandHtml => "DriverExpandHtml",
                         Step::FocusExpandReply => "DriverExpandReply",
                         Step::FocusOpenLog => "DriverOpenLog",
-                        Step::FocusCloseLog => "DriverCloseLog",
                         Step::FocusSessionsPage => "DriverSessionsPage",
                         Step::FocusLargerConversation => "DriverLargerConversation",
                         Step::FocusContinue => "DriverContinue",
@@ -3273,7 +3260,6 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         let stack = w.context_stack();
         let focused = [
             ("DriverAttachmentClose", "close"),
-            ("DriverAttachmentZoomIn", "zoom_in"),
             ("DriverAttachmentCopy", "copy"),
             ("DriverAttachmentRetry", "retry"),
         ]

@@ -221,7 +221,7 @@ impl Conversation {
         if let Some(page) = page {
             let mut controls = row().flex_wrap().w_full().gap(px(4.));
             if let Some(previous) = place.previous(ancestor.as_ref()) {
-                controls = controls.child(action_for("Previous turn", "chevron-left", previous));
+                controls = controls.child(action_for("Previous turn", "chevron-left-md", previous));
             }
             controls = controls.child(caption(
                 format!(
@@ -232,7 +232,7 @@ impl Conversation {
                 p,
             ));
             if let Some(next) = place.next() {
-                controls = controls.child(action_for("Next turn", "chevron-right", next));
+                controls = controls.child(action_for("Next turn", "chevron-right-md", next));
             }
             if let Some(ancestor) = ancestor.filter(|_| place.position > 0) {
                 controls = controls.child(navigate(cx, "Earlier session", ancestor.first_page()));
@@ -255,67 +255,25 @@ impl Conversation {
                 .px(px(8.))
                 .py(px(4.))
                 .text_size(px(p.chat_size));
-            if let Some(cursor) = page.older.clone() {
-                body = body.child(
-                    navigate(
-                        cx,
-                        "Earlier activity",
-                        place.with_window(HistoryWindow::Before { cursor }),
-                    )
-                    .self_start(),
-                );
-            }
-            for item in &page.items {
-                let text = &item.text.preview;
-                match item.kind {
-                    ItemKind::UserMessage => {
-                        let mut bubble = column()
-                            .rounded(px(9.))
-                            .bg(p.user_message)
-                            .p(px(8.))
-                            .child(text.clone());
-                        for attachment in item.attachments.iter().flatten() {
-                            bubble = bubble
-                                .child(self.inherited_attachment(reading, item, attachment, p, cx));
-                        }
-                        for skill in item.skills.iter().flatten() {
-                            bubble = bubble.child(caption(skill.name.clone(), p));
-                        }
-                        body = body.child(bubble);
-                    }
-                    ItemKind::AssistantMessage if item.text.complete && item.completed => {
-                        body = body.child(message::assistant(
-                            &format!("inherited-{key}-{}-{}", reading.ticket, item.id),
-                            text,
-                            true,
-                            p,
-                            window,
-                            cx,
-                        ));
-                    }
-                    _ => {
-                        if let Some(work) = &item.work {
-                            body = body.child(caption(work.title.preview.clone(), p));
-                        } else if !text.is_empty() {
-                            body = body.child(div().child(text.clone()));
-                        }
-                    }
-                }
-                if !item.text.complete {
-                    body = body.child(caption("Partial message preview", p));
-                }
-            }
-            if let Some(cursor) = page.newer.clone() {
-                body = body.child(
-                    navigate(
-                        cx,
-                        "Later activity",
-                        place.with_window(HistoryWindow::After { cursor }),
-                    )
-                    .self_start(),
-                );
-            }
-            let mut marker = row().gap(px(6.)).child(mark("git-fork", 14., p.muted));
+            let step = |name, window| navigate(cx, name, place.with_window(window)).self_start();
+            let earlier = (page.older.clone())
+                .map(|cursor| step("Earlier activity", HistoryWindow::Before { cursor }));
+            let later = (page.newer.clone())
+                .map(|cursor| step("Later activity", HistoryWindow::After { cursor }));
+            let attachments = |item: &HistoryItem, cx: &ViewCx| {
+                let files = item.attachments.iter().flatten();
+                files
+                    .map(|file| self.inherited_attachment(reading, item, file, p, cx))
+                    .collect()
+            };
+            let extras = conversation::Extras {
+                page: &reading.ticket,
+                earlier,
+                later,
+                attachments: &attachments,
+            };
+            body = body.child(self.inherited_turn(&page.turn, &page.items, extras, window, cx));
+            let mut marker = row().gap(px(6.)).child(mark("branch-alt", 14., p.muted));
             let listed = self.services.model.read(cx).session(&anchor.source_id);
             let title = listed.map_or(&page.relative.title, |s| &s.title);
             marker = marker.child(caption(format!("Forked from {title}"), p).truncate());

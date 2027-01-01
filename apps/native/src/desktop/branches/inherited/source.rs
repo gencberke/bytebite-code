@@ -51,7 +51,7 @@ pub(super) struct Relative {
 
 pub(super) struct Page {
     pub relative: Relative,
-    pub turn: String,
+    pub turn: TurnOverview,
     pub items: Vec<HistoryItem>,
     pub older: Option<String>,
     pub newer: Option<String>,
@@ -314,7 +314,7 @@ impl Place {
         }
         Ok(Page {
             relative,
-            turn: turn.id,
+            turn,
             items: page.entries,
             older: page.before_cursor.filter(|_| page.has_older),
             newer: page.after_cursor.filter(|_| page.has_newer),

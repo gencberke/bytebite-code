@@ -17,16 +17,6 @@ pub(in crate::desktop) fn warning(mode: &WorkModeInfo) -> bool {
     mode.warning || mode.level == PermissionLevel::FullAccess
 }
 
-/// A saved Plan keeps the last execution policy, even Full access. Selecting
-/// that same policy leaves Plan and can therefore require fresh consent.
-fn approved_modes(current: &WorkModes, mode: &WorkModeInfo, confirmed: bool) -> Option<WorkModes> {
-    let next = WorkModes {
-        runtime_mode: mode.id.clone(),
-        interaction_mode: InteractionMode::Default,
-    };
-    (confirmed || !warning(mode) || &next == current).then_some(next)
-}
-
 #[derive(Clone, PartialEq)]
 struct Target {
     epoch: String,
@@ -147,56 +137,16 @@ impl Desktop {
             p,
             window,
             cx,
-            move |this, index, w, cx| this.choose_permissions(key, &target, index, w, cx),
+            move |this, index, _, cx| this.choose_permissions(key, &target, index, cx),
         )
     }
 
-    // The automatic provider choice waits for this answer, even if the tab
-    // closes behind the prompt. The window therefore asks.
-    fn choose_permissions(
-        &mut self,
-        key: TabId,
-        target: &Target,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        let mode = &target.catalog.runtime_modes[index];
-        if let Some(modes) = approved_modes(&target.current, mode, false) {
-            self.apply_permissions(key, target, modes, cx);
-            return;
-        }
-        if target.session.is_none() {
-            self.launch.update(cx, |launch, _| {
-                launch.provider.confirming_permissions = true
-            });
-        }
-        let prompt = window.prompt(
-            PromptLevel::Warning,
-            &format!("Allow {}?", mode.label),
-            Some(&mode.description),
-            &[PromptButton::cancel("Cancel"), PromptButton::new("Allow")],
-            cx,
-        );
-        let target = target.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let allowed = prompt.await == Ok(1);
-            let _ = this.update_in(cx, |desktop, _, cx| {
-                if target.session.is_none() {
-                    desktop.launch.update(cx, |launch, _| {
-                        launch.provider.confirming_permissions = false
-                    });
-                    desktop.resume_initial_provider(cx);
-                }
-                if allowed
-                    && let Some(modes) =
-                        approved_modes(&target.current, &target.catalog.runtime_modes[index], true)
-                {
-                    desktop.apply_permissions(key, &target, modes, cx);
-                }
-            });
-        })
-        .detach();
+    fn choose_permissions(&mut self, key: TabId, target: &Target, index: usize, cx: &mut Cx) {
+        let modes = WorkModes {
+            runtime_mode: target.catalog.runtime_modes[index].id.clone(),
+            interaction_mode: InteractionMode::Default,
+        };
+        self.apply_permissions(key, target, modes, cx);
     }
 
     fn apply_permissions(&mut self, key: TabId, target: &Target, modes: WorkModes, cx: &mut Cx) {
@@ -215,35 +165,5 @@ impl Desktop {
             self.launch.update(cx, |launch, _| launch.provider.picked());
         }
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{InteractionMode, PermissionLevel, WorkModes, approved_modes};
-
-    #[test]
-    fn leaving_plan_for_the_retained_full_access_policy_requires_confirmation() {
-        let full = PermissionLevel::FullAccess.mode();
-        let plan = WorkModes {
-            runtime_mode: full.id.clone(),
-            interaction_mode: InteractionMode::Plan,
-        };
-        assert_eq!(approved_modes(&plan, &full, false), None);
-        assert_eq!(
-            approved_modes(&plan, &full, true),
-            Some(WorkModes {
-                runtime_mode: full.id,
-                interaction_mode: InteractionMode::Default,
-            })
-        );
-        let read = PermissionLevel::ReadOnly.mode();
-        assert_eq!(
-            approved_modes(&plan, &read, false),
-            Some(WorkModes {
-                runtime_mode: read.id,
-                interaction_mode: InteractionMode::Default,
-            })
-        );
     }
 }

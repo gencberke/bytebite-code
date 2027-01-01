@@ -3,6 +3,7 @@
 mod account;
 mod appearance;
 mod controls;
+mod dialog;
 mod general;
 mod launch_at_login;
 mod notifications;
@@ -10,6 +11,7 @@ mod onboarding;
 mod pairing;
 mod providers;
 mod switch;
+pub(crate) use switch::SettingsSwitch;
 mod work;
 
 use crate::archive::LocalArchive;
@@ -30,8 +32,8 @@ use gpui_component::{
     Disableable, Selectable, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
+    scroll::ScrollableElement,
 };
-use gpui_kit_assets::IconName;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -90,19 +92,19 @@ impl Page {
         }
     }
 
-    fn icon(self) -> IconName {
+    fn icon(self) -> &'static str {
         match self {
-            Self::General => IconName::SlidersHorizontal,
-            Self::Appearance => IconName::Palette,
-            Self::Sidebar => IconName::PanelLeft,
-            Self::Scene => IconName::Image,
-            Self::Notifications => IconName::Bell,
-            Self::Remote => IconName::Globe,
-            Self::Sessions => IconName::MessagesSquare,
-            Self::Transcript => IconName::Eye,
-            Self::Archive => IconName::Archive,
-            Self::Providers => IconName::Plug,
-            Self::Usage => IconName::ChartColumn,
+            Self::General => "settings-slider",
+            Self::Appearance => "color-theme",
+            Self::Sidebar => "sidebar-floating-left",
+            Self::Scene => "image-square",
+            Self::Notifications => "bell",
+            Self::Remote => "globe",
+            Self::Sessions => "chats",
+            Self::Transcript => "eye",
+            Self::Archive => "archive",
+            Self::Providers => "plugin",
+            Self::Usage => "bar-chart",
         }
     }
 }
@@ -153,6 +155,12 @@ pub struct Preferences {
     account: account::Account,
     incoming: pairing::Incoming,
     profile_form: Option<providers::ProfileForm>,
+    dialog: dialog::Open,
+    /// Counts the Sessions of an account while its form is open.
+    model: WeakEntity<Model>,
+    _typing: Option<Subscription>,
+    /// The lines of this page that were opened, by their key.
+    disclosed: std::collections::HashSet<String>,
     page: Page,
     step: onboarding::Step,
     visible: bool,
@@ -242,6 +250,10 @@ impl Preferences {
             incoming: pairing::Incoming::watch(remote.pairing_requests(), window, cx),
             account: account::Account::new(remote, window, cx),
             profile_form: None,
+            dialog: None,
+            model: WeakEntity::new_invalid(),
+            _typing: None,
+            disclosed: Default::default(),
             page: Page::General,
             step: onboarding::Step::Welcome,
             visible: false,
@@ -260,6 +272,7 @@ impl Preferences {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.model = source.downgrade();
         let model = source.read(cx);
         let opening = !self.visible || self.onboarding != onboarding;
         let changed = self.settings != model.settings;
@@ -426,6 +439,7 @@ impl Preferences {
         }
         self.profile_form = None;
         self.notice = None;
+        cx.notify();
     }
 
     pub fn open_remote(&mut self, cx: &mut Context<Self>) {
@@ -449,6 +463,7 @@ impl Preferences {
         self.profile_form = None;
         self.notice = None;
         self.page = page;
+        self.disclosed.clear();
         if self.visible {
             self.enter_scene(cx);
             self.configure_scene(cx);
@@ -571,7 +586,6 @@ impl Preferences {
             .w(px(208.))
             .flex_shrink_0()
             .h_full()
-            .overflow_y_scroll()
             .px_2()
             .pt_8()
             .pb_12()
@@ -612,7 +626,7 @@ impl Preferences {
                                 .line_height(px(p.ui_size + 6.))
                                 .text_color(p.foreground)
                                 .child(
-                                    gpui_component::Icon::new(page.icon())
+                                    dialog::glyph(page.icon())
                                         .size(px(16.))
                                         .text_color(p.sidebar_secondary),
                                 )
@@ -627,7 +641,7 @@ impl Preferences {
             }
             nav = nav.child(section);
         }
-        nav.into_any_element()
+        nav.overflow_y_scrollbar().into_any_element()
     }
 
     fn settings_page(&self, cx: &Context<Self>) -> Div {
@@ -666,6 +680,7 @@ impl Preferences {
         let notice = self
             .notice
             .clone()
+            .filter(|_| !self.in_dialog())
             .or_else(|| self.notification_refusal(cx));
         let status = matches!(
             self.page,
@@ -708,11 +723,9 @@ impl Preferences {
         .size_full();
         let scroll = div()
             .id(("preferences-page", self.page as usize))
-            .when(appearance, |scroll| scroll.track_scroll(&self.look.scroll))
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_y_scroll()
             .child(
                 div()
                     .flex()
@@ -727,6 +740,23 @@ impl Preferences {
                     .child(heading)
                     .child(content),
             );
+        let scroll = if appearance {
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(scroll.overflow_y_scroll().track_scroll(&self.look.scroll))
+                .vertical_scrollbar(&self.look.scroll)
+                .into_any_element()
+        } else {
+            // Each page keeps its own place.
+            scroll
+                .overflow_y_scrollbar()
+                .id(("preferences-page", self.page as usize))
+                .into_any_element()
+        };
         let pane = div()
             .flex()
             .flex_col()
@@ -765,7 +795,7 @@ impl Preferences {
                             .id("settings-feedback")
                             .flex_shrink_0()
                             .max_h(px(160.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .child(
                                 div()
                                     .flex()
@@ -820,11 +850,11 @@ impl Preferences {
                             .flex()
                             .flex_shrink_0()
                             .items_center()
+                            .justify_center()
                             .h(px(41.))
                             .border_t_1()
                             .border_color(Palette::current(cx).border)
-                            .px(px(padding))
-                            .child(self.note(
+                            .child(div().w(px(self.content_width())).child(self.note(
                                 if self.general_state.saving_settings() || self.saving_preferences()
                                 {
                                     "Saving…"
@@ -832,7 +862,7 @@ impl Preferences {
                                     "All changes saved"
                                 },
                                 cx,
-                            )),
+                            ))),
                     )
                 },
             );
@@ -860,6 +890,7 @@ impl Render for Preferences {
         if self.page == Page::Scene && !self.onboarding {
             self.ensure_stills(cx);
         }
+        self.sync_dialog(window, cx);
         let p = Palette::current(cx);
         let body = if self.onboarding {
             self.first_run(cx)

@@ -1631,7 +1631,15 @@ impl SearchView {
         } else {
             button = button.text_color(palette.muted).opacity(0.5);
         }
-        button.child(glyph).into_any_element()
+        button
+            .child(
+                gpui::svg()
+                    .path(format!("icons/{glyph}.svg"))
+                    .size(px(16.))
+                    .text_color(palette.muted),
+            )
+            .tooltip(move |window, cx| crate::tooltip::Tooltip::new(label).build(window, cx))
+            .into_any_element()
     }
 
     fn render_find(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1651,7 +1659,7 @@ impl SearchView {
 
         let previous = self.icon_button(
             "search-find-previous",
-            "↑",
+            "chevron-up",
             "Previous match",
             can_move,
             cx,
@@ -1659,7 +1667,7 @@ impl SearchView {
         );
         let next = self.icon_button(
             "search-find-next",
-            "↓",
+            "chevron-down",
             "Next match",
             can_move,
             cx,
@@ -1667,7 +1675,7 @@ impl SearchView {
         );
         let retry = self.icon_button(
             "search-find-retry",
-            "↻",
+            "rotate-cw",
             "Retry search",
             failed,
             cx,
@@ -1675,28 +1683,25 @@ impl SearchView {
         );
         let close = self.icon_button(
             "search-find-close",
-            "×",
+            "x",
             "Close find",
             true,
             cx,
             |_view, _window, cx| cx.emit(SearchEvent::Close),
         );
 
-        let bar = div()
+        keyed("search-view", cx)
             .flex()
-            .flex_row()
             .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
+            .gap_1()
+            .w_full()
+            .max_w(px(384.))
+            .text_color(palette.foreground)
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.input)
                         .with_size(Size::Small)
                         .aria_label("Find in session")
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
                         .w_full()
                         .text_color(palette.foreground)
                         .text_size(px(palette.ui_size)),
@@ -1712,9 +1717,8 @@ impl SearchView {
             )
             .when(failed, |this| this.child(retry))
             .when(!failed, |this| this.child(previous).child(next))
-            .child(close);
-
-        panel_shell(palette, vec![bar.into_any_element()], cx)
+            .child(close)
+            .into_any_element()
     }
 }
 
@@ -1736,17 +1740,22 @@ fn meta_size(palette: Palette) -> f32 {
     (palette.ui_size - 2.0).max(10.0)
 }
 
+/// What takes the keys of search and Find.
+fn keyed(id: &'static str, cx: &mut Context<SearchView>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .key_context(KEY_CONTEXT)
+        .on_action(cx.listener(SearchView::on_dismiss))
+        .on_action(cx.listener(SearchView::on_previous))
+        .on_action(cx.listener(SearchView::on_next))
+}
+
 fn panel_shell(
     palette: Palette,
     children: Vec<AnyElement>,
     cx: &mut Context<SearchView>,
 ) -> AnyElement {
-    div()
-        .id("search-view")
-        .key_context(KEY_CONTEXT)
-        .on_action(cx.listener(SearchView::on_dismiss))
-        .on_action(cx.listener(SearchView::on_previous))
-        .on_action(cx.listener(SearchView::on_next))
+    keyed("search-view", cx)
         .flex()
         .flex_col()
         .w_full()

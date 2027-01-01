@@ -24,6 +24,155 @@ spread. To upgrade, unpack the new crate over
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
 
+diff -ruN a/src/elements/div.rs b/src/elements/div.rs
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2460,7 +2460,12 @@
+                     }
+                     if let Some(active_tooltip) = element_state.active_tooltip.as_ref() {
+                         if self.tooltip_builder.is_some() {
+-                            self.tooltip_id = set_tooltip_on_window(active_tooltip, window);
++                            let anchor = element_state
++                                .tooltip_source_bounds
++                                .get_or_insert_with(Default::default)
++                                .clone();
++                            self.tooltip_id =
++                                set_tooltip_on_window(active_tooltip, Some(anchor), window);
+                         } else {
+                             // If there is no longer a tooltip builder, remove the active tooltip.
+                             if let Some(long_press_tooltip_active) =
+@@ -3350,6 +3355,7 @@
+                     check_is_hovered_during_prepaint,
+                     long_press_tooltip_active,
+                     self.tooltip_show_delay,
++                    element_state.tooltip_source_bounds.clone(),
+                     window,
+                 );
+             }
+@@ -3782,6 +3788,8 @@
+ pub(crate) enum ActiveTooltip {
+     /// Currently delaying before showing the tooltip.
+     WaitingForShow { _task: Task<()> },
++    /// The element was pressed. Its tooltip stays away until the mouse leaves it.
++    Dismissed,
+     /// Tooltip is visible, element was hovered or for hoverable tooltips, the tooltip was hovered.
+     Visible {
+         tooltip: AnyTooltip,
+@@ -3801,7 +3809,7 @@
+ ) {
+     match active_tooltip.borrow_mut().take() {
+         None => {}
+-        Some(ActiveTooltip::WaitingForShow { .. }) => {}
++        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => {}
+         Some(ActiveTooltip::Visible { .. }) => window.refresh(),
+         Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
+     }
+@@ -3813,7 +3821,7 @@
+ ) {
+     let should_clear = match active_tooltip.borrow().as_ref() {
+         None => false,
+-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
++        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => false,
+         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
+         Some(ActiveTooltip::WaitingForHide { .. }) => false,
+     };
+@@ -3825,15 +3833,16 @@
+
+ pub(crate) fn set_tooltip_on_window(
+     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
++    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
+     window: &mut Window,
+ ) -> Option<TooltipId> {
+     let tooltip = match active_tooltip.borrow().as_ref() {
+         None => return None,
+-        Some(ActiveTooltip::WaitingForShow { .. }) => return None,
++        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => return None,
+         Some(ActiveTooltip::Visible { tooltip, .. }) => tooltip.clone(),
+         Some(ActiveTooltip::WaitingForHide { tooltip, .. }) => tooltip.clone(),
+     };
+-    Some(window.set_tooltip(tooltip))
++    Some(window.set_anchored_tooltip(tooltip, anchor))
+ }
+
+ pub(crate) fn register_tooltip_mouse_handlers(
+@@ -3844,6 +3853,7 @@
+     check_is_hovered_during_prepaint: Rc<dyn Fn(&Window) -> bool>,
+     long_press_tooltip_active: Rc<Cell<bool>>,
+     show_delay: Option<Duration>,
++    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
+     window: &mut Window,
+ ) {
+     let current_view = window.current_view();
+@@ -3854,6 +3864,7 @@
+         let build_tooltip = build_tooltip.clone();
+         let check_is_hovered = check_is_hovered.clone();
+         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
++        let anchor = anchor.clone();
+         move |_: &MouseMoveEvent, phase, window, cx| {
+             handle_tooltip_mouse_move(
+                 &active_tooltip,
+@@ -3864,6 +3875,7 @@
+                 current_view,
+                 phase,
+                 show_delay,
++                &anchor,
+                 window,
+                 cx,
+             )
+@@ -3872,8 +3884,16 @@
+
+     window.on_mouse_event({
+         let active_tooltip = active_tooltip.clone();
++        let anchor = anchor.clone();
+         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
+-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
++            let pressed = active_tooltip.borrow().is_some()
++                && anchor
++                    .as_ref()
++                    .is_some_and(|bounds| bounds.get().contains(&window.mouse_position()));
++            if pressed {
++                clear_active_tooltip(&active_tooltip, window);
++                *active_tooltip.borrow_mut() = Some(ActiveTooltip::Dismissed);
++            } else if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+             }
+         }
+@@ -3955,6 +3975,7 @@
+     current_view: EntityId,
+     phase: DispatchPhase,
+     show_delay: Duration,
++    anchor: &Option<Rc<Cell<Bounds<Pixels>>>>,
+     window: &mut Window,
+     cx: &mut App,
+ ) {
+@@ -3976,6 +3997,16 @@
+                 Action::None
+             }
+         }
++        Some(ActiveTooltip::Dismissed) => {
++            let left = anchor
++                .as_ref()
++                .is_none_or(|bounds| !bounds.get().contains(&window.mouse_position()));
++            if left {
++                Action::CancelShow
++            } else {
++                Action::None
++            }
++        }
+         Some(ActiveTooltip::WaitingForShow { .. }) => {
+             let is_hovered = check_is_hovered(window);
+             if is_hovered {
+@@ -4135,7 +4166,9 @@
+                 Action::None
+             }
+         }
+-        None | Some(ActiveTooltip::WaitingForShow { .. }) => Action::None,
++        None | Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => {
++            Action::None
++        }
+     };
+
+     match action {
 diff -ruN a/src/elements/list.rs b/src/elements/list.rs
 --- a/src/elements/list.rs
 +++ b/src/elements/list.rs
@@ -38,6 +187,26 @@ diff -ruN a/src/elements/list.rs b/src/elements/list.rs
                      focus_handle: item.focus_handle(),
                  }),
                  (),
+diff -ruN a/src/elements/text.rs b/src/elements/text.rs
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -1206,7 +1206,7 @@
+                 if let Some(interactive_state) = interactive_state.as_mut() {
+                     if self.tooltip_builder.is_some() {
+                         self.tooltip_id =
+-                            set_tooltip_on_window(&interactive_state.active_tooltip, window);
++                            set_tooltip_on_window(&interactive_state.active_tooltip, None, window);
+                     } else {
+                         // If there is no longer a tooltip builder, remove the active tooltip.
+                         interactive_state.long_press_tooltip_active.set(false);
+@@ -1359,6 +1359,7 @@
+                         check_is_hovered,
+                         check_is_hovered_during_prepaint,
+                         interactive_state.long_press_tooltip_active.clone(),
++                        None,
+                         None,
+                         window,
+                     );
 diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 --- a/src/scene/backdrop.rs
 +++ b/src/scene/backdrop.rs
@@ -3674,7 +3843,17 @@ diff -ruN a/src/window.rs b/src/window.rs
  pub use native_view::{NativeView, NativeViewId};
 
  use self::a11y::A11y;
-@@ -1078,6 +1083,7 @@
+@@ -986,6 +991,9 @@
+ pub(crate) struct TooltipRequest {
+     id: TooltipId,
+     tooltip: AnyTooltip,
++    /// The element that the tooltip names. The tooltip is centered above it, or
++    /// below it when there is no room. Without one it stays beside the mouse.
++    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
+ }
+
+ /// The ids of the elements being drawn, root first, with the hash of every
+@@ -1078,6 +1086,7 @@
 
  #[derive(Clone, Default)]
  pub(crate) struct PrepaintStateIndex {
@@ -3682,7 +3861,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      hitboxes_index: usize,
      tooltips_index: usize,
      deferred_draws_index: usize,
-@@ -1089,6 +1095,7 @@
+@@ -1089,6 +1098,7 @@
  #[derive(Clone, Default)]
  pub(crate) struct PaintIndex {
      scene_index: usize,
@@ -3690,7 +3869,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(any(test, feature = "test-support"))]
      debug_bounds_index: usize,
      mouse_listeners_index: usize,
-@@ -1550,6 +1557,8 @@
+@@ -1550,6 +1560,8 @@
      pub(crate) image_cache_stack: Vec<AnyImageCache>,
      pub(crate) rendered_frame: Frame,
      pub(crate) next_frame: Frame,
@@ -3699,7 +3878,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      next_hitbox_id: HitboxId,
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
-@@ -1576,12 +1585,17 @@
+@@ -1576,12 +1588,17 @@
          SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
      hovered: Rc<Cell<bool>>,
      pub(crate) needs_present: Rc<Cell<bool>>,
@@ -3717,7 +3896,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
-@@ -2028,9 +2042,11 @@
+@@ -2028,9 +2045,11 @@
          profiler::journal::record_window_visibility(handle.window_id(), visibility);
          let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
          let needs_present = Rc::new(Cell::new(false));
@@ -3729,7 +3908,7 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          platform_window
              .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
-@@ -2194,9 +2210,11 @@
+@@ -2194,9 +2213,11 @@
              let invalidator = invalidator.clone();
              let active = active.clone();
              let needs_present = needs_present.clone();
@@ -3741,7 +3920,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              let mut deferred_force_render = false;
              let mut frame_pacer = FramePacer::default();
              move |request_frame_options| {
-@@ -2230,6 +2248,8 @@
+@@ -2230,6 +2251,8 @@
                  if draw_in_progress() {
                      log::debug!("deferring re-entrant window draw request");
                      deferred_force_render |= request_frame_options.force_render;
@@ -3750,7 +3929,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                      #[cfg(feature = "profiler")]
                      profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                      return;
-@@ -2253,13 +2273,17 @@
+@@ -2253,13 +2276,17 @@
                  // Keep presenting briefly after high-rate input to prevent display
                  // underclocking, but subject to the same power limits as redraws.
                  let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
@@ -3769,7 +3948,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  let has_frame_demand =
                      has_demand_besides_animation || scene_animation_interval.get().is_some();
 
-@@ -2355,7 +2379,7 @@
+@@ -2355,7 +2382,7 @@
                  let needs_present = request_frame_options.require_presentation
                      || needs_present.get()
                      || scene_animation_interval.get().is_some()
@@ -3778,7 +3957,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  if should_draw {
                      measure("frame duration", || {
                          handle
-@@ -2413,12 +2437,13 @@
+@@ -2413,12 +2440,13 @@
 
                  // Platforms that stop requesting frames for idle windows only
                  // deliver another request after a wakeup. If demand remains
@@ -3795,7 +3974,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  {
                      invalidator.wake_platform();
                  }
-@@ -2723,6 +2748,11 @@
+@@ -2723,6 +2751,11 @@
 
          platform_window.map_window().unwrap();
 
@@ -3807,7 +3986,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          Ok(Window {
              handle,
              invalidator,
-@@ -2752,8 +2782,9 @@
+@@ -2752,8 +2785,9 @@
              requested_autoscroll: None,
              last_text_input_configuration: None,
              focused_text_input: None,
@@ -3819,7 +3998,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              next_frame_callbacks,
              next_hitbox_id: HitboxId(0),
              native_views: Vec::new(),
-@@ -2779,8 +2810,11 @@
+@@ -2779,8 +2813,11 @@
              visibility_observers: SingleSubscriberSet::new(),
              hovered,
              needs_present,
@@ -3831,7 +4010,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
-@@ -2938,6 +2972,7 @@
+@@ -2938,6 +2975,7 @@
              "frame": {
                  "dirty": self.invalidator.is_dirty(),
                  "needs_present": self.needs_present.get(),
@@ -3839,7 +4018,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  "refreshing": self.refreshing,
                  "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
              },
-@@ -4170,6 +4205,12 @@
+@@ -4170,6 +4208,12 @@
          self.last_input_modality == InputModality::Keyboard
      }
 
@@ -3852,7 +4031,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      /// Returns whether the last input event came from a touch screen.
      pub fn last_input_was_touch(&self) -> bool {
          self.last_input_modality == InputModality::Touch
-@@ -4198,6 +4239,7 @@
+@@ -4198,6 +4242,7 @@
          if self.platform_window.prepare_frame() {
              self.refresh();
          }
@@ -3860,7 +4039,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.invalidate_entities();
          cx.entities.clear_accessed();
          debug_assert!(self.rendered_entity_stack.is_empty());
-@@ -4291,6 +4333,7 @@
+@@ -4291,6 +4336,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -3868,7 +4047,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4400,7 +4443,13 @@
+@@ -4400,7 +4446,13 @@
                  || self.scene_animation_interval.get().is_some(),
              self.scene_animation_interval.get().is_some(),
          );
@@ -3883,7 +4062,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          profiling::finish_frame!();
      }
 
-@@ -4457,6 +4506,7 @@
+@@ -4457,6 +4509,7 @@
          self.tooltip_bounds.take();
 
          self.a11y.sync_active_flag();
@@ -3891,7 +4070,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          if self.a11y.is_active() {
              self.a11y.begin_frame();
          }
-@@ -4561,6 +4611,7 @@
+@@ -4561,6 +4614,7 @@
          let a11y_active_end_of_frame = self.a11y.is_active();
 
          let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
@@ -3899,7 +4078,31 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4787,6 +4838,7 @@
+@@ -4630,6 +4684,23 @@
+                 }
+             }
+
++            if let Some(anchor) = &tooltip_request.anchor {
++                let anchor = anchor.get();
++                let gap = px(6.);
++                let last = (window_bounds.right() - tooltip_size.width - gap).max(gap);
++                let above = anchor.top() - tooltip_size.height - gap;
++                let under = anchor.bottom() + gap;
++                let fits_under = under + tooltip_size.height <= window_bounds.bottom();
++                tooltip_bounds.origin = point(
++                    (anchor.center().x - tooltip_size.width / 2.).clamp(gap, last),
++                    if above >= Pixels::ZERO || !fits_under {
++                        above.max(Pixels::ZERO)
++                    } else {
++                        under
++                    },
++                );
++            }
++
+             // It's possible for an element to have an active tooltip while not being painted (e.g.
+             // via the `visible_on_hover` method). Since mouse listeners are not active in this
+             // case, instead update the tooltip's visibility here.
+@@ -4787,6 +4858,7 @@
 
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -3907,7 +4110,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -4797,6 +4849,7 @@
+@@ -4797,6 +4869,7 @@
      }
 
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -3915,7 +4118,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -4851,6 +4904,7 @@
+@@ -4851,6 +4924,7 @@
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
@@ -3923,7 +4126,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
-@@ -4872,6 +4926,12 @@
+@@ -4872,6 +4946,12 @@
              self.next_frame
                  .record_debug_bounds(selector.clone(), *bounds);
          }
@@ -3936,7 +4139,32 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -5377,7 +5437,8 @@
+@@ -4956,11 +5036,23 @@
+     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
+     /// during the paint phase of element drawing.
+     pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {
++        self.set_anchored_tooltip(tooltip, None)
++    }
++
++    pub(crate) fn set_anchored_tooltip(
++        &mut self,
++        tooltip: AnyTooltip,
++        anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
++    ) -> TooltipId {
+         self.invalidator.debug_assert_prepaint();
+         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
+         self.next_frame
+             .tooltip_requests
+-            .push(Some(TooltipRequest { id, tooltip }));
++            .push(Some(TooltipRequest {
++                id,
++                tooltip,
++                anchor,
++            }));
+         id
+     }
+
+@@ -5377,7 +5469,8 @@
              if shape_bounds.is_empty() {
                  continue;
              }
@@ -3946,7 +4174,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
                  blur_radius,
-@@ -5426,7 +5487,7 @@
+@@ -5426,7 +5519,7 @@
              };
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
@@ -3955,7 +4183,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  bounds: element_bounds,
                  content_mask,
                  corner_radii: element_corner_radii,
-@@ -10132,6 +10193,40 @@
+@@ -10132,6 +10225,40 @@
              test_window.frame_wake_count() > baseline,
              "scheduling a next-frame callback in an idle window must wake the frame source"
          );

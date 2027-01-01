@@ -68,7 +68,7 @@ use crate::{
     history::History,
     host::Host,
     inspector::{EditorAttempt, EditorOrigin, EditorStatus, Inspector, InspectorEvent},
-    message,
+    message, motion,
     peer::{PeerEvent, PeerView, Retained},
     preferences::{Preferences, PreferencesEvent, SharedViews},
     preview,
@@ -312,6 +312,7 @@ pub struct Desktop {
     recovery: recovery::Recovery,
     usage_watch: usage_watch::State,
     close_phase: lifetime::Phase,
+    question: Option<lifetime::Question>,
     start_pending: bool,
     app_updates: bytebite_code_native_client::app_updates::AppUpdates,
     upgrade_notice: bool,
@@ -329,8 +330,10 @@ pub struct Desktop {
     frame: Entity<repaint::Frame<Self>>,
     bar: Entity<Region<Self, chrome::Bar>>,
     bar_drag: region::DragArea,
+    title_drag: region::TitleDrag,
     /// One for each pane slot.
     strips: [chrome::TabStrip; 2],
+    menu_focus: FocusHandle,
     status: Entity<Region<Self, status::Footer>>,
     /// The right panel of each pane slot in its last frame, and its page.
     /// Empty after a change that the panels can also show.
@@ -651,6 +654,7 @@ impl Desktop {
             preparing: None,
             recovery: Default::default(),
             close_phase: Default::default(),
+            question: None,
             start_pending: true,
             #[cfg(feature = "driver")]
             editor_probe: None,
@@ -666,7 +670,9 @@ impl Desktop {
             frame: repaint::Frame::new(cx),
             bar: Region::new(cx, Self::draw_bar),
             bar_drag: Default::default(),
+            title_drag: Default::default(),
             strips: std::array::from_fn(|_| chrome::TabStrip::new(cx)),
+            menu_focus: cx.focus_handle(),
             status: Region::fitted(cx, Self::draw_status),
             panel_pages: Default::default(),
             refreshed: false,
@@ -967,6 +973,7 @@ impl Desktop {
         });
         cx.observe(&inspector, |this, source, cx| {
             this.prune_file_pages(cx);
+            this.mark_shown_children(cx);
             // A native browser child can draw over an ordinary GPUI overlay.
             if this.pages.read(cx).active() && source.read(cx).expanded_file() {
                 this.pages.update(cx, |pages, _| pages.cover());
@@ -1526,6 +1533,7 @@ impl Desktop {
         }
         self.retain_inherited(cx);
         self.drop_stale_branches(cx);
+        self.mark_shown_children(cx);
         let hidden = self.workspace_replaced(cx);
         let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
             || self

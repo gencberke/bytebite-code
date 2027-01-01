@@ -35,11 +35,25 @@ struct Fit {
 /// The part of a region that moves the window. The region says where the part
 /// is, and the window mounts it beside the region.
 #[derive(Default)]
-pub(super) struct DragArea(std::rc::Rc<Cell<Option<Bounds<Pixels>>>>);
+pub(super) struct DragArea {
+    bounds: std::rc::Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A press in the area that has not moved yet.
+    pressed: std::rc::Rc<Cell<bool>>,
+}
+
+/// The parts of the title bar that move the window in every layout.
+#[derive(Default)]
+pub(super) struct TitleDrag {
+    pub(super) edge: DragArea,
+    pub(super) connection: DragArea,
+    pub(super) notice: DragArea,
+    pub(super) empty: DragArea,
+    pub(super) setup: DragArea,
+}
 
 impl DragArea {
     pub(super) fn place(&self) -> Div {
-        let area = self.0.clone();
+        let area = self.bounds.clone();
         fill()
             .h_full()
             .child(canvas(move |bounds, _, _| area.set(Some(bounds)), |_, _, _, _| ()).size_full())
@@ -47,21 +61,67 @@ impl DragArea {
 
     /// Belongs after the region, which can move the area in the same frame.
     pub(super) fn mount(&self) -> impl IntoElement + use<> {
-        let area = self.0.clone();
+        self.mount_over(self.bounds.clone())
+    }
+
+    /// The same for a part that another view placed.
+    pub(super) fn mount_over(
+        &self,
+        area: std::rc::Rc<Cell<Option<Bounds<Pixels>>>>,
+    ) -> impl IntoElement + use<> {
+        let pressed = self.pressed.clone();
         canvas(
             move |_, window, _| {
                 area.get()
                     .map(|bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal))
             },
-            |_, hitbox, window, _| {
+            move |_, hitbox, window, _| {
                 if let Some(hitbox) = hitbox {
-                    window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox);
+                    moves_window(hitbox, pressed, window);
                 }
             },
         )
         .absolute()
         .size_0()
     }
+
+    /// Fills a part of the title bar that always stands at the same place.
+    pub(super) fn fixed(&self) -> impl IntoElement + use<> {
+        let pressed = self.pressed.clone();
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| moves_window(hitbox, pressed, window),
+        )
+        .size_full()
+    }
+}
+
+/// Windows and Linux move the window by its control areas. On macOS the app
+/// owns the title bar and has to do it.
+fn moves_window(hitbox: Hitbox, pressed: std::rc::Rc<Cell<bool>>, window: &mut Window) {
+    #[cfg(target_os = "macos")]
+    {
+        let (area, held) = (hitbox.clone(), pressed.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                return;
+            }
+            let here = area.is_hovered(window);
+            held.set(here && event.click_count == 1);
+            if here && event.click_count == 2 {
+                window.titlebar_double_click();
+            }
+        });
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+            let moving = event.pressed_button == Some(MouseButton::Left);
+            if phase == DispatchPhase::Bubble && pressed.take() && moving {
+                window.start_window_move();
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pressed;
+    window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox);
 }
 
 /// Keeps the last frame of a view, or draws it with the frame around it.

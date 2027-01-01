@@ -5,10 +5,12 @@ use super::{
     patch::{Kind, Tone, UNREADABLE},
     sections::{Body, Item, Scroll, VISIBLE_ROWS},
 };
+use crate::tooltip::Tooltip;
 use crate::{
     inspector::{
         Inspector, Location,
         tabs::strip::{control, glyph},
+        viewer,
     },
     theme::Palette,
 };
@@ -22,7 +24,7 @@ use gpui::{
     prelude::*, px, uniform_list,
 };
 use gpui_base::SelectableText;
-use gpui_component::tooltip::Tooltip;
+use gpui_component::scroll::{ScrollableElement, ScrollbarAxis};
 use std::{cell::Cell, rc::Rc};
 
 /// The beta's `max-h-72` around one diff.
@@ -56,7 +58,7 @@ struct Layout {
 }
 
 /// "+12 −3" in the diff colors. A zero side is left out.
-pub(in crate::inspector) fn change_counts(additions: u64, deletions: u64, p: Palette) -> Div {
+pub fn change_counts(additions: u64, deletions: u64, p: Palette) -> Div {
     div()
         .flex()
         .flex_none()
@@ -187,19 +189,16 @@ impl Inspector {
                 let _ = weak.update(cx, |this, cx| this.reveal_focused_section(window, cx));
             });
         }
-        panel.child(
-            div().flex_1().min_h_0().w_full().child(
-                gpui::list(
-                    list,
-                    cx.processor(|this, index: usize, window, cx| {
-                        this.change_item(index, window, cx)
-                    }),
-                )
-                .size_full()
-                .px(px(12.))
-                .pb(px(16.)),
-            ),
-        )
+        panel.child(viewer::scroll_area(
+            gpui::list(
+                list.clone(),
+                cx.processor(|this, index: usize, window, cx| this.change_item(index, window, cx)),
+            )
+            .size_full()
+            .px(px(12.))
+            .pb(px(16.)),
+            &list,
+        ))
     }
 
     fn reveal_focused_section(&self, window: &Window, cx: &mut Context<Self>) {
@@ -572,13 +571,22 @@ impl Inspector {
             let tall = rows >= VISIBLE_ROWS;
             match &body.scroll {
                 Scroll::Short(handle) => div()
-                    .id(("diff-rows", file))
-                    .max_h(px(DIFF_HEIGHT))
-                    .overflow_y_scroll()
-                    .track_scroll(handle)
-                    .children((0..rows).map(|line| self.diff_line(body, file, line, fixed, p, cx)))
+                    .relative()
+                    .child(
+                        div()
+                            .id(("diff-rows", file))
+                            .max_h(px(DIFF_HEIGHT))
+                            .overflow_y_scroll()
+                            .track_scroll(handle)
+                            .children(
+                                (0..rows)
+                                    .map(|line| self.diff_line(body, file, line, fixed, p, cx)),
+                            ),
+                    )
+                    .vertical_scrollbar(handle)
                     .into_any_element(),
                 Scroll::Wrapped(list) => div()
+                    .relative()
                     .h(px(DIFF_HEIGHT))
                     .child(
                         gpui::list(
@@ -589,10 +597,12 @@ impl Inspector {
                         )
                         .size_full(),
                     )
+                    .vertical_scrollbar(list)
                     .into_any_element(),
                 Scroll::Flat(handle) => {
                     let sideways = handle.0.borrow().base_handle.clone();
                     div()
+                        .relative()
                         .h(if tall {
                             px(DIFF_HEIGHT)
                         } else {
@@ -621,6 +631,7 @@ impl Inspector {
                             .with_width_from_item(body.diff.widest)
                             .size_full(),
                         )
+                        .scrollbar(handle, ScrollbarAxis::Both)
                         .into_any_element()
                 }
             }

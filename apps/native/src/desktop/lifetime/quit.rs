@@ -56,9 +56,19 @@ impl QuitRisks {
         match (self.stop_work, losses.is_empty()) {
             (false, true) => None,
             (true, true) => Some((
-                concat!("Stop work and quit ", native_app_name!(), "?"),
-                "Running tasks will stop. Your saved sessions and drafts will remain.".into(),
-                "Stop and quit",
+                "Stop running work and quit?",
+                concat!(
+                    "Some sessions are still working or waiting for you. Closing the window quits ",
+                    native_app_name!(),
+                    " and stops them. ",
+                )
+                .to_owned()
+                    + if cfg!(target_os = "macos") {
+                        "To let work continue when the window closes, turn on Keep sessions running in Settings."
+                    } else {
+                        "To keep working, cancel and minimize the window."
+                    },
+                "Quit",
             )),
             (false, false) => Some((
                 "Discard unsaved changes and quit?",

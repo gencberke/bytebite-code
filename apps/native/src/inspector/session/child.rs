@@ -240,7 +240,7 @@ fn result(report: &Subagent) -> Option<&str> {
 fn report_page(report: &Subagent, conversation: bool) -> Page {
     let mut page = Page {
         title: report.title.clone(),
-        subtitle: format!("{:?}", report.state),
+        subtitle: super::list::state_name(report.state).into(),
         code: true,
         ..Default::default()
     };

@@ -5,7 +5,10 @@ use super::{
     Format, Page,
     layout::{Block, Body},
 };
-use crate::{inspector::Inspector, theme::Palette};
+use crate::{
+    inspector::{Inspector, viewer},
+    theme::Palette,
+};
 use gpui::{
     AnyElement, Context, FontWeight, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle,
     Window, canvas, div, list, prelude::*, px, relative,
@@ -224,15 +227,14 @@ impl Inspector {
         .absolute()
         .size_0();
         let weak = cx.weak_entity();
-        let pages = list(state, move |index, window, cx| {
+        let pages = list(state.clone(), move |index, window, cx| {
             weak.update(cx, |view, cx| {
                 view.office_page(index, nearby.contains(&index), size, window, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
         })
-        .flex_1()
-        .min_h_0()
-        .w_full();
+        .size_full();
+        let pages = viewer::scroll_area(pages, &state);
         Some([pages.into_any_element(), settle.into_any_element()])
     }
 

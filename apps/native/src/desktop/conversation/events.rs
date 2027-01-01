@@ -6,6 +6,7 @@ pub(in crate::desktop) enum Event {
     PageVisibility(pages::Page, bool),
     OpenSource(String, String),
     Attachment(String, String, bytebite_code_contracts::MessageAttachment),
+    DraftAttachment(bytebite_code_contracts::MessageAttachment),
     Quote(String, String),
     Fork(String, String),
     VisitFork(String, String, bytebite_code_contracts::ForkMarker),
@@ -145,6 +146,7 @@ impl Desktop {
             Attachment(session, item, file) => {
                 self.inspect_attachment(key, session, item, file, w, cx)
             }
+            DraftAttachment(file) => self.inspect_draft_attachment(key, file, w, cx),
             Quote(parent, text) => self.quote_into_main(parent, text, w, cx),
             Fork(source, point) => self.create_fork(key, source, point, true, cx),
             VisitFork(epoch, source, marker) => {
@@ -177,7 +179,7 @@ impl Desktop {
                     && !self.state(cx).covered()
                     && !self.pages.read(cx).is_expanded()
                     && self.state(cx).popover.is_none()
-                    && !self.suggestions.read(cx).is_open()
+                    && !self.suggestions.read(cx).takes_enter()
                 {
                     self.submit(key, *alternate, w, cx);
                 }

@@ -210,11 +210,20 @@ impl Extensions {
         let Some(review) = self.review.take() else {
             return;
         };
+        self.run(review, false, window, cx);
+    }
+
+    /// A switch is the whole decision, so it needs no dialog and no notice.
+    pub(super) fn apply(&mut self, review: Review, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(review, true, window, cx);
+    }
+
+    fn run(&mut self, review: Review, direct: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.writing || !self.visible || self.waiting.is_some() {
             return;
         }
-        let operation = review.operation;
+        let operation = review.operation.clone();
         if let Some(proposal) = operation.proposal()
             && self.proposal.as_ref() != Some(proposal)
         {
@@ -222,6 +231,7 @@ impl Extensions {
             cx.notify();
             return;
         }
+        let adds_skill = matches!(operation, Operation::Folder(_) | Operation::Download { .. });
         let engine = self.engine.clone();
         if matches!(operation, Operation::SignIn { .. }) {
             self.request(
@@ -239,15 +249,18 @@ impl Extensions {
         // A confirmed write must outlive the view. Do not abort a CLI change
         // halfway through, and do not resubmit after an uncertain response.
         self.writing = true;
+        self.applying = (!direct).then_some(review);
+        self.adding = false;
         self.notice = None;
         self.error = None;
         let generation = self.generation;
         let mut report = match self.results.take() {
             Some(Results::Servers(report)) => Some(report),
-            _ => self
-                .setup
-                .take()
-                .map(|setup| setup::Report::new(&self.inventory, setup, |file| self.target(file))),
+            _ => self.setup.take().map(|setup| {
+                Box::new(setup::Report::new(&self.inventory, setup, |file| {
+                    self.target(file)
+                }))
+            }),
         };
         let targets = match &operation {
             Operation::Edit(changes, _) if report.is_none() => changes
@@ -263,7 +276,7 @@ impl Extensions {
             _ => Vec::new(),
         };
         let task = tokio::spawn(async move {
-            let result = operation.run(engine, targets, report.as_mut()).await;
+            let result = operation.run(engine, targets, report.as_deref_mut()).await;
             (result, report)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -275,19 +288,26 @@ impl Extensions {
             });
             let _ = this.update_in(cx, |view, window, cx| {
                 view.writing = false;
+                view.applying = None;
                 if !view.visible {
                     view.missed = result.err();
                     return;
                 }
                 let same_page = generation == view.generation;
-                view.reload(window, cx);
+                view.refresh(window, cx);
                 // The report belongs to the page it started on. The outcome
                 // does not: nothing else tells whether the write worked.
                 if same_page {
                     view.results = report.map(Results::Servers);
                 }
+                if adds_skill && result.is_ok() {
+                    view.tab = Tab::Installed;
+                    view.collection = None;
+                    view.detail = None;
+                    view.page = 0;
+                }
                 match result {
-                    Ok(message) => view.notice = Some(message),
+                    Ok(message) => view.notice = (!direct).then_some(message),
                     Err(error) => view.error = Some(error),
                 }
                 cx.notify();
@@ -354,13 +374,17 @@ impl Extensions {
                 return;
             }
         }
-        self.page = 0;
-        self.setup = Some(Setup {
+        let mut setup = Setup {
             name,
             url,
             proposal,
+            project: None,
             selected,
-        });
+        };
+        if setup.proposal.is_none() {
+            setup.selected = self.free(&setup);
+        }
+        self.setup = Some(setup);
         self.error = None;
         self.notice = None;
         cx.notify();

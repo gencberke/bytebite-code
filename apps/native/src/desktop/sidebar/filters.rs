@@ -14,13 +14,26 @@ pub(super) enum Field {
 }
 
 const FIELDS: [(Field, &str, &str); 6] = [
-    (Field::Status, "Status", "circle"),
+    (Field::Status, "Status", "circle-dashed"),
     (Field::Project, "Project", "folder"),
-    (Field::Provider, "Provider", "square-terminal"),
+    (Field::Provider, "Provider", "code-square-slash"),
     (Field::Read, "Read status", "mail"),
-    (Field::Worktree, "Worktree", "git-branch"),
+    (Field::Worktree, "Worktree", "branch"),
     (Field::Date, "Last activity", "clock"),
 ];
+
+/// An option keeps the room of its check while it is off.
+fn chosen_mark(on: bool, p: Palette) -> Svg {
+    mark("check", 14., p.muted).when(!on, |check| check.opacity(0.))
+}
+
+fn menu_label(text: &'static str, p: Palette) -> Div {
+    caption(text, p)
+        .font_weight(FontWeight::MEDIUM)
+        .px_2()
+        .pt(px(6.))
+        .pb(px(4.))
+}
 
 impl Field {
     fn values(self, f: &ActivityFilters) -> &[String] {
@@ -197,85 +210,53 @@ impl Sidebar {
             return self.computer_menu(p, cx);
         }
         let state = &self.sidebar_state;
-        let mut menu = panel(p).w(px(268.)).max_h(px(430.));
-        if let Some(field) = state.filter {
-            let title = FIELDS
-                .iter()
-                .find(|f| f.0 == field)
-                .map_or("Filter", |v| v.1);
-            menu = menu
-                .child(
-                    action(
-                        "back-to-filters",
-                        "Back to filters",
-                        p,
-                        cx,
-                        |this, _, cx| {
-                            this.sidebar_state.filter = None;
-                            cx.notify();
-                        },
-                    )
-                    .px_2()
-                    .child(mark("arrow-left", 15., p.muted))
-                    .child(title),
-                )
-                .child(separator(p));
-            let mut items = column()
-                .id("filter-values")
-                .max_h(px(344.))
-                .overflow_y_scroll();
-            let selected = field.values(&state.filters);
-            let mut options = field.options(self.services.model.read(cx), &state.computers);
-            for key in selected {
-                if !options.iter().any(|(id, _)| id == key) {
-                    options.push((key.clone(), "Unavailable".into()));
-                }
-            }
-            if options.is_empty() {
-                items = items.child(caption("No options available", p).px_2());
-            }
-            for (i, (value, label)) in options.into_iter().enumerate() {
-                let checked = selected.contains(&value);
-                items = items.child(
-                    action(
-                        format!("filter-choice-{i}"),
-                        label.clone(),
-                        p,
-                        cx,
-                        move |this, _, cx| {
-                            field.toggle(&mut this.sidebar_state.filters, &value);
-                            this.apply_filters(cx);
-                        },
-                    )
-                    .px_2()
-                    .w_full()
-                    .child(mark(if checked { "check" } else { "circle" }, 14., p.muted))
-                    .child(div().flex_1().truncate().child(label)),
-                );
-            }
-            return menu.child(items);
-        }
-        menu = menu.child(caption("Filter", p).px_2().py_1());
+        let mut menu = panel(p).w(px(240.)).gap_0().p(px(4.));
+        menu = menu.child(menu_label("Filter", p));
         for (field, label, glyph) in FIELDS {
-            let count = field.values(&state.filters).len();
-            menu = menu.child(
-                action(
-                    format!("field-{label}"),
-                    label,
-                    p,
-                    cx,
-                    move |this, _, cx| {
-                        this.sidebar_state.filter = Some(field);
-                        cx.notify();
-                    },
-                )
-                .px_2()
-                .w_full()
-                .child(mark(glyph, 15., p.muted))
-                .child(div().flex_1().child(label))
-                .when(count > 0, |d| d.child(caption(count.to_string(), p)))
-                .child(mark("chevron-right", 14., p.muted)),
-            );
+            let options = field.options(self.services.model.read(cx), &state.computers);
+            let chosen = match field.values(&state.filters) {
+                [] => None,
+                [one] => Some(
+                    options
+                        .iter()
+                        .find(|(id, _)| id == one)
+                        .map_or_else(|| "Unavailable".into(), |(_, label)| label.to_string()),
+                ),
+                many => Some(many.len().to_string()),
+            };
+            let open = state.filter == Some(field);
+            menu =
+                menu.child(
+                    action(
+                        format!("field-{label}"),
+                        label,
+                        p,
+                        cx,
+                        move |this, _, cx| this.open_filter(Some(field), cx),
+                    )
+                    .relative()
+                    .px_2()
+                    .gap_2()
+                    .h(px(28.))
+                    .w_full()
+                    .when(open, |row| row.bg(p.hover))
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        if *over {
+                            this.open_filter(Some(field), cx);
+                        }
+                    }))
+                    .child(mark(glyph, 16., p.muted))
+                    .child(div().flex_1().child(label))
+                    .children(chosen.map(|text| caption(text, p).max_w(px(96.)).truncate()))
+                    .child(mark("chevron-right", 16., p.muted))
+                    .when(open, |row| {
+                        row.child(
+                            div().absolute().left(px(234.)).top(px(-5.)).child(
+                                deferred(self.filter_values(field, options, p, cx)).priority(2),
+                            ),
+                        )
+                    }),
+                );
         }
         if state.filter_count() > 0 {
             menu = menu.child(menu_item(
@@ -294,9 +275,7 @@ impl Sidebar {
                 },
             ));
         }
-        menu = menu
-            .child(separator(p))
-            .child(caption("Group by", p).px_2().py_1());
+        menu = menu.child(separator(p)).child(menu_label("Group by", p));
         let grouping = self.sidebar_state.grouping(self.services.model.read(cx));
         for (attention, label, enabled) in [
             (true, "Attention", grouping.attention),
@@ -319,8 +298,15 @@ impl Sidebar {
                     },
                 )
                 .px_2()
+                .gap_2()
+                .h(px(28.))
                 .w_full()
-                .child(mark(if enabled { "check" } else { "circle" }, 14., p.muted))
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if *over {
+                        this.open_filter(None, cx);
+                    }
+                }))
+                .child(chosen_mark(enabled, p))
                 .child(label),
             );
         }
@@ -335,6 +321,64 @@ impl Sidebar {
                 cx.notify();
             },
         ))
+    }
+
+    fn open_filter(&mut self, field: Option<Field>, cx: &mut Cx) {
+        if self.sidebar_state.filter != field {
+            self.sidebar_state.filter = field;
+            cx.notify();
+        }
+    }
+
+    /// The values of one filter, beside its row.
+    fn filter_values(
+        &self,
+        field: Field,
+        mut options: Vec<(String, String)>,
+        p: Palette,
+        cx: &Cx,
+    ) -> Stateful<Div> {
+        let selected = field.values(&self.sidebar_state.filters);
+        for key in selected {
+            if !options.iter().any(|(id, _)| id == key) {
+                options.push((key.clone(), "Unavailable".into()));
+            }
+        }
+        let mut items = panel(p)
+            .id("filter-values")
+            .w(px(208.))
+            .gap_0()
+            .p(px(4.))
+            .max_h(px(344.))
+            .overflow_y_scroll()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        if options.is_empty() {
+            items = items.child(caption("No options available", p).px_2());
+        }
+        for (i, (value, label)) in options.into_iter().enumerate() {
+            let checked = selected.contains(&value);
+            items = items.child(
+                action(
+                    format!("filter-choice-{i}"),
+                    label.clone(),
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        field.toggle(&mut this.sidebar_state.filters, &value);
+                        this.apply_filters(cx);
+                    },
+                )
+                .px_2()
+                .gap_2()
+                .h(px(28.))
+                .flex_shrink_0()
+                .w_full()
+                .child(chosen_mark(checked, p))
+                .child(div().flex_1().truncate().child(label)),
+            );
+        }
+        items
     }
 
     pub(super) fn computer_filter(&self, p: Palette, cx: &Cx) -> Option<Stateful<Div>> {
@@ -392,11 +436,7 @@ impl Sidebar {
                 })
                 .px_2()
                 .w_full()
-                .child(mark(
-                    if chosen.is_empty() { "check" } else { "circle" },
-                    14.,
-                    p.muted,
-                ))
+                .child(chosen_mark(chosen.is_empty(), p))
                 .child("All computers"),
             )
             .child(separator(p));
@@ -434,11 +474,7 @@ impl Sidebar {
                 )
                 .px_2()
                 .w_full()
-                .child(mark(
-                    if selected { "check" } else { "circle" },
-                    14.,
-                    p.muted,
-                ))
+                .child(chosen_mark(selected, p))
                 .child(mark(glyph, 14., p.muted))
                 .child(div().flex_1().truncate().child(label)),
             );

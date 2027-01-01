@@ -89,7 +89,7 @@ impl Find {
                     request: Weak::new(),
                     pending: false,
                     scroll: false,
-                    color: p.accent,
+                    colors: (p.foreground, p.background),
                 }
             },
         );
@@ -101,13 +101,21 @@ impl Find {
                 doc.text.update(cx, |view, cx| view.set_text(text, cx));
             });
         }
+        // The theme can change under an open Find.
+        let colors = (p.foreground, p.background);
+        if document.read(cx).colors != colors {
+            document.update(cx, |doc, cx| {
+                doc.colors = colors;
+                doc.pending = true;
+                doc.reveal(cx);
+            });
+        }
         let request = Rc::downgrade(self);
         if !Weak::ptr_eq(&request, &document.read(cx).request) {
             document.update(cx, |doc, _| {
                 doc.request = request;
                 doc.pending = true;
                 doc.scroll = true;
-                doc.color = p.accent.opacity(0.35);
             });
             // Wait until the first layout installs Markdown extensions
             // and gives the containing list a measured row.
@@ -128,7 +136,8 @@ struct Document {
     pending: bool,
     /// Only a jump scrolls. Later text must not fight the reader.
     scroll: bool,
-    color: Hsla,
+    /// Behind the match and of its letters, which are inverted as in the beta.
+    colors: (Hsla, Hsla),
 }
 
 impl Document {
@@ -150,7 +159,8 @@ impl Document {
                 state.clear_range_highlights(cx);
                 return;
             };
-            let mark = RangeHighlight::new(range.clone(), self.color);
+            let (behind, letters) = self.colors;
+            let mark = RangeHighlight::new(range.clone(), behind).with_foreground(letters);
             if state.set_range_highlights([mark], cx).is_ok() && std::mem::take(&mut self.scroll) {
                 let _ = state.reveal_range(range, cx);
             }

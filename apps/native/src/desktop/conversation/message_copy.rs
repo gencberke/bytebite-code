@@ -172,22 +172,8 @@ impl Conversation {
             Arc::downgrade(mounted.read(cx))
         });
 
-        let feedback = self
-            .conversation
-            .copied
-            .as_ref()
-            .filter(|(id, ..)| id == &name);
-        let (glyph, color, tip) = if copying {
-            ("clock", faint(p), "Copying…".to_owned())
-        } else if let Some((_, _, result)) = feedback {
-            match result {
-                Ok(()) => ("check", p.success, "Copied".to_owned()),
-                Err(error) => ("circle-alert", p.danger, error.clone()),
-            }
-        } else {
-            ("copy", faint(p), label.to_owned())
-        };
-        action(name.clone(), label, p, cx, move |this, w, cx| {
+        let shown = copying.then(|| ("clock", faint(p), "Copying…".to_owned()));
+        self.copy_button(name.clone(), label, shown, cx, move |this, w, cx| {
             // Even a stale button is a newer request than a read still
             // in flight in another pane. Never let that read win the race.
             let intent = crate::clipboard::CopyIntent::begin(cx);
@@ -265,13 +251,50 @@ impl Conversation {
             });
             cx.notify();
         })
-        .size(px(24.))
-        .justify_center()
-        .child(mark(glyph, 14., color))
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
     }
 
-    fn finish_message_copy(
+    /// An icon that copies. It tells for a moment how that went.
+    pub(super) fn copy_icon(
+        &self,
+        name: String,
+        label: &'static str,
+        cx: &ViewCx,
+        copy: impl Fn(&mut Self, &mut Window, &mut ViewCx) + 'static,
+    ) -> Stateful<Div> {
+        self.copy_button(name, label, None, cx, copy)
+    }
+
+    fn copy_button(
+        &self,
+        name: String,
+        label: &'static str,
+        shown: Option<(&'static str, Hsla, String)>,
+        cx: &ViewCx,
+        copy: impl Fn(&mut Self, &mut Window, &mut ViewCx) + 'static,
+    ) -> Stateful<Div> {
+        let p = transcript(Palette::current(cx));
+        let result = self
+            .conversation
+            .copied
+            .as_ref()
+            .filter(|(id, ..)| id == &name)
+            .map(|(_, _, result)| match result {
+                Ok(()) => ("check-lg", p.success, "Copied".to_owned()),
+                Err(error) => ("copy", faint(p), error.clone()),
+            });
+        let (glyph, color, tip) = shown
+            .or(result)
+            .unwrap_or_else(|| ("copy", faint(p), label.to_owned()));
+        action(name, label, p, cx, copy)
+            .size(px(24.))
+            .justify_center()
+            .child(mark(glyph, 14., color))
+            .tooltip(move |w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+            })
+    }
+
+    pub(super) fn finish_message_copy(
         &mut self,
         name: String,
         intent: crate::clipboard::CopyIntent,
@@ -285,6 +308,11 @@ impl Conversation {
         if let Err(error) = &result {
             self.services.notices.first(error.clone(), cx);
         }
+        self.copied(name, result, cx);
+    }
+
+    /// Shows the result on the button that was clicked.
+    pub(super) fn copied(&mut self, name: String, result: Result<(), String>, cx: &mut ViewCx) {
         let at = Instant::now();
         self.conversation.copied = Some((name, at, result));
 

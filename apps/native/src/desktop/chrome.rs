@@ -47,7 +47,10 @@ impl Desktop {
                 return;
             };
             if event.keystroke.key == "escape" {
-                if window.has_active_prompt() || window.has_active_dialog(cx) {
+                if window.has_active_prompt()
+                    || window.has_active_dialog(cx)
+                    || desktop.read(cx).question.is_some()
+                {
                     desktop.update(cx, Self::disarm_stop);
                     return;
                 }
@@ -124,6 +127,16 @@ pub(super) fn tab_drag(
     cx.new(|_| Empty)
 }
 
+/// Where a dragged tab would land. It takes no room in the strip.
+fn insert_mark(p: Palette) -> Div {
+    div()
+        .absolute()
+        .top(px(4.))
+        .bottom(px(4.))
+        .w(px(2.))
+        .bg(p.foreground)
+}
+
 fn edge(bounds: Bounds<Pixels>, point: Point<Pixels>) -> Placement {
     Placement::edge(
         (point.x - bounds.left()).as_f32() / bounds.size.width.as_f32().max(1.),
@@ -152,6 +165,8 @@ pub(super) struct Strip {
     slot: usize,
     width: f32,
     split: bool,
+    /// Of two panes, the one that gets the keys.
+    focused: bool,
 }
 
 pub(super) struct TabStrip {
@@ -159,6 +174,10 @@ pub(super) struct TabStrip {
     /// The next time one of its marks expires.
     refresh: std::cell::Cell<i64>,
     drag: region::DragArea,
+    /// The empty header of the panel beside its conversation.
+    panel: region::DragArea,
+    /// The tab that is being dragged, while the window has a drag.
+    dragged: std::rc::Rc<std::cell::Cell<Option<TabId>>>,
 }
 
 impl TabStrip {
@@ -167,6 +186,8 @@ impl TabStrip {
             region: Region::new(cx, Desktop::draw_strip),
             refresh: std::cell::Cell::new(i64::MAX),
             drag: Default::default(),
+            panel: Default::default(),
+            dragged: Default::default(),
         }
     }
 
@@ -248,15 +269,28 @@ impl Desktop {
             .when(shown, |el| {
                 el.bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
             })
+            .relative()
             .child(
-                icon(
-                    "toggle-sidebar",
-                    if shown {
-                        "Hide sidebar"
-                    } else {
-                        "Show sidebar"
-                    },
-                    "panel-left",
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(inset))
+                    .h_full()
+                    .child(self.title_drag.edge.fixed()),
+            )
+            .child(
+                icon_with_shortcut(
+                    (
+                        "toggle-sidebar",
+                        if shown {
+                            "Hide sidebar"
+                        } else {
+                            "Show sidebar"
+                        },
+                        "panel-left",
+                    ),
+                    "b",
                     p,
                     cx,
                     |s, window, cx| {
@@ -270,15 +304,25 @@ impl Desktop {
         }
         navigation
             .child(
-                icon("back", "Back", "arrow-left", p, cx, Self::navigate_back)
-                    .when(!bar.back, |el| {
-                        el.tab_stop(false).cursor_default().opacity(0.5)
-                    }),
+                icon_with_shortcut(
+                    ("back", "Back", "arrow-left"),
+                    "[",
+                    p,
+                    cx,
+                    Self::navigate_back,
+                )
+                .when(!bar.back, |el| {
+                    el.tab_stop(false).cursor_default().opacity(0.5)
+                }),
             )
             .child(
-                icon("forward", "Forward", "arrow-right", p, cx, |s, w, cx| {
-                    s.navigate(false, w, cx)
-                })
+                icon_with_shortcut(
+                    ("forward", "Forward", "arrow-right"),
+                    "]",
+                    p,
+                    cx,
+                    |s, w, cx| s.navigate(false, w, cx),
+                )
                 .when(!bar.forward, |el| {
                     el.tab_stop(false).cursor_default().opacity(0.5)
                 }),
@@ -292,7 +336,12 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
-        let &Strip { slot, width, split } = strip;
+        let &Strip {
+            slot,
+            width,
+            split,
+            focused,
+        } = strip;
         let keys = self
             .state(cx)
             .layout
@@ -361,8 +410,10 @@ impl Desktop {
         for (&key, hover) in keys.iter().zip(hovered) {
             let selected = key == current && !self.state(cx).library && !self.state(cx).settings;
             let session = self.summary(key, cx);
-            let title = self
-                .reader_title(key, cx)
+            let remote = self.reader_face(key, cx);
+            let title = remote
+                .as_ref()
+                .map(|face| face.title.clone())
                 .or_else(|| session.map(|s| s.title.clone()))
                 .or_else(|| {
                     self.tab(key, cx)?
@@ -388,14 +439,36 @@ impl Desktop {
             let trigger = format!("tab-actions-{key}");
             let menu_open = self.state(cx).menu_trigger.as_deref() == Some(trigger.as_str())
                 && matches!(&self.state(cx).popover, Some(Popover::Session(id)) if session.is_some_and(|s| &s.id == id));
+            let dragged = self.strips[slot].dragged.clone();
+            if !cx.has_active_drag() {
+                dragged.set(None);
+            }
+            let moving = dragged.get() == Some(key);
             let mut tab = action(
                 format!("tab-{key}"),
-                title.clone(),
-                p,
+                match &remote {
+                    Some(face) => format!("On {}: {title}", face.computer),
+                    None => title.clone(),
+                },
+                Palette {
+                    hover: if selected { p.selected } else { p.hover },
+                    ..p
+                },
                 cx,
                 move |this, w, cx| this.focus_tab(key, w, cx),
             )
-            .on_drag(TabDrag::Tab(key), tab_drag)
+            .tooltip({
+                let title = SharedString::from(match &remote {
+                    Some(face) => format!("{title} · {}", face.computer),
+                    None => title.clone(),
+                });
+                move |w, cx| bytebite_code_native::tooltip::Tooltip::new(title.clone()).build(w, cx)
+            })
+            .on_drag(TabDrag::Tab(key), move |drag, at, window, cx| {
+                dragged.set(Some(key));
+                tab_drag(drag, at, window, cx)
+            })
+            .when(moving, |tab| tab.opacity(0.55))
             .group("session-tab")
             .relative()
             .when_some(status, |tab, mark| tab.aria_description(mark.label))
@@ -407,15 +480,29 @@ impl Desktop {
             .text_color(if selected { p.foreground } else { p.muted })
             .when(selected, |el| el.bg(p.selected))
             .when(marker == Some(Placement::Strip(Some(key))), |el| {
-                el.border_l_2().border_color(p.accent)
+                el.child(insert_mark(p).left(px(-3.)))
             })
             .when(
                 marker == Some(Placement::Strip(None)) && pane.tabs.last() == Some(&key),
-                |el| el.border_r_2().border_color(p.accent),
-            );
-            if let Some(s) = session {
+                |el| el.child(insert_mark(p).right(px(-3.))),
+            )
+            .when(focused && selected, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .h(px(2.))
+                        .bg(p.foreground),
+                )
+            });
+            let provider = session
+                .map(|s| &s.provider)
+                .or_else(|| remote.as_ref()?.provider.as_ref());
+            if let Some(provider) = provider {
                 tab = tab.child(sidebar::provider_mark(
-                    &s.provider,
+                    provider,
                     cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ));
@@ -425,6 +512,10 @@ impl Desktop {
                     15.,
                     if selected { p.foreground } else { p.muted },
                 ));
+            }
+            if let Some(face) = &remote {
+                let glyph = if face.laptop { "laptop" } else { "desktop" };
+                tab = tab.child(mark(glyph, 14., p.muted));
             }
             // The title makes room for the buttons only while they show.
             let actions = *hover.read(cx) || menu_open;
@@ -619,7 +710,7 @@ impl Desktop {
                     .justify_center()
                     .text_color(p.muted)
                     .tooltip(|w, cx| {
-                        gpui_component::tooltip::Tooltip::new("Session details").build(w, cx)
+                        bytebite_code_native::tooltip::Tooltip::new("Session details").build(w, cx)
                     })
                     .map(|el| {
                         if running == 0 {
@@ -646,7 +737,7 @@ impl Desktop {
                             "Toggle side panel"
                         },
                         if self.side_needs_answer(current, cx) {
-                            "badge-alert"
+                            "chats"
                         } else {
                             "panel-right"
                         },
@@ -698,10 +789,20 @@ impl Desktop {
             .top_0()
             .bottom_0()
             .w(px(6.))
+            .group("resize")
             .cursor_col_resize()
+            // The line stands on the edge, so the edge itself lights up.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(3.))
+                    .w(px(1.))
+                    .group_hover("resize", move |line| line.bg(p.ring.opacity(0.5))),
+            )
             .when(slot.is_some(), |el| el.right(px(width - 3.)))
             .when(slot.is_none(), |el| el.left(px(width - 3.)).top(px(BAR)))
-            .hover(move |style| style.bg(p.accent.opacity(0.45)))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -778,6 +879,16 @@ impl Desktop {
                         }
                     }),
                 )
+            });
+        let mut find = (self.search.clone())
+            .filter(|_| key == self.state(cx).focused_tab() && self.visible_find(cx))
+            .map(|find| {
+                row()
+                    .flex_shrink_0()
+                    .justify_end()
+                    .px(px(12.))
+                    .pt(px(8.))
+                    .child(find)
             });
         if !replaces {
             let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
@@ -885,6 +996,7 @@ impl Desktop {
                     .min_w_0()
                     .overflow_hidden()
                     .child(header(self, width - right, window, cx))
+                    .children(find.take())
                     .child(self.status_body(
                         chat.min_h_0().flex_1().mr(px(inset)),
                         position,
@@ -905,12 +1017,18 @@ impl Desktop {
                     .border_color(p.border)
                     .child(self.side_card(key, right, window, cx)),
             );
+            if let Some(panel) = self.strip_for(key, cx) {
+                body = body.child(self.panel_drag(slot, &panel, cx));
+            }
             if !replaces {
                 body = body.child(self.resize_bar(Some(slot), right, cx));
             }
         } else if let Some(panel) = panel {
+            let drag = self.panel_drag(slot, &panel, cx);
             let panel = self.right_panel(slot, &panel, window, cx);
-            body = body.child(div().h_full().flex_shrink_0().w(px(right)).child(panel));
+            body = body
+                .child(div().h_full().flex_shrink_0().w(px(right)).child(panel))
+                .child(drag);
             if !replaces {
                 body = body.child(self.resize_bar(Some(slot), right, cx));
             }
@@ -919,13 +1037,25 @@ impl Desktop {
             body = body.child(toast);
         }
         if replaces {
+            // Without its chat, the panel carries the Find bar.
             column()
                 .size_full()
                 .child(header(self, width, window, cx))
+                .children(find)
                 .child(self.status_body(body, position, window, cx))
         } else {
             body
         }
+    }
+
+    fn panel_drag(
+        &self,
+        slot: usize,
+        panel: &Entity<Inspector>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let area = panel.read(cx).blank_header.clone();
+        self.strips[slot].panel.mount_over(area)
     }
 
     /// The panel notifies what it changes itself, but the window owns the page
@@ -956,7 +1086,9 @@ impl Desktop {
             .aria_label(text.clone())
             .truncate()
             .child(text.clone())
-            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(w, cx))
+            .tooltip(move |w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new(text.clone()).build(w, cx)
+            })
     }
 
     fn connection_bar(&self, cx: &Cx) -> Div {
@@ -975,9 +1107,22 @@ impl Desktop {
                     .w(px(if cfg!(target_os = "macos") { 90. } else { 24. }))
                     .h_full()
                     .flex_shrink_0()
-                    .window_control_area(WindowControlArea::Drag),
+                    .child(self.title_drag.connection.fixed()),
             )
-            .child(Self::notice_text("Disconnected. Retrying automatically."));
+            .child(
+                fill()
+                    .h_full()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .child(Self::notice_text("Disconnected. Retrying automatically."))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(self.title_drag.notice.fixed()),
+                    ),
+            );
         if self.recovery.connecting() {
             bar.child(div().flex_shrink_0().child("Reconnecting…"))
         } else {
@@ -1119,6 +1264,7 @@ impl Desktop {
                         slot: pane.slot,
                         width: width - room,
                         split,
+                        focused: split && this.state(cx).focused_tab() == pane.current,
                     },
                     StyleRefinement::default().flex_1().min_w_0().h(px(BAR)),
                     window,
@@ -1126,7 +1272,7 @@ impl Desktop {
                 ));
                 bar = bar.child(strip.drag.mount());
             } else {
-                bar = bar.child(fill().h_full().window_control_area(WindowControlArea::Drag));
+                bar = bar.child(fill().h_full().child(this.title_drag.empty.fixed()));
             }
             bar
         };
@@ -1253,7 +1399,10 @@ impl Desktop {
             .size_full()
             .relative()
             .overflow_hidden()
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<TabDrag>, _, cx| {
+            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<TabDrag>, window, cx| {
+                if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
+                    cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+                }
                 if this
                     .window_state
                     .update(cx, |state, _| state.layout.preview.take())
@@ -1311,9 +1460,10 @@ impl Desktop {
                                 )
                                 .text_color(p.accent),
                             )
-                            .child(button(
+                            .child(icon(
                                 "dismiss-upgrade",
                                 "Dismiss",
+                                "x",
                                 p,
                                 cx,
                                 |this, window, cx| {
@@ -1342,65 +1492,68 @@ impl Desktop {
                     .update(cx, |s, cx| activity::preview::overlay(s, window, cx)),
             );
         }
-        if let Some(search) = &self.search {
-            if search.read(cx).is_find() {
-                area = area.child(
+        if let Some(search) = &self.search
+            && !search.read(cx).is_find()
+        {
+            area = area
+                .child(
                     div()
                         .absolute()
-                        .top(px(if self.submissions.read(cx).online {
-                            48.
-                        } else {
-                            48. + BAR
-                        }))
-                        .right(px(12.))
-                        .w(px(384.))
+                        .inset_0()
+                        .bg(black().opacity(if p.dark { 0.56 } else { 0.36 }))
                         .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, w, cx| {
+                                this.set_search(None, cx);
+                                this.sync_surface(w, cx);
+                                this.focus_editor(w, cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+                .child(
+                    row()
+                        .absolute()
+                        .top(px(96.))
+                        .w_full()
+                        .justify_center()
                         .child(search.clone()),
                 );
-            } else {
-                area = area
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(black().opacity(if p.dark { 0.56 } else { 0.36 }))
-                            .occlude()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, w, cx| {
-                                    this.set_search(None, cx);
-                                    this.sync_surface(w, cx);
-                                    this.focus_editor(w, cx);
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .absolute()
-                            .top(px(96.))
-                            .w_full()
-                            .justify_center()
-                            .child(search.clone()),
-                    );
-            }
         }
         // Find is non-modal. A menu opened from the still-visible workspace
         // must paint above it, including its outside-click dismissal layer.
         if (self.search.is_none() || self.visible_find(cx))
             && let Some(menu) = self.menu(window, cx)
         {
+            // A press outside a menu closes it and still reaches what it hit.
+            // A dialog keeps the window behind it, and the control that
+            // opened the menu would open it again.
+            let modal = self.menu_is_dialog(cx);
+            // A menu of a right click has no such control. Its outside press
+            // must not act on the row under it.
+            let held = modal || self.state(cx).menu_trigger.is_none();
             area = area
-                .child(div().absolute().inset_0().occlude().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, w, cx| {
-                        this.dismiss_menu(w, cx);
-                        cx.stop_propagation();
-                    }),
-                ))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .when(modal, |el| {
+                            el.bg(black().opacity(if p.dark { 0.56 } else { 0.36 }))
+                        })
+                        .when(held, |el| el.occlude())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, w, cx| {
+                                let opener = this.state(cx).menu_anchor.contains(&event.position);
+                                this.dismiss_menu(w, cx);
+                                if held || opener {
+                                    cx.stop_propagation();
+                                }
+                            }),
+                        ),
+                )
                 .child(menu);
-        } else if let Some(media) = self.visible_gallery(cx) {
-            area = area.children(media.clone().update(cx, |v, cx| v.gallery(p, cx)));
         }
         area
     }
@@ -1445,6 +1598,9 @@ impl Desktop {
         if armed.is_some() {
             cx.notify();
         }
+        if self.question_key(event, window, cx) {
+            return;
+        }
         // The prompt or dialog owns keys until it closes. In particular,
         // Escape must not cancel an edit or arm Stop behind it.
         if window.has_active_prompt() || window.has_active_dialog(cx) {
@@ -1477,6 +1633,11 @@ impl Desktop {
             && event.keystroke.key == "escape"
         {
             self.dismiss_menu(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.menu_key(event, window, cx) {
+            window.prevent_default();
             cx.stop_propagation();
             return;
         }
@@ -1559,7 +1720,7 @@ impl Desktop {
             return;
         }
         if target == self.state(cx).active
-            && view.is_some_and(|view| view.update(cx, |tab, cx| tab.escape_passage(cx)))
+            && view.is_some_and(|view| view.update(cx, |tab, cx| tab.escape_passage(window, cx)))
         {
             cx.stop_propagation();
             return;
@@ -1969,7 +2130,7 @@ impl repaint::Framed for Desktop {
                             .w_full()
                             .h(px(BAR))
                             .flex_none()
-                            .window_control_area(WindowControlArea::Drag),
+                            .child(self.title_drag.setup.fixed()),
                     )
                     .child(
                         div()
@@ -2053,9 +2214,14 @@ impl repaint::Framed for Desktop {
                     )),
             );
         }
-        root.children(self.attachment_overlay(window, cx))
+        let media = self.visible_gallery(cx).cloned();
+        let picture = media.and_then(|media| media.update(cx, |media, cx| media.gallery(cx)));
+        root.children(self.passage_overlay(window, cx))
+            .children(self.attachment_overlay(window, cx))
+            .children(picture)
             .children(self.import_overlay(window, cx))
             .children(self.restart_alert(window, cx))
+            .children(self.question_overlay(cx))
             .into_any_element()
     }
 }

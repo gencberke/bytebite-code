@@ -68,6 +68,16 @@ pub(in crate::desktop) struct Destination {
 }
 
 impl Destination {
+    #[cfg(test)]
+    pub(super) fn of(h: &History, turn: &TurnOverview) -> Self {
+        Self {
+            session: h.control.session_id.clone(),
+            epoch: h.control.epoch.clone(),
+            position: turn.position,
+            id: Some(turn.id.clone()),
+        }
+    }
+
     fn matches(&self, turn: &TurnOverview) -> bool {
         turn.position == self.position
             && turn.session_id == self.session
@@ -78,7 +88,6 @@ impl Destination {
         h.control.session_id == self.session
             && h.control.summary.id == self.session
             && h.control.epoch == self.epoch
-            && h.control.summary.archive.is_none()
             && h.control.latest_turn.as_ref().is_some_and(|last| {
                 last.session_id == self.session && last.position >= self.position
             })
@@ -92,16 +101,20 @@ impl Destination {
         !tab.state(cx).covered()
             && tab.visible_conversation(cx)
             && tab.services.model.read(cx).snapshot.epoch == self.epoch
-            && tab.summary(cx).is_some_and(|row| {
-                row.id == self.session
-                    && row.archive.is_none()
-                    && row.side_chat_expires_at_ms.is_none()
-            })
+            // The live list does not hold what an archive shows.
+            && (tab.archive.is_some()
+                || tab.summary(cx).is_some_and(|row| {
+                    row.id == self.session
+                        && row.archive.is_none()
+                        && row.side_chat_expires_at_ms.is_none()
+                }))
             && (tab.generation == generation
-                && tab.archive.is_none()
                 && tab.session.as_ref() == Some(&self.session)
                 && (tab.opening.is_none() || tab.conversation.navigator.pending)
-                && tab.history.as_ref().is_some_and(|h| self.same_session(h)))
+                && tab.history.as_ref().is_some_and(|h| {
+                    h.control.summary.archive.is_some() == tab.archive.is_some()
+                        && self.same_session(h)
+                }))
     }
 }
 
@@ -247,7 +260,6 @@ impl Conversation {
                 let _ = weak.update(cx, |tab, cx| {
                     if scrolled {
                         tab.reader_scrolled(window, cx);
-                        tab.dismiss_selection(cx);
                     }
                     if older {
                         tab.older(window, cx);
@@ -294,7 +306,6 @@ impl Conversation {
         }
         let older = delta < px(0.) && self.list.logical_scroll_top().item_ix <= 2;
         self.reader_scrolled(window, cx);
-        self.dismiss_selection(cx);
         self.list.scroll_by(delta);
         if older {
             self.older(window, cx);

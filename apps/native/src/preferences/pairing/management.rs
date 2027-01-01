@@ -203,7 +203,6 @@ impl Preferences {
                     label.clone(),
                     edit.consent,
                 )
-                .small()
                 .disabled(!edit.consent && !edit.can_grant())
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     if toggled.displayed(this)

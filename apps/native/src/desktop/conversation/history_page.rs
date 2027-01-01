@@ -31,6 +31,10 @@ pub(super) struct Scope {
 #[derive(Clone, Copy, PartialEq)]
 enum MessageView {
     Preview,
+    /// The reader folded the text, so it does not load by itself again.
+    Folded,
+    /// Reads the whole text because the preview came into view.
+    Auto,
     Expand,
     Pages,
 }
@@ -374,6 +378,7 @@ impl Scope {
         &self,
         conversation: &Conversation,
         value: &HistoryTextValue,
+        settled: bool,
         preview: Div,
         window: &mut Window,
         cx: &mut ViewCx,
@@ -393,12 +398,22 @@ impl Scope {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
         let highlighted = self.find_hit(conversation, cx).is_some();
-        if highlighted && *expanded.read(cx) == MessageView::Preview {
+        let folded = |view| matches!(view, MessageView::Preview | MessageView::Folded);
+        if highlighted && folded(*expanded.read(cx)) {
             // Manual scrolling releases the highlight, not the reader.
             expanded.update(cx, |state, _| *state = MessageView::Expand);
         }
         let view = *expanded.read(cx);
-        let open = view != MessageView::Preview;
+        let open = !folded(view);
+        if view == MessageView::Preview
+            // Each fragment of a growing text would start the read again.
+            && settled
+            && loads_by_itself(value)
+            && self.ready(conversation, cx)
+            && self.live_page(conversation, value, 0).is_none()
+        {
+            return preview.relative().child(near_view(expanded, cx));
+        }
         let toggle = button(
             format!("toggle-{id}"),
             if open { "Show less" } else { "Show full text" },
@@ -410,7 +425,7 @@ impl Scope {
                 }
                 expanded.update(cx, |state, _| {
                     *state = if open {
-                        MessageView::Preview
+                        MessageView::Folded
                     } else {
                         MessageView::Expand
                     };
@@ -442,7 +457,7 @@ impl Scope {
         // Install ordinary messages so Markdown, attachments and copy keep
         // their normal rendering path. A successful install unmounts this
         // disclosure. If the history budget is full, keep reading by page.
-        if view == MessageView::Expand {
+        if matches!(view, MessageView::Auto | MessageView::Expand) {
             let field = value.clone();
             if let Err(status) = self.read(
                 conversation,
@@ -465,7 +480,12 @@ impl Scope {
                     conversation.invalidate_gallery();
                 },
             ) {
-                return preview.child(status).child(toggle);
+                let preview = preview.child(status);
+                return if view == MessageView::Auto {
+                    preview
+                } else {
+                    preview.child(toggle)
+                };
             }
         }
         self.text(conversation, value, "", false, window, cx)
@@ -584,7 +604,12 @@ impl Scope {
                     .in_paint_order();
                 if let Some((_, range)) = mark {
                     let style = HighlightStyle {
-                        background_color: Some(p.accent.opacity(0.35)),
+                        color: Some(p.background),
+                        background_color: Some(p.foreground),
+                        underline: Some(gpui::UnderlineStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
                         ..Default::default()
                     };
                     text = text
@@ -762,6 +787,41 @@ impl Scope {
     }
 }
 
+/// An ordinary message shows its whole text without a click. Only a text that
+/// would be read by page waits for one.
+fn loads_by_itself(value: &HistoryTextValue) -> bool {
+    !value.complete && !History::needs_message_pages(value)
+}
+
+/// Starts the read of a text once it is drawn in view or close below it. A
+/// long Turn draws rows that are many screens away.
+fn near_view(view: Entity<MessageView>, cx: &ViewCx) -> impl IntoElement + use<> {
+    const NEAR: Pixels = px(240.);
+    let owner = cx.weak_entity();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let seen = window.content_mask().bounds;
+            // Above the view it would push down what is read.
+            let near = bounds.bottom() > seen.top() && bounds.top() < seen.bottom() + NEAR;
+            if !window.is_visible() || !near {
+                return;
+            }
+            window.defer(cx, move |_, cx| {
+                let _ = owner.update(cx, |_, cx| {
+                    if *view.read(cx) == MessageView::Preview {
+                        view.update(cx, |view, _| *view = MessageView::Auto);
+                        cx.notify();
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
 fn reader_scroll(
     id: &str,
     window: &mut Window,
@@ -804,4 +864,25 @@ pub(super) fn reader(
                 cx.notify();
             }
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HistoryTextValue, loads_by_itself};
+    use serde_json::json;
+
+    #[test]
+    fn only_a_text_too_long_for_one_layout_waits_for_a_click() {
+        let text = |bytes: usize, complete| -> HistoryTextValue {
+            serde_json::from_value(json!({
+                "preview": "a", "complete": complete, "byteLength": bytes.to_string(),
+                "textRef": {"id": "field", "revision": "1"}
+            }))
+            .unwrap()
+        };
+        assert!(loads_by_itself(&text(20_000, false)));
+        assert!(loads_by_itself(&text(512 * 1024, false)));
+        assert!(!loads_by_itself(&text(512 * 1024 + 1, false)));
+        assert!(!loads_by_itself(&text(1, true)));
+    }
 }

@@ -87,10 +87,46 @@ pub(super) fn position(
     })
 }
 
+/// What a row of a product's page stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    /// A declaration in one configuration file.
+    Item,
+    /// A harness that could use the product and does not have it.
+    Absent,
+    /// A harness and the shared Skill folder it reads.
+    Reader,
+    /// A setting with more than two states beside the declaration.
+    Rule,
+}
+
 pub(super) struct Access {
-    pub target: String,
+    pub part: Part,
+    pub project: Option<String>,
+    pub readers: Vec<String>,
+    pub source: String,
     pub status: String,
+    /// The state that a switch shows.
+    pub on: Option<bool>,
+    /// The choices of a rule in order. Its status is the current one.
+    pub options: &'static [&'static str],
     pub choices: Vec<(&'static str, Review)>,
+}
+
+const PLUGIN_RULES: &[&str] = &["Use profile setting", "On", "Off"];
+const SKILL_RULES: &[&str] = &["Use harness rules", "On", "Off"];
+const SERVER_RULES: &[&str] = &["Use Claude rules", "Block"];
+
+/// The question of the dialog that confirms an action.
+fn question(action: &str, name: &str) -> String {
+    match action {
+        "Turn on" | "On" => format!("Enable {name}?"),
+        "Turn off" | "Off" => format!("Disable {name}?"),
+        "Remove from library" => format!("Remove {name} from the library?"),
+        "Add and enable" => format!("Add {name}?"),
+        action if action.starts_with("Use ") => format!("Remove preference for {name}?"),
+        action => format!("{action} {name}?"),
+    }
 }
 
 impl Access {
@@ -109,7 +145,7 @@ impl Access {
         self.choices.push((
             action,
             Review {
-                title: format!("{action} · {name}"),
+                title: question(action, name),
                 note: note.into(),
                 operation: Operation::SharedSkill { changes, guards },
             },
@@ -126,11 +162,23 @@ impl Access {
         self.choices.push((
             action,
             Review {
-                title: format!("{action} · {name}"),
+                title: question(action, name),
                 note: note.into(),
                 operation: Operation::Edit(changes, None),
             },
         ));
+    }
+
+    /// The choice that a press on the switch makes.
+    pub fn toggle(&self) -> Option<&(&'static str, Review)> {
+        let wanted: &[&str] = match self.on? {
+            // Without an off setting, turning a server off removes its entry.
+            true => &["Turn off", "Remove"],
+            false => &["Turn on", "Add and enable"],
+        };
+        wanted
+            .iter()
+            .find_map(|name| self.choices.iter().find(|(action, _)| action == name))
     }
 }
 
@@ -154,6 +202,32 @@ impl Extensions {
         })
     }
 
+    /// A setting of this profile keeps the Skill off.
+    pub(super) fn skill_off(&self, id: &str, entry: &LocalExtension) -> bool {
+        let Some(skill) = &entry.skill else {
+            return false;
+        };
+        let rules = self.inventory.files.iter().find(|f| {
+            f.project_id.is_none()
+                && f.instances.iter().any(|reader| reader == id)
+                && f.skill_rules.is_some()
+        });
+        rules.and_then(|f| rule(f, &skill.id, &entry.name)) == Some(false)
+    }
+
+    fn place(&self, file: &ExtensionFile, part: Part) -> Access {
+        Access {
+            part,
+            project: file.project_id.clone(),
+            readers: file.instances.clone(),
+            source: file.source.clone(),
+            status: String::new(),
+            on: None,
+            options: &[],
+            choices: vec![],
+        }
+    }
+
     pub(super) fn access(&self, product: &Product) -> Vec<Access> {
         let mut rows = vec![];
         for (file, item) in self.items(product) {
@@ -168,11 +242,9 @@ impl Extensions {
             if let Some(version) = &item.version {
                 status.push_str(&format!(" · {version}"));
             }
-            let mut row = Access {
-                target: self.target(file),
-                status,
-                choices: vec![],
-            };
+            let mut row = self.place(file, Part::Item);
+            row.status = status;
+            row.on = item.enabled;
             let shared_plugin = item.kind == ExtensionKind::Plugin
                 && file.project_id.is_some()
                 && file.instances.len() > 1;
@@ -223,6 +295,7 @@ impl Extensions {
                     ));
                 }
                 if accepts_servers(file) {
+                    row.on = Some(item.enabled.unwrap_or(true));
                     row.edit("Remove", &item.name, "This removes the server from this configuration, including its local settings.", vec![change(file, ExtensionEdit::RemoveServer { name: item.name.clone() })]);
                 }
             }
@@ -251,11 +324,7 @@ impl Extensions {
                 {
                     continue;
                 }
-                let mut row = Access {
-                    target: self.target(dest),
-                    status: String::new(),
-                    choices: vec![],
-                };
+                let mut row = self.place(dest, Part::Rule);
                 if file.writer == Some(ExtensionWriter::ProjectServers)
                     && item.kind == ExtensionKind::McpServer
                     && dest.writer == Some(ExtensionWriter::ProjectPlugins)
@@ -266,12 +335,8 @@ impl Extensions {
                         .entries
                         .iter()
                         .any(|d| d.kind == item.kind && d.name == item.name);
-                    row.status = if blocked {
-                        "Blocked in Project"
-                    } else {
-                        "Claude handles approval"
-                    }
-                    .into();
+                    row.options = SERVER_RULES;
+                    row.status = SERVER_RULES[usize::from(blocked)].into();
                     row.edit(
                         if blocked { "Use Claude rules" } else { "Block" },
                         &item.name,
@@ -305,7 +370,8 @@ impl Extensions {
                         .iter()
                         .find(|d| d.kind == item.kind && d.name == item.name)
                         .and_then(|d| d.enabled);
-                    row.status = state(setting, "Use profile setting").into();
+                    row.options = PLUGIN_RULES;
+                    row.status = state(setting, PLUGIN_RULES[0]).into();
                     for (action, enabled) in [
                         ("Use profile setting", None),
                         ("On", Some(true)),
@@ -335,7 +401,8 @@ impl Extensions {
                     && dest.skill_rules.is_some()
                 {
                     let setting = rule(dest, &skill.id, &item.name);
-                    row.status = state(setting, "Harness rules").into();
+                    row.options = SKILL_RULES;
+                    row.status = state(setting, SKILL_RULES[0]).into();
                     for (action, enabled) in [
                         ("Use harness rules", None),
                         ("On", Some(true)),
@@ -395,11 +462,9 @@ impl Extensions {
             if self.items(product).any(|(f, _)| f.id == dest.id) {
                 continue;
             }
-            let mut row = Access {
-                target: self.target(dest),
-                status: "Not configured here".into(),
-                choices: vec![],
-            };
+            let mut row = self.place(dest, Part::Absent);
+            row.status = "Not added".into();
+            row.on = Some(false);
             row.edit(
                 "Add and enable",
                 &name,
@@ -470,9 +535,28 @@ impl Extensions {
                 .filter(|(f, _)| f.instances.contains(id))
                 .copied()
                 .collect::<Vec<_>>();
+            let places = own
+                .iter()
+                .map(|(f, _)| f.source.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
             let mut row = Access {
-                target: self.profile(id),
-                status: if uses(id) { "On" } else { "Off" }.into(),
+                part: Part::Reader,
+                project: None,
+                readers: vec![id.clone()],
+                source: places.clone(),
+                status: if uses(id) {
+                    format!("Reads {places}")
+                } else if own.is_empty() {
+                    "Not added".into()
+                } else {
+                    let rules = rule_of(id).map_or("its settings", |f| f.source.as_str());
+                    format!("Off in {rules}")
+                },
+                on: Some(uses(id)),
+                options: &[],
                 choices: vec![],
             };
             if uses(id) {
@@ -514,6 +598,7 @@ impl Extensions {
                             ))
                         })
                         .collect();
+                    row.status = format!("Linked in {places}");
                     row.skill_edit("Turn off", &entry.name, note, edits, guards);
                 } else if let Some(dest) = rule_of(id).filter(|f| f.writer.is_some()) {
                     row.edit(
@@ -523,7 +608,10 @@ impl Extensions {
                         vec![set(dest, Some(false))],
                     );
                 } else {
-                    row.status.push_str(" · No separate off setting");
+                    row.status = format!(
+                        "Always on. {} has no setting to turn this off",
+                        self.profile(id)
+                    );
                 }
             } else {
                 let mut changes = vec![];

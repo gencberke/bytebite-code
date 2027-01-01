@@ -449,7 +449,13 @@ fn a_remote_tab_follows_the_title_of_its_session() {
         let next = overview("After a longer while");
         shown.act(|this, _, cx| {
             let key = this.state(cx).remote.unwrap();
-            assert_eq!(this.reader_title(key, cx).unwrap(), "Other · Before");
+            assert_eq!(
+                {
+                    let face = this.reader_face(key, cx).unwrap();
+                    (face.computer, face.title)
+                },
+                ("Other".to_owned(), "Before".to_owned())
+            );
             this.reader_for(key)
                 .unwrap()
                 .clone()
@@ -459,6 +465,69 @@ fn a_remote_tab_follows_the_title_of_its_session() {
                 });
         });
         shown.matches_a_full_frame("remote title");
+    });
+}
+
+#[test]
+fn a_session_is_renamed_in_its_row() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child("desktop::region::tests::a_session_is_renamed_in_its_row");
+    }
+    child(|shown| {
+        for index in 0..60 {
+            let row = summary(&format!("s{index}"), &format!("Session {index}"));
+            shown.event(json!({"kind":"sessionChanged","session":row}));
+        }
+        let rename = |shown: &mut Shown, id: &'static str| {
+            shown.act(|this, window, cx| {
+                this.window_state.update(cx, |state, _| {
+                    state.popover = Some(Popover::Session(id.into()))
+                });
+                this.sidebar.update(cx, |sidebar, cx| {
+                    sidebar.rename_session_input(id, window, cx);
+                });
+            });
+        };
+        let place = |shown: &mut Shown, id: &str| {
+            shown.read(|this, cx| {
+                let sidebar = this.sidebar.read(cx);
+                let row = (sidebar.sidebar_rows.iter()).position(
+                    |row| matches!(row, sidebar::Row::Session { session, .. } if session == id),
+                );
+                let list = &sidebar.sidebar_list;
+                let row = list.bounds_for_item(row.unwrap())?;
+                Some(list.viewport_bounds().intersects(&row))
+            })
+        };
+        // The chosen row can be far down in the list.
+        let far = (["s0", "s59"].into_iter())
+            .find(|id| place(shown, id) != Some(true))
+            .unwrap();
+        rename(shown, far);
+        shown.settle();
+        assert_eq!(place(shown, far), Some(true));
+
+        // A title from the provider does not hold the typed one back.
+        let changed = summary(far, "Generated title");
+        shown.event(json!({"kind":"sessionChanged","session":changed}));
+        shown.act(|this, _, cx| {
+            this.sidebar.update(cx, |v, cx| v.save_session_title(cx));
+        });
+        assert!(shown.read(|this, cx| this.state(cx).popover.is_none()));
+        assert_eq!(
+            shown.read(|this, cx| this.notices.read(cx).text.clone()),
+            None
+        );
+
+        // The list that a hover shows holds the field as well.
+        shown.act(|this, _, cx| {
+            this.window_state.update(cx, |state, _| {
+                state.sidebar = false;
+                state.peek = sidebar::Peek::Open;
+            });
+        });
+        rename(shown, "one");
+        assert!(shown.read(|this, cx| this.sidebar.read(cx).renames_in_row(cx)));
     });
 }
 

@@ -4,6 +4,7 @@ mod controls;
 mod questions;
 
 use super::*;
+use crate::activity::{Indicator, state::SessionState};
 use bytebite_code_contracts::{ApprovalRequest, RequestStatus, SessionControl};
 use bytebite_code_native::answers::{actionable, valid_local_answer};
 pub(super) use controls::Responses;
@@ -223,12 +224,8 @@ impl Conversation {
             return None;
         }
         let height = (window.viewport_size().height.as_f32() * 0.46).clamp(210., 560.);
-        let mut cards = column()
-            .id(format!("request-{key}"))
-            .max_h(px(height))
-            .overflow_y_scroll()
-            .w_full()
-            .gap(px(8.));
+        // The tray above the composer frames the cards and scrolls them.
+        let mut cards = column().id(format!("request-{key}")).flex_none().w_full();
         for (index, target) in dock.targets.iter().enumerate() {
             if self.active_conversation(cx) && target.request.question.is_some() {
                 self.mount_question(target, index == 0, window, cx);
@@ -238,16 +235,28 @@ impl Conversation {
             } else {
                 self.response_card(target, window, cx)
             };
-            cards = cards.child(card);
+            cards = cards.child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .when(index > 0, |part| part.border_t_1().border_color(p.border))
+                    .child(card),
+            );
         }
         if waiting {
-            cards = cards.child(caption("Waiting for the latest request status…", p));
+            cards = cards.child(
+                caption("Waiting for the latest request status…", p)
+                    .px(px(16.))
+                    .py(px(12.)),
+            );
         }
         if !dock.failed.is_empty() {
             let failed = dock.failed;
             cards = cards.child(
                 row()
                     .gap(px(8.))
+                    .px(px(16.))
+                    .py(px(12.))
                     .child(caption("Could not verify a delegated request.", p))
                     .child(button(
                         format!("request-retry-{key}"),
@@ -263,6 +272,66 @@ impl Conversation {
             );
         }
         Some(cards.into_any_element())
+    }
+
+    /// The conversation's own line for each request that waits in the tray.
+    pub(super) fn awaiting_rows(&self, cx: &App) -> Vec<AnyElement> {
+        let Some(control) = self.request_control(cx) else {
+            return vec![];
+        };
+        let p = Palette::current(cx);
+        let pending = control
+            .pending_requests
+            .iter()
+            .filter(|request| request.status == RequestStatus::Pending);
+        let mut rows: Vec<_> = pending.collect();
+        rows.sort_by_key(|request| request.question.is_some());
+        rows.into_iter()
+            .map(|request| {
+                let (state, label, title) = match &request.question {
+                    None => (
+                        SessionState::NeedsApproval,
+                        "Awaiting approval:",
+                        match request.subject.as_str() {
+                            "" => request.title.clone(),
+                            subject => format!("{} {subject}", request.title),
+                        },
+                    ),
+                    Some(group) if group.questions.len() > 1 => (
+                        SessionState::NeedsAnswer,
+                        "Awaiting answers:",
+                        format!("{} questions", group.questions.len()),
+                    ),
+                    Some(group) => (
+                        SessionState::NeedsAnswer,
+                        "Awaiting answer:",
+                        group
+                            .questions
+                            .first()
+                            .map_or("Question from the agent", |q| q.prompt.as_str())
+                            .to_owned(),
+                    ),
+                };
+                let title = named(request.child_title.as_deref(), &title).replace('\n', " ");
+                row()
+                    .min_h(px(28.))
+                    .min_w_0()
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .text_size(px(p.ui_size))
+                    .text_color(p.chat_faint())
+                    .children(Indicator::for_state(state, None, p).map(Indicator::render))
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(div().flex_none().text_color(p.foreground).child(label))
+                            .child(div().min_w_0().truncate().child(title)),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 
     #[cfg(feature = "driver")]
@@ -349,23 +418,27 @@ impl Conversation {
         let mut card = column()
             .flex_shrink_0()
             .w_full()
-            .rounded(px(16.))
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.border)
-            .p(px(14.))
-            .gap(px(8.))
+            .text_size(px(p.ui_size))
+            .line_height(relative(10. / 7.))
             .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(request.title.clone()),
+                row()
+                    .items_start()
+                    .gap(px(8.))
+                    .px(px(16.))
+                    .pt(px(16.))
+                    .children(
+                        Indicator::for_state(SessionState::NeedsApproval, None, p)
+                            .map(|mark| mark.render().mt(px(2.))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(named(target.child(), &request.title)),
+                    ),
             );
-        if let Some(title) = &target.title {
-            card = card.child(caption(title.clone(), p));
-        }
-        if let Some(child) = &request.child_title {
-            card = card.child(caption(child.clone(), p));
-        }
         let code_font = crate::scene::mono_font_family(cx);
         let code = |text: &str| {
             div()
@@ -373,9 +446,11 @@ impl Conversation {
                 .whitespace_normal()
                 .font_family(code_font.clone())
                 .bg(p.code)
-                .rounded(px(7.))
-                .p(px(8.))
+                .rounded(px(12.))
+                .px(px(12.))
+                .py(px(8.))
                 .text_size(px(p.code_size))
+                .line_height(relative(1.5))
                 .child(text.to_owned())
         };
         let mut body = column()
@@ -383,19 +458,40 @@ impl Conversation {
             .max_h(px(288.))
             .overflow_y_scroll()
             .gap(px(8.))
+            .px(px(16.))
+            .pt(px(8.))
+            .text_color(p.muted)
             .w_full();
         if !request.subject.is_empty() {
             body = body.child(if request.is_command {
-                code(&request.subject)
+                code(&request.subject).text_color(p.code_text())
             } else {
                 div().child(request.subject.clone())
             });
         }
         if !request.reason.is_empty() {
-            body = body.child(div().child(format!("Reason: {}", request.reason)));
+            body = body.child(labelled("Reason: ", &request.reason, p));
         }
         if !request.scope.is_empty() {
-            body = body.child(div().child(format!("Needs access to: {}", request.scope)));
+            body = body.child(
+                row()
+                    .items_start()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(p.foreground)
+                            .child("Needs access to:"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .font_family(code_font.clone())
+                            .text_size(px(p.code_size))
+                            .child(request.scope.clone()),
+                    ),
+            );
         }
         if !request.details.is_empty() || request.options.iter().any(|o| !o.detail.is_empty()) {
             let id = format!("approval-details-{key}-{slot}");
@@ -407,6 +503,9 @@ impl Conversation {
                     this.changed(cx);
                 })
                 .aria_expanded(open)
+                .mx(px(-6.))
+                .px(px(6.))
+                .flex_none()
                 .child("Details")
                 .child(fill())
                 .child(mark(
@@ -421,7 +520,8 @@ impl Conversation {
             );
             if open {
                 for option in request.options.iter().filter(|o| !o.detail.is_empty()) {
-                    body = body.child(div().child(format!("{}: {}", option.label, option.detail)));
+                    let label = format!("{}: ", option.label);
+                    body = body.child(labelled(&label, &option.detail, p));
                 }
                 if !request.details.is_empty() {
                     body = body.child(code(&request.details));
@@ -429,7 +529,13 @@ impl Conversation {
             }
         }
         card = card.child(body);
-        let mut options = row().w_full().flex_wrap().gap(px(8.));
+        let mut options = row()
+            .w_full()
+            .flex_wrap()
+            .gap(px(8.))
+            .px(px(16.))
+            .pt(px(12.))
+            .pb(px(16.));
         for (index, option) in request.options.iter().enumerate() {
             let selected = choice.as_deref() == Some(option.id.as_str());
             let name = format!("approval-{key}-{slot}-{index}");
@@ -495,17 +601,42 @@ impl Conversation {
         }
         card = card.child(options);
         if uncertain {
-            card = card.child(caption(
-                if request.uncertain {
-                    "Delivery is unconfirmed. Check the request before continuing."
-                } else {
-                    "Delivery is unconfirmed."
-                },
-                p,
-            ));
+            card = card.child(
+                caption(
+                    if request.uncertain {
+                        "Delivery is unconfirmed. Check the request before continuing."
+                    } else {
+                        "Delivery is unconfirmed."
+                    },
+                    p,
+                )
+                .px(px(16.))
+                .pb(px(12.)),
+            );
         } else if busy && choice.is_none() {
-            card = card.child(caption("Waiting for confirmation…", p));
+            card = card.child(
+                caption("Waiting for confirmation…", p)
+                    .px(px(16.))
+                    .pb(px(12.)),
+            );
         }
         card
     }
+}
+
+/// A request of a delegated session names it first.
+fn named(child: Option<&str>, title: &str) -> String {
+    child.map_or_else(|| title.to_owned(), |child| format!("{child}: {title}"))
+}
+
+/// One paragraph whose label stands out from what it says.
+fn labelled(label: &str, text: &str, p: Palette) -> Div {
+    let ink = HighlightStyle {
+        color: Some(p.foreground),
+        ..Default::default()
+    };
+    div()
+        .w_full()
+        .whitespace_normal()
+        .child(StyledText::new(format!("{label}{text}")).with_highlights([(0..label.len(), ink)]))
 }

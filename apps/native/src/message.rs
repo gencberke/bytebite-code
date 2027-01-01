@@ -15,8 +15,9 @@ mod fences;
 mod find;
 pub use find::Find;
 mod illustration;
+mod places;
 pub mod selection;
-mod syntax;
+pub(crate) mod syntax;
 mod table;
 mod visual;
 
@@ -39,8 +40,8 @@ use std::{sync::OnceLock, time::Duration};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, Hsla, ImageSource,
     InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, WhiteSpace, Window, div, px, relative, rems,
-    transparent_black,
+    StatefulInteractiveElement, Styled, WhiteSpace, Window, div, prelude::FluentBuilder as _, px,
+    relative, rems, svg, transparent_black,
 };
 use gpui_base::text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextViewStyle};
 
@@ -48,6 +49,8 @@ use gpui_base::text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextVi
 const READING_LINE_HEIGHT: f32 = 24.0 / 15.0;
 /// Code line height: 16px on 12px code.
 const CODE_LINE_HEIGHT: f32 = 16.0 / 12.0;
+/// Beside the text in every cell of a table.
+const CELL_PADDING: f32 = 12.;
 const COPY_FEEDBACK: Duration = Duration::from_millis(1200);
 
 /// Parse configuration shared by every reply. Building it once keeps the
@@ -82,11 +85,13 @@ pub fn assistant(
 }
 
 /// The same for a caller that owns the document and reveals its new text.
+#[allow(clippy::too_many_arguments)]
 pub fn owned<'a>(
     id: &str,
     document: &Entity<Document>,
     text: impl Into<Text<'a>>,
     completed: bool,
+    files: Option<FileLinks>,
     palette: crate::theme::Palette,
     window: &mut Window,
     cx: &mut App,
@@ -97,7 +102,38 @@ pub fn owned<'a>(
         Mode::Streaming
     };
     let actions = Interactions {
+        files,
         document: Some(document),
+        ..Default::default()
+    };
+    markdown(id, text.into(), mode, palette, actions, window, cx)
+}
+
+/// An agent's thought, in the faint text of the lines around it.
+#[allow(clippy::too_many_arguments)]
+pub fn thought<'a>(
+    id: &str,
+    document: &Entity<Document>,
+    text: impl Into<Text<'a>>,
+    completed: bool,
+    files: Option<FileLinks>,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mode = if completed {
+        Mode::Plain
+    } else {
+        Mode::Streaming
+    };
+    let palette = crate::theme::Palette {
+        chat_size: palette.ui_size,
+        ..palette
+    };
+    let actions = Interactions {
+        files,
+        document: Some(document),
+        faint: true,
         ..Default::default()
     };
     markdown(id, text.into(), mode, palette, actions, window, cx)
@@ -117,6 +153,7 @@ pub struct Interactions<'a> {
     pub selection: Option<selection::Handler>,
     pub find: Option<&'a std::rc::Rc<Find>>,
     pub document: Option<&'a Entity<Document>>,
+    pub faint: bool,
 }
 
 /// Rich fences apply only to complete, settled assistant messages.
@@ -179,17 +216,28 @@ fn markdown(
         selection,
         find,
         document: owner,
+        faint,
     } = actions;
     let files = files.map(std::sync::Arc::new);
+    let tables = text.as_str().contains('|');
     let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
-    let style = message_style(palette, mono);
+    let mut style = message_style(palette, mono);
+    if faint {
+        style = style.with_foreground(palette.chat_faint());
+    }
     let completed = mode != Mode::Streaming;
+    if completed {
+        let mut table = style.table().clone();
+        table.margin.top = Some(px(table::ACTIONS).into());
+        style = style.with_table(table);
+    }
 
     let code_id = id.to_string();
-    let (view, shared_text) = match find {
+    let (view, shared_text, shown) = match find {
         Some(hit) => (
             hit.view(text.as_str(), palette, window, cx),
             cached_text(id, text.as_str(), window, cx),
+            None,
         ),
         None => {
             let keyed;
@@ -231,11 +279,23 @@ fn markdown(
             } else {
                 SharedString::default()
             };
-            (TextView::new(&document.view), shared)
+            (
+                TextView::new(&document.view),
+                shared,
+                Some(document.view.downgrade()),
+            )
         }
     };
+    // Find marks the letters of a match, and a piece drawn whole has none.
+    let places = find.is_none().then_some(&files);
+    let rich = (mode == Mode::Reply).then(|| shared_text.clone());
+    let extensions = if places.is_some() || rich.is_some() {
+        message_extensions(id, rich, places, palette, window, cx)
+    } else {
+        markdown_extensions()
+    };
     let mut view = secure_view(
-        view.style(style).markdown_extensions(markdown_extensions()),
+        view.style(style).markdown_extensions(extensions),
         files.clone(),
     )
     .code_block_actions(move |block, window, cx| {
@@ -243,10 +303,7 @@ fn markdown(
     });
 
     if mode == Mode::Reply {
-        let extensions = reply_extensions(id, shared_text.clone(), palette, window, cx);
-        view = view
-            .shared_code_block_highlighter(syntax::highlighter(palette.dark))
-            .markdown_extensions(extensions);
+        view = view.shared_code_block_highlighter(syntax::highlighter(palette.dark));
     }
 
     if completed {
@@ -262,22 +319,35 @@ fn markdown(
                 cx,
             )
         });
+    } else if tables {
+        view =
+            view.table_actions(move |table, window, cx| table::edges(table, palette, window, cx));
     }
 
     div()
+        .group(MESSAGE)
         .w_full()
         .min_w_0()
+        // The outer padding of a table hangs over both sides, see `table`.
+        .when(tables, |el| el.overflow_hidden())
         .text_size(px(palette.chat_size))
-        .line_height(relative(READING_LINE_HEIGHT))
-        .text_color(palette.foreground)
-        .child(selection::attach(view, id, selection).w_full())
+        .line_height(relative(if faint { 1.5 } else { READING_LINE_HEIGHT }))
+        .text_color(if faint {
+            palette.chat_faint()
+        } else {
+            palette.foreground
+        })
+        .child(selection::attach(view, id, shown, selection).w_full())
         .into_any_element()
 }
 
 #[derive(Default)]
-struct ReplyExtensionsCache {
+struct ExtensionsCache {
     built: bool,
-    text: SharedString,
+    /// The text of a rich reply.
+    text: Option<SharedString>,
+    /// The workspace whose files open. The outer None knows no places.
+    places: Option<Option<String>>,
     palette: Option<crate::theme::Palette>,
     extensions: MarkdownExtensions,
 }
@@ -286,31 +356,48 @@ struct ReplyExtensionsCache {
 static REPLY_EXTENSION_BUILDS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// Rich reply extensions keyed by message, text and palette. Comparing the
-/// held `SharedString` uses pointer equality for the same allocation and only
-/// reads the bytes when the allocation changed.
-fn reply_extensions(
+/// The extensions of one message, kept until what they hold changes. Comparing
+/// the held `SharedString` uses pointer equality for the same allocation and
+/// only reads the bytes when the allocation changed.
+fn message_extensions(
     id: &str,
-    text: SharedString,
+    text: Option<SharedString>,
+    files: Option<&Option<std::sync::Arc<FileLinks>>>,
     palette: crate::theme::Palette,
     window: &mut Window,
     cx: &mut App,
 ) -> MarkdownExtensions {
     let key = SharedString::from(format!("sphyrna.assistant.extensions/{id}"));
-    let cache: Entity<ReplyExtensionsCache> =
-        window.use_keyed_state(key, cx, |_, _| ReplyExtensionsCache::default());
+    let cache: Entity<ExtensionsCache> =
+        window.use_keyed_state(key, cx, |_, _| ExtensionsCache::default());
+    let places = files.map(|files| files.as_ref().map(|files| files.workspace.as_str()));
     let same = {
         let cached = cache.read(cx);
-        cached.built && cached.text == text && cached.palette == Some(palette)
+        cached.built
+            && cached.text == text
+            && cached.places.as_ref().map(|root| root.as_deref()) == places
+            && cached.palette == Some(palette)
     };
     if !same {
         #[cfg(test)]
         REPLY_EXTENSION_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let extensions = fences::extensions(id, text.clone(), palette);
+        let mut extensions = match &text {
+            Some(text) => fences::extensions(id, text.clone(), palette),
+            None => markdown_extensions(),
+        };
+        if let Some(files) = files {
+            extensions = extensions.plugin(places::Places {
+                files: files.clone(),
+                palette,
+                mono: gpui_base::Theme::global(cx).tokens.typography.mono.clone(),
+            });
+        }
+        let places = places.map(|root| root.map(str::to_owned));
         cache.update(cx, |cache, _| {
-            *cache = ReplyExtensionsCache {
+            *cache = ExtensionsCache {
                 built: true,
                 text,
+                places,
                 palette: Some(palette),
                 extensions,
             };
@@ -360,12 +447,20 @@ fn tint(base: Hsla, color: Hsla, alpha: f32) -> Hsla {
     base.blend(color.opacity(alpha))
 }
 
+fn code_text(palette: crate::theme::Palette) -> Hsla {
+    tint(palette.background, palette.foreground, 0.88)
+}
+
+fn inline_code_surface(palette: crate::theme::Palette) -> Hsla {
+    palette
+        .foreground
+        .opacity(if palette.dark { 0.08 } else { 0.06 })
+}
+
 fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextViewStyle {
     let reading = tint(palette.background, palette.foreground, 0.94);
-    let code_text = tint(palette.background, palette.foreground, 0.88);
-    let inline_code_bg = palette
-        .foreground
-        .opacity(if palette.dark { 0.08 } else { 0.06 });
+    let code_text = code_text(palette);
+    let inline_code_bg = inline_code_surface(palette);
     let link_hover = tint(palette.background, palette.accent, 0.8);
     let body_size = px(palette.chat_size);
     let code_size = px(palette.code_size);
@@ -405,7 +500,7 @@ fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextView
         .with_muted_foreground(palette.muted)
         .with_link(palette.accent)
         .with_link_hover(link_hover)
-        .with_selection(palette.selected)
+        .with_selection(palette.diff_selection())
         .with_code_background(palette.code)
         .with_border(palette.border)
         .with_paragraph_gap(rems(1.0))
@@ -486,8 +581,13 @@ impl StyleRefinementExt {
             .pb(px(8.))
     }
 
+    /// The first and the last column stand on the edges of the text. All cells
+    /// have one padding, so the frame is wider by it and what is around it cuts
+    /// that off.
     fn table(size: gpui::Pixels, color: Hsla, surface: Hsla) -> gpui::StyleRefinement {
         style_base()
+            .w_auto()
+            .mx(px(-CELL_PADDING))
             .text_size(size)
             .line_height(relative(READING_LINE_HEIGHT))
             .text_color(color)
@@ -505,7 +605,7 @@ impl StyleRefinementExt {
 
     fn table_cell(surface: Hsla) -> gpui::StyleRefinement {
         style_base()
-            .px(px(12.))
+            .px(px(CELL_PADDING))
             .py(px(8.))
             .border_color(surface.opacity(0.0))
     }
@@ -531,24 +631,31 @@ fn code_block_actions(
         Some(span) => format!("{message_id}/code/{}", span.start),
         None => format!("{message_id}/code/text/{code}"),
     };
+    let lang = block.lang().filter(|lang| !lang.is_empty());
+    let words = CopyWords {
+        label: "Copy code",
+        copied: "Copied",
+        icon: true,
+        // Beside a language it always shows.
+        pointed: lang.is_none(),
+    };
     let copy = copy_button(
         &id,
         "code",
         move || code.to_string(),
-        "Copy",
-        "Copied",
+        words,
         palette,
         window,
         cx,
     );
     let mut row = div().flex().flex_row().items_center().gap(px(8.));
-    if let Some(lang) = block.lang().filter(|lang| !lang.is_empty()) {
+    if let Some(lang) = lang {
         row = row.child(
             div()
                 .text_size(px((palette.ui_size - 2.0).max(10.0)))
                 .line_height(relative(CODE_LINE_HEIGHT))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.muted)
+                .text_color(palette.chat_faint())
                 .child(lang),
         );
     }
@@ -577,13 +684,24 @@ impl CopyFeedback {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The message under the pointer, which shows the controls of its blocks.
+const MESSAGE: &str = "message-text";
+
+#[derive(Clone, Copy)]
+struct CopyWords {
+    label: &'static str,
+    copied: &'static str,
+    /// An icon that turns into a check, named by its tooltip.
+    icon: bool,
+    /// Shows only under the pointer, with the focus or to tell a result.
+    pointed: bool,
+}
+
 fn copy_button(
     message_id: &str,
     kind: &'static str,
     value: impl Fn() -> String + 'static,
-    label: &'static str,
-    copied_label: &'static str,
+    words: CopyWords,
     palette: crate::theme::Palette,
     window: &mut Window,
     cx: &mut App,
@@ -592,10 +710,15 @@ fn copy_button(
     let state: Entity<CopyFeedback> =
         window.use_keyed_state(key.clone(), cx, |_, _| CopyFeedback::default());
     let (caption, text_color) = match &state.read(cx).result {
-        Some(Ok(())) => (copied_label, palette.success),
+        Some(Ok(())) => (words.copied, palette.success),
         Some(Err(_)) => ("Copy failed", palette.danger),
-        None => (label, palette.muted),
+        None => (words.label, palette.chat_faint()),
     };
+    let glyph = match &state.read(cx).result {
+        Some(Ok(())) => "check-lg",
+        _ => "copy",
+    };
+    let hidden = words.pointed && state.read(cx).result.is_none();
     let hover_bg = palette.hover;
     let hover_fg = palette.foreground;
     let focus = palette.focus_ring();
@@ -614,9 +737,27 @@ fn copy_button(
         .flex()
         .flex_row()
         .items_center()
+        .justify_center()
         .h(px(24.))
-        .px(px(8.))
-        .rounded(px(6.))
+        .map(|button| {
+            if words.icon {
+                button.w(px(24.)).tooltip(move |window, cx| {
+                    crate::tooltip::Tooltip::new(caption).build(window, cx)
+                })
+            } else {
+                button
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .font_weight(FontWeight::MEDIUM)
+            }
+        })
+        .when(hidden, |button| {
+            button
+                .opacity(0.)
+                .group_hover(MESSAGE, |style| style.opacity(1.))
+                .focus(|style| style.opacity(1.))
+        })
+        .when(words.icon, |button| button.rounded(px(6.)))
         .cursor_pointer()
         .text_size(px((palette.ui_size - 2.0).max(10.0)))
         .line_height(relative(CODE_LINE_HEIGHT))
@@ -625,13 +766,32 @@ fn copy_button(
         .aria_label(caption)
         .tab_index(0)
         .focus_visible(move |style| style.shadow(focus.clone()))
-        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .hover(move |style| {
+            let style = style.bg(hover_bg);
+            if words.icon {
+                style.text_color(hover_fg)
+            } else {
+                style
+            }
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             state.update(cx, |feedback, cx| feedback.copy(value(), cx));
         })
-        .child(caption)
+        .map(|button| {
+            if words.icon {
+                button.child(
+                    svg()
+                        .path(format!("icons/{glyph}.svg"))
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .text_color(text_color),
+                )
+            } else {
+                button.child(caption)
+            }
+        })
         .into_any_element()
 }
 
@@ -829,7 +989,8 @@ mod tests {
             window: &mut Window,
             cx: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            let _ = reply_extensions(&self.id, self.text.clone(), self.palette, window, cx);
+            let text = Some(self.text.clone());
+            let _ = message_extensions(&self.id, text, Some(&None), self.palette, window, cx);
             div()
         }
     }

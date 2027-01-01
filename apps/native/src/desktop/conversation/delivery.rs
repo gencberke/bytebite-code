@@ -71,7 +71,9 @@ impl Conversation {
             return false;
         }
         let configuration = &self.services.submissions.read(cx).configuration;
-        if configuration.blocked(self.session.as_deref()).is_some() {
+        if configuration.blocked(self.session.as_deref()).is_some()
+            || self.setup_block(cx).is_some()
+        {
             self.changed(cx);
             return false;
         }

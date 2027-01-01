@@ -45,7 +45,6 @@ pub(super) fn action<V: 'static>(
             "session-pin" => Some("DriverPin"),
             "session-delete" => Some("DriverDelete"),
             "attachment-escape" => Some("DriverAttachmentClose"),
-            "attachment-+" => Some("DriverAttachmentZoomIn"),
             "copy-attachment" => Some("DriverAttachmentCopy"),
             "retry-attachment" => Some("DriverAttachmentRetry"),
             _ => None,
@@ -69,6 +68,7 @@ pub(super) fn action<V: 'static>(
         .h(px(28.))
         .flex_shrink_0()
         .hover(move |style| style.bg(p.hover))
+        .active(move |style| style.bg(p.pressed))
         .focus_visible(move |style| style.shadow(p.focus_ring()))
         // GPUI synthesizes one click after an unmodified Enter or Space
         // release on the same focused button. A second handler on key down
@@ -159,7 +159,7 @@ pub(super) fn menu_icon<V: MenuHost>(
 ) -> Stateful<Div> {
     let label = label.into();
     menu_glyph(name, label.clone(), glyph, p, cx, handler).tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        bytebite_code_native::tooltip::Tooltip::new(label.clone()).build(window, cx)
     })
 }
 
@@ -193,9 +193,48 @@ pub(super) fn icon<V: 'static>(
         .text_color(p.muted)
         .child(mark(glyph, 16., p.muted))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            bytebite_code_native::tooltip::Tooltip::new(label.clone()).build(window, cx)
         })
 }
+
+pub(super) fn shortcut_keys(key: &'static str, cx: &App) -> gpui_component::kbd::Kbd {
+    gpui_component::kbd::Kbd::new(Keystroke {
+        modifiers: Modifiers::secondary_key(cx),
+        key: key.into(),
+        key_char: None,
+    })
+}
+
+/// An icon whose tooltip also names its shortcut.
+pub(super) fn icon_with_shortcut<V: 'static>(
+    (name, label, glyph): (&'static str, &'static str, &'static str),
+    key: &'static str,
+    p: Palette,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let keys = shortcut_keys(key, cx);
+    action(name, label, p, cx, handler)
+        .w(px(28.))
+        .justify_center()
+        .text_color(p.muted)
+        .child(mark(glyph, 16., p.muted))
+        .tooltip(move |window, cx| {
+            bytebite_code_native::tooltip::Tooltip::new(label)
+                .key_binding(Some(keys.clone()))
+                .build(window, cx)
+        })
+}
+
+/// For a control inside a row that shows the pointer itself.
+pub(super) fn within_row(p: Palette) -> Palette {
+    Palette {
+        hover: transparent_black(),
+        pressed: transparent_black(),
+        ..p
+    }
+}
+
 pub(super) fn button<V: 'static>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,

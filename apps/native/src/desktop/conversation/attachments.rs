@@ -2,20 +2,29 @@
 //! A mounted tile owns its thumbnail, while an open modal owns one full sample.
 use super::*;
 use bytebite_code_contracts::{MessageAttachment, MessageAttachmentKind as Kind};
+use bytebite_code_native::{media::viewer::PictureView, tooltip::Tooltip};
 use gpui::StyledImage;
-use gpui_component::tooltip::Tooltip;
 mod content;
 mod playback;
 mod viewer;
 use content::{Content, Request, Sample};
 mod tile;
 
+/// What holds a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Message,
+    Queue,
+    Draft,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
+    /// Empty for the draft of a new Session.
     session: String,
-    /// The sent message, or the queued one.
+    /// The sent message, or the queued one. A draft has none.
     item: String,
-    queued: bool,
+    place: Place,
     file: MessageAttachment,
 }
 
@@ -27,7 +36,7 @@ pub(super) struct Viewer {
     _observe: Subscription,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
-    picture: viewer::Picture,
+    picture: Entity<PictureView>,
     copied: bool,
 }
 
@@ -44,7 +53,10 @@ pub(in crate::desktop) fn size_label(bytes: u32) -> String {
 // Loaded turns define reading order, independent of virtual row mount order.
 // A file opened from Session details outside that window remains inspectable.
 fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target> {
-    if current.file.kind != Kind::Image || history.control.session_id != current.session {
+    if current.file.kind != Kind::Image
+        || current.place == Place::Draft
+        || history.control.session_id != current.session
+    {
         return None;
     }
     let mut images = Vec::new();
@@ -89,7 +101,7 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
     Some(Target {
         session: current.session.clone(),
         item: item.clone(),
-        queued: false,
+        place: Place::Message,
         file: file.clone(),
     })
 }
@@ -121,6 +133,50 @@ impl Conversation {
             && self.session.as_deref() == Some(session)
     }
 
+    /// A file of the draft that this window can read.
+    fn local_draft_file(&self, id: &str, cx: &App) -> bool {
+        !id.is_empty()
+            && self.draft.attachment_ids.iter().any(|file| file == id)
+            && match &self.session {
+                Some(session) => self.local_attachment_session(session, cx),
+                None => {
+                    self.services.submissions.read(cx).online
+                        && !self.closing(cx)
+                        && !self.state(cx).covered()
+                        && self.visible_conversation(cx)
+                        && self.archive.is_none()
+                }
+            }
+    }
+
+    /// The draft keeps only names. What the file is comes from the engine.
+    pub(in crate::desktop) fn inspect_draft_file(&mut self, id: &str, cx: &mut ViewCx) {
+        if !self.local_draft_file(id, cx) {
+            return;
+        }
+        let (engine, session) = (self.workspace.clone(), self.session.clone());
+        let (generation, file) = (self.generation, id.to_owned());
+        let job = tokio::task::spawn_blocking(move || {
+            engine.draft_attachment_metadata(session.as_deref(), &file)
+        });
+        cx.spawn(async move |this, cx| {
+            let file = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                match file {
+                    Ok(Ok(file)) => cx.emit(Event::DraftAttachment(file)),
+                    _ => {
+                        let notice = "Could not preview this attachment.";
+                        this.services.notices.show(notice.into(), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn sent_attachments(
         &self,
         item: &HistoryItem,
@@ -150,7 +206,7 @@ impl Conversation {
             let target = Target {
                 session: item.session_id.clone(),
                 item: item.id.clone(),
-                queued: false,
+                place: Place::Message,
                 file: file.clone(),
             };
             let epoch = self.services.model.read(cx).snapshot.epoch.clone();
@@ -216,9 +272,19 @@ impl Conversation {
     }
 
     fn load_attachment(&mut self, target: Target, w: &mut Window, cx: &mut ViewCx) {
-        let (previous, focus) = match self.conversation.attachment.take() {
-            Some(view) => (view.previous, view.focus),
-            None => (w.focused(cx), cx.focus_handle()),
+        let (previous, focus, picture) = match self.conversation.attachment.take() {
+            Some(view) => {
+                view.picture.update(cx, |picture, cx| picture.turn(cx));
+                (view.previous, view.focus, view.picture)
+            }
+            None => {
+                let this = cx.weak_entity();
+                let close = move |w: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.attachment_command("escape", w, cx));
+                };
+                let picture = cx.new(|_| PictureView::new(close));
+                (w.focused(cx), cx.focus_handle(), picture)
+            }
         };
         let engine = self.workspace.clone();
         let sample = cx.new(|cx| {
@@ -236,7 +302,7 @@ impl Conversation {
             _observe: observe,
             focus,
             previous,
-            picture: Default::default(),
+            picture,
             copied: false,
         });
         self.changed(cx);
@@ -247,12 +313,20 @@ impl Conversation {
             && self.active_conversation(cx)
             && self.services.model.read(cx).snapshot.epoch == view.epoch
             && self.generation == view.generation
-            && self.local_attachment_session(&view.target.session, cx)
-            // A queued message takes its files along when it is sent or removed.
-            && (!view.target.queued
-                || self
-                    .summary(cx)
-                    .is_some_and(|row| queued(row, &view.target.item, &view.target.file)))
+            && match view.target.place {
+                Place::Message => self.local_attachment_session(&view.target.session, cx),
+                // A queued message takes its files along when it is sent or removed.
+                Place::Queue => {
+                    self.local_attachment_session(&view.target.session, cx)
+                        && self
+                            .summary(cx)
+                            .is_some_and(|row| queued(row, &view.target.item, &view.target.file))
+                }
+                Place::Draft => {
+                    self.session.as_deref().unwrap_or_default() == view.target.session
+                        && self.local_draft_file(&view.target.file.id, cx)
+                }
+            }
     }
 
     fn dismiss_attachment(&mut self, cx: &mut ViewCx) {
@@ -299,15 +373,10 @@ impl Conversation {
                     self.changed(cx);
                 }
             }
-            "+" | "=" | "-" | "0" => {
-                let factor = match key {
-                    "-" => 0.8,
-                    "0" => 0.,
-                    _ => 1.25,
-                };
-                self.adjust_picture(w, cx, |pic| pic.scale(factor));
+            _ => {
+                let picture = view.picture.clone();
+                picture.update(cx, |picture, cx| picture.key(key, w, cx));
             }
-            _ => {}
         }
     }
 
@@ -345,15 +414,46 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if session.is_empty()
-            || item.is_empty()
-            || file.id.is_empty()
-            || w.visibility() != WindowVisibility::Visible
-            || !self
-                .tab(key, cx)
-                .is_some_and(|t| t.local_attachment_session(session, cx))
-            || !self.dismiss(cx)
-        {
+        if session.is_empty() || item.is_empty() || file.id.is_empty() {
+            return;
+        }
+        let waits = self
+            .summary(key, cx)
+            .is_some_and(|row| queued(row, item, file));
+        let target = Target {
+            session: session.into(),
+            item: item.into(),
+            place: if waits { Place::Queue } else { Place::Message },
+            file: file.clone(),
+        };
+        self.show_attachment(key, target, w, cx);
+    }
+
+    pub(in crate::desktop) fn inspect_draft_attachment(
+        &mut self,
+        key: TabId,
+        file: &MessageAttachment,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let session = self.tab(key, cx).and_then(|tab| tab.session.clone());
+        let target = Target {
+            session: session.unwrap_or_default(),
+            item: String::new(),
+            place: Place::Draft,
+            file: file.clone(),
+        };
+        self.show_attachment(key, target, w, cx);
+    }
+
+    fn show_attachment(&mut self, key: TabId, target: Target, w: &mut Window, cx: &mut Cx) {
+        let readable = |this: &Self, cx: &App| {
+            this.tab(key, cx).is_some_and(|tab| match target.place {
+                Place::Draft => tab.local_draft_file(&target.file.id, cx),
+                _ => tab.local_attachment_session(&target.session, cx),
+            })
+        };
+        if w.visibility() != WindowVisibility::Visible || !readable(self, cx) || !self.dismiss(cx) {
             return;
         }
         if !self.active_conversation(key, cx) {
@@ -365,24 +465,12 @@ impl Desktop {
                 self.activate(parent, w, cx);
             }
         }
-        if !self.active_conversation(key, cx)
-            || !self
-                .tab(key, cx)
-                .is_some_and(|t| t.local_attachment_session(session, cx))
-        {
+        if !self.active_conversation(key, cx) || !readable(self, cx) {
             return;
         }
         self.pages.update(cx, |pages, _| pages.cover());
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         self.escape = None;
-        let target = Target {
-            session: session.into(),
-            item: item.into(),
-            queued: self
-                .summary(key, cx)
-                .is_some_and(|row| queued(row, item, file)),
-            file: file.clone(),
-        };
         self.tabs[&key].update(cx, |tab, cx| tab.load_attachment(target, w, cx));
     }
 

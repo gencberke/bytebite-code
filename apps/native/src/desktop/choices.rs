@@ -94,8 +94,7 @@ impl workspace::Launch {
         // protected or covered. Only a clean, visible new-session tab can
         // change, and passive admission stays quiet on rejection.
         let state = window_state.read(cx);
-        self.provider.deferred =
-            state.covered() || state.popover.is_some() || self.provider.confirming_permissions;
+        self.provider.deferred = state.covered() || state.popover.is_some();
         let sub = submissions.read(cx);
         let can_select = sub.online
             && !sub.closing()

@@ -22,7 +22,8 @@ mod preview;
 mod startup;
 use bytebite_code_native::{
     activity, awake, checkout, clipboard, commands, connection, extensions, history, host,
-    inspector, links, media, message, peer, preferences, remote, scene, search, theme, usage,
+    inspector, links, media, message, motion, peer, preferences, remote, scene, search, theme,
+    usage,
 };
 
 use desktop::Desktop;
@@ -58,7 +59,11 @@ actions!(
         Forward,
         ProjectsView,
         ActivityView,
-        KeyboardShortcuts
+        KeyboardShortcuts,
+        Minimize,
+        Zoom,
+        ToggleFullScreen,
+        About
     ]
 );
 
@@ -115,10 +120,29 @@ fn keybindings(cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("cmd-h", HideApplication, None),
             KeyBinding::new("cmd-alt-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
         ]);
         cx.on_action(|_: &HideApplication, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        #[cfg(target_os = "macos")]
+        cx.on_action(|_: &About, _| mac_quit::show_about());
+        fn front(cx: &mut App, act: fn(&mut gpui::Window)) {
+            cx.defer(move |cx| {
+                if let Some(window) = cx.active_window() {
+                    let _ = window.update(cx, |_, window, _| act(window));
+                }
+            });
+        }
+        cx.on_action(|_: &Minimize, cx| front(cx, |window| window.minimize_window()));
+        cx.on_action(|_: &Zoom, cx| front(cx, |window| window.zoom_window()));
+        cx.on_action(|_: &ToggleFullScreen, cx| front(cx, |window| window.toggle_fullscreen()));
+        application.insert(0, MenuItem::separator());
+        application.insert(
+            0,
+            MenuItem::action(concat!("About ", native_app_name!()), About),
+        );
         application.extend([
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
@@ -144,7 +168,7 @@ fn keybindings(cx: &mut App) {
         MenuItem::action("Search sessions", Search),
         MenuItem::action("Find in session", Find),
     ]);
-    cx.set_menus([
+    let mut menus = vec![
         Menu::new(APP_NAME).items(application),
         Menu::new("File").items([
             MenuItem::action("New session", NewSession),
@@ -161,7 +185,16 @@ fn keybindings(cx: &mut App) {
             MenuItem::action("Next tab", NextTab),
             MenuItem::action("Previous tab", PreviousTab),
         ]),
-    ]);
+    ];
+    if cfg!(target_os = "macos") {
+        menus.push(Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+        ]));
+    }
+    cx.set_menus(menus);
 }
 
 // Match the Linux desktop entry stem on Wayland and its StartupWMClass
@@ -363,6 +396,9 @@ fn main() -> anyhow::Result<()> {
                 appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: Some(point(px(13.), px(11.))),
             }),
+            // Otherwise macOS 27 holds each click on a tab or a control of the
+            // title bar until it cannot be a double click.
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             ..Default::default()
         };
         let opening = cx.open_window(window_options, move |window, cx| {

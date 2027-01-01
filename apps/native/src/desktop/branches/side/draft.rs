@@ -32,7 +32,7 @@ impl Desktop {
         };
         let input = cx.new(|cx| {
             TextareaState::new(w, cx)
-                .auto_grow(2, 6)
+                .auto_grow(1, 8)
                 .submit_on_enter(true)
                 .placeholder("Ask a side question")
                 .default_value(text.clone())
@@ -66,7 +66,11 @@ impl Desktop {
                 {
                     this.start_side(key, w, cx)
                 }
-                InputEvent::Focus => this.suggestions.update(cx, |l, cx| l.hide(cx)),
+                InputEvent::Focus => {
+                    this.suggestions.update(cx, |l, cx| l.hide(cx));
+                    cx.notify();
+                }
+                InputEvent::Blur => cx.notify(),
                 _ => {}
             }
         });
@@ -315,27 +319,45 @@ impl Desktop {
         ))
     }
 
-    pub(super) fn first_side_composer(&self, key: TabId, parent: &str, p: Palette, cx: &Cx) -> Div {
+    pub(super) fn first_side_composer(
+        &self,
+        key: TabId,
+        parent: &str,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         let Some(editor) = self.branches.cards.drafts.get(parent) else {
             return caption("Reopen Side chat to continue.", p);
         };
-        let mut composer = panel(p).w_full().gap(px(6.)).p(px(10.));
+        let input = editor.input.clone();
+        let hint = if editor.draft.comments.is_empty() {
+            "Ask a side question"
+        } else {
+            "Ask about this quote"
+        };
+        if input.read(cx).presentation().placeholder().as_str() != hint {
+            input.update(cx, |input, cx| input.set_placeholder(hint, w, cx));
+        }
+        let in_use = input.focus_handle(cx).is_focused(w);
+        let mut quotes = vec![];
         for (index, comment) in editor.draft.comments.iter().enumerate() {
-            let ReviewComment::Reply { quote, .. } = comment else {
+            if !matches!(comment, ReviewComment::Reply { .. }) {
                 continue;
-            };
+            }
             let owner = parent.to_owned();
             let expected = comment.clone();
-            composer = composer.child(
-                row()
-                    .child(caption(quote.clone(), p).truncate().flex_1())
-                    .child(icon(
+            quotes.push(
+                composer::pill(p)
+                    .pr(px(4.))
+                    .child(conversation::quote::comment_face(comment, p))
+                    .child(composer::pill_cross(
                         format!("remove-side-quote-{key}-{index}"),
+                        format!("Remove quote {}", index + 1),
                         "Remove quote",
-                        "x",
                         p,
                         cx,
-                        move |s, _, cx| {
+                        move |s: &mut Self, _, cx| {
                             if s.state(cx).active == key
                                 && s.side_shown(key, cx)
                                 && s.summary(key, cx).is_some_and(|row| row.id == owner)
@@ -350,40 +372,40 @@ impl Desktop {
                     )),
             );
         }
-        let mut controls = row()
-            .gap(px(4.))
-            .child(self.side_settings(key, p, cx).flex_1());
-        if let Some(reason) = self
+        let reason = self
             .submissions
             .read(cx)
             .configuration
             .blocked(Some(parent))
-        {
-            controls = controls.child(caption(reason, p));
-        } else if !editor.draft.outgoing_text().trim().is_empty() {
-            controls = controls.child(
-                button(
-                    format!("first-send-{key}"),
-                    "Send",
-                    p,
-                    cx,
-                    move |s, w, cx| s.start_side(key, w, cx),
-                )
-                .bg(p.accent)
-                .text_color(p.accent_text),
-            );
-        }
-        composer
-            .child(
-                div()
-                    .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-                    .child(
-                        Textarea::new(&editor.input)
-                            .appearance(false)
-                            .bordered(false)
-                            .aria_label("Side chat message"),
-                    ),
-            )
-            .child(controls)
+            .or_else(|| {
+                let online = self.submissions.read(cx).online;
+                (!online).then_some("Connecting to the engine…")
+            });
+        let ready = reason.is_none() && !editor.draft.outgoing_text().trim().is_empty();
+        let send = composer::round_button(
+            format!("first-send-{key}"),
+            "Send",
+            "arrow-up",
+            ready,
+            p,
+            cx,
+            move |s: &mut Self, w, cx| {
+                if ready {
+                    s.start_side(key, w, cx)
+                }
+            },
+        )
+        .when_some(reason, |send, reason| {
+            send.tooltip(move |w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new(reason).build(w, cx)
+            })
+        });
+        let field = composer::field_text(&input, p, cx);
+        let card = self.side_frame(key, quote_row(quotes), field, in_use, send, cx);
+        column()
+            .w_full()
+            .gap(px(6.))
+            .children(reason.map(|reason| caption(reason, p).px(px(8.))))
+            .child(card)
     }
 }

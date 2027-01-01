@@ -1,6 +1,6 @@
 use super::{Palette, context::Row};
-use crate::activity::state::SessionState;
-use gpui::{Div, ParentElement as _, Styled, div, prelude::FluentBuilder as _, px, svg};
+use crate::activity::Indicator;
+use gpui::{Div, ParentElement as _, Styled, div, px, svg};
 
 pub(super) fn mark(name: &'static str, size: f32, p: Palette) -> Div {
     div()
@@ -46,24 +46,7 @@ pub(super) fn key_hint(keys: &[&'static str], label: &'static str, p: Palette) -
 }
 
 pub(super) fn session_status(row: &Row, p: Palette) -> Div {
-    use SessionState::*;
-    let mark = match row.state {
-        Working | Background => Some(("activity", p.accent)),
-        NeedsApproval => Some(("badge-alert", p.warning)),
-        NeedsAnswer => Some(("message-circle", p.warning)),
-        Limited => Some(("hourglass", p.warning)),
-        Paused => Some(("circle-pause", p.warning)),
-        Error | Failed => Some(("circle-alert", p.danger)),
-        Done => Some(("circle-check", p.success)),
-        Idle if row.unread => Some(("circle-dot", p.accent)),
-        _ => None,
-    };
-    div().flex_none().when_some(mark, |d, (name, color)| {
-        d.child(
-            svg()
-                .path(format!("icons/{name}.svg"))
-                .size(px(14.))
-                .text_color(color),
-        )
-    })
+    div()
+        .flex_none()
+        .children(Indicator::for_state(row.state, None, p).map(Indicator::render))
 }

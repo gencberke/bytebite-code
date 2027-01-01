@@ -206,5 +206,10 @@ pub(super) fn overview(p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(panel)
+        .child(bytebite_code_native::motion::dialog(
+            "shortcut-dialog",
+            panel,
+            p.motion,
+            cx,
+        ))
 }

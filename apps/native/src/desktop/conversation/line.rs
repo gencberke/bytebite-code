@@ -31,13 +31,22 @@ pub(super) fn day_label(history: &History, index: usize) -> Option<String> {
     } else if local(history.turns[index - 1].started_at_ms) == Some(day) {
         return None;
     }
-    Some(if day == today {
-        "Today".into()
-    } else if today.pred_opt() == Some(day) {
-        "Yesterday".into()
-    } else {
-        day.format("%b %-d, %Y").to_string()
-    })
+    Some(day_name(day, today))
+}
+
+/// The name of a day, as `activityDateLabel` has it. Only the days since
+/// Monday go by their weekday alone.
+fn day_name(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    let ago = (today - day).num_days();
+    let format = match ago {
+        ..=0 => return "Today".into(),
+        1 => return "Yesterday".into(),
+        _ if ago <= i64::from(today.weekday().num_days_from_monday()) => "%A",
+        _ if day.year() == today.year() => "%A, %B %-d",
+        _ => "%A, %B %-d, %Y",
+    };
+    day.format(format).to_string()
 }
 
 pub(in crate::desktop) fn duration(seconds: u64) -> String {
@@ -65,7 +74,34 @@ fn count(tokens: u64) -> String {
     }
 }
 
-fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
+/// A count and what it counts.
+type Part = (&'static str, String);
+
+fn grouped(tokens: u32) -> String {
+    let digits = tokens.to_string();
+    let mut text = String::with_capacity(digits.len() + 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+fn breakdown(parts: Vec<Part>, window: &mut Window, cx: &mut App) -> AnyView {
+    bytebite_code_native::tooltip::Tooltip::element(move |_, _| {
+        let names = parts.iter().map(|(name, _)| div().child(*name));
+        let counts = parts.iter().map(|(_, count)| div().child(count.clone()));
+        row()
+            .gap(px(16.))
+            .child(column().children(names))
+            .child(column().items_end().children(counts))
+    })
+    .build(window, cx)
+}
+
+fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<Vec<Part>>) {
     let label = match (tokens.input_tokens, tokens.output_tokens) {
         (Some(input), Some(output)) => format!(
             "{} tokens{}",
@@ -79,16 +115,16 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
     let mut parts = Vec::new();
     if let Some(input) = tokens.input_tokens {
         if let Some(cached) = tokens.cached_input_tokens.filter(|c| *c > 0) {
-            parts.push(format!("Read from cache  {cached}"));
-            parts.push(format!("New input  {}", input.saturating_sub(cached)));
+            parts.push(("Read from cache", grouped(cached)));
+            parts.push(("New input", grouped(input.saturating_sub(cached))));
         } else {
-            parts.push(format!("Input  {input}"));
+            parts.push(("Input", grouped(input)));
         }
     }
     if let Some(output) = tokens.output_tokens {
-        parts.push(format!("Output  {output}"));
+        parts.push(("Output", grouped(output)));
     }
-    (label, Some(parts.join("\n")))
+    (label, Some(parts))
 }
 
 /// The space a line has for a second that is wider than the one laid out.
@@ -482,35 +518,51 @@ impl Conversation {
                 None => elapsed(turn.started_at_ms),
             }));
         }
-        let mut breakdown = None;
+        let mut reported = None;
         if !live {
             let model = &turn.model_id.preview;
             if !model.is_empty() {
                 let label = self
                     .check(cx)
+                    .or_else(|| self.archived_check(cx))
                     .and_then(|c| c.availability.as_ref())
                     .and_then(|a| a.models.iter().find(|m| m.id == *model))
                     .map_or(model, |m| &m.label);
                 text.push_str(" · ");
                 text.push_str(label);
             }
-            let reported = turn.progress.as_ref().and_then(|progress| progress.usage);
-            let (tokens, tip) = usage(
-                reported.map(|u| u.counts).unwrap_or_default(),
-                reported.is_some_and(|u| u.coverage == TurnUsageCoverage::Complete),
+            let known = turn.progress.as_ref().and_then(|progress| progress.usage);
+            let usage = usage(
+                known.map(|u| u.counts).unwrap_or_default(),
+                known.is_some_and(|u| u.coverage == TurnUsageCoverage::Complete),
             );
-            breakdown = tip;
             text.push_str(" · ");
-            text.push_str(&tokens);
+            reported = Some((text.clone(), usage.clone()));
+            text.push_str(&usage.0);
         }
         let color = match turn.status {
             TurnStatus::Failed if turn.limit.is_none() => p.danger,
             _ => faint(p),
         };
-        let content = div().min_w_0().truncate().map(|el| match counting {
-            Some(line) => el.w_full().child(line),
-            None => el.child(text.clone()),
-        });
+        let content = div()
+            .min_w_0()
+            .truncate()
+            .map(|el| match (counting, reported) {
+                (Some(line), _) => el.w_full().child(line),
+                (None, None) => el.child(text.clone()),
+                (None, Some((words, (tokens, parts)))) => el
+                    .flex()
+                    .child(div().min_w_0().truncate().child(words))
+                    .child(
+                        div()
+                            .id(format!("turn-tokens-{key}-{}", turn.id))
+                            .flex_shrink_0()
+                            .when_some(parts, |el, parts| {
+                                el.tooltip(move |w, cx| breakdown(parts.clone(), w, cx))
+                            })
+                            .child(tokens),
+                    ),
+            });
         #[cfg(feature = "driver")]
         let content = content.relative().children(acceptance::visible::status(
             key,
@@ -556,6 +608,12 @@ impl Conversation {
                     key,
                     acceptance::Control::Output(acceptance::OutputControl::Activity),
                 ))
+                .when(self.archive.is_some() && !expanded, |row| {
+                    row.child(acceptance::control_target(
+                        key,
+                        acceptance::Control::Archive(acceptance::ArchiveControl::Activity),
+                    ))
+                })
                 .when(turn.status == TurnStatus::Interrupted, |row| {
                     row.children(acceptance::render::target(
                         key,
@@ -572,7 +630,7 @@ impl Conversation {
                 if turn.limit.is_some() {
                     "clock"
                 } else {
-                    "circle-alert"
+                    "record"
                 },
                 14.,
                 if turn.limit.is_some() {
@@ -585,24 +643,19 @@ impl Conversation {
         .child(content.group_hover("turn-line", move |s| s.text_color(p.foreground)))
         .child(mark(
             if expanded {
-                "chevron-down"
+                "chevron-down-md"
             } else {
-                "chevron-right"
+                "chevron-right-md"
             },
             14.,
             color,
         ))
-        .when_some(breakdown, |row, tip| {
-            row.tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-            })
-        })
         .into_any_element()
     }
 }
 #[cfg(test)]
 mod tests {
-    use super::{TokenCounts, count, duration, next_change, usage};
+    use super::{TokenCounts, count, day_name, duration, grouped, next_change, usage};
 
     #[test]
     fn a_clock_waits_for_the_next_duration_that_looks_different() {
@@ -615,6 +668,20 @@ mod tests {
         assert_eq!(wait(Some(300.), 3_601_000), 60_000);
         assert_eq!(wait(Some(300.), 3_660_000), 1_000);
         assert_eq!(wait(Some(0.), 3_600_000), 60_000);
+    }
+
+    #[test]
+    fn a_day_line_names_the_day_as_the_activity_list_does() {
+        let day = |text: &str| text.parse::<chrono::NaiveDate>().unwrap();
+        // A Thursday.
+        let name = |text| day_name(day(text), day("2026-12-31"));
+        assert_eq!(name("2027-01-01"), "Today");
+        assert_eq!(name("2026-12-31"), "Today");
+        assert_eq!(name("2026-12-30"), "Yesterday");
+        assert_eq!(name("2026-12-28"), "Monday");
+        assert_eq!(name("2026-12-27"), "Sunday, December 27");
+        assert_eq!(name("2026-12-22"), "Tuesday, December 22");
+        assert_eq!(name("2025-12-31"), "Wednesday, December 31, 2025");
     }
 
     #[test]
@@ -631,7 +698,15 @@ mod tests {
         };
         let (label, tooltip) = usage(counts, false);
         assert_eq!(label, "9.2k input tokens (partial)");
-        assert_eq!(tooltip.unwrap(), "Read from cache  3000\nNew input  6200");
+        assert_eq!(
+            tooltip.unwrap(),
+            [
+                ("Read from cache", "3,000".to_owned()),
+                ("New input", "6,200".to_owned())
+            ]
+        );
+        assert_eq!(grouped(861), "861");
+        assert_eq!(grouped(1_861_184), "1,861,184");
         assert_eq!(usage(TokenCounts::default(), false).0, "Usage not reported");
     }
 }

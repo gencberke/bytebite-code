@@ -17,18 +17,25 @@ pub(super) use delivery::Deferred;
 mod delivery_check;
 pub(super) use delivery_check::receipt_hints;
 mod fold;
+mod fold_row;
 mod history_page;
+mod inherited_turn;
+pub(super) use inherited_turn::Extras;
 mod line;
 pub(super) mod loading;
 pub(super) use line::{duration, live_clock};
 mod message_copy;
 pub(super) use message_copy::copy_cancelled;
 pub(super) mod navigator;
-mod notices;
+pub(super) mod notices;
 pub(super) use notices::Attention;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod beside_work;
 mod outcome;
 mod paging;
 mod plan;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod pointed;
 mod queue;
 pub(super) mod quote;
 mod recall;
@@ -43,6 +50,7 @@ mod shown;
 pub(super) use shown::Arrival;
 mod steer;
 mod stopped;
+mod task_list;
 mod turn_files;
 mod work;
 use line::{faint, timestamp};
@@ -51,6 +59,9 @@ use line::{faint, timestamp};
 pub(super) struct ConversationState {
     pub(super) inherited: Option<branches::inherited::Reading>,
     details: HashMap<String, bool>,
+    /// The child that the panel shows, which fills its row.
+    pub(super) child_shown: Option<String>,
+    runs: work::RunFolds,
     /// The texts whose height differed from the guess. See `fold`.
     folds: HashMap<String, bool>,
     shown: std::cell::RefCell<shown::Shown>,
@@ -62,11 +73,15 @@ pub(super) struct ConversationState {
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
     gallery_generation: u64,
+    /// Why the last read of older messages gave none. It waits for a retry.
+    older_failed: Option<String>,
+    /// The history has no room for older messages that nobody asked for.
+    older_asks: bool,
     media_order: Option<Vec<String>>,
     media_source: Option<(String, String)>,
     pub(super) navigator: navigator::State,
     live_turn: Option<String>,
-    queue: queue::Tray,
+    pub(super) queue: queue::Tray,
     retry: retry::State,
     recall: Option<recall::Copying>,
     copying: Option<message_copy::Pending>,
@@ -302,6 +317,25 @@ impl Conversation {
     }
 }
 
+/// The way back to the end shows beyond this distance from it.
+const FAR: Pixels = px(48.);
+
+/// A notice of results that the agent received during its work.
+fn delivers(item: &HistoryItem) -> bool {
+    item.kind == ItemKind::Notice
+        && (item.delegated_task_ids.as_deref()).is_some_and(|tasks| !tasks.is_empty())
+}
+
+fn away_from_end(list: &ListState) -> bool {
+    let end = list.max_offset_for_scrollbar().y;
+    let left = end + list.scroll_px_offset_for_scrollbar().y;
+    match list.is_scrolled_to_end() {
+        Some(at_end) => !at_end && left > FAR,
+        // Rows below are not measured yet, or everything is in sight.
+        None => !list.is_following_tail() && end > px(0.),
+    }
+}
+
 fn disclosure(key: TabId, turn: &str) -> String {
     format!("turn-work-{key}-{turn}")
 }
@@ -496,7 +530,7 @@ impl Conversation {
         cx: &mut ViewCx,
     ) -> AnyElement {
         if self.archive.is_some() {
-            self.archive_timeline(cx)
+            self.archive_timeline(width, window, cx)
         } else if self.session.is_none() {
             self.welcome_content(width, window, cx)
         } else {
@@ -545,7 +579,7 @@ impl Conversation {
             return div();
         };
         let weak = cx.weak_entity();
-        let mut area = column().size_full().min_h_0().relative();
+        let area = column().size_full().min_h_0().relative();
         #[cfg(feature = "driver")]
         {
             self.transcript_renders
@@ -559,6 +593,18 @@ impl Conversation {
         .w_full()
         .flex_1()
         .min_h_0();
+        self.beside_navigator(area, timeline, history, width, window, cx)
+    }
+
+    fn beside_navigator(
+        &self,
+        mut area: Div,
+        timeline: gpui::List,
+        history: &History,
+        width: f32,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Div {
         if let Some(nav) = self.turn_navigator(history, width, window, cx) {
             let right = (width - COLUMN - 48.).clamp(12., 48.);
             area = area
@@ -588,11 +634,6 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let p = Palette::current(cx);
-        if self.tabs[&key].read(cx).archive.is_some() {
-            return column()
-                .size_full()
-                .child(self.tab_content(key, width, window, cx));
-        }
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
         let controls = self.paint_controls(key, cx);
@@ -669,25 +710,25 @@ impl Desktop {
             }
             let tab = self.tabs[&key].read(cx);
 
-            if reload
-                || !tab
-                    .list
-                    .is_scrolled_to_end()
-                    .unwrap_or_else(|| tab.list.is_following_tail())
-            {
+            if reload || away_from_end(&tab.list) {
                 let generation = tab.generation;
+                // It floats over the text, so its fills are opaque.
+                let solid = Palette {
+                    hover: p.popover.blend(p.hover),
+                    pressed: p.popover.blend(p.pressed),
+                    ..p
+                };
                 area = area.child(
                     row()
                         .absolute()
-                        .bottom(px(6.))
+                        .bottom(px(20.))
                         .w_full()
                         .justify_center()
                         .child(
-                            icon(
+                            action(
                                 format!("latest-{key}"),
                                 "Jump to latest",
-                                "arrow-down",
-                                p,
+                                solid,
                                 cx,
                                 move |this, w, cx| {
                                     if !this.visible_conversation(key, cx)
@@ -713,11 +754,16 @@ impl Desktop {
                                     }
                                 },
                             )
-                            .bg(p.panel)
+                            .px(px(12.))
+                            .bg(p.popover)
                             .border_1()
                             .border_color(p.border)
                             .rounded_full()
-                            .shadow_sm(),
+                            .shadow(p.floating_shadow())
+                            .text_size(px((p.ui_size - 2.).max(10.)))
+                            .text_color(p.foreground)
+                            .child(mark("arrow-down", 16., p.foreground))
+                            .child("Jump to latest"),
                         ),
                 );
             }
@@ -742,6 +788,7 @@ impl Desktop {
             .flex_shrink_0();
         let foot = Region::mount(&self.tabs[&key].read(cx).foot, foot, style, window, cx);
         let tab = self.tabs[&key].read(cx);
+        let side = tab.is_side(cx);
         let mut pane = column().size_full().min_h_0().items_center();
         // Empty forks and controls-only reads have no first list row.
         if tab.history.as_ref().is_none_or(|h| h.turns.is_empty())
@@ -752,7 +799,7 @@ impl Desktop {
                     .w_full()
                     .items_center()
                     .px(px(12.))
-                    .pt(px(32.))
+                    .pt(px(if side { 24. } else { 32. }))
                     .pb(px(24.))
                     .flex_shrink_0()
                     .child(notice),
@@ -772,38 +819,40 @@ impl Desktop {
             return Empty.into_any_element();
         }
         let p = Palette::current(cx);
+        if self.tabs[&key].read(cx).archive.is_some() {
+            return self.tabs[&key]
+                .update(cx, |tab, cx| tab.archive_foot(width, p, cx))
+                .into_any_element();
+        }
         self.watch_second_field(key, window, cx);
         self.tabs[&key]
             .clone()
             .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
         let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
         let mut foot = column().w_full().px(px(12.)).gap(px(6.)).pb(px(12.));
-        foot = foot.children(self.tabs[&key].update(cx, |tab, cx| tab.session_notices(cx)));
-        if let Some(request) = request {
-            foot = foot.child(request);
-        }
-        let selection = self.tabs[&key].update(cx, |tab, cx| tab.selection_controls(cx));
-        let side = self.side_composer(key, p, cx);
-        let suggesting = self.state(cx).active == key && self.suggestions.read(cx).is_open();
-        // Nothing may come between the queue and the composer it sits on.
-        let attached = side.is_none() && !suggesting;
         let tallest = window.viewport_size().height * 0.5;
-        let mut queue = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(attached, tallest, cx));
-        let apart = if attached { None } else { queue.take() };
-        let composer = side.unwrap_or_else(|| {
-            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., queue, cx))
-        });
+        let tray = self.tabs[&key].update(cx, |tab, cx| tab.composer_tray(request, tallest, cx));
+        let mut notes = self.tabs[&key].update(cx, |tab, cx| tab.awaiting_rows(cx));
+        let notices = self.tabs[&key].update(cx, |tab, cx| tab.session_notices(cx));
+        notes.extend(notices.map(IntoElement::into_any_element));
+        if !notes.is_empty() {
+            // Stop and Send stay in a low window, whatever stands above them.
+            let room = if tray.is_some() { 0.3 } else { 1. };
+            foot = foot.child(
+                column()
+                    .id(format!("foot-notes-{key}"))
+                    .max_h(tallest * room)
+                    .overflow_y_scroll()
+                    .gap(px(6.))
+                    .children(notes.into_iter().map(|note| div().flex_none().child(note))),
+            );
+        }
+        let composer = if self.tabs[&key].read(cx).is_side(cx) {
+            self.side_composer(key, tray, p, cx)
+        } else {
+            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., tray, cx))
+        };
         let tab = self.tabs[&key].read(cx);
-        if let Some(reason) = self.tab(key, cx).and_then(|t| t.continuation_block(cx)) {
-            foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
-        }
-        foot = foot.children(apart);
-        if suggesting {
-            foot = foot.child(self.suggestions.clone());
-        }
-        if let Some(bar) = selection {
-            foot = foot.child(bar);
-        }
         if tab.history.is_none()
             && tab.active_turn().is_none()
             && self
@@ -884,7 +933,7 @@ impl Conversation {
                         .line_height(relative(4. / 3.))
                         .text_color(faint(p))
                         .tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(path.clone())
+                            bytebite_code_native::tooltip::Tooltip::new(path.clone())
                                 .max_w(px(COLUMN))
                                 .build(w, cx)
                         }),
@@ -910,17 +959,7 @@ impl Conversation {
             .text_size(px(p.chat_size))
             .line_height(relative(1.6));
         if index == 0 && h.before.is_some() {
-            body = body.child(row().justify_center().child(button(
-                format!("earlier-{key}"),
-                if self.paging {
-                    "Loading…"
-                } else {
-                    "Load earlier messages"
-                },
-                p,
-                cx,
-                |this, w, cx| this.older(w, cx),
-            )));
+            body = body.child(self.older_edge(p, cx));
         }
         // Scroll with the loaded window, after its paging control and before lineage.
         if index == 0
@@ -935,13 +974,24 @@ impl Conversation {
         {
             body = body.child(inherited);
         }
+        let mut end_told = false;
         if turn.origin == bytebite_code_contracts::TurnOrigin::Provider
             && let Some(task_id) = turn.background_task_id.clone()
             && let Some(session_id) = self.session.clone()
             && session_id == h.control.summary.id
         {
-            if let Some(task) = h.tasks.headers().iter().find(|t| t.id == task_id) {
-                body = body.children(self.task_end_line(task, window, cx));
+            let task = h.tasks.headers().iter().find(|t| t.id == task_id);
+            // The end of a child that woke the agent names the child.
+            let child = task
+                .and_then(|task| task.item_id.as_deref())
+                .and_then(|id| self.child_event(h, &turn.id, id, children::Told::Ended, cx));
+            if child.is_some() {
+                end_told = true;
+                body = body.children(child);
+            } else if let Some(task) = task {
+                let end = self.task_end_line(task, window, cx);
+                end_told = end.is_some();
+                body = body.children(end);
             } else {
                 body = body.child(
                     button(
@@ -977,7 +1027,10 @@ impl Conversation {
             .as_ref()
             .map(|first| items.iter().find(|i| i.id == first.id).unwrap_or(first))
             .or_else(|| items.iter().find(|i| i.kind == ItemKind::UserMessage));
-        if let Some(message) = user {
+        let asked = user.and_then(|message| self.child_asked(h, message, cx));
+        if asked.is_some() {
+            body = body.children(asked);
+        } else if let Some(message) = user {
             body = body.child(self.user_bubble(message, window, cx));
         }
         if user.is_none()
@@ -991,7 +1044,9 @@ impl Conversation {
             && let Some(compaction) = &notice.compaction
         {
             body = body.child(self.compaction_notice(notice, compaction, window, cx));
-        } else if let Some(notice) = &turn.opening_notice {
+        } else if let Some(notice) = &turn.opening_notice
+            && !end_told
+        {
             let preview = caption(notice.text.preview.clone(), p);
             body = body.child(if notice.text.complete {
                 preview
@@ -1011,6 +1066,11 @@ impl Conversation {
         if !automatic {
             body = body.child(self.turn_line(turn, fold, expanded, window, cx));
         }
+        let (last_tasks, work_tasks) = match task_list::place(h, turn) {
+            Some((task_list::Place::Last, tasks)) => (Some(tasks), None),
+            Some((task_list::Place::Work, tasks)) => (None, Some(tasks)),
+            None => (None, None),
+        };
         if (live || expanded) && !automatic {
             let mut work = column().w_full().gap(px(4.));
             if let Some(cursor) = h.item_before.get(&turn.id) {
@@ -1053,14 +1113,46 @@ impl Conversation {
                     .and_then(|task| h.child_for_task(task))
                     .is_some_and(|id| resident.contains(id))
             };
-            let mut offset = 0;
-            while offset < items.len() {
+            let requests = h
+                .requests
+                .get(&turn.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            // An answered question stands after the item that asked it. One
+            // whose item is not here comes first.
+            let questions = self.placed_questions(h, turn, requests);
+            let all = questions.len();
+            let (mut placed, mut early) = (HashMap::<_, Vec<_>>::new(), Vec::new());
+            if all > 0 {
+                let here: HashSet<_> = items.iter().map(|item| item.id.as_str()).collect();
+                for question in questions {
+                    match question.item_id.as_deref().filter(|id| here.contains(id)) {
+                        Some(id) => placed.entry(id).or_default().push(question),
+                        None => early.push(question),
+                    }
+                }
+            }
+            if !early.is_empty() {
+                work = work.children(self.receipts_at(turn, &early, all, window, cx));
+            }
+            let (mut offset, mut told) = (0, 0);
+            loop {
+                for item in &items[told..offset] {
+                    if let Some(rows) = placed.get(item.id.as_str()) {
+                        work = work.children(self.receipts_at(turn, rows, all, window, cx));
+                    }
+                }
+                told = offset;
+                if offset == items.len() {
+                    break;
+                }
                 let item = &items[offset];
                 if let Some(tasks) = jobs
                     .get(item.id.as_str())
                     .filter(|_| background::standalone(item))
                 {
-                    for task in tasks {
+                    // Below the work a task that still runs has its own row.
+                    for task in tasks.iter().filter(|task| live || !task.state.is_live()) {
                         work = work.child(self.background_row(task, window, cx));
                     }
                     offset += 1;
@@ -1082,29 +1174,37 @@ impl Conversation {
                     ));
                     continue;
                 }
-                if work::tool(item) {
-                    if represented(item) {
-                        offset += 1;
-                        continue;
-                    }
-                    let start = offset;
-                    while offset < items.len()
-                        && work::tool(&items[offset])
-                        && !represented(&items[offset])
-                        && (offset == start || !jobs.contains_key(items[offset].id.as_str()))
-                    {
-                        offset += 1;
-                    }
-                    work = work.children(self.row(h, index, start..offset, pref, seen, window, cx));
+                if represented(item) || work::passed(item, pref) {
+                    offset += 1;
+                    continue;
+                }
+                // A receipt ends the run that asked.
+                let end = (offset..items.len())
+                    .find(|at| placed.contains_key(items[*at].id.as_str()))
+                    .map_or(items.len(), |at| at + 1);
+                let run = work::run(&items[..end], offset, pref, |item| {
+                    represented(item) || jobs.contains_key(item.id.as_str())
+                });
+                if work::headed(&items[run.clone()]) {
+                    offset = run.end;
+                    work = work.children(self.row(h, index, run, pref, seen, window, cx));
                     continue;
                 }
                 offset += 1;
                 if user.is_some_and(|u| u.id == item.id)
-                    || item.child_item_id.is_some()
                     || item.kind == ItemKind::Plan
-                    || (item.kind == ItemKind::Notice && !steer::placed(item))
+                    || (item.kind == ItemKind::Notice && !steer::placed(item) && !delivers(item))
                     || final_message.is_some_and(|last| last.id == item.id)
                 {
+                    continue;
+                }
+                if delivers(item) {
+                    let tasks = item.delegated_task_ids.as_deref().unwrap_or_default();
+                    work = work.children(
+                        self.child_delivery(h, &item.id, tasks, cx)
+                            .map(IntoElement::into_any_element)
+                            .or_else(|| self.item(item, pref, window, cx)),
+                    );
                     continue;
                 }
                 if item.kind == ItemKind::Notice
@@ -1113,17 +1213,35 @@ impl Conversation {
                     work = work.child(lines);
                     continue;
                 }
-                if item.kind == ItemKind::Subagent
-                    && let Some(row) = h.child_line(&item.id)
-                {
-                    if h.current_child(&item.id) && (live || row.state.is_terminal()) {
-                        work = work.children(self.child_row(h, &item.id, children::Line::Work, cx));
+                if item.kind == ItemKind::Subagent && h.carries_child(&item.id) {
+                    let shown = |id: &str| {
+                        h.current_child(id)
+                            && (live || h.child_line(id).is_some_and(|c| c.state.is_terminal()))
+                    };
+                    if !shown(&item.id) {
+                        continue;
                     }
+                    // Children that were launched together share a header. A
+                    // `delegate` call between them shows as its child.
+                    let mut ids = vec![item.id.as_str()];
+                    while offset < end {
+                        let next = &items[offset];
+                        let child = next.kind == ItemKind::Subagent
+                            && next.child_item_id.is_none()
+                            && h.carries_child(&next.id);
+                        if child && shown(&next.id) {
+                            ids.push(&next.id);
+                        } else if child && h.current_child(&next.id)
+                            || !child && !represented(next) && !work::passed(next, pref)
+                        {
+                            break;
+                        }
+                        offset += 1;
+                    }
+                    work = work.children(self.child_rows(h, &ids, window, cx));
                     continue;
                 }
-                let hidden = pref.reasoning == ReasoningDetail::Hidden;
                 let row = match item.kind {
-                    ItemKind::Reasoning if hidden => None,
                     ItemKind::AssistantMessage
                     | ItemKind::Reasoning
                     | ItemKind::WebSearch
@@ -1134,30 +1252,24 @@ impl Conversation {
                 };
                 work = work.children(row);
             }
-            let requests = h
-                .requests
-                .get(&turn.id)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
             if h.request_count(turn) > 0 {
-                work = work.child(self.history_receipts(turn, requests, window, cx));
+                work = work.children(self.work_receipts(turn, requests, window, cx));
             }
-            if let Some(tasks) = turn.progress.as_ref().and_then(|p| p.tasks.as_ref()) {
-                for step in &tasks.steps {
-                    use bytebite_code_contracts::TaskStatus::*;
-                    let glyph = match step.status {
-                        Completed => "circle-check",
-                        InProgress => "circle-dot",
-                        Pending => "circle",
-                    };
-                    work = work.child(
-                        row()
-                            .gap(px(6.))
-                            .child(mark(glyph, 14., faint(p)))
-                            .child(caption(step.text.clone(), p)),
-                    );
-                }
+            if turn.status == TurnStatus::Stopping && h.control.pending_requests.is_empty() {
+                work = work.child(
+                    row()
+                        .id(format!("stopping-{key}-{}", turn.id))
+                        .role(Role::Status)
+                        .aria_label("Stopping…")
+                        .h(px(28.))
+                        .px(px(4.))
+                        .text_size(px(p.ui_size))
+                        .line_height(relative(1.5))
+                        .text_color(fold_row::reading(p))
+                        .child("Stopping…"),
+                );
             }
+            work = work.children(work_tasks.map(|tasks| self.task_list(h, turn, tasks, cx)));
             if !live
                 && turn.changes.is_some()
                 && !matches!(
@@ -1179,23 +1291,18 @@ impl Conversation {
             body = body.child(work);
         }
         if !live {
-            body = body.children(self.kept_children(h, &turn.id, cx));
+            body = body.children(self.kept_children(h, &turn.id, window, cx));
+            body = body.children(self.kept_tasks(h, &turn.id, window, cx));
         }
         for item in items.iter().filter(|i| {
             matches!(i.kind, ItemKind::Notice | ItemKind::Plan)
                 && i.child_item_id.is_none()
-                && !(i.kind == ItemKind::Notice && steer::placed(i))
+                && !(i.kind == ItemKind::Notice && (steer::placed(i) || delivers(i)))
+                // The row of a child and the composer show its request.
+                && !(i.kind == ItemKind::Notice && i.child_request.is_some())
                 && !turn.opening_notice.as_ref().is_some_and(|n| n.id == i.id)
         }) {
-            if let Some(lines) = item
-                .delegated_task_ids
-                .as_deref()
-                .and_then(|tasks| self.child_delivery(h, &item.id, tasks, cx))
-            {
-                body = body.child(lines);
-            } else if let Some(el) = self.item(item, pref, window, cx) {
-                body = body.child(el);
-            }
+            body = body.children(self.item(item, pref, window, cx));
         }
         let recovery = self.recovery_notice(turn, window, cx);
         let told = turn.limit.is_some() && recovery.is_some();
@@ -1205,9 +1312,13 @@ impl Conversation {
             body = body.children(self.failure_notice(turn, true, window, cx));
         }
         if let Some(last) = final_message
-            && let Some(reply) = self.in_place(last, window, cx, |window, cx| {
-                self.render_item(last, pref, Some(turn), window, cx)
-            })
+            && let Some(reply) = self.in_place(
+                &last.turn_id,
+                format!("item-{key}-{}", last.id),
+                window,
+                cx,
+                |window, cx| self.render_item(last, pref, Some(turn), window, cx),
+            )
         {
             let actions = self.reply_footer(last, window, cx);
             let actions =
@@ -1241,6 +1352,7 @@ impl Conversation {
             .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
             .child(
                 body.children(self.standalone_task_ends(turn, window, cx))
+                    .children(last_tasks.map(|tasks| self.task_list(h, turn, tasks, cx)))
                     .children(self.archive_wait_line(Some(index), cx)),
             )
             .into_any_element()
@@ -1378,9 +1490,14 @@ impl Conversation {
                     Some(steer) => steer.words.into(),
                     None => message::Text::of(&item.text, None),
                 };
-                content.child(message::owned(&uid, &document, text, true, p, window, cx))
+                let files = self.text_files(item, cx);
+                content.child(message::owned(
+                    &uid, &document, text, true, files, p, window, cx,
+                ))
             } else {
-                content.child(text.to_owned())
+                let name = SharedString::from(format!("text-{uid}"));
+                let text = text.to_owned();
+                content.child(gpui_base::SelectableText::new(name, text).in_paint_order())
             };
             let foot = fold::Foot {
                 height: 176.,
@@ -1419,18 +1536,24 @@ impl Conversation {
             .gap(px(4.))
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(faint(p));
+        let mut shown = false;
         if !skills.is_empty() || !text.is_empty() || !item.text.complete {
+            let name = format!("copy-focus-{}", item.id);
+            let focus = window.use_keyed_state(name, cx, |_, cx| cx.focus_handle());
+            let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
+            // The keyboard shows the whole row, the time too.
+            shown = focus.is_focused(window);
             actions = actions.child(
                 self.message_copy(item, "Copy message", skills, window, cx)
-                    .opacity(0.)
-                    .group_hover("user-message", |s| s.opacity(1.))
-                    .focus(|s| s.opacity(1.)),
+                    .track_focus(&focus)
+                    .when(!shown, |el| el.opacity(0.))
+                    .group_hover("user-message", |s| s.opacity(1.)),
             );
         }
         root.child(
             actions.child(
                 div()
-                    .opacity(0.)
+                    .when(!shown, |el| el.opacity(0.))
                     .group_hover("user-message", |s| s.opacity(1.))
                     .child(timestamp(item.created_at_ms)),
             ),
@@ -1519,6 +1642,9 @@ impl Conversation {
                                 .into_any_element(),
                         );
                     }
+                    if let Some(parts) = self.pictured(item, p, window, cx) {
+                        return Some(body.children(parts).into_any_element());
+                    }
                     let document = self.document(&id, &item.turn_id, text, cx);
                     let run = self.history.as_ref().and_then(|h| h.text_run(item));
                     body = body.child(message::owned(
@@ -1526,6 +1652,7 @@ impl Conversation {
                         &document,
                         message::Text::of(&item.text, run),
                         item.completed,
+                        self.text_files(item, cx),
                         p,
                         window,
                         cx,
@@ -1565,6 +1692,7 @@ impl Conversation {
                                     text,
                                     p,
                                     message::Interactions {
+                                        faint: false,
                                         files,
                                         selection: selection.clone(),
                                         find,
@@ -1635,7 +1763,7 @@ impl Conversation {
                         .is_none()
                         .then(|| self.document(&id, &item.turn_id, text, cx));
                     let files = text
-                        .contains(']')
+                        .contains([']', '`'])
                         .then(|| self.message_files(&item.session_id, workspace, cx))
                         .flatten();
                     body = body.child(message::reply(
@@ -1643,6 +1771,7 @@ impl Conversation {
                         message::Text::of(&item.text, None),
                         p,
                         message::Interactions {
+                            faint: false,
                             files,
                             selection,
                             find: hit.as_ref(),
@@ -1680,18 +1809,18 @@ impl Conversation {
                 let open = fold.open;
                 let (glyph, label) = match item.kind {
                     ItemKind::Reasoning => ("brain", "Thinking"),
-                    ItemKind::Tool | ItemKind::McpToolCall => ("wrench", "Tool call"),
+                    ItemKind::Tool | ItemKind::McpToolCall => (work::glyph(item), "Tool call"),
                     ItemKind::WebSearch => ("globe", "Web search"),
-                    ItemKind::FileChange => ("file-pen", "Changes"),
-                    ItemKind::Subagent => ("users", "Subagent"),
+                    ItemKind::FileChange => ("pencil", "Changes"),
+                    ItemKind::Subagent => ("robot", "Subagent"),
                     _ => ("terminal", "Command"),
                 };
-                let title = item
-                    .work
-                    .as_ref()
-                    .map(|w| w.title.preview.as_str())
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or(label);
+                let title = match item.kind {
+                    ItemKind::McpToolCall => work::target(item),
+                    _ => item.work.as_ref().map(|w| w.title.preview.clone()),
+                }
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| label.to_owned());
                 let color = if item
                     .work
                     .as_ref()
@@ -1701,28 +1830,45 @@ impl Conversation {
                 } else {
                     p.muted
                 };
-                body = body.child(
-                    action(id.clone(), title.to_owned(), p, cx, move |this, _, cx| {
-                        this.toggle_detail(&id, fold, cx)
-                    })
-                    .gap(px(7.))
-                    .w_full()
-                    .px(px(4.))
-                    .text_size(px(p.ui_size - 1.))
-                    .text_color(color)
-                    .child(mark(glyph, 14., color))
-                    .child(div().truncate().min_w_0().child(title.to_owned()))
-                    .child(mark(
-                        if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        12.,
-                        p.muted,
-                    )),
-                );
-                if open {
+                if reasoning && item.text.preview.trim().is_empty() {
+                    // Its first words draw the line.
+                    self.reads_item(&item.id);
+                    return None;
+                }
+                let failed = color == p.danger;
+                let line = fold_row::Line {
+                    glyph,
+                    tint: failed.then_some(color),
+                    label: div().child(div().min_w_0().truncate().child(title.clone())),
+                    trailing: None,
+                    inline: false,
+                };
+                body = body
+                    .gap(px(4.))
+                    .child(line.opens(id.clone(), title, fold, p, cx).h(px(28.)));
+                if open && reasoning && item.text.complete {
+                    let text = &item.text.preview;
+                    let document = self.document(&id, &item.turn_id, text, cx);
+                    let run = self.history.as_ref().and_then(|h| h.text_run(item));
+                    body = body.child(
+                        div()
+                            .id(format!("output-{key}-{}", item.id))
+                            .w_full()
+                            .overflow_y_scroll()
+                            .max_h(px(320.))
+                            .pl(px(24.))
+                            .child(message::thought(
+                                &id,
+                                &document,
+                                message::Text::of(&item.text, run),
+                                item.completed,
+                                self.text_files(item, cx),
+                                p,
+                                window,
+                                cx,
+                            )),
+                    );
+                } else if open {
                     self.reads_item(&item.id);
                     let output = item
                         .work
@@ -1730,28 +1876,93 @@ impl Conversation {
                         .map(|w| &w.output)
                         .filter(|v| !v.preview.is_empty())
                         .unwrap_or(&item.text);
-                    let preview = column().child(
-                        div()
-                            .id(format!("output-{key}-{}", item.id))
-                            .overflow_y_scroll()
-                            .max_h(px(280.))
+                    let text = div()
+                        .id(format!("output-{key}-{}", item.id))
+                        .overflow_y_scroll()
+                        .child(output.preview.clone());
+                    let preview = column().child(if reasoning {
+                        text.max_h(px(320.))
+                            .text_size(px(p.ui_size))
+                            .line_height(relative(1.5))
+                            .text_color(faint(p))
+                    } else {
+                        text.max_h(px(280.))
                             .px(px(12.))
-                            .py(px(9.))
-                            .rounded(px(8.))
+                            .py(px(8.))
+                            .rounded(px(12.))
                             .bg(p.code)
                             .text_size(px(p.code_size))
                             .font_family(crate::scene::mono_font_family(cx))
-                            .child(output.preview.clone()),
-                    );
-                    body = body.child(if output.complete {
+                    });
+                    body = body.child(fold_row::opened().child(if output.complete {
                         preview
                     } else {
                         self.more_text(item, output, preview, window, cx)
-                    });
+                    }));
                 }
             }
         }
         Some(body.into_any_element())
+    }
+
+    /// Opens the files that a message of this Session names.
+    fn text_files(&self, item: &HistoryItem, cx: &ViewCx) -> Option<message::FileLinks> {
+        // A text that still grows draws its next words without this row.
+        let named = !item.completed || item.text.preview.contains([']', '`']);
+        if self.archive.is_some() || !named {
+            return None;
+        }
+        let summary = self.summary(cx).filter(|s| s.id == item.session_id)?;
+        self.message_files(&item.session_id, &summary.workspace, cx)
+    }
+
+    /// The parts of a finished reply inside the work that shows pictures. Other
+    /// links stay links there: only the answer of a Turn brings live cards.
+    fn pictured(
+        &self,
+        item: &HistoryItem,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<Vec<AnyElement>> {
+        if !item.completed || self.archive.is_some() || !item.text.preview.contains("![") {
+            return None;
+        }
+        let summary = self.summary(cx).filter(|s| s.id == item.session_id)?;
+        let workspace = summary.workspace.clone();
+        let cards = self
+            .reply_cards(item, &workspace)
+            .filter(|cards| cards.iter().any(|c| matches!(c, Block::Image { .. })))?;
+        let revision = &item.text.text_ref.revision;
+        let parts = cards.iter().enumerate().map(|(index, block)| {
+            let node = format!("item-{}-{}-{revision}-{index}", self.key, item.id);
+            match block {
+                Block::Markdown(text) => {
+                    let document = self.document(&node, &item.turn_id, text, cx);
+                    let files = self.message_files(&item.session_id, &workspace, cx);
+                    message::owned(&node, &document, text, true, files, p, window, cx)
+                }
+                Block::Image { label, path } => {
+                    let card = self.media.update(cx, |media, cx| {
+                        let card = crate::media::Card::Image(&node);
+                        media.render_item(&item.session_id, path, label, card, p, window, cx)
+                    });
+                    div().id(node).w_full().child(card).into_any_element()
+                }
+                Block::Page { label, path }
+                | Block::Audio { label, path }
+                | Block::File { label, path } => {
+                    let (session, path) = (item.session_id.clone(), path.clone());
+                    button(node, label.clone(), p, cx, move |this, w, cx| {
+                        let file = links::FileReference::at_path(path.clone());
+                        this.file_link(&session, file, w, cx)
+                    })
+                    .text_color(p.accent)
+                    .into_any_element()
+                }
+            }
+        });
+        Some(parts.collect())
     }
 
     fn item_fold(&self, id: &str, item: &HistoryItem, pref: SessionViewPreferences) -> DetailFold {
@@ -1809,7 +2020,7 @@ impl Conversation {
         let Some(scope) = history_page::Scope::new(self, turn, revision) else {
             return preview;
         };
-        scope.message(self, value, preview, window, cx)
+        scope.message(self, value, item.completed, preview, window, cx)
     }
 }
 #[cfg(test)]

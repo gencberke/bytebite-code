@@ -38,7 +38,7 @@ impl Desktop {
     pub(super) fn resource_tooltip(owner: WeakEntity<Self>, cx: &mut App) -> AnyView {
         let reader = owner.clone();
         let tip = cx.new(|_| {
-            gpui_component::tooltip::Tooltip::element(move |_, cx| {
+            bytebite_code_native::tooltip::Tooltip::element(move |_, cx| {
                 reader.upgrade().map_or_else(String::new, |desktop| {
                     usage::label(
                         usage::Panel::Resources,

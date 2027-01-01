@@ -217,8 +217,8 @@ impl Preferences {
                         .track_focus(&reading)
                         .aria_label("Connection request")
                         .max_h(height)
-                        .overflow_y_scroll()
-                        .child(content.clone()),
+                        .child(content.clone())
+                        .overflow_y_scrollbar(),
                 )
         });
         self.incoming.dialog = Some((id, prompt));

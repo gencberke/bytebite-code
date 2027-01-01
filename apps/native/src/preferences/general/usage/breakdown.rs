@@ -72,9 +72,7 @@ impl Preferences {
                     .h_full()
                     .rounded(px(2.))
                     .bg(color)
-                    .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                    }),
+                    .tooltip(move |w, cx| crate::tooltip::Tooltip::new(tip.clone()).build(w, cx)),
             );
             legend = legend.child(
                 actions()

@@ -3,7 +3,7 @@
 use super::*;
 use bytebite_code_contracts::{BackgroundTaskEnd, TurnOrigin};
 
-fn child_task(history: &History, task: &BackgroundTask) -> bool {
+pub(super) fn child_task(history: &History, task: &BackgroundTask) -> bool {
     task.kind == BackgroundTaskKind::Agent
         || task
             .item_id
@@ -74,11 +74,7 @@ impl Conversation {
         let p = transcript(Palette::current(cx));
         let fold = format!("task-end-{key}-{}", task.id);
         let open = self.expanded.contains(&fold);
-        let glyph = if task.kind == BackgroundTaskKind::Command {
-            "square-terminal"
-        } else {
-            "wrench"
-        };
+        let glyph = kind_glyph(task.kind);
         let label = task.short_label.as_ref().unwrap_or(&task.label).clone();
         let elapsed = duration(at_ms.saturating_sub(task.started_at_ms) / 1000);
         let (what, code, after) = match (reason, exit_code) {
@@ -99,20 +95,23 @@ impl Conversation {
         } else {
             format!("{label} {what} {after}")
         };
-        let disclosure = action(fold.clone(), spoken, p, cx, move |s, _, cx| {
-            s.toggle_row(&fold, cx);
+        let disclosure = fold_row::bare(fold.clone(), spoken, open, p, cx, move |s, cx| {
+            s.toggle_row(&fold, cx)
         })
-        .aria_expanded(open)
         .w_full()
-        .px(px(6.))
-        .text_color(faint(p))
-        .text_size(px(p.ui_size))
-        .child(mark(glyph, 14., faint(p)))
+        .gap(px(4.))
+        .child(
+            row()
+                .w(px(16.))
+                .justify_center()
+                .flex_shrink_0()
+                .child(fold_row::lit(mark(glyph, 14., faint(p)), p)),
+        )
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_color(p.foreground)
+                .text_color(fold_row::reading(p))
                 .child(label),
         )
         .child(what)
@@ -125,24 +124,11 @@ impl Conversation {
         })
         .child(after)
         .child(fill())
-        .child(mark(
-            if open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            },
-            14.,
-            faint(p),
-        ));
+        .child(fold_row::chevron(open, p));
         Some(column().w_full().child(disclosure).when(open, |block| {
-            block.child(output::details(
-                self,
-                key,
-                &history.control.session_id,
-                task,
-                w,
-                cx,
-            ))
+            let session = &history.control.session_id;
+            let details = output::details(self, key, session, task, w, cx);
+            block.child(fold_row::opened().pt(px(4.)).child(details))
         }))
     }
 }

@@ -3,6 +3,8 @@
 //! the user reviewed, even when the page closes while a change is running.
 mod access;
 mod catalog;
+mod detail;
+mod dialog;
 mod discovery;
 pub use catalog::logo as server_logo;
 pub use discovery::{Listing, listed_address, listed_name};
@@ -43,7 +45,6 @@ enum Tab {
     Installed,
     Updates,
     Market,
-    Add,
 }
 
 #[derive(Default, PartialEq)]
@@ -77,7 +78,7 @@ impl Scope {
 }
 
 enum Results {
-    Servers(setup::Report),
+    Servers(Box<setup::Report>),
     Registry(RegistrySearch),
     Skills(SkillRepository),
     Plugins(MarketProfile, Vec<MarketPlugin>),
@@ -88,6 +89,8 @@ struct Setup {
     name: String,
     url: String,
     proposal: Option<ExtensionProposal>,
+    /// None adds it to the profiles, for all projects.
+    project: Option<String>,
     selected: BTreeSet<String>,
 }
 
@@ -113,10 +116,16 @@ pub struct Extensions {
     name: Entity<InputState>,
     selector: Entity<InputState>,
     _subscriptions: [gpui::Subscription; 2],
+    _typing: [gpui::Subscription; 2],
     proposal: Option<ExtensionProposal>,
     proposal_generation: u64,
     setup: Option<Setup>,
     review: Option<Review>,
+    /// The confirmed review while its dialog waits for the result.
+    applying: Option<Review>,
+    adding: bool,
+    adding_to_project: bool,
+    dialog: dialog::Open,
     notice: Option<String>,
     error: Option<String>,
     results: Option<Results>,
@@ -136,13 +145,20 @@ impl Extensions {
             |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
         let search = input("Search extensions");
         let installed_search = input("Search installed");
-        let source = input("Server name, HTTPS address or owner/repository");
+        let source = input("ElevenLabs, https://… or owner/repository");
         let name = input("Server ID");
         let selector = input("Exact plugin or package ID");
         let subscriptions = [&search, &installed_search].map(|field| {
             cx.subscribe(field, |view, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.page = 0;
+                    cx.notify();
+                }
+            })
+        });
+        let typing = [&source, &name].map(|field| {
+            cx.subscribe(field, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
             })
@@ -170,10 +186,15 @@ impl Extensions {
             name,
             selector,
             _subscriptions: subscriptions,
+            _typing: typing,
             proposal: None,
             proposal_generation: 0,
             setup: None,
             review: None,
+            applying: None,
+            adding: false,
+            adding_to_project: false,
+            dialog: None,
             notice: None,
             error: None,
             results: None,
@@ -366,7 +387,11 @@ impl Extensions {
     }
 
     pub fn can_leave(&self) -> bool {
-        !self.writing && self.review.is_none() && self.setup.is_none() && self.waiting.is_none()
+        !self.writing
+            && !self.adding
+            && self.review.is_none()
+            && self.setup.is_none()
+            && self.waiting.is_none()
     }
 
     /// Keep the window page open while a decision is pending or a nested view owns Back.
@@ -380,6 +405,7 @@ impl Extensions {
             self.error = None;
             self.page = 0;
         } else if self.detail.take().is_some() {
+            self.adding_to_project = false;
             self.page = std::mem::take(&mut self.installed_return_page);
             self.notice = None;
             if self.collection.is_some() {
@@ -413,6 +439,8 @@ impl Extensions {
         self.lookup = None;
         self.waiting = None;
         self.review = None;
+        self.adding = false;
+        self.adding_to_project = false;
         self.setup = None;
         self.results = None;
         self.detail = None;
@@ -427,6 +455,17 @@ impl Extensions {
         self.inventory = ExtensionInventory::default();
         self.products.clear();
         self.search_files.clear();
+        self.read_inventory(window, cx);
+        cx.notify();
+    }
+
+    /// Reads the sources again and keeps the page until the answer is here.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.products.is_empty() {
+            self.reload(window, cx);
+            return;
+        }
+        self.loading = true;
         self.read_inventory(window, cx);
         cx.notify();
     }

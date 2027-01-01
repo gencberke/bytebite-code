@@ -1,6 +1,11 @@
 //! Fold consecutive tool calls into a quiet line. Keep the original call
 //! text and paged output behind it, including failures and interrupted calls.
+mod called;
+mod diff;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod drawn;
 mod large;
+use super::fold_row::{Line, aside, opened, reading};
 use super::*;
 #[cfg(feature = "driver")]
 use crate::desktop::acceptance::{self, Control, OutputControl};
@@ -26,6 +31,60 @@ pub(super) fn tool(item: &HistoryItem) -> bool {
         )
 }
 
+/// What a run steps over without an end: a child's own work, and thoughts that
+/// show nothing.
+pub(super) fn passed(item: &HistoryItem, pref: SessionViewPreferences) -> bool {
+    item.child_item_id.is_some()
+        || item.kind == ItemKind::Reasoning
+            && (pref.reasoning == ReasoningDetail::Hidden
+                || item.completed && item.text.complete && item.text.preview.trim().is_empty())
+}
+
+fn joins(item: &HistoryItem) -> bool {
+    tool(item) || item.child_item_id.is_none() && item.kind == ItemKind::Reasoning
+}
+
+/// Whether an item of a run has a line in it.
+pub(super) fn member(item: &HistoryItem, pref: SessionViewPreferences) -> bool {
+    joins(item) && !passed(item, pref)
+}
+
+/// The items from `start` on that share one header: calls and the thoughts
+/// between them. `apart` names a call that stands for itself.
+pub(super) fn run(
+    items: &[HistoryItem],
+    start: usize,
+    pref: SessionViewPreferences,
+    apart: impl Fn(&HistoryItem) -> bool,
+) -> std::ops::Range<usize> {
+    let mut end = start + 1;
+    if member(&items[start], pref) {
+        for (at, item) in items.iter().enumerate().skip(end) {
+            if passed(item, pref) {
+                continue;
+            }
+            if !joins(item) || apart(item) {
+                break;
+            }
+            end = at + 1;
+        }
+    }
+    start..end
+}
+
+/// Whether the items of one row have a header over them. A thought alone is a
+/// line of its own.
+pub(super) fn headed(items: &[HistoryItem]) -> bool {
+    items.len() > 1 || items.first().is_some_and(tool)
+}
+
+/// Whether a run is open until the reader says otherwise.
+pub(super) fn opens(items: &[HistoryItem], pref: SessionViewPreferences) -> bool {
+    pref.tool_calls == ToolDetail::Open && items.iter().any(tool)
+        || pref.reasoning == ReasoningDetail::Open
+            && items.iter().any(|item| joins(item) && !tool(item))
+}
+
 fn family(item: &HistoryItem) -> ToolActionKind {
     item.work
         .as_ref()
@@ -37,6 +96,62 @@ fn family(item: &HistoryItem) -> ToolActionKind {
             ItemKind::FileChange => Edit,
             _ => Mcp,
         })
+}
+
+/// A call of a server's tool, apart from the tools a provider brings along.
+fn mcp(item: &HistoryItem) -> bool {
+    match item.work.as_ref().and_then(|work| work.action.as_ref()) {
+        Some(action) => action.kind == Mcp,
+        None => item.kind == ItemKind::McpToolCall,
+    }
+}
+
+pub(super) fn glyph(item: &HistoryItem) -> &'static str {
+    match family(item) {
+        Command => "terminal",
+        Read => "book-open",
+        List => "folder",
+        Search => "search",
+        Edit | Create => "pencil",
+        Web => "globe",
+        Mcp if mcp(item) => "mcp",
+        Mcp => "tools",
+    }
+}
+
+/// A run of one kind keeps its glyph. Otherwise changed files tell the most,
+/// and then files that were only explored.
+fn run_glyph(items: &[&HistoryItem]) -> &'static str {
+    let Some(first) = items.first().map(|item| glyph(item)) else {
+        return "brain";
+    };
+    let any = |glyphs: &[&str]| items.iter().any(|item| glyphs.contains(&glyph(item)));
+    if items.iter().all(|item| glyph(item) == first) {
+        first
+    } else if any(&["pencil"]) {
+        "pencil"
+    } else if any(&["book-open", "folder", "search"]) {
+        "search"
+    } else {
+        "tools"
+    }
+}
+
+/// What a call was made on, without its verb.
+pub(in crate::desktop) fn target(item: &HistoryItem) -> Option<String> {
+    let work = item.work.as_ref()?;
+    let named = work.action.as_ref().map(|action| action.target.as_str());
+    let name = named
+        .filter(|name| !name.is_empty())
+        .or_else(|| work.title.preview.lines().next())
+        .filter(|name| !name.is_empty())?;
+    Some(if mcp(item) {
+        called::target(name, item.text.complete.then_some(&item.text.preview))
+    } else if named == Some(name) {
+        name.to_owned()
+    } else {
+        name.chars().take(240).collect()
+    })
 }
 
 fn status(item: &HistoryItem, active: bool) -> WorkStatus {
@@ -80,7 +195,8 @@ fn describe(kind: ToolActionKind, running: bool, n: usize) -> String {
     }
 }
 
-fn summarize(items: &[HistoryItem], active: bool) -> String {
+/// What the calls did, and the outcomes that stand in small words after it.
+fn summarize(items: &[&HistoryItem], active: bool) -> (String, Vec<String>) {
     let mut groups = Vec::<(ToolActionKind, bool, usize)>::new();
     let mut paths = HashSet::new();
     let mut outcomes = Vec::<(WorkStatus, usize)>::new();
@@ -129,6 +245,7 @@ fn summarize(items: &[HistoryItem], active: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
+    let mut after = Vec::new();
     for (status, n) in outcomes {
         let suffix = match status {
             WorkStatus::Interrupted => "interrupted",
@@ -136,17 +253,19 @@ fn summarize(items: &[HistoryItem], active: bool) -> String {
             WorkStatus::Failed => "failed",
             _ => "unconfirmed",
         };
-        if !text.is_empty() {
-            text.push_str(" · ");
+        let outcome = format!("{n} {suffix}");
+        if text.is_empty() {
+            text = outcome;
+        } else {
+            after.push(format!("· {outcome}"));
         }
-        text.push_str(&format!("{n} {suffix}"));
     }
-    text
+    (text, after)
 }
 
 fn activity(item: &HistoryItem) -> Option<String> {
     let action = item.work.as_ref()?.action.as_ref()?;
-    let target = &action.target;
+    let target = target(item).unwrap_or_default();
     let intent = action.intent.as_deref().filter(|i| *i != target);
     let label = [Some(target.as_str()), intent]
         .into_iter()
@@ -158,158 +277,181 @@ fn activity(item: &HistoryItem) -> Option<String> {
 }
 
 impl Conversation {
-    pub(super) fn tool_run(
+    /// The header of a run. Its items are rows of their own below it.
+    pub(super) fn run_heading(
         &self,
         items: &[HistoryItem],
         pref: SessionViewPreferences,
-        window: &mut Window,
-        cx: &mut ViewCx,
+        cx: &ViewCx,
     ) -> Div {
         let key = self.key;
         let p = transcript(Palette::current(cx));
-        let color = faint(p);
         let id = format!("run-{key}-{}", items[0].id);
-        let fold = self
-            .conversation
-            .detail(&id, pref.tool_calls == ToolDetail::Open);
-        let expanded = fold.open;
+        let fold = self.run_fold(items, pref);
         let active = self
             .history
             .as_ref()
             .and_then(|h| h.turns.iter().find(|t| t.id == items[0].turn_id))
             .is_some_and(|t| t.status.is_active());
-        let running = items
+        let members = || items.iter().filter(|item| member(item, pref));
+        let calls: Vec<_> = members().filter(|item| tool(item)).collect();
+        let running = calls
             .iter()
             .rev()
-            .find(|i| status(i, active) == WorkStatus::Running);
-        let glyph = if items.iter().any(|i| matches!(family(i), Edit | Create)) {
-            "pencil"
-        } else if items
-            .iter()
-            .any(|i| matches!(family(i), Read | List | Search))
-        {
-            "search"
-        } else if items.iter().all(|i| family(i) == Command) {
-            "square-terminal"
-        } else if items.iter().all(|i| family(i) == Web) {
-            "globe"
+            .find(|item| status(item, active) == WorkStatus::Running);
+        let thinking = active
+            && members()
+                .next_back()
+                .is_some_and(|item| item.kind == ItemKind::Reasoning && !item.completed);
+        let (summary, after) = if calls.is_empty() {
+            ("Thinking".to_owned(), Vec::new())
         } else {
-            "wrench"
+            summarize(&calls, active)
         };
-        let summary = summarize(items, active);
-        let heading = action(id.clone(), summary.clone(), p, cx, move |this, _, cx| {
-            this.toggle_detail(&id, fold, cx)
-        })
-        .group("tool-run")
-        .max_w_full()
-        .self_start()
-        .h(px(28.))
-        .px(px(4.))
-        .gap(px(4.))
-        .text_size(px(p.ui_size))
-        .line_height(relative(1.5))
-        .text_color(color)
-        .child(
-            row()
-                .w(px(16.))
-                .justify_center()
-                .flex_shrink_0()
-                .child(mark(glyph, 14., color)),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .when(running.is_some(), |d| {
-                    d.text_color(p.background.blend(p.foreground.opacity(0.94)))
-                })
-                .child(summary),
-        )
-        .when_some(running.and_then(activity), |row, label| {
-            row.child(
-                div()
-                    .ml(px(4.))
+        let title = after
+            .iter()
+            .fold(summary.clone(), |title, after| format!("{title} {after}"));
+        let now = match running {
+            Some(call) => activity(call),
+            None => (thinking && !calls.is_empty()).then(|| "Thinking".to_owned()),
+        };
+        let turn = items[0].turn_id.clone();
+        let span = items[0].position..=items[items.len() - 1].position;
+        let heading = Line {
+            glyph: run_glyph(&calls),
+            tint: None,
+            label: div()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(running.is_some() || thinking, |d| d.text_color(reading(p)))
+                        .child(summary),
+                )
+                .children(after.into_iter().map(|after| aside(after, p))),
+            trailing: now.map(|now| {
+                aside(now, p)
+                    .flex_shrink(1.)
                     .min_w_0()
+                    .max_w(px(448.))
                     .truncate()
-                    .text_size(px((p.ui_size - 2.).max(10.)))
-                    .child(label),
-            )
-        })
-        .child(
-            mark(
-                if expanded {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                },
-                14.,
-                color,
-            )
-            .when(!expanded, |svg| {
-                svg.opacity(0.).group_hover("tool-run", |s| s.opacity(1.))
             }),
-        );
+            inline: true,
+        }
+        .opens_by(id, title, fold.open, p, cx, move |this, cx| {
+            this.yield_find(cx);
+            let open = (fold.open == fold.default_open).then_some(!fold.open);
+            this.conversation.runs.set(&turn, span.clone(), open);
+            cx.notify();
+        });
         #[cfg(feature = "driver")]
         let heading = heading.relative().child(acceptance::control_target(
             key,
             Control::Output(OutputControl::Run),
         ));
-        let mut body = column().w_full().child(heading);
-        if expanded {
-            let mut calls = column()
-                .ml(px(12.))
-                .pl(px(12.))
-                .border_l_1()
-                .border_color(p.border);
-            for item in items {
-                calls = calls.child(self.tool_line(item, pref, active, window, cx));
-            }
-            body = body.child(calls);
-        }
-        body
+        #[cfg(feature = "driver")]
+        let heading = heading.when(self.archive.is_some() && !fold.open, |heading| {
+            heading.child(acceptance::control_target(
+                key,
+                Control::Archive(acceptance::ArchiveControl::Activity),
+            ))
+        });
+        column().w_full().child(heading)
     }
 
-    fn call_detail(&self, item: &HistoryItem, action: &ToolAction, cx: &ViewCx) -> Option<Div> {
-        let key = self.key;
-        let mut row = row().gap(px(6.)).flex_wrap();
-        let p = transcript(Palette::current(cx));
-        let mut any = false;
-        if let Some(ms) = action.duration_ms {
-            let elapsed = if ms < 1000 {
+    pub(super) fn run_fold(
+        &self,
+        items: &[HistoryItem],
+        pref: SessionViewPreferences,
+    ) -> DetailFold {
+        let default_open = opens(items, pref);
+        DetailFold {
+            default_open,
+            open: self.conversation.runs.open(items).unwrap_or(default_open),
+        }
+    }
+}
+
+/// Where the items of an open run stand, below its header.
+pub(super) fn below(p: Palette) -> Div {
+    column()
+        .ml(px(12.))
+        .pl(px(12.))
+        .border_l_1()
+        .border_color(p.border)
+}
+
+type Span = std::ops::RangeInclusive<u32>;
+
+/// The runs that the reader opened or closed, by their place in the Turn. An
+/// older page moves the start of a run, and a full history cuts it off.
+#[derive(Default)]
+pub(super) struct RunFolds(Vec<(String, Span, bool)>);
+
+impl RunFolds {
+    fn meets(entry: &(String, Span, bool), turn: &str, span: &Span) -> bool {
+        entry.0 == turn && entry.1.start() <= span.end() && span.start() <= entry.1.end()
+    }
+
+    fn open(&self, items: &[HistoryItem]) -> Option<bool> {
+        let (first, last) = (items.first()?, items.last()?);
+        let span = first.position..=last.position;
+        let mut entries = self.0.iter();
+        let entry = entries.find(|entry| Self::meets(entry, &first.turn_id, &span))?;
+        Some(entry.2)
+    }
+
+    /// None follows the setting again.
+    pub(super) fn set(&mut self, turn: &str, span: Span, open: Option<bool>) {
+        self.0.retain(|entry| !Self::meets(entry, turn, &span));
+        self.0
+            .extend(open.map(|open| (turn.to_owned(), span, open)));
+    }
+}
+
+/// What a call came to: its outcome, its exit code and how long it took.
+fn outcome(status: WorkStatus, action: Option<&ToolAction>, p: Palette) -> Option<Div> {
+    let running = status == WorkStatus::Running;
+    let exit = action
+        .filter(|_| !running)
+        .and_then(|a| Some((a.kind, a.exit_code?)))
+        // Only a command's own zero is news.
+        .filter(|(kind, code)| *code != 0 || *kind == Command)
+        .map(|(_, code)| code);
+    let failed = exit.is_some_and(|code| code != 0);
+    let word = match status {
+        WorkStatus::Interrupted => Some("interrupted"),
+        WorkStatus::Declined => Some("declined"),
+        WorkStatus::Unconfirmed => Some("outcome unconfirmed"),
+        // A failed tool may have no exit code that says so.
+        WorkStatus::Failed if !failed => Some("failed"),
+        WorkStatus::Running if action.is_some_and(|a| a.intent.is_some()) => Some("running"),
+        _ => None,
+    };
+    let elapsed = action
+        .filter(|_| !running)
+        .and_then(|a| a.duration_ms)
+        .map(|ms| {
+            if ms < 1000 {
                 format!("{ms}ms")
             } else if ms < 10000 {
                 format!("{}.{:01}s", ms / 1000, ms % 1000 / 100)
             } else {
                 line::duration(u64::from(ms / 1000))
-            };
-            row = row.child(caption(elapsed, p));
-            any = true;
-        }
-        if let Some(code) = action.exit_code
-            && (code != 0 || action.kind == Command)
-        {
-            row = row.child(caption(format!("Exit {code}"), p));
-            any = true;
-        }
-        if self.archive.is_none()
-            && item.work.as_ref().is_some_and(|w| w.change_count <= 1)
-            && matches!(action.kind, Read | Edit | Create)
-            && let Some(path) = action.path.as_deref().filter(|path| !path.contains("://"))
-            && let Some(summary) = self.summary(cx).filter(|s| s.id == item.session_id)
-            && let Some(reference) = links::reference(path, &summary.workspace)
-        {
-            let session = item.session_id.clone();
-            row = row.child(button(
-                format!("open-call-file-{key}-{}", item.id),
-                "Open file",
-                p,
-                cx,
-                move |this, w, cx| this.file_link(&session, reference.clone(), w, cx),
-            ));
-            any = true;
-        }
-        any.then_some(row)
+            }
+        });
+    if word.is_none() && exit.is_none() && elapsed.is_none() {
+        return None;
     }
+    let red = |el: Div, red: bool| el.when(red, |el| el.text_color(p.danger));
+    Some(
+        row()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .children(word.map(|word| red(aside(word, p), status == WorkStatus::Failed)))
+            .children(exit.map(|code| red(aside(format!("exit {code}"), p), failed)))
+            .children(elapsed.map(|elapsed| aside(elapsed, p))),
+    )
 }
 
 // A mounted disclosure owns its pending read. Unmounting drops the GPUI
@@ -348,6 +490,10 @@ impl Conversation {
         }
         let generation = self.generation;
         let copy = matches!(action, Action::Copy(..));
+        let copied = match &action {
+            Action::Copy(.., name) => Some(name.clone()),
+            _ => None,
+        };
         let snapshot = !matches!(action, Action::Install);
         let revision = match &action {
             Action::Page(value, ..) => Some(value.text_ref.revision.clone()),
@@ -405,7 +551,7 @@ impl Conversation {
                         cancelled,
                     )
                     .map(|text| Response::Page(large::Page::new(&value, index, dropped, text))),
-                    Action::Copy(value, source) => {
+                    Action::Copy(value, source, _) => {
                         let text = History::read_tool_text(
                             &engine, &epoch, &session, &value, None, cancelled,
                         )?;
@@ -472,7 +618,11 @@ impl Conversation {
                             && window.is_window_active()
                             && this.can_copy_conversation(cx)
                         {
-                            intent.write(text, cx).err()
+                            let result = intent.write(text, cx);
+                            if let Some(name) = copied {
+                                this.copied(name, result.clone(), cx);
+                            }
+                            result.err()
                         } else {
                             Some("Copy cancelled.".into())
                         }
@@ -571,7 +721,12 @@ impl Conversation {
         };
         let p = transcript(Palette::current(cx));
         let files = item.kind == ItemKind::FileChange;
-        if files && work.status == WorkStatus::Succeeded && work.change_count <= 1 {
+        // The work of a fork's source is only read here: what its page did not
+        // bring, its patches among them, has no read of its own.
+        let own = (self.history.as_ref())
+            .and_then(|h| h.item_sequence(&item.turn_id, &item.id))
+            .is_some();
+        if own && files && work.status == WorkStatus::Succeeded && work.change_count <= 1 {
             return if work.change_count == 0 {
                 div()
             } else {
@@ -581,7 +736,8 @@ impl Conversation {
         let input = tools::input(item);
         let output = tools::output(item);
         let deleted = work.output_deleted_at_ms.is_some();
-        let content = input.is_some() || output.is_some() || deleted || work.change_count > 0;
+        let changed = own && work.change_count > 0;
+        let content = input.is_some() || output.is_some() || deleted || changed;
         let id = format!("item-{key}-{}", item.id);
         let fold = self
             .conversation
@@ -594,48 +750,46 @@ impl Conversation {
         let status = status(item, active);
         let kind = family(item);
         let action = work.action.as_ref();
-        let title = action
+        let intent = action
             .and_then(|a| a.intent.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                let target = if files && work.change_count > 1 {
-                    format!("{} files", work.change_count)
-                } else if let Some(a) = action.filter(|a| !a.target.is_empty()) {
-                    a.target.clone()
-                } else if tools::command(item) {
-                    "command".into()
-                } else {
-                    work.title
-                        .preview
-                        .lines()
-                        .next()
-                        .unwrap_or("tool")
-                        .chars()
-                        .take(240)
-                        .collect()
-                };
-                format!("{} {target}", verb(kind, status))
-            });
-        let glyph = match kind {
-            Command => "square-terminal",
-            Read | List | Search => "search",
-            Edit | Create => "pencil",
-            Web => "globe",
-            Mcp => "wrench",
+            .filter(|s| !s.is_empty());
+        let (title, label) = if let Some(intent) = intent {
+            let words = div().min_w_0().truncate().text_color(reading(p));
+            (intent.clone(), div().child(words.child(intent)))
+        } else {
+            let target = if files && work.change_count > 1 {
+                format!("{} files", work.change_count)
+            } else if tools::command(item) && action.is_none_or(|a| a.target.is_empty()) {
+                "command".into()
+            } else {
+                target(item).unwrap_or_else(|| "tool".into())
+            };
+            let path = action
+                .filter(|a| work.change_count <= 1 && matches!(a.kind, Read | Edit | Create))
+                .and_then(|a| a.path.as_deref());
+            let verb = verb(kind, status);
+            let title = format!("{verb} {target}");
+            let open = format!("open-call-file-{key}-{}", item.id);
+            let label = div()
+                .child(div().flex_shrink_0().child(verb))
+                .child(self.named_file(open, path, target, item, cx));
+            (title, label)
         };
+        let line = Line {
+            glyph: glyph(item),
+            tint: (status == WorkStatus::Failed).then(|| p.danger.opacity(0.7)),
+            label,
+            trailing: outcome(status, action, p),
+            inline: false,
+        };
+        // Output keeps the color of its outcome.
         let color = if status == WorkStatus::Failed {
             p.danger
         } else {
             faint(p)
         };
-        let mut line = row().w_full().gap(px(5.));
-        let label = row()
-            .flex_1()
-            .gap(px(5.))
-            .child(mark(glyph, 14., color))
-            .child(div().min_w_0().truncate().child(title.clone()));
-        if content {
-            let call = action_button(id, title, label, fold, p, cx);
+        let line = if content {
+            let call = line.opens(id, title, fold, p, cx);
             #[cfg(feature = "driver")]
             let call = call.relative().child(acceptance::control_target(
                 key,
@@ -653,36 +807,23 @@ impl Conversation {
                     ))
                 },
             );
-            line = line.child(call);
+            call
         } else {
-            line = line.child(label);
-        }
-        let result = match status {
-            WorkStatus::Interrupted => Some("interrupted"),
-            WorkStatus::Declined => Some("declined"),
-            WorkStatus::Unconfirmed => Some("outcome unconfirmed"),
-            WorkStatus::Failed => Some("failed"),
-            WorkStatus::Running if action.is_some_and(|a| a.intent.is_some()) => Some("running"),
-            _ => None,
+            line.still(id, p)
         };
-        if let Some(result) = result {
-            line = line.child(caption(result, p).text_color(color));
-        }
-        if let Some(action) = action
-            && let Some(detail) = self.call_detail(item, action, cx)
-        {
-            line = line.child(detail);
-        }
-        let mut body = column().w_full().gap(px(4.)).child(line);
+        let body = column().w_full().gap(px(4.)).child(line);
         if !open {
             return body;
         }
+        let mut details = opened();
         let mut well = column()
             .w_full()
-            .rounded(px(8.))
+            .relative()
+            .rounded(px(12.))
             .bg(p.code)
-            .gap(px(4.))
-            .p(px(8.));
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(8.));
         if let Some(value) = input
             && let Some(count) = History::tool_pages(value)
         {
@@ -721,7 +862,8 @@ impl Conversation {
                         .child(acceptance::output_body(key, 0, 1, &text))
                 },
             );
-            well = well.child(input);
+            // Its first line stands beside the copy of the output.
+            well = well.child(input.when(output.is_some(), |el| el.pr(px(24.))));
             if !value.complete {
                 well = well.child(self.tool_read(item, Target::Field(value.clone()), window, cx));
             }
@@ -738,6 +880,7 @@ impl Conversation {
         // The copy belongs to this disclosure, even if paging or a replacement
         // changes the field while the worker is reading the clicked snapshot.
         let copy = large::mounted_copy(copy_id, window, cx);
+        let mut corner = None;
         if copy.read(cx).job.is_some() {
             well = well.child(caption("Copying…", p));
         } else if let Some(error) = copy.read(cx).error.clone() {
@@ -757,7 +900,6 @@ impl Conversation {
                 window,
                 cx,
             );
-            let mut actions = row().h(px(22.)).justify_end();
             if copyable
                 && let Some(button) = self.copy_large_tool(
                     item,
@@ -767,12 +909,14 @@ impl Conversation {
                     cx,
                 )
             {
-                actions = actions.child(button);
+                corner = Some(button);
             }
-            well = well.child(actions).child(output_page);
+            well = well.child(output_page);
         } else if let Some(value) = output {
             if value.complete {
-                well = well.child(self.copy_tool(item, None, cx).self_end());
+                corner = own.then(|| self.copy_tool(item, None, cx));
+            } else if !own {
+                well = well.child(caption("Partial output preview", p));
             } else {
                 well = well.child(self.tool_read(item, Target::Field(value.clone()), window, cx));
             }
@@ -805,13 +949,17 @@ impl Conversation {
                 ));
             }
         }
+        // Above the text, which scrolls below it.
+        well = well
+            .when(corner.is_some() && input.is_none(), |el| el.pt(px(32.)))
+            .children(corner.map(|copy| copy.absolute().top(px(4.)).right(px(4.))));
         if input.is_some() || output.is_some() || deleted {
-            body = body.child(well);
+            details = details.child(well);
         }
-        if work.change_count > 0 {
-            body = body.child(self.saved_files(item, window, cx));
+        if changed {
+            details = details.child(self.saved_files(item, window, cx));
         }
-        body
+        body.child(details)
     }
 }
 struct Prepared {
@@ -841,79 +989,21 @@ fn prepared(
     state.read(cx).text.clone()
 }
 
+/// The row of one changed file, and a control that shows under the pointer there.
+const FILE: &str = "changed-file";
+
+fn pointed(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .opacity(0.)
+        .group_hover(FILE, |s| s.opacity(1.))
+        .focus(|s| s.opacity(1.))
+}
+
 /// A saved patch as its row shows it, kept while the row is mounted.
 struct Patch {
     counts: display::Summary,
-    rows: usize,
-    page: Option<(usize, Vec<PatchLine>)>,
-}
-
-#[derive(Clone)]
-struct PatchLine {
-    sign: char,
-    number: u64,
-    text: SharedString,
-}
-
-impl Patch {
-    const LINES: usize = 160;
-
-    fn count(kind: &str, diff: &str) -> Self {
-        let mut rows = 0;
-        let counts = display::scan_diff(kind, diff, |_, _, _| rows += 1);
-        Self {
-            counts,
-            rows,
-            page: None,
-        }
-    }
-
-    fn lines(&mut self, kind: &str, diff: &str, index: usize) -> Vec<PatchLine> {
-        if let Some((_, lines)) = self.page.as_ref().filter(|(page, _)| *page == index) {
-            return lines.clone();
-        }
-        let (mut row, mut lines) = (0, Vec::new());
-        display::scan_diff(kind, diff, |sign, number, text| {
-            if row / Self::LINES == index {
-                lines.push(PatchLine {
-                    sign,
-                    number,
-                    text: text.to_owned().into(),
-                });
-            }
-            row += 1;
-        });
-        self.page = Some((index, lines.clone()));
-        lines
-    }
-}
-
-fn action_button(
-    id: String,
-    title: String,
-    label: Div,
-    fold: DetailFold,
-    p: Palette,
-    cx: &ViewCx,
-) -> Stateful<Div> {
-    let open = fold.open;
-    action(id.clone(), title, p, cx, move |s, _, cx| {
-        s.toggle_detail(&id, fold, cx)
-    })
-    .flex_1()
-    .flex_shrink(1.)
-    .px(px(4.))
-    .text_size(px(p.ui_size))
-    .child(label)
-    .child(mark(
-        if open {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        },
-        12.,
-        faint(p),
-    ))
+    /// Only while the patch is open.
+    lines: Option<std::rc::Rc<diff::Lines>>,
 }
 
 fn verb(kind: ToolActionKind, status: WorkStatus) -> String {
@@ -1015,32 +1105,23 @@ impl Conversation {
         };
         let id = format!("copy-tool-{key}-{}-{}", item.id, value.text_ref.id);
         let field = value.clone();
-        Some(
-            icon(
-                id,
-                label,
-                "copy",
-                transcript(Palette::current(cx)),
-                cx,
-                move |s, w, cx| {
-                    crate::clipboard::cancel(cx);
-                    if w.is_visible()
-                        && w.is_window_active()
-                        && s.can_copy_conversation(cx)
-                        && s.generation == generation
-                    {
-                        s.start_tool_read(
-                            request.clone(),
-                            Action::Copy(field.clone(), source.clone()),
-                            &copy,
-                            w,
-                            cx,
-                        );
-                    }
-                },
-            )
-            .size(px(22.)),
-        )
+        let name = id.clone();
+        Some(self.copy_icon(id, label, cx, move |s, w, cx| {
+            crate::clipboard::cancel(cx);
+            if w.is_visible()
+                && w.is_window_active()
+                && s.can_copy_conversation(cx)
+                && s.generation == generation
+            {
+                s.start_tool_read(
+                    request.clone(),
+                    Action::Copy(field.clone(), source.clone(), name.clone()),
+                    &copy,
+                    w,
+                    cx,
+                );
+            }
+        }))
     }
 
     fn copy_tool(
@@ -1070,67 +1151,57 @@ impl Conversation {
             "Copy output"
         };
         let name = format!("copy-tool-{key}-{id}-{}", field.id);
-        icon(
-            name,
-            label,
-            "copy",
-            Palette::current(cx),
-            cx,
-            move |s, w, cx| {
-                let intent = crate::clipboard::CopyIntent::begin(cx);
-                if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(cx) {
-                    return;
-                }
-                let tab = &*s;
-                if !(tab.generation == generation
-                    && tab.session.as_ref() == Some(&session)
-                    && tab.opening.is_none())
-                {
-                    return;
-                }
-                let Some(h) = tab.history.as_ref().filter(|h| {
-                    h.control.session_id == session && h.item_sequence(&turn, &id) == sequence
+        let copied = name.clone();
+        self.copy_icon(name, label, cx, move |s, w, cx| {
+            let intent = crate::clipboard::CopyIntent::begin(cx);
+            if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(cx) {
+                return;
+            }
+            let tab = &*s;
+            if !(tab.generation == generation
+                && tab.session.as_ref() == Some(&session)
+                && tab.opening.is_none())
+            {
+                return;
+            }
+            let Some(h) = tab.history.as_ref().filter(|h| {
+                h.control.session_id == session && h.item_sequence(&turn, &id) == sequence
+            }) else {
+                return;
+            };
+            let Some(row) = h.items.get(&turn).and_then(|rows| {
+                rows.iter()
+                    .find(|i| i.id == id && i.turn_id == turn && i.session_id == session)
+            }) else {
+                return;
+            };
+            let literal = if let Some(file_id) = &file_id {
+                let Some(file) = h.changes(&id).and_then(|p| {
+                    p.entries.iter().find(|f| {
+                        f.id == *file_id
+                            && f.diff.complete
+                            && f.change.complete
+                            && f.diff.text_ref == field
+                    })
                 }) else {
                     return;
                 };
-                let Some(row) = h.items.get(&turn).and_then(|rows| {
-                    rows.iter()
-                        .find(|i| i.id == id && i.turn_id == turn && i.session_id == session)
+                display::copy_diff(&file.change.preview, &file.diff.preview)
+            } else {
+                let Some(value) = tools::output(row).filter(|value| {
+                    value.complete
+                        && value.text_ref == field
+                        && row
+                            .work
+                            .as_ref()
+                            .is_some_and(|work| work.output_dropped_bytes == dropped)
                 }) else {
                     return;
                 };
-                let literal = if let Some(file_id) = &file_id {
-                    let Some(file) = h.changes(&id).and_then(|p| {
-                        p.entries.iter().find(|f| {
-                            f.id == *file_id
-                                && f.diff.complete
-                                && f.change.complete
-                                && f.diff.text_ref == field
-                        })
-                    }) else {
-                        return;
-                    };
-                    display::copy_diff(&file.change.preview, &file.diff.preview)
-                } else {
-                    let Some(value) = tools::output(row).filter(|value| {
-                        value.complete
-                            && value.text_ref == field
-                            && row
-                                .work
-                                .as_ref()
-                                .is_some_and(|work| work.output_dropped_bytes == dropped)
-                    }) else {
-                        return;
-                    };
-                    tools::output_prefix(dropped) + &value.preview
-                };
-                if let Err(error) = intent.write(literal, cx) {
-                    s.services.notices.first(error, cx);
-                    cx.notify();
-                }
-            },
-        )
-        .size(px(22.))
+                tools::output_prefix(dropped) + &value.preview
+            };
+            s.finish_message_copy(copied.clone(), intent, Ok(literal), cx);
+        })
     }
 
     fn saved_files(&self, item: &HistoryItem, window: &mut Window, cx: &mut ViewCx) -> Div {
@@ -1195,17 +1266,10 @@ impl Conversation {
         let path = &file.path.preview;
         let kind = file.change.preview.as_str();
         let (verb, glyph) = match kind {
-            "add" => ("Created", "file-pen"),
-            "delete" => ("Deleted", "trash-2"),
+            "add" => ("Created", "file-upload"),
+            "delete" => ("Deleted", "trash"),
             _ => ("Edited", "pencil"),
         };
-        let label = format!("{verb} {path}");
-        let page = window.use_keyed_state(
-            format!("diff-{id}-{}", file.diff.text_ref.revision),
-            cx,
-            |_, _| 0usize,
-        );
-        let index = *page.read(cx);
         // A partial hunk cannot establish counts, line numbers or copy text.
         let diff = if file.diff.complete {
             file.diff.preview.as_str()
@@ -1218,46 +1282,37 @@ impl Conversation {
                 file.diff.text_ref.revision, file.diff.complete
             ),
             cx,
-            |_, _| Patch::count(kind, diff),
+            |_, _| Patch {
+                counts: display::scan_diff(kind, diff, |_, _, _| ()),
+                lines: None,
+            },
         );
         let (added, removed, rows) = {
             let patch = patch.read(cx);
             (patch.counts.added, patch.counts.removed, patch.counts.rows)
         };
-        let mut title = row()
-            .flex_1()
-            .gap(px(6.))
-            .child(mark(glyph, 14., p.muted))
-            .child(verb);
-        let name = folder(path);
-        if self.archive.is_none()
-            && kind != "delete"
-            && !path.contains("://")
-            && let Some(summary) = self.summary(cx).filter(|s| s.id == item.session_id)
-            && let Some(reference) = links::reference(path, &summary.workspace)
-        {
-            let session = item.session_id.clone();
-            title = title.child(
-                action(
-                    format!("open-{id}"),
-                    path.clone(),
-                    p,
-                    cx,
-                    move |s, w, cx| s.file_link(&session, reference.clone(), w, cx),
-                )
-                .flex_shrink(1.)
-                .child(div().min_w_0().truncate().child(name)),
-            );
-        } else {
-            title = title.child(div().min_w_0().truncate().child(name));
+        let label = format!("{verb} {path}, {added} added, {removed} removed");
+        let link = (kind != "delete").then_some(path.as_str());
+        let count = |sign: &str, n: usize, color: Hsla| {
+            (n > 0).then(|| aside(format!("{sign}{n}"), p).text_color(color))
+        };
+        let toggle = Line {
+            glyph,
+            tint: None,
+            label: div()
+                .child(div().flex_shrink_0().child(verb))
+                .child(self.named_file(format!("open-{id}"), link, folder(path), item, cx))
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(4.))
+                        .children(count("+", added, p.diff_added()))
+                        .children(count("−", removed, p.diff_removed())),
+                ),
+            trailing: None,
+            inline: false,
         }
-        if added > 0 {
-            title = title.child(caption(format!("+{added}"), p).text_color(p.success));
-        }
-        if removed > 0 {
-            title = title.child(caption(format!("−{removed}"), p).text_color(p.danger));
-        }
-        let toggle = action_button(id.clone(), label, title, fold, p, cx);
+        .opens(id.clone(), label, fold, p, cx);
         #[cfg(feature = "driver")]
         let toggle = toggle.when(!file.diff.complete, |button| {
             let control = if expanded {
@@ -1269,10 +1324,10 @@ impl Conversation {
                 .relative()
                 .child(acceptance::control_target(key, Control::Output(control)))
         });
-        let mut header = row().child(toggle);
+        let mut header = row().gap(px(4.)).child(toggle);
         if !file.diff.complete {
             if !expanded {
-                return column().w_full().child(header);
+                return column().w_full().group(FILE).child(header);
             }
             let Some(count) = History::text_pages(&file.diff) else {
                 return column()
@@ -1302,15 +1357,21 @@ impl Conversation {
                         key,
                         Control::Output(OutputControl::DiffCopy),
                     ));
-                    header = header.child(button);
+                    header = header.child(pointed(button));
                 }
             }
-            return column().w_full().child(header).child(content);
+            return column()
+                .w_full()
+                .group(FILE)
+                .gap(px(4.))
+                .child(header)
+                .child(opened().child(content));
         }
         if rows > 0 {
-            header = header.child(self.copy_tool(item, Some(file), cx));
+            header = header.child(pointed(self.copy_tool(item, Some(file), cx)));
         }
-        let mut body = column().w_full().child(header);
+        let row_of_file = column().w_full().group(FILE).gap(px(4.)).child(header);
+        let mut body = opened();
         if expanded {
             if rows == 0 {
                 body = body.child(caption(
@@ -1322,54 +1383,18 @@ impl Conversation {
                     p,
                 ));
             } else {
-                let lines = patch.update(cx, |patch, _| patch.lines(kind, diff, index));
-                let lines = lines.into_iter().map(|line| {
-                    let tone = match line.sign {
-                        '+' => p.success,
-                        '-' => p.danger,
-                        _ => p.muted,
-                    };
-                    let number = if line.sign == '…' {
-                        String::new()
-                    } else {
-                        line.number.to_string()
-                    };
-                    row()
-                        .w_full()
-                        .items_start()
-                        .when(matches!(line.sign, '+' | '-'), |el| {
-                            el.bg(tone.opacity(0.09))
-                        })
-                        .child(
-                            div()
-                                .w(px(65.))
-                                .flex_shrink_0()
-                                .text_right()
-                                .text_color(tone)
-                                .child(format!("{number} {} ", line.sign)),
-                        )
-                        .child(div().flex_1().min_w_0().child(line.text))
+                let lines = patch.update(cx, |patch, cx| {
+                    let lines = || std::rc::Rc::new(diff::Lines::new(kind, diff, cx));
+                    patch.lines.get_or_insert_with(lines).clone()
                 });
-                body = body.child(
-                    history_page::reader(format!("lines-{id}-{index}"), p, window, cx)
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .max_h(px(256.))
-                        .rounded(px(8.))
-                        .bg(p.code)
-                        .text_size(px(p.code_size))
-                        .font_family(crate::scene::mono_font_family(cx))
-                        .children(lines),
-                );
-                let rows = patch.read(cx).rows;
-                if rows > Patch::LINES {
-                    let count = rows.div_ceil(Patch::LINES);
-                    body = body.child(pager(&id, page, index, count, p, cx));
-                }
+                body = body.child(lines.draw(format!("lines-{id}"), p, window, cx));
             }
+            return row_of_file.child(body);
         }
-        body
+        if patch.read(cx).lines.is_some() {
+            patch.update(cx, |patch, _| patch.lines = None);
+        }
+        row_of_file
     }
 }
 pub(super) fn pager<V: 'static>(
@@ -1442,7 +1467,73 @@ pub(super) fn segments(text: &str) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Read, describe, segments};
+    use super::{Command, Read, RunFolds, SessionViewPreferences, describe, headed, run, segments};
+    use bytebite_code_contracts::HistoryItem;
+    use serde_json::json;
+
+    fn item(kind: &str, text: &str, child: bool) -> HistoryItem {
+        let value = |text: &str| {
+            json!({"preview": text, "complete": true, "byteLength": text.len().to_string(),
+                "textRef": {"id": text, "revision": "1"}})
+        };
+        let mut item = json!({
+            "id": text, "turnId": "t", "sessionId": "s", "position": 1, "kind": kind,
+            "completed": true, "createdAtMs": 1, "text": value(text)
+        });
+        if kind == "commandExecution" {
+            item["work"] = json!({
+                "title": value("ls"), "status": "succeeded", "output": value(""),
+                "outputDroppedBytes": 0, "changeCount": 0
+            });
+        }
+        if child {
+            item["childItemId"] = "child".into();
+        }
+        serde_json::from_value(item).unwrap()
+    }
+
+    #[test]
+    fn a_run_stays_open_when_a_page_moves_its_start() {
+        let call = |position| {
+            let mut call = item("commandExecution", &format!("call-{position}"), false);
+            call.position = position;
+            call
+        };
+        let run: Vec<_> = (1..=6).map(call).collect();
+        let mut folds = RunFolds::default();
+        folds.set("t", 3..=4, Some(true));
+        assert_eq!(folds.open(&run), Some(true), "after an older page");
+        assert_eq!(folds.open(&run[3..]), Some(true), "after a release");
+        assert_eq!(folds.open(&run[4..]), None, "another run");
+        folds.set("t", 1..=6, None);
+        assert_eq!(folds.open(&run[2..4]), None);
+    }
+
+    #[test]
+    fn thoughts_share_the_header_of_the_calls_around_them() {
+        let items = [
+            item("reasoning", "why", false),
+            item("commandExecution", "a", false),
+            item("reasoning", "", false),
+            item("commandExecution", "inner", true),
+            item("commandExecution", "b", false),
+            item("reasoning", "", false),
+            item("assistantMessage", "so far", false),
+            item("reasoning", "alone", false),
+        ];
+        let mut pref = SessionViewPreferences::default();
+        // An empty thought and a child's own call neither end nor extend it.
+        assert_eq!(run(&items, 0, pref, |_| false), 0..5);
+        assert_eq!(run(&items, 0, pref, |item| item.id == "b"), 0..2);
+        // A thought that shows nothing takes no call after it along.
+        assert_eq!(run(&items, 2, pref, |_| false), 2..3);
+        assert!(headed(&items[0..5]));
+        assert_eq!(run(&items, 7, pref, |_| false), 7..8);
+        assert!(!headed(&items[7..8]));
+        pref.reasoning = super::ReasoningDetail::Hidden;
+        assert_eq!(run(&items, 1, pref, |_| false), 1..5);
+    }
+
     #[test]
     fn large_output_segments_keep_every_utf8_byte() {
         let text = format!("a{}\n{}", "🦈".repeat(3100), "é".repeat(40000));

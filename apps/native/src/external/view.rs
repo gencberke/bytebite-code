@@ -195,13 +195,13 @@ impl Dialog {
             } else {
                 let (symbol, headline, detail) = if view.readable {
                     (
-                        "message-circle",
+                        "chat",
                         "No conversations available to import",
                         "Check that you selected the project folder where the conversation started. You can add profiles in Settings.",
                     )
                 } else {
                     (
-                        "triangle-alert",
+                        "warning",
                         if remote {
                             "Host history unavailable"
                         } else {
@@ -265,8 +265,7 @@ impl Dialog {
                     .py(px(8.))
                     .rounded(px(7.));
                 if !list {
-                    choices =
-                        choices.child(line.child(icon("message-circle", p.muted)).child(data));
+                    choices = choices.child(line.child(icon("chat", p.muted)).child(data));
                     continue;
                 }
                 let click = item.choice.clone();

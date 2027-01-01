@@ -39,13 +39,14 @@ impl Desktop {
     }
 
     pub(super) fn modal_blocks_input(&self, window: &mut Window, cx: &mut App) -> bool {
-        window_state::modal_blocks_input(
-            &self.window_state,
-            self.expanded_preview(cx),
-            self.visible_gallery(cx).is_some(),
-            window,
-            cx,
-        )
+        self.question.is_some()
+            || window_state::modal_blocks_input(
+                &self.window_state,
+                self.expanded_preview(cx),
+                self.visible_gallery(cx).is_some(),
+                window,
+                cx,
+            )
     }
 
     pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {

@@ -3,7 +3,7 @@
 use super::*;
 mod proposal;
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
-mod states;
+pub(super) mod states;
 use bytebite_code_contracts::{
     ProviderCheck, ProviderCheckFailure, ProviderCompatibility, ProviderUpdate, ProviderUpdateState,
 };
@@ -190,22 +190,22 @@ impl Trouble {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Tone {
+pub(in crate::desktop) enum Tone {
     Warning,
     Error,
 }
 
 /// What a framed notice says under its title.
 #[derive(Default)]
-pub(super) struct Said {
-    pub(super) body: Option<AnyElement>,
-    pub(super) actions: Vec<Stateful<Div>>,
+pub(in crate::desktop) struct Said {
+    pub(in crate::desktop) body: Option<AnyElement>,
+    pub(in crate::desktop) actions: Vec<Stateful<Div>>,
     /// The output of a provider, behind its disclosure.
-    pub(super) details: Option<AnyElement>,
+    pub(in crate::desktop) details: Option<AnyElement>,
 }
 
 /// The one frame of a notice that the user must read or act on.
-pub(super) fn toned(
+pub(in crate::desktop) fn toned(
     id: impl Into<SharedString>,
     tone: Tone,
     title: impl Into<SharedString>,
@@ -259,7 +259,7 @@ pub(super) fn toned(
 }
 
 /// A faint line between messages, without a frame.
-pub(super) fn plain(icon: Option<Svg>, text: impl IntoElement, p: Palette) -> Div {
+pub(in crate::desktop) fn plain(icon: Option<Svg>, text: impl IntoElement, p: Palette) -> Div {
     row()
         .w_full()
         .min_h(px(28.))
@@ -273,7 +273,7 @@ pub(super) fn plain(icon: Option<Svg>, text: impl IntoElement, p: Palette) -> Di
 }
 
 /// The button sizes of the beta, by height.
-pub(super) fn sized(button: Stateful<Div>, height: f32, p: Palette) -> Stateful<Div> {
+pub(in crate::desktop) fn sized(button: Stateful<Div>, height: f32, p: Palette) -> Stateful<Div> {
     let (side, text) = match height as u32 {
         0..=20 => (6., p.ui_size - 2.),
         21..=24 => (8., p.ui_size - 2.),
@@ -287,7 +287,7 @@ pub(super) fn sized(button: Stateful<Div>, height: f32, p: Palette) -> Stateful<
         .font_weight(FontWeight::MEDIUM)
 }
 
-pub(super) fn outlined(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
+pub(in crate::desktop) fn outlined(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
     sized(button, 28., p)
         .border_1()
         .border_color(p.input)
@@ -299,7 +299,7 @@ pub(super) fn outlined(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
 }
 
 /// A button whose action has to wait. Its handler checks the same again.
-pub(super) fn unavailable(button: Stateful<Div>) -> Stateful<Div> {
+pub(in crate::desktop) fn unavailable(button: Stateful<Div>) -> Stateful<Div> {
     button.tab_stop(false).cursor_default().opacity(0.5)
 }
 

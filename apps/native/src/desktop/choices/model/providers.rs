@@ -93,7 +93,7 @@ impl Picker {
                 .rounded(px(8.))
                 .when(active, |el| el.bg(p.hover))
                 .tooltip(move |w, cx| {
-                    gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                    bytebite_code_native::tooltip::Tooltip::new(title.clone()).build(w, cx)
                 })
                 .child(symbol.when(reason.is_some(), |el| el.opacity(0.5))),
             );

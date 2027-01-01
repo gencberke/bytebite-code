@@ -3,7 +3,6 @@
 mod bookmark;
 mod worker;
 use super::{LocalWorkspace, reader::Reader};
-use bookmark::Bookmark;
 pub(super) use bookmark::{Bookmarks, PausedClocks, Recording};
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
 use std::{
@@ -156,35 +155,22 @@ impl Player {
         };
         worker::submit(owner, tx, move |tx| {
             let failed = Arc::new(AtomicBool::new(false));
-            Reader::open(
-                engine,
-                runtime,
-                session.clone(),
-                path.clone(),
-                owner,
-                failed.clone(),
+            Reader::open(engine, runtime, session, path, owner, failed.clone()).and_then(
+                |(reader, recording)| {
+                    if expected.as_ref().is_some_and(|key| key != &recording) {
+                        return Err("The recording changed. Refresh the preview before playing.");
+                    }
+                    stream(
+                        reader,
+                        owner,
+                        &paused,
+                        requests,
+                        tx,
+                        &failed,
+                        (&bookmarks, Arc::new(recording)),
+                    )
+                },
             )
-            .and_then(|(reader, recording)| {
-                if expected.as_ref().is_some_and(|key| key != &recording) {
-                    return Err("The recording changed. Refresh the preview before playing.");
-                }
-                stream(
-                    reader,
-                    owner,
-                    &paused,
-                    requests,
-                    tx,
-                    &failed,
-                    (
-                        &bookmarks,
-                        Arc::new(Bookmark {
-                            recording: Arc::new(recording),
-                            session,
-                            link: path,
-                        }),
-                    ),
-                )
-            })
         })?;
         drop(_handoff);
         Ok((player, rx))
@@ -271,7 +257,7 @@ fn stream(
     requests: async_channel::Receiver<(u64, Duration)>,
     updates: &async_channel::Sender<Update>,
     failed: &AtomicBool,
-    bookmark: (&Bookmarks, Arc<Bookmark>),
+    bookmark: (&Bookmarks, Arc<Recording>),
 ) -> Result<(), &'static str> {
     if !current(owner) {
         return Ok(());
@@ -279,7 +265,7 @@ fn stream(
     let byte_len = reader.byte_len();
     let mut decoder = decoder(reader, byte_len, failed)?;
     let (bookmarks, target) = bookmark;
-    let recording = &target.recording;
+    let recording = &target;
     // Serialize progress with device handoff. A retired worker must never
     // clear the successor's position, even if its stopped sink looks empty.
     let remember = |time| {

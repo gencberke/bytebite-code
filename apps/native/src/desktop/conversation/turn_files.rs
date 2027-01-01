@@ -2,23 +2,24 @@
 //! Their saved paths open the current workspace through ordinary file links.
 use super::*;
 use bytebite_code_contracts::{TurnChanges, TurnFile};
-use gpui_component::tooltip::Tooltip;
+use bytebite_code_native::tooltip::Tooltip;
 
 const FIRST: usize = 4;
 
 fn file_kind(name: &str) -> (&'static str, &'static str) {
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-    match ext.to_ascii_lowercase().as_str() {
-        "pdf" => ("PDF", "file-document"),
-        "docx" => ("Word", "file-document"),
-        "pptx" => ("PowerPoint", "bar-chart"),
-        "xlsx" => ("Excel", "file-document"),
-        "csv" | "tsv" => ("Table", "file-document"),
-        "png" | "apng" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => ("Image", "image-square"),
-        "mp4" | "mov" | "m4v" | "webm" | "ogv" => ("Video", "play-sm"),
-        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" => ("Audio", "sound-on"),
-        _ => ("File", "file-document"),
-    }
+    let kind = match ext.to_ascii_lowercase().as_str() {
+        "pdf" => "PDF",
+        "docx" => "Word",
+        "pptx" => return ("PowerPoint", "bar-chart"),
+        "xlsx" => "Excel",
+        "csv" | "tsv" => "Table",
+        "png" | "apng" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "Image",
+        "mp4" | "mov" | "m4v" | "webm" | "ogv" => "Video",
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" => "Audio",
+        _ => "File",
+    };
+    (kind, crate::links::file_glyph(name))
 }
 
 const DESTINATION: &str = "Open current workspace changes";
@@ -82,7 +83,8 @@ impl Conversation {
         } else {
             None
         };
-        if let Some(title) = title {
+        // An archive has no Changes to open, and the beta leaves the line out.
+        if let Some(title) = title.filter(|_| self.archive.is_none()) {
             let mut spoken = title.clone();
             if *additions > 0 {
                 spoken.push_str(&format!(", {} added", count(*additions)));
@@ -153,14 +155,12 @@ impl Conversation {
         } else {
             &files[..FIRST.min(files.len())]
         };
-        let destination = if self
-            .services
-            .model
-            .read(cx)
-            .setting("general.fileLinkTarget")
-            .and_then(|v| v.as_str())
-            == Some("editor")
-        {
+        let editor = self.archive.is_some()
+            || (self.services.model.read(cx))
+                .setting("general.fileLinkTarget")
+                .and_then(|v| v.as_str())
+                == Some("editor");
+        let destination = if editor {
             "in your editor"
         } else {
             "in the side panel"

@@ -452,7 +452,7 @@ impl Launch {
             let project = project.clone();
             let reviewed = value.clone();
             let previous = saved.cloned();
-            let glyph = if choice.is_some() { "pin" } else { "pin-off" };
+            let glyph = if choice.is_some() { "pin" } else { "unpin" };
             body = body.child(
                 action(label, label, p, cx, move |this, _, cx| {
                     if this
@@ -763,7 +763,9 @@ impl Launch {
             let item = action(format!("place-{index}"), label, p, cx, move |_, _, cx| {
                 cx.emit(Chosen(place.clone()))
             })
-            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx))
+            .tooltip(move |w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new(title.clone()).build(w, cx)
+            })
             .when(tall, |row| row.h_auto().items_start().py(px(6.)))
             .px_2()
             .gap_2()

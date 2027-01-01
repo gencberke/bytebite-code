@@ -1,12 +1,12 @@
 use super::*;
+use crate::tooltip::Tooltip;
 use base64::Engine as _;
 use bytebite_code_contracts::WorkspaceFileContent;
 use gpui::{Image, ImageFormat, ObjectFit, Role, StyledImage, img, px};
 use gpui_component::{
-    IconName, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
     slider::Slider,
-    tooltip::Tooltip,
 };
 
 const IMAGE_BUDGET: u64 = 64 * 1024 * 1024;
@@ -75,6 +75,9 @@ impl Media {
         let generation = self.generation;
         let key = path.to_owned();
         self.recheck_picture(node, path, window, cx);
+        if !label.is_empty() && self.labels.get(path).is_none_or(|known| known != label) {
+            self.labels.insert(path.into(), label.into());
+        }
         if let Some(picture) = self.pictures.get(path) {
             // The same path may occur in several replies or twice in one message.
             let trigger = window.use_keyed_state(format!("reply-image-{node}"), cx, |_, cx| {
@@ -103,7 +106,8 @@ impl Media {
                         && view.selection.is_none()
                         && view.pictures.contains_key(&key)
                     {
-                        view.selection = Some(gallery::Selection::new(key.clone(), opener.clone()));
+                        view.selection =
+                            Some(gallery::Selection::new(key.clone(), opener.clone(), cx));
                         view.gallery_focus.focus(window, cx);
                         cx.notify();
                     }
@@ -385,13 +389,17 @@ impl Media {
             .filter(|a| a.node == node && a.path == path && audio::current(a.player.id()))
     }
 
+    /// The recording plays in a pill under its faint file name, which is only
+    /// drawn. The volume shows beside the speaker while that is in use.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn audio_card(
         &self,
         node: &str,
         path: &str,
         label: &str,
         p: Palette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         // A repeated link must not mount the same GPUI sliders twice.
         let active = self.active_audio(node, path);
@@ -401,148 +409,228 @@ impl Media {
             .filter(|(name, _)| name == path)
             .map(|(_, message)| *message);
         let playing = active.is_some_and(|a| !a.player.paused());
-        let action = if failed.is_some() {
-            "Retry"
-        } else if playing {
-            "Pause"
-        } else {
-            "Play"
-        };
+        let action = if playing { "Pause" } else { "Play" };
         let owner = active.map(|a| a.player.id());
-        let node = node.to_owned();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+        let source = node.to_owned();
         let key = path.to_owned();
         let generation = self.generation;
-        let mut line = div()
+        let play = round_control(
+            format!("play-{path}"),
+            if playing { "pause-sm" } else { "play-sm" },
+            format!("{action} {name}"),
+            action,
+            p,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            if generation != view.generation {
+                return;
+            }
+            // A painted Pause cannot become a new Play during handoff.
+            match (owner, view.active_audio(&source, &key)) {
+                (Some(id), Some(active)) if active.player.id() == id => {
+                    active.player.toggle();
+                    cx.notify();
+                }
+                (None, None) => view.start_audio(&source, &key, window, cx),
+                _ => {}
+            }
+        }));
+        let position = match (active, &self.checked_audio) {
+            (Some(active), _) => audio::Position {
+                seconds: active.display_seconds(),
+                duration: active.position.duration,
+            },
+            (None, Some(recording)) => audio::Position {
+                seconds: self.bookmarks.resume(recording).as_secs_f32(),
+                duration: None,
+            },
+            (None, None) => self.paused.get(path).unwrap_or_default(),
+        };
+        let bar = div()
+            .group(PLAYER)
             .flex()
             .items_center()
-            .min_w_0()
-            .gap_1()
-            .p_1()
-            .rounded_lg()
+            .w_full()
+            .h(px(36.))
+            .gap(px(8.))
+            .px(px(4.))
+            .rounded_full()
             .bg(p.code)
-            .child(
-                Button::new(format!("play-{path}"))
-                    .small()
-                    .ghost()
-                    .icon(if playing {
-                        IconName::Pause
-                    } else {
-                        IconName::Play
-                    })
-                    .tooltip(action)
-                    .accessibility_label(format!("{action} {label}"))
-                    .when(failed.is_some(), |button| button.label("Retry"))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        if generation != view.generation {
-                            return;
-                        }
-                        // A painted Pause cannot become a new Play during handoff.
-                        match (owner, view.active_audio(&node, &key)) {
-                            (Some(id), Some(active)) if active.player.id() == id => {
-                                active.player.toggle();
-                                cx.notify();
-                            }
-                            (None, None) => view.start_audio(&node, &key, window, cx),
-                            _ => {}
-                        }
-                    })),
-            );
-        if let Some(active) = active {
-            let at = active.display_seconds();
-            let time = if active.recording.is_none() {
-                "Opening…".into()
-            } else {
-                playback_time(at, active.position.duration)
-            };
-            line = line.child(time);
-            if active.position.duration.is_some() {
-                line = line.child(active.seek_bar(cx));
-            } else {
-                line = line.child(div().flex_1());
-            }
-            let muted = audio::volume() == 0;
-            line = line
-                .child(
-                    Button::new(format!("mute-{path}"))
-                        .small()
-                        .ghost()
-                        .label(if muted { "Unmute" } else { "Mute" })
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            if view.generation != generation {
-                                return;
-                            }
-                            let level = if audio::volume() == 0 {
-                                view.audible
-                            } else {
-                                0
-                            };
-                            audio::set_volume(level);
-                            view.volume.update(cx, |slider, cx| {
-                                slider.set_value(level as f32, window, cx)
-                            });
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .w(px(62.))
-                        .child(Slider::new(&self.volume).accessibility_label("Volume")),
-                )
-                .child(
-                    Button::new(format!("stop-{path}"))
-                        .small()
-                        .ghost()
-                        .icon(IconName::Square)
-                        .tooltip("Stop")
-                        .accessibility_label("Stop playback")
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            cx.stop_propagation();
-                            if generation == view.generation
-                                && owner == view.audio.as_ref().map(|a| a.player.id())
-                            {
-                                view.stop_audio();
-                                cx.notify();
-                            }
-                        })),
-                );
-        } else if let Some(reason) = failed {
-            line = line.child(div().text_color(p.danger).child(reason));
+            .child(play);
+        let bar = if let Some(reason) = failed {
+            bar.child(
+                div()
+                    .id(format!("audio-failed-{node}"))
+                    .role(Role::Status)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .tooltip(move |window, cx| Tooltip::new(reason).build(window, cx))
+                    .child("Could not play this file"),
+            )
         } else {
-            line = line.child(if let Some(recording) = &self.checked_audio {
-                clock(self.bookmarks.resume(recording).as_secs_f32())
-            } else {
-                let position = self.paused.get(path).unwrap_or_default();
-                playback_time(position.seconds, position.duration)
-            });
-        }
+            let share = position
+                .duration
+                .map(|length| (position.seconds / length).clamp(0., 1.));
+            let seek = match active.filter(|a| a.position.duration.is_some()) {
+                // The thumb shows only while the player is in use.
+                Some(active) => {
+                    let focus = window
+                        .use_keyed_state(format!("seek-{node}"), cx, |_, cx| cx.focus_handle())
+                        .read(cx)
+                        .clone();
+                    let used =
+                        window.last_input_was_keyboard() && focus.contains_focused(window, cx);
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .track_focus(&focus)
+                        .child(
+                            div().absolute().inset_0().flex().items_center().child(
+                                track(share, p)
+                                    .when(used, |el| el.opacity(0.))
+                                    .group_hover(PLAYER, |s| s.opacity(0.)),
+                            ),
+                        )
+                        .child(
+                            active
+                                .seek_bar(cx)
+                                .when(!used, |el| el.opacity(0.))
+                                .group_hover(PLAYER, |s| s.opacity(1.)),
+                        )
+                }
+                None => div().flex().flex_1().min_w_0().child(track(share, p)),
+            };
+            bar.child(
+                div()
+                    .flex_shrink_0()
+                    .child(playback_time(position.seconds, position.duration)),
+            )
+            .child(seek)
+        };
+        let bar = bar.child(self.volume_control(node, p, window, cx));
         div()
+            .id(format!("audio-{node}"))
+            .role(Role::Group)
+            .aria_label(if label.trim().is_empty() {
+                name.clone()
+            } else {
+                label.to_owned()
+            })
             .flex()
             .flex_col()
-            .gap_1()
-            .my_2()
-            .w_full()
-            .max_w(px(490.))
-            .min_w_0()
-            .text_size(px((p.ui_size - 2.).max(11.)))
+            .gap(px(4.))
+            .my(px(12.))
+            .w(px(320.))
+            .max_w_full()
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .line_height(gpui::relative(4. / 3.))
             .text_color(p.foreground)
-            .child(self.link(path, label, p, cx))
-            .child(line)
+            .child({
+                let tip = path.to_owned();
+                div()
+                    .id(format!("audio-name-{node}"))
+                    .truncate()
+                    .text_color(p.chat_faint())
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .child(name)
+            })
+            .child(bar)
             .into_any_element()
     }
 
-    fn stop_audio(&mut self) {
-        let Some(active) = self.audio.take() else {
-            return;
-        };
-        // Release first so the decoder cannot publish progress after Stop.
-        drop(active.player);
-        self.paused.forget(&active.path);
-        if let Some(session) = &self.session {
-            let recording = active.recording.as_deref().or(self.checked_audio.as_ref());
-            self.bookmarks.restart(session, &active.path, recording);
-        }
+    /// The speaker mutes. Its slider opens away from it, so the button stays
+    /// under the pointer. All players share one slider, so only an open one
+    /// may mount it.
+    fn volume_control(
+        &self,
+        node: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = window.use_keyed_state(format!("volume-{node}"), cx, |_, cx| {
+            (cx.focus_handle(), false)
+        });
+        let (focus, hovered) = state.read(cx).clone();
+        let open =
+            hovered || window.last_input_was_keyboard() && focus.contains_focused(window, cx);
+        let generation = self.generation;
+        let muted = audio::volume() == 0;
+        let label = if muted { "Unmute" } else { "Mute" };
+        let speaker = round_control(
+            format!("mute-{node}"),
+            if muted { "sound-off" } else { "sound-on" },
+            label.to_owned(),
+            label,
+            p,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            if view.generation != generation {
+                return;
+            }
+            let level = if audio::volume() == 0 {
+                view.audible
+            } else {
+                0
+            };
+            audio::set_volume(level);
+            view.show_volume(window, cx);
+            cx.notify();
+        }));
+        let hover = state.clone();
+        let leave = state;
+        div()
+            .id(format!("volume-control-{node}"))
+            .track_focus(&focus)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .on_hover(cx.listener(move |view, entered: &bool, window, cx| {
+                // A held thumb also leaves the hover.
+                if !*entered && cx.has_active_drag() {
+                    return;
+                }
+                if *entered {
+                    // Another player can have changed the volume meanwhile.
+                    view.show_volume(window, cx);
+                }
+                hover.update(cx, |state, cx| {
+                    state.1 = *entered;
+                    cx.notify();
+                });
+            }))
+            .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, cx| {
+                leave.update(cx, |state, cx| {
+                    if std::mem::take(&mut state.1) {
+                        cx.notify();
+                    }
+                });
+            })
+            .when(open, |el| {
+                el.child(
+                    div()
+                        .w(px(64.))
+                        .mx(px(8.))
+                        .child(Slider::new(&self.volume).accessibility_label("Volume")),
+                )
+            })
+            .child(speaker)
+            .into_any_element()
+    }
+
+    fn show_volume(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let level = audio::volume() as f32;
+        self.volume.update(cx, |slider, cx| {
+            if slider.value().start() != level {
+                slider.set_value(level, window, cx)
+            }
+        });
     }
 
     fn interrupt_audio(&mut self) {
@@ -586,9 +674,7 @@ impl Media {
                 return;
             }
         };
-        self.volume.update(cx, |slider, cx| {
-            slider.set_value(audio::volume() as f32, window, cx)
-        });
+        self.show_volume(window, cx);
         let owner = player.id();
         let watch = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -652,6 +738,60 @@ impl Media {
         });
         cx.notify();
     }
+}
+
+/// The pointer over a player shows what it can do.
+const PLAYER: &str = "audio-player";
+
+fn round_control(
+    id: String,
+    glyph: &str,
+    label: String,
+    tip: &'static str,
+    p: Palette,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded_full()
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed))
+        .focus_visible(move |s| s.shadow(p.focus_ring()))
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .child(
+            gpui::svg()
+                .path(format!("icons/{glyph}.svg"))
+                .size(px(16.))
+                .text_color(p.foreground),
+        )
+}
+
+/// The played share of a recording at rest. Without a known length the line
+/// is dimmed, from a stronger color, as the disabled slider of the beta.
+fn track(share: Option<f32>, p: Palette) -> gpui::Div {
+    div()
+        .w_full()
+        .h(px(6.))
+        .rounded_full()
+        .overflow_hidden()
+        .map(|el| match share {
+            Some(share) => el.bg(p.hover).child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .w(gpui::relative(share))
+                    .bg(p.accent),
+            ),
+            None => el.bg(p.pressed).opacity(0.5),
+        })
 }
 
 pub(super) fn playback_time(at: f32, duration: Option<f32>) -> String {

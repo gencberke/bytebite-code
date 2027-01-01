@@ -10,28 +10,73 @@ use std::path::PathBuf;
 pub(super) const QUIT_NOTICE: &str = "Wait for attachments to finish before quitting.";
 
 #[derive(Default)]
-pub(super) enum Intake {
+enum Step {
     #[default]
     Ready,
     Choosing,
-    Preparing(Option<Box<Intent>>),
+    Preparing {
+        names: Vec<String>,
+        send: Option<Box<Intent>>,
+    },
+}
+
+/// A file that could not be read. Pasted bytes are gone and have no path.
+struct Failed {
+    name: String,
+    path: Option<PathBuf>,
+    error: String,
+}
+
+#[derive(Default)]
+pub(super) struct Intake {
+    step: Step,
+    /// They show for as long as the composer's fault is about them.
+    failed: Vec<Failed>,
 }
 
 impl Intake {
     pub(super) fn busy(&self) -> bool {
-        !matches!(self, Self::Ready)
+        !matches!(self.step, Step::Ready)
     }
     pub(super) fn waiting(&self) -> bool {
-        matches!(self, Self::Preparing(Some(_)))
+        matches!(&self.step, Step::Preparing { send: Some(_), .. })
     }
     pub(super) fn preparing(&self) -> bool {
-        matches!(self, Self::Preparing(_))
+        matches!(&self.step, Step::Preparing { .. })
+    }
+    /// The files that are being prepared.
+    pub(super) fn names(&self) -> &[String] {
+        match &self.step {
+            Step::Preparing { names, .. } => names,
+            _ => &[],
+        }
+    }
+    /// Whether `fault` is what the lines of the failed files say.
+    pub(super) fn explains(&self, fault: &str) -> bool {
+        !self.failed.is_empty() && self.failure() == fault
+    }
+    fn failure(&self) -> String {
+        let errors: Vec<_> = self
+            .failed
+            .iter()
+            .map(|file| format!("{}: {}", file.name, file.error))
+            .collect();
+        errors.join("\n")
     }
 }
 
 enum Source {
     File(PathBuf),
     Clipboard(String, Vec<u8>),
+}
+
+impl Source {
+    fn name(&self) -> String {
+        match self {
+            Self::File(path) => folder(&path.to_string_lossy()),
+            Self::Clipboard(name, _) => name.clone(),
+        }
+    }
 }
 
 /// An Enter while files are preparing cannot authorize a different message,
@@ -75,12 +120,12 @@ pub(super) struct Drag {
 }
 
 impl Conversation {
-    fn take_intake(&mut self, cx: &mut ViewCx) -> Intake {
+    fn take_intake(&mut self, cx: &mut ViewCx) -> Step {
         if self.services.notices.read(cx).text.as_deref() == Some(QUIT_NOTICE) {
             cx.emit(Event::Settled);
         }
         self.changed(cx);
-        std::mem::take(&mut self.intake)
+        std::mem::take(&mut self.intake.step)
     }
 
     pub(super) fn intake_target(&self, w: &mut Window, cx: &mut App) -> Option<Target> {
@@ -126,7 +171,7 @@ impl Conversation {
             multiple: true,
             prompt: Some("Attach".into()),
         });
-        self.intake = Intake::Choosing;
+        self.intake.step = Step::Choosing;
         self.changed(cx);
         cx.spawn_in(window, async move |this, cx| {
             let selection = picker.await;
@@ -165,8 +210,15 @@ impl Conversation {
             self.fail("Attach up to 100 files per message.", cx);
             return;
         }
+        // A failure that no longer shows was settled by a send or its cross.
+        if !self.fault.as_ref().is_some_and(|f| self.intake.explains(f)) {
+            self.intake.failed.clear();
+        }
         self.fault = None;
-        self.intake = Intake::Preparing(None);
+        self.intake.step = Step::Preparing {
+            names: sources.iter().map(Source::name).collect(),
+            send: None,
+        };
         self.changed(cx);
 
         let workspace = self.workspace.clone();
@@ -174,12 +226,17 @@ impl Conversation {
         let job = tokio::task::spawn_blocking(move || {
             let mut errors = vec![];
             for file in sources {
+                let name = file.name();
+                let path = match &file {
+                    Source::File(path) => Some(path.clone()),
+                    Source::Clipboard(..) => None,
+                };
                 let result = match file {
                     Source::File(path) => files::prepare(&mut ready, path),
                     Source::Clipboard(name, bytes) => ready.clipboard(&name, bytes),
                 };
-                if let Err(message) = result {
-                    errors.push(message);
+                if let Err(error) = result {
+                    errors.push(Failed { name, path, error });
                 }
             }
             (ready, errors)
@@ -188,7 +245,11 @@ impl Conversation {
             let (files, errors) = job.await.unwrap_or_else(|_| {
                 (
                     workspace.prepare_files(target.session.as_deref()),
-                    vec!["Could not finish preparing attachments.".into()],
+                    vec![Failed {
+                        name: "Attachments".into(),
+                        path: None,
+                        error: "Could not finish preparing them.".into(),
+                    }],
                 )
             });
             #[cfg(feature = "driver")]
@@ -242,29 +303,119 @@ impl Conversation {
     }
 
     pub(super) fn wait_for_intake(&mut self, alternate: bool, cx: &mut ViewCx) {
-        if matches!(self.intake, Intake::Preparing(None)) {
-            let intended = self.file_intent(alternate, cx);
-            self.intake = Intake::Preparing(Some(Box::new(intended)));
+        if !self.intake.preparing() || self.intake.waiting() {
+            return;
+        }
+        let intended = self.file_intent(alternate, cx);
+        if let Step::Preparing { send, .. } = &mut self.intake.step {
+            *send = Some(Box::new(intended));
             self.changed(cx);
         }
     }
 
     pub(super) fn cancel_file_send(&mut self, cx: &mut ViewCx) {
-        if let Intake::Preparing(waiting) = &mut self.intake {
-            *waiting = None;
+        if let Step::Preparing { send, .. } = &mut self.intake.step {
+            *send = None;
             self.changed(cx);
         }
+    }
+
+    fn retry_file(&mut self, index: usize, window: &mut Window, cx: &mut ViewCx) {
+        let Some(target) = self.intake_target(window, cx) else {
+            return;
+        };
+        if let Some(path) = self.intake.failed.get(index).and_then(|f| f.path.clone()) {
+            // The others stay listed until this one has been read again.
+            self.intake.failed.remove(index);
+            self.fault = Some(self.intake.failure());
+            self.prepare_files(target, vec![Source::File(path)], window, cx);
+        }
+    }
+
+    /// The files on their way, and those that could not be read.
+    pub(super) fn intake_feedback(&self, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
+        let names = self.intake.names();
+        let failed = self.fault.as_ref().is_some_and(|f| self.intake.explains(f));
+        if names.is_empty() && !failed {
+            return None;
+        }
+        let key = self.key;
+        let mut lines = column()
+            .id(format!("attachment-feedback-{key}"))
+            .role(Role::Status)
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(4.));
+        if !names.is_empty() {
+            let what = match names {
+                [name] => name.clone(),
+                names => format!("{} attachments", names.len()),
+            };
+            lines = lines.child(
+                row().gap(px(8.)).child(mark("clock", 14., p.muted)).child(
+                    caption(format!("Preparing {what}…"), p)
+                        .min_w_0()
+                        .truncate(),
+                ),
+            );
+        }
+        if failed {
+            for (index, file) in self.intake.failed.iter().enumerate() {
+                let words = format!("{}: {}", file.name, file.error);
+                lines = lines.child(
+                    row()
+                        .gap(px(8.))
+                        .child(mark("exclamation-mark-circle", 14., p.danger))
+                        .child(caption(words, p).text_color(p.danger).flex_1().min_w_0())
+                        .when(file.path.is_some(), |line| {
+                            line.child(
+                                button(
+                                    format!("retry-attachment-{key}-{index}"),
+                                    "Retry",
+                                    p,
+                                    cx,
+                                    move |this, w, cx| this.retry_file(index, w, cx),
+                                )
+                                .aria_label(format!("Retry {}", file.name))
+                                .h(px(24.))
+                                .border_1()
+                                .border_color(p.border)
+                                .text_size(px((p.ui_size - 2.).max(10.))),
+                            )
+                        })
+                        .child(
+                            icon(
+                                format!("dismiss-attachment-{key}-{index}"),
+                                format!("Remove {}", file.name),
+                                "x",
+                                p,
+                                cx,
+                                move |this, _, cx| {
+                                    if index < this.intake.failed.len() {
+                                        this.intake.failed.remove(index);
+                                        let left = this.intake.failure();
+                                        this.fault = (!left.is_empty()).then_some(left);
+                                        this.changed(cx);
+                                    }
+                                },
+                            )
+                            .size(px(20.)),
+                        ),
+                );
+            }
+        }
+        Some(lines.into_any_element())
     }
 
     fn finish_intake(
         &mut self,
         target: Target,
         files: PreparedFiles,
-        errors: Vec<String>,
+        errors: Vec<Failed>,
         w: &mut Window,
         cx: &mut ViewCx,
     ) {
-        let Intake::Preparing(request) = self.take_intake(cx) else {
+        let Step::Preparing { send: request, .. } = self.take_intake(cx) else {
             return;
         };
         if self.services.model.read(cx).snapshot.epoch != target.epoch
@@ -284,8 +435,9 @@ impl Conversation {
             self.draft.attachment_ids.push(id);
         }
         let failed = !errors.is_empty();
-        if failed {
-            self.fault = Some(errors.join("\n"));
+        self.intake.failed.extend(errors);
+        if !self.intake.failed.is_empty() {
+            self.fault = Some(self.intake.failure());
         }
         if !self.persist(cx) {
             return;
@@ -462,8 +614,8 @@ impl Desktop {
     pub(super) fn before_checkout(&mut self, cx: &mut Cx) {
         for view in self.tabs.values() {
             let mut tab = view.as_mut(cx);
-            if let Intake::Preparing(waiting) = &mut tab.intake
-                && waiting.take().is_some()
+            if let Step::Preparing { send, .. } = &mut tab.intake.step
+                && send.take().is_some()
             {
                 tab.fault = Some(
                     "Send canceled. Review the branch and attachments before sending again.".into(),

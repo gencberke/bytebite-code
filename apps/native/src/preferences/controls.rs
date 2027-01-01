@@ -1,8 +1,5 @@
 use super::*;
-use gpui_component::{
-    Icon,
-    menu::{DropdownMenu, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 pub(super) fn column() -> Div {
     div().flex().flex_col().flex_shrink_0().min_w_0().gap_6()
@@ -223,7 +220,7 @@ impl Preferences {
                     .font_weight(FontWeight::NORMAL)
                     .child(div().flex_1().truncate().child(current))
                     .child(
-                        Icon::new(IconName::ChevronDown)
+                        super::dialog::glyph("chevron-down-md")
                             .size(px(16.))
                             .text_color(p.muted),
                     ),

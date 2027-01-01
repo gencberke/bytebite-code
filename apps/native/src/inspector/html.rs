@@ -2,11 +2,8 @@
 //! video player can send media events to the host.
 mod video;
 use super::*;
-use gpui::{AnyElement, App, Div, div};
-use gpui_component::{
-    Sizable,
-    button::{Button, ButtonVariants},
-};
+use gpui::{AnyElement, App, Div, Stateful, div};
+use gpui_component::{Sizable, button::Button};
 use sha2::{Digest, Sha256};
 pub(super) use video::{Bookmark, Video};
 
@@ -177,60 +174,63 @@ impl Inspector {
         (self.html.as_ref()?.frame)(cx)
     }
 
-    pub(super) fn html_tools(
+    pub(super) fn html_toggle(
         &self,
-        tools: Div,
         target: HtmlFile,
-        frame: Option<&HtmlFrame>,
+        shown: bool,
+        p: Palette,
         cx: &Context<Self>,
-    ) -> Div {
-        let show_source = frame.is_some();
+    ) -> Stateful<Div> {
         let mounted = self.html_id().map(str::to_owned);
-        let preview = Button::new("preview-html");
+        let (icon, label) = if target.is_video() {
+            ("play-sm", "Preview video")
+        } else {
+            ("globe", "Preview HTML")
+        };
+        let preview = viewer::tool(
+            "preview-html",
+            icon,
+            label,
+            Some(shown),
+            p,
+            cx,
+            move |this, _, cx| {
+                if this.html_id() != mounted.as_deref()
+                    || this.html_target().as_ref() != Some(&target)
+                {
+                    return;
+                }
+                if shown {
+                    this.close_html(cx);
+                } else {
+                    cx.emit(InspectorEvent::PreviewHtml(target.clone()));
+                }
+            },
+        );
         #[cfg(feature = "driver")]
         let preview = preview.key_context("DriverPreviewHtml");
-        let mut tools = tools.child(
-            preview
-                .small()
-                .ghost()
-                .label(match (target.is_video(), show_source) {
-                    (true, true) => "Close video",
-                    (true, false) => "Preview video",
-                    (false, true) => "Source",
-                    (false, false) => "Preview HTML",
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.html_id() != mounted.as_deref()
-                        || this.html_target().as_ref() != Some(&target)
-                    {
-                        return;
-                    }
-                    if show_source {
-                        this.close_html(cx);
-                    } else {
-                        cx.emit(InspectorEvent::PreviewHtml(target.clone()));
-                    }
-                })),
-        );
-        if frame.is_some_and(|f| f.ready)
-            && let Some(id) = self.html_id().map(str::to_owned)
-        {
-            let expand = Button::new("expand-html").track_focus(&self.expand_button);
-            #[cfg(feature = "driver")]
-            let expand = expand.key_context("DriverExpandHtml");
-            tools = tools.child(
-                expand
-                    .small()
-                    .ghost()
-                    .label("Expand file")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.html_id() == Some(id.as_str()) {
-                            cx.emit(InspectorEvent::ExpandHtml(id.clone()));
-                        }
-                    })),
-            );
-        }
-        tools
+        preview
+    }
+
+    pub(super) fn expand_html(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let id = self.html_id()?.to_owned();
+        let expand = viewer::tool(
+            "expand-html",
+            "expand",
+            "Expand file",
+            None,
+            p,
+            cx,
+            move |this, _, cx| {
+                if this.html_id() == Some(id.as_str()) {
+                    cx.emit(InspectorEvent::ExpandHtml(id.clone()));
+                }
+            },
+        )
+        .track_focus(&self.expand_button);
+        #[cfg(feature = "driver")]
+        let expand = expand.key_context("DriverExpandHtml");
+        Some(expand.into_any_element())
     }
 
     pub(super) fn html_body(&self, frame: HtmlFrame, cx: &Context<Self>) -> Div {

@@ -60,7 +60,17 @@ impl Conversation {
             let document = self.document(row_id, &item.turn_id, text, cx);
             let run = self.history.as_ref().and_then(|h| h.text_run(item));
             let text = message::Text::of(&item.text, run);
-            message::owned(row_id, &document, text, item.completed, p, window, cx)
+            let files = self.text_files(item, cx);
+            message::owned(
+                row_id,
+                &document,
+                text,
+                item.completed,
+                files,
+                p,
+                window,
+                cx,
+            )
         };
         let content = div().px(px(12.)).py(px(8.)).child(content);
         let card = card.child(if many {

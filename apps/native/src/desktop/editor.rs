@@ -61,12 +61,15 @@ impl Desktop {
             return;
         }
         self.activate(key, window, cx);
-        if self
-            .model
-            .read(cx)
-            .setting("general.fileLinkTarget")
-            .and_then(|v| v.as_str())
-            == Some("editor")
+        // An archive has no side panel.
+        let archive = (self.tab(key, cx)).is_some_and(|tab| tab.archive.is_some());
+        if archive
+            || self
+                .model
+                .read(cx)
+                .setting("general.fileLinkTarget")
+                .and_then(|v| v.as_str())
+                == Some("editor")
         {
             self.open_editor(
                 session,

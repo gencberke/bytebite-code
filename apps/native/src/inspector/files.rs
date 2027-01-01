@@ -106,7 +106,7 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row
             ..Default::default()
         };
         if entry.ignored == WorkspaceIgnoreState::Ignored {
-            row.note = "Ignored".into()
+            row.ignored = true
         }
         match entry.kind {
             Kind::Directory => {
@@ -151,7 +151,7 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row
         }));
         row.depth = depth;
         rows.push(row);
-    } else if rows.is_empty() {
+    } else if rows.is_empty() && depth > 0 {
         rows.push(Row {
             text: "Empty folder".into(),
             style: Style::Muted,
@@ -589,6 +589,13 @@ fn source(mut page: Page, text: String, start: u32, end: u32, eof: bool, partial
         if partial { " · Partial line" } else { "" }
     );
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // A window of a large file stays plain, as in the beta.
+    let tokens = if start == 1 && eof {
+        crate::message::syntax::file_tokens(&page.title, &text)
+    } else {
+        Vec::new()
+    };
+    let (mut at, mut first) = (0, 0);
     for (index, line) in text
         .split('\n')
         .take((end.saturating_sub(start) + 1) as usize)
@@ -596,6 +603,21 @@ fn source(mut page: Page, text: String, start: u32, end: u32, eof: bool, partial
     {
         let number = start + index as u32;
         page.source_line(line, number.to_string());
+        let end = at + line.len();
+        while tokens.get(first).is_some_and(|(span, _)| span.end <= at) {
+            first += 1;
+        }
+        // A line that was broken into rows stays plain.
+        if line.len() <= super::MAX_ROW
+            && let Some(row) = page.rows.last_mut()
+        {
+            row.tokens = tokens[first..]
+                .iter()
+                .take_while(|(span, _)| span.start < end)
+                .map(|(span, token)| (span.start.max(at) - at..span.end.min(end) - at, *token))
+                .collect();
+        }
+        at = end + 1;
     }
     page
 }

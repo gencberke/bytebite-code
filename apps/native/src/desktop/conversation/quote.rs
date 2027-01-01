@@ -124,8 +124,147 @@ impl Saved {
     }
 }
 
+fn excerpt(text: &str) -> String {
+    text.chars()
+        .take(180)
+        .collect::<String>()
+        .replace(['\n', '\r'], " ")
+}
+
+/// The words of a saved comment on its pill.
+pub(in crate::desktop) fn comment_face(entry: &ReviewComment, p: Palette) -> Div {
+    match entry {
+        ReviewComment::Reply { quote, comment } => row()
+            .min_w_0()
+            .gap(px(8.))
+            .px(px(6.))
+            .py(px(4.))
+            .child(mark("followup", 14., p.muted))
+            .child(
+                column()
+                    .min_w_0()
+                    .max_w(px(256.))
+                    .child(div().truncate().text_color(p.muted).child(excerpt(quote)))
+                    .when(!comment.is_empty(), |words| {
+                        words.child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(excerpt(comment)),
+                        )
+                    }),
+            ),
+        ReviewComment::Diff {
+            path, layer, label, ..
+        } => row()
+            .min_w_0()
+            .h(px(24.))
+            .gap(px(4.))
+            .px(px(6.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(mark("chat", 12., p.foreground))
+            .child(div().min_w_0().truncate().child(path.clone()))
+            .child(div().flex_none().child(format!("{layer} · {label}"))),
+    }
+}
+
+fn face_action(
+    name: String,
+    label: String,
+    p: Palette,
+    cx: &ViewCx,
+    act: impl Fn(&mut Conversation, &mut Window, &mut ViewCx) + 'static,
+) -> Stateful<Div> {
+    action(name, label, p, cx, act)
+        .flex_shrink(1.)
+        .min_w_0()
+        .h_auto()
+        .rounded(px(8.))
+}
+
+/// The whole of a comment that cannot change now.
+fn preview(entry: ReviewComment, window: &mut Window, cx: &mut App) {
+    use gpui_component::WindowExt as _;
+    let (title, about, comment, body) = match entry {
+        ReviewComment::Reply { quote, comment } => {
+            ("Reply quote", "Quoted passage".to_owned(), comment, quote)
+        }
+        ReviewComment::Diff {
+            path,
+            layer,
+            label,
+            comment,
+            diff,
+            ..
+        } => (
+            "Review comment",
+            format!("{path} · {layer} · {label}"),
+            comment,
+            diff,
+        ),
+    };
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let p = Palette::current(cx);
+        dialog
+            .title(title)
+            .centered()
+            .w(px(512.))
+            .bg(p.popover)
+            .p(px(24.))
+            .rounded(px(16.))
+            .child(
+                column()
+                    .gap(px(16.))
+                    .text_size(px(p.ui_size))
+                    .child(div().text_color(p.muted).child(about.clone()))
+                    .when(!comment.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .id("comment-note")
+                                .max_h(px(160.))
+                                .overflow_y_scroll()
+                                .child(comment.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("comment-source")
+                            .max_h(px(224.))
+                            .overflow_y_scroll()
+                            .p(px(12.))
+                            .rounded(px(12.))
+                            .bg(p.code)
+                            .font_family(crate::scene::mono_font_family(cx))
+                            .text_size(px((p.ui_size - 2.).max(10.)))
+                            .child(body.clone()),
+                    ),
+            )
+    });
+}
+
 impl Conversation {
-    pub(in crate::desktop) fn review_controls(&self, cx: &ViewCx) -> Vec<Stateful<Div>> {
+    /// The quotes and review comments that the draft carries.
+    pub(in crate::desktop) fn review_row(&self, cx: &ViewCx) -> Option<AnyElement> {
+        if self.draft.comments.is_empty() {
+            return None;
+        }
+        Some(
+            row()
+                .id(format!("draft-comments-{}", self.key))
+                .role(Role::List)
+                .aria_label("Review comments")
+                .max_h(px(128.))
+                .overflow_y_scroll()
+                .flex_wrap()
+                .gap(px(6.))
+                .px(px(8.))
+                .pt(px(6.))
+                .children(self.review_controls(cx))
+                .into_any_element(),
+        )
+    }
+
+    fn review_controls(&self, cx: &ViewCx) -> Vec<Stateful<Div>> {
         let key = self.key;
         let p = Palette::current(cx);
         let entries: Rc<[ReviewComment]> = self.draft.comments.clone().into();
@@ -135,12 +274,6 @@ impl Conversation {
             && self.can_change_context(cx)
             && !self.editing_queue()
             && !self.editing_passage();
-        let excerpt = |text: &str| {
-            text.chars()
-                .take(180)
-                .collect::<String>()
-                .replace(['\n', '\r'], " ")
-        };
         let mut controls = Vec::with_capacity(entries.len());
         for index in 0..entries.len() {
             let saved = Saved {
@@ -149,54 +282,65 @@ impl Conversation {
                 entries: entries.clone(),
                 index,
             };
-            let label = saved.label();
-            let comment = saved.comment();
             let target = if saved.is_diff() {
-                format!("comment {}, {label}", index + 1)
+                format!("comment on {}", saved.label())
             } else {
                 format!("quote {}", index + 1)
             };
-            let preview = column()
-                .max_w(px(220.))
-                .child(caption(excerpt(&label), p).truncate())
-                .when(!comment.is_empty(), |view| {
-                    view.child(
-                        caption(excerpt(comment), p)
-                            .text_color(p.foreground)
-                            .truncate(),
-                    )
-                });
-            let chip = row()
-                .id(format!("review-{key}-{index}"))
-                .rounded(px(8.))
-                .bg(p.code)
-                .aria_label(target.clone());
+            let chip = composer::pill(p).id(format!("review-{key}-{index}"));
+            let face = comment_face(&entries[index], p);
             if !editable {
-                controls.push(chip.px(px(8.)).child(preview));
+                let entries = entries.clone();
+                controls.push(
+                    chip.child(
+                        face_action(
+                            format!("preview-review-{key}-{index}"),
+                            format!("Preview {target}"),
+                            p,
+                            cx,
+                            move |_, w, cx| preview(entries[index].clone(), w, cx),
+                        )
+                        .child(face),
+                    ),
+                );
                 continue;
             }
             let edit = saved.clone();
+            let bounds = Rc::new(std::cell::Cell::new(Bounds::default()));
+            let painted = bounds.clone();
             controls.push(
-                chip.child(
-                    action(
-                        format!("edit-review-{key}-{index}"),
-                        format!("Edit {target}"),
+                chip.pr(px(4.))
+                    .child(
+                        face_action(
+                            format!("edit-review-{key}-{index}"),
+                            format!("Edit {target}"),
+                            p,
+                            cx,
+                            move |this, w, cx| {
+                                this.saved_comment(edit.clone(), Some(bounds.get()), w, cx)
+                            },
+                        )
+                        .relative()
+                        .child(
+                            canvas(|_, _, _| (), move |area, _, _, _| painted.set(area))
+                                .absolute()
+                                .inset_0()
+                                .size_full(),
+                        )
+                        .child(face),
+                    )
+                    .child(composer::pill_cross(
+                        format!("remove-review-{key}-{index}"),
+                        format!("Remove {target}"),
+                        if saved.is_diff() {
+                            "Remove comment"
+                        } else {
+                            "Remove quote"
+                        },
                         p,
                         cx,
-                        move |this, w, cx| this.saved_comment(edit.clone(), false, w, cx),
-                    )
-                    .px(px(8.))
-                    .h(px(if comment.is_empty() { 28. } else { 44. }))
-                    .child(preview),
-                )
-                .child(icon(
-                    format!("remove-review-{key}-{index}"),
-                    format!("Remove {target}"),
-                    "x",
-                    p,
-                    cx,
-                    move |this, w, cx| this.saved_comment(saved.clone(), true, w, cx),
-                )),
+                        move |this, w, cx| this.saved_comment(saved.clone(), None, w, cx),
+                    )),
             );
         }
         controls
@@ -326,7 +470,11 @@ impl Conversation {
             .px(px(5.))
             .gap(px(4.))
             .text_color(faint(p))
-            .child(mark(if saved { "check" } else { "reply" }, 14., faint(p)))
+            .child(mark(
+                if saved { "check" } else { "followup" },
+                14.,
+                faint(p),
+            ))
             .child(label),
         )
     }

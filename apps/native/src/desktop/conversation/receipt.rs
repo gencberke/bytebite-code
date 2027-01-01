@@ -38,7 +38,63 @@ fn shows_answers(request: &HistoryRequest) -> bool {
         && (request.status == RequestStatus::Resolved || request.has_answers)
 }
 
+/// Whether the history holds all requests of a Turn, few enough to draw.
+fn resident(h: &History, turn: &TurnOverview, requests: &[HistoryRequest]) -> bool {
+    requests.len() <= 100
+        && requests.len() >= h.request_count(turn)
+        && (requests.iter().enumerate()).all(|(i, r)| r.position as usize == i)
+}
+
 impl Conversation {
+    /// The questions of a Turn that were answered, for the places where they
+    /// were asked. Requests that are read by page stay together after the work.
+    pub(super) fn placed_questions<'a>(
+        &self,
+        h: &History,
+        turn: &TurnOverview,
+        requests: &'a [HistoryRequest],
+    ) -> Vec<&'a HistoryRequest> {
+        if !resident(h, turn, requests) {
+            return Vec::new();
+        }
+        let asked = requests.iter().filter(|r| r.turn_id == turn.id);
+        asked
+            .filter(|r| r.is_question && r.status != RequestStatus::Pending)
+            .collect()
+    }
+
+    /// The receipts that belong at one place. `all` counts those of the Turn.
+    pub(super) fn receipts_at(
+        &self,
+        turn: &TurnOverview,
+        questions: &[&HistoryRequest],
+        all: usize,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<Div> {
+        let sequence = self.history.as_ref()?.request_sequence(&turn.id)?;
+        let scope = Scope::new(self, turn, Revision::Requests(sequence))?;
+        Some(self.receipt_rows(&scope, questions, all, window, cx))
+    }
+
+    /// The receipts after the work, without the questions that have a place
+    /// of their own in it.
+    pub(super) fn work_receipts(
+        &self,
+        turn: &TurnOverview,
+        requests: &[HistoryRequest],
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<Div> {
+        let history = self.history.as_ref()?;
+        if !resident(history, turn, requests) {
+            return Some(self.history_receipts(turn, requests, window, cx));
+        }
+        let told = |r: &&HistoryRequest| !r.is_question && r.status != RequestStatus::Pending;
+        let rows: Vec<_> = requests.iter().filter(told).collect();
+        (!rows.is_empty()).then(|| self.receipts_at(turn, &rows, 0, window, cx))?
+    }
+
     pub(super) fn history_receipts(
         &self,
         turn: &TurnOverview,
@@ -55,40 +111,36 @@ impl Conversation {
         let Some(scope) = Scope::new(self, turn, Revision::Requests(sequence)) else {
             return div();
         };
+        let rows = |rows: &[HistoryRequest], w: &mut Window, cx: &mut ViewCx| {
+            let rows: Vec<_> = rows.iter().collect();
+            let questions = rows.iter().filter(|r| shows_answers(r)).count();
+            self.receipt_rows(&scope, &rows, questions, w, cx)
+        };
         // Live updates can insert sparse rows beyond the opening page. Only
         // page an incomplete collection when its Turn's work is mounted.
-        if requests.len() > 100
-            || requests.len() < history.request_count(turn)
-            || requests
-                .iter()
-                .enumerate()
-                .any(|(i, r)| r.position as usize != i)
-        {
-            scope.collection(
-                self,
-                &turn.id,
-                "requests",
-                window,
-                cx,
-                |engine, session, parent, target| {
-                    engine.read_turn_requests(session, parent, target)
-                },
-                |rows, w, cx| self.receipt_rows(&scope, rows, w, cx),
-            )
-        } else {
-            self.receipt_rows(&scope, requests, window, cx)
+        if resident(history, turn, requests) {
+            return rows(requests, window, cx);
         }
+        scope.collection(
+            self,
+            &turn.id,
+            "requests",
+            window,
+            cx,
+            |engine, session, parent, target| engine.read_turn_requests(session, parent, target),
+            rows,
+        )
     }
 
     fn receipt_rows(
         &self,
         scope: &Scope,
-        requests: &[HistoryRequest],
+        requests: &[&HistoryRequest],
+        questions: usize,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Div {
         let mut body = column().w_full().gap(px(4.));
-        let questions = requests.iter().filter(|r| shows_answers(r)).count();
         let selected = (questions > 3).then(|| {
             window.use_keyed_state(format!("answers-{:?}", scope.location()), cx, |_, _| {
                 None::<String>

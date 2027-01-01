@@ -12,6 +12,14 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
+/// What Session details shows of a workspace's changes.
+#[derive(Clone, Default)]
+pub struct ChangeSummary {
+    pub label: String,
+    pub changed: bool,
+    pub lines: Option<(u64, u64)>,
+}
+
 impl Inspector {
     pub async fn agent_summary(
         engine: LocalWorkspace,
@@ -24,17 +32,17 @@ impl Inspector {
         engine: LocalWorkspace,
         id: String,
         workspace: String,
-    ) -> Result<String, String> {
+    ) -> Result<ChangeSummary, String> {
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         let page = changes::load(engine, id, workspace, deadline, changes::Read::Summary).await?;
-        Ok(if page.subtitle.is_empty() {
-            page.title
-        } else {
-            format!("{}   {}", page.title, page.subtitle)
+        Ok(ChangeSummary {
+            changed: page.changes.count() > 0 || page.changes.truncated,
+            lines: page.changes.totals(),
+            label: page.title,
         })
     }
 
-    pub fn changes_summary(&self, session: &SessionSummary) -> Option<&str> {
+    pub fn changes_summary(&self, session: &SessionSummary) -> Option<ChangeSummary> {
         let current = self.session.as_ref()?;
         if !self.visible
             || current.id != session.id
@@ -43,7 +51,17 @@ impl Inspector {
         {
             return None;
         }
-        Some(self.overview_label())
+        let deck = &self.tabs.deck;
+        let known = deck.changed.filter(|_| self.error.is_none());
+        Some(ChangeSummary {
+            // A refresh keeps the counts it replaces.
+            label: match (&deck.summary, known) {
+                (Some(summary), Some(_)) => summary.clone(),
+                _ => self.overview_label().to_owned(),
+            },
+            changed: known.is_some_and(|(count, cut)| count > 0 || cut),
+            lines: deck.lines,
+        })
     }
 
     pub(super) fn overview_label(&self) -> &str {

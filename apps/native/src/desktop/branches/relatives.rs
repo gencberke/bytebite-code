@@ -3,6 +3,12 @@
 use super::*;
 use bytebite_code_contracts::{ArchivedSession, ForkMarker};
 
+/// The faint line that names a fork in the Session it came from.
+fn fork_line(text: impl Into<SharedString>, p: Palette) -> Div {
+    let text = div().truncate().child(text.into());
+    notices::plain(Some(mark("branch-alt", 16., p.muted)), text, p)
+}
+
 fn local(row: &SessionSummary) -> bool {
     !row.id.trim().is_empty()
         && !row.provider_instance.trim().is_empty()
@@ -105,17 +111,21 @@ impl Conversation {
         }
         let epoch = self.services.model.read(cx).snapshot.epoch.clone();
         if child.is_none() && self.controls.deleted_forks.contains(&marker.fork_id) {
-            return caption("Fork session deleted", p);
+            return fork_line("Forked to a deleted session", p);
         }
         let source_id = source.id.clone();
         let marker = marker.clone();
-        let title = child.map_or_else(|| "Find fork".to_owned(), |c| c.title.clone());
+        let title = child.map(|c| c.title.clone());
+        let lead = match &title {
+            Some(title) => format!("Forked to {title}"),
+            None => "Forked to another session".to_owned(),
+        };
 
         let dest = marker.fork_id.clone();
-        div().child(
+        let open = notices::sized(
             button(
                 format!("visit-fork-{key}-{dest}"),
-                title,
+                "Open",
                 p,
                 cx,
                 move |_, _, cx| {
@@ -125,10 +135,11 @@ impl Conversation {
                         marker.clone(),
                     ))
                 },
-            )
-            .max_w(px(210.))
-            .truncate(),
-        )
+            ),
+            20.,
+            p,
+        );
+        fork_line(lead, p).child(open)
     }
 }
 

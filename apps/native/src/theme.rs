@@ -60,6 +60,7 @@ pub struct Palette {
     pub sidebar_accent: Hsla,
     pub border: Hsla,
     pub hover: Hsla,
+    pub pressed: Hsla,
     pub selected: Hsla,
     pub accent: Hsla,
     pub accent_text: Hsla,
@@ -197,7 +198,7 @@ impl Palette {
         )
     }
 
-    /// `--selection` over diff lines.
+    /// `--selection`, behind selected text and over selected diff lines.
     pub fn diff_selection(self) -> Hsla {
         hsla(
             rgb(if self.dark { 0x4493f8 } else { 0x0969da }),
@@ -363,6 +364,7 @@ impl Palette {
             muted: opaque(quiet(colors, contrast, 0.0)),
             border: wash(line as f32 / 100.0),
             hover: wash(if dark { 0.10 } else { 0.07 }),
+            pressed: wash(if dark { 0.15 } else { 0.11 }),
             selected: wash(if dark { 0.10 } else { 0.08 }),
             accent: opaque(accent),
             accent_text: opaque(accent_text),

@@ -20,6 +20,7 @@ use gpui_component::{
     dialog::DialogId,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
+    scroll::ScrollableElement,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -321,7 +322,7 @@ impl Render for CommentEditor {
                     .aria_label("Selected lines")
                     .w_full()
                     .max_h(px(160.))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .rounded(px(12.))
                     .bg(p.code)
                     .p(px(12.))

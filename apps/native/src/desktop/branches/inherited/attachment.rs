@@ -85,7 +85,7 @@ impl Page {
             .find(|i| {
                 i.session_id == session
                     && i.id == item
-                    && i.turn_id == self.turn
+                    && i.turn_id == self.turn.id
                     && i.child_item_id.is_none()
                     && i.kind == ItemKind::UserMessage
             })?
@@ -191,7 +191,15 @@ impl Conversation {
             )
             .max_w_full()
             .self_start()
-            .child(mark("paperclip", 14., p.muted))
+            .child(mark(
+                if file.kind == Kind::Image {
+                    "image-square"
+                } else {
+                    "file-document"
+                },
+                14.,
+                p.muted,
+            ))
             .child(div().min_w_0().truncate().child(name)),
         );
         if let Some(preview) = reading
@@ -227,12 +235,20 @@ mod tests {
             "text":{"preview":"","complete":true,"byteLength":"0","textRef":{"id":"t","revision":"1"}},
             "attachments":[{"id":"file","name":"file.txt","mimeType":"text/plain","kind":"text","sizeBytes":3}]
         })).unwrap();
+        let text = serde_json::json!({"preview":"","complete":true,"byteLength":"0","textRef":{"id":"t","revision":"1"}});
+        let turn = serde_json::from_value(serde_json::json!({
+            "id":"turn","sessionId":"parent","position":0,"origin":"user","status":"completed",
+            "startedAtMs":1,"modelProvider":text,"modelId":text,"runtimeMode":text,
+            "itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":false,"hasUnfinishedMessageContent":false
+        }))
+        .unwrap();
         let mut page = Page {
             relative: source::Relative {
                 title: "parent".into(),
                 parent: None,
             },
-            turn: "turn".into(),
+            turn,
             items: vec![item],
             older: None,
             newer: None,
@@ -240,7 +256,7 @@ mod tests {
         assert!(page.attachment("parent", "message", "file").is_some());
         assert!(page.attachment("child", "message", "file").is_none());
         assert!(page.attachment("parent", "other", "file").is_none());
-        page.turn = "different".into();
+        page.turn.id = "different".into();
         assert!(page.attachment("parent", "message", "file").is_none());
     }
 }

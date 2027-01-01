@@ -93,7 +93,7 @@ impl Preferences {
         })
         .disabled(blocked || busy);
         let next = next.when(self.step == Basics, |button| {
-            button.child(gpui_component::Icon::new(IconName::ArrowRight).size(px(16.)))
+            button.child(super::dialog::glyph("arrow-right").size(px(16.)))
         });
         let secondary =
             (self.step == Agents && !ready) || (self.step == Account && !self.account.signed_in());
@@ -176,19 +176,17 @@ impl Preferences {
                 })
                 .large()
                 .primary()
-                .icon(IconName::ArrowRight),
+                .icon(super::dialog::glyph("arrow-right")),
             ),
             Agents => self.providers(cx),
             Account => self.remote_page(cx),
             Basics => self.basics(cx),
         };
         let page = div()
-            .id(("setup-step", self.step as usize))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .px_8()
             .child(
                 div()
@@ -215,7 +213,9 @@ impl Preferences {
                             .child(div().text_color(p.muted).child(description)),
                     )
                     .child(body),
-            );
+            )
+            .overflow_y_scrollbar()
+            .id(("setup-step", self.step as usize));
         let notice = self
             .notice
             .clone()

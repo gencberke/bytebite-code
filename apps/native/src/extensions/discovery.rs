@@ -112,7 +112,9 @@ impl Extensions {
         self.notice = None;
         self.error = None;
         self.results = None;
-        self.page = 0;
+        if !self.adding {
+            self.page = 0;
+        }
         let generation = self.generation;
         let task = tokio::spawn(work);
         let cancel = CancelOnDrop(task.abort_handle());
@@ -137,160 +139,7 @@ impl Extensions {
         cx.notify();
     }
 
-    pub(super) fn add(&self, cx: &Context<Self>) -> Div {
-        let mut body = column().child(title("Add a server or Skill")).child(self.note("Typing stays local. Searches send only the text below to the service you choose. Do not include credentials.", cx)).child(Input::new(&self.source));
-        if !cfg!(feature = "acceptance") {
-            body = body.child(
-                row()
-                    .child(button(
-                        "registry",
-                        "Search MCP Registry",
-                        cx,
-                        |view, window, cx| {
-                            let text = view.source.read(cx).value().trim().to_owned();
-                            if text.contains("://") || text.contains(['?', '#', '@', '/']) {
-                                view.error =
-                                    Some("Search the registry with a server name only.".into());
-                                cx.notify();
-                                return;
-                            }
-                            view.request(
-                                "Searching MCP Registry…",
-                                sources::search_server_registry(text),
-                                |view, results| view.results = Some(Results::Registry(results)),
-                                window,
-                                cx,
-                            );
-                        },
-                    ))
-                    .child(button(
-                        "github",
-                        "Find Skills on GitHub",
-                        cx,
-                        |view, window, cx| {
-                            let text = view.source.read(cx).value().trim().to_owned();
-                            view.request(
-                                "Reading GitHub repository…",
-                                sources::find_repository_skills(text),
-                                |view, results| view.results = Some(Results::Skills(results)),
-                                window,
-                                cx,
-                            );
-                        },
-                    )),
-            );
-        }
-        body = body
-            .child(
-                self.card(cx)
-                    .child(title("HTTPS server"))
-                    .child(self.note("Paste its address above and choose a local ID below.", cx))
-                    .child(
-                        row()
-                            .child(div().flex_1().child(Input::new(&self.name)))
-                            .child(button("manual", "Review address", cx, |view, _, cx| {
-                                let name = view.name.read(cx).value().trim().to_owned();
-                                let url = view.source.read(cx).value().trim().to_owned();
-                                view.setup_server(name, url, None, cx);
-                            })),
-                    ),
-            )
-            .child(
-                self.card(cx).child(
-                    row()
-                        .child(
-                            column()
-                                .flex_1()
-                                .child(title("Local Skill"))
-                                .child(self.note(
-                                    "Link a folder containing SKILL.md to the ByteBite library.",
-                                    cx,
-                                )),
-                        )
-                        .child(button("folder", "Choose folder", cx, Self::choose_folder)),
-                ),
-            );
-        match &self.results {
-            Some(Results::Registry(found)) => {
-                body = body.child(title(format!("{} servers · {} unsupported", found.servers.len(), found.unsupported))).child(self.note("The registry checked these publisher namespaces. ByteBite has not reviewed the servers.", cx));
-                let count = found.servers.len();
-                for (index, server) in self.on_page(count, found.servers.iter().enumerate()) {
-                    let url = server.url.clone();
-                    let id = server
-                        .name
-                        .chars()
-                        .take(40)
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                        .collect::<String>();
-                    body =
-                        body.child(
-                            self.card(cx)
-                                .child(title(server.name.clone()))
-                                .child(self.note(
-                                    format!("{} · {}", server.publisher, server.description),
-                                    cx,
-                                ))
-                                .child(self.note(url.clone(), cx))
-                                .child(button(
-                                    ("registry-item", index),
-                                    "Review",
-                                    cx,
-                                    move |view, _, cx| {
-                                        view.setup_server(id.clone(), url.clone(), None, cx);
-                                    },
-                                )),
-                        );
-                }
-                body = body.child(self.pager(count, cx));
-            }
-            Some(Results::Skills(found)) => {
-                body = body
-                    .child(title(format!(
-                        "{} Skills · {}",
-                        found.skills.len(),
-                        found.repository
-                    )))
-                    .child(self.note(found.commit.clone(), cx));
-                let count = found.skills.len();
-                for (index, skill) in self.on_page(count, found.skills.iter().enumerate()) {
-                    let review = Review {
-                        title: format!("Add {} to the library?", skill.name),
-                        note: format!(
-                            "{} · {}\n{}\nOnly add Skills from authors you trust. This downloads the files at the listed commit without running them or granting access.",
-                            found.repository, skill.path, found.commit
-                        ),
-                        operation: Operation::Download {
-                            repository: found.repository.clone(),
-                            commit: found.commit.clone(),
-                            path: skill.path.clone(),
-                        },
-                    };
-                    body = body.child(
-                        self.card(cx).child(
-                            row()
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .child(title(skill.name.clone()))
-                                        .child(self.note(skill.path.clone(), cx)),
-                                )
-                                .child(button(
-                                    ("skill", index),
-                                    "Review",
-                                    cx,
-                                    move |view, _, cx| view.prepare(review.clone(), cx),
-                                )),
-                        ),
-                    );
-                }
-                body = body.child(self.pager(count, cx));
-            }
-            _ => (),
-        }
-        body.child(self.ask(cx))
-    }
-
-    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,

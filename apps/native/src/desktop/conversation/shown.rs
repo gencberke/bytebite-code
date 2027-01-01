@@ -177,7 +177,10 @@ impl Shown {
         let document = self.drawn(row);
         if let Some(document) = document
             && field == ContentField::Text
-            && matches!(item.kind, ItemKind::AssistantMessage | ItemKind::Plan)
+            && matches!(
+                item.kind,
+                ItemKind::AssistantMessage | ItemKind::Plan | ItemKind::Reasoning
+            )
             && item.text.complete
         {
             return Effect::Reveal(document.clone());
@@ -197,6 +200,17 @@ impl Shown {
             .values()
             .map(|message| message.document.read(cx).text().len())
             .sum()
+    }
+
+    #[cfg(all(test, feature = "driver", target_os = "macos"))]
+    pub(super) fn documents(&self) -> Vec<gpui::EntityId> {
+        let mut ids: Vec<_> = self
+            .messages
+            .values()
+            .map(|m| m.document.entity_id())
+            .collect();
+        ids.sort();
+        ids
     }
 
     fn clear(&mut self) {
@@ -274,6 +288,11 @@ impl Conversation {
         // Returning draws the rows again.
         self.conversation.shown.borrow_mut().late = None;
         self.conversation.shown.borrow().settle(cx);
+    }
+
+    /// The next frame parses what it shows.
+    pub(in crate::desktop) fn forget_documents(&self) {
+        self.conversation.shown.borrow_mut().clear();
     }
 
     /// The parsed text of one message, or of one part of it, in this frame.
@@ -436,10 +455,7 @@ impl Desktop {
         let mut hidden = Vec::new();
         for (key, view) in &self.tabs {
             let tab = view.read(cx);
-            if tab.archive.is_some() {
-                // An archive tab draws its timeline, not its old documents.
-                tab.conversation.shown.borrow_mut().clear();
-            } else if !shown.contains(key) {
+            if !shown.contains(key) {
                 hidden.push(&tab.conversation.shown);
             }
         }
@@ -501,7 +517,7 @@ mod tests {
                         return div().into_any_element();
                     };
                     let palette = Palette::from_preferences(&Default::default(), false);
-                    message::owned(&id, &document, &text, true, palette, window, cx)
+                    message::owned(&id, &document, &text, true, None, palette, window, cx)
                 })
                 .size_full(),
             )
@@ -706,10 +722,9 @@ mod pace {
             shown.act(|this, _, cx| {
                 let active = this.state(cx).active;
                 this.tabs[&active].update(cx, |tab, cx| {
-                    for row in ["run", "item"] {
-                        let id = format!("{row}-{}-call", tab.key);
-                        tab.conversation.details.insert(id, true);
-                    }
+                    let id = format!("item-{}-call", tab.key);
+                    tab.conversation.details.insert(id, true);
+                    tab.conversation.runs.set("turn", 2..=2, Some(true));
                     cx.notify();
                 });
             });

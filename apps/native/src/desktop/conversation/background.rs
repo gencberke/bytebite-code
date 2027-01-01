@@ -14,6 +14,14 @@ pub(in crate::desktop) struct Address {
     task: String,
 }
 
+pub(super) fn kind_glyph(kind: BackgroundTaskKind) -> &'static str {
+    match kind {
+        BackgroundTaskKind::Command => "terminal",
+        BackgroundTaskKind::Agent => "robot",
+        _ => "tools",
+    }
+}
+
 impl Address {
     fn matches(&self, task: &BackgroundTask) -> bool {
         task.id == self.task
@@ -308,6 +316,26 @@ impl Conversation {
         );
     }
 
+    /// The tasks that outlived their Turn, which its folded work would hide.
+    /// A task that carries a child is the line of that child.
+    pub(super) fn kept_tasks(
+        &self,
+        h: &History,
+        turn: &str,
+        w: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<Stateful<Div>> {
+        let kept = h.tasks.headers().iter().filter(|task| {
+            task.turn_id.as_deref() == Some(turn)
+                && task.item_id.is_some()
+                && task.state.is_live()
+                && !settlement::child_task(h, task)
+        });
+        let rows: Vec<_> = kept.map(|task| self.background_row(task, w, cx)).collect();
+        let id = format!("kept-tasks-{}-{turn}", self.key);
+        (!rows.is_empty()).then(|| column().id(id).w_full().gap(px(12.)).children(rows))
+    }
+
     pub(super) fn background_row(
         &self,
         task: &BackgroundTask,
@@ -334,31 +362,33 @@ impl Conversation {
             && !pending
             && task.state.can_request_stop();
         let mut failed = false;
-        let mut counting = None;
-        let meta = match task.state {
+        let (word, time) = match task.state {
             Status::Ended {
-                reason, exit_code, ..
+                reason,
+                exit_code,
+                at_ms,
+                ..
             } => {
                 failed = reason == bytebite_code_contracts::BackgroundTaskEnd::Exited
                     && exit_code.is_some_and(|c| c != 0);
-                end(reason, exit_code)
+                let ran = duration(at_ms.saturating_sub(task.started_at_ms) / 1000);
+                (end(reason, exit_code), Some(div().child(ran)))
             }
-            Status::Stopping { timed_out: true } => "stop not confirmed".into(),
-            Status::Stopping { .. } => "stopping".into(),
-            Status::Running if pending => "stopping".into(),
+            Status::Stopping { timed_out: true } => ("stop not confirmed".into(), None),
+            Status::Stopping { .. } => ("stopping".into(), None),
+            Status::Running if pending => ("stopping".into(), None),
+            // Its seconds change without drawing the transcript around it.
             Status::Running => {
-                // Its seconds change without drawing the transcript around it.
-                counting = Some(line::counted(
+                let clock = line::counted(
                     format!("background-clock-{key}-{}", task.id),
                     String::new(),
                     task.started_at_ms as f64,
                     line::Room::Left,
-                    p.muted,
+                    faint(p),
                     w,
                     cx,
-                ));
-                let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-                duration(now.saturating_sub(task.started_at_ms) / 1000)
+                );
+                ("running".to_owned(), Some(clock))
             }
         };
         let verb = if task.state.is_live() {
@@ -367,60 +397,63 @@ impl Conversation {
             "Ran"
         };
         let glyph = if task.state.is_live() {
-            "record"
-        } else if task.kind == BackgroundTaskKind::Command {
-            "square-terminal"
+            mark("record", 16., p.muted)
         } else {
-            "wrench"
+            fold_row::lit(mark(kind_glyph(task.kind), 14., faint(p)), p)
         };
         let command = task.label.clone();
         let label = task.short_label.as_ref().unwrap_or(&task.label);
-        let button = action(
+        let meta = row()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .child(
+                fold_row::lit(div().child(word.clone()), p)
+                    .when(failed, |s| s.text_color(p.danger)),
+            )
+            .children(time)
+            .when(can_stop, |s| {
+                s.group_hover("task-activity", |s| s.opacity(0.))
+            });
+        let button = fold_row::bare(
             fold.clone(),
-            format!("{verb} {command}, {meta}"),
+            format!("{verb} {command}, {word}"),
+            open,
             p,
             cx,
-            move |this, _, cx| {
-                this.toggle_row(&fold, cx);
-            },
+            move |this, cx| this.toggle_row(&fold, cx),
         )
-        .aria_expanded(open)
         .w_full()
-        .gap(px(6.))
-        .px(px(6.))
-        .text_color(p.muted)
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(command.clone()).build(w, cx))
-        .child(mark(glyph, 14., p.muted))
-        .child(verb)
+        .tooltip(move |w, cx| {
+            bytebite_code_native::tooltip::Tooltip::new(command.clone()).build(w, cx)
+        })
         .child(
-            fill()
-                .truncate()
-                .text_color(p.foreground)
-                .child(label.clone()),
+            row()
+                .flex_1()
+                .gap(px(4.))
+                .child(
+                    row()
+                        .w(px(16.))
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(glyph),
+                )
+                .child(
+                    row()
+                        .flex_1()
+                        .gap(px(8.))
+                        .child(fold_row::lit(div().flex_shrink_0().child(verb), p))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(fold_row::reading(p))
+                                .child(label.clone()),
+                        ),
+                ),
         )
-        .child(
-            div()
-                .text_size(px((p.ui_size - 2.).max(10.)))
-                .text_color(p.muted)
-                .map(|label| match counting {
-                    Some(line) => label.child(line),
-                    None => label.child(meta),
-                })
-                .flex_shrink_0()
-                .when(failed, |s| s.text_color(p.danger))
-                .when(can_stop, |s| {
-                    s.group_hover("task-activity", |s| s.opacity(0.))
-                }),
-        )
-        .child(mark(
-            if open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            },
-            14.,
-            p.muted,
-        ));
+        .child(meta)
+        .child(fold_row::chevron(open, p));
         let mut line = row()
             .w_full()
             .relative()
@@ -454,7 +487,8 @@ impl Conversation {
         }
         let block = column().w_full().child(line);
         if open {
-            block.child(output::details(self, key, session, task, w, cx))
+            let details = output::details(self, key, session, task, w, cx);
+            block.child(fold_row::opened().pt(px(4.)).child(details))
         } else {
             block
         }

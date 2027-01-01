@@ -257,7 +257,7 @@ impl Preferences {
                 .small()
                 .ghost()
                 .size(px(28.))
-                .icon(IconName::RotateCw)
+                .icon(crate::preferences::dialog::glyph("arrow-rotate-cw"))
                 .accessibility_label(if limits {
                     "Refresh usage limits"
                 } else {
@@ -436,7 +436,7 @@ impl Preferences {
         let estimate = self.note(report.label, cx).id("usage-estimate").when(
             metric == Metric::Cost && coverage.is_some(),
             |label| label.tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(concat!(
+                crate::tooltip::Tooltip::new(concat!(
                     "Uses provider-reported costs when available and standard API rates otherwise. ",
                     "Plan limits and subscription charges are separate."
                 )).build(window, cx)

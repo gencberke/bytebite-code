@@ -221,6 +221,23 @@ impl Account {
                 "Your account is ready",
                 "Keep your recovery code somewhere safe.",
             )
+        } else if self.signed_in() && self.stage == Some(Stage::Name) {
+            (
+                "Name this computer",
+                "Your other devices will show it by this name.",
+            )
+        } else if self.signed_in() && self.stage == Some(Stage::Add) {
+            if self.status.as_ref().is_some_and(setup::allowed) {
+                (
+                    "Add your phone",
+                    "Follow your sessions from anywhere. You can also add devices later.",
+                )
+            } else {
+                (
+                    "Remote access is off",
+                    "You can allow connections later in Settings → Remote access.",
+                )
+            }
         } else if self.signed_in() {
             (
                 "Your account is connected",
@@ -1116,8 +1133,10 @@ impl Preferences {
         if matches!(target, SignOutTarget::Blocked { .. }) {
             return page.child(self.sign_out_card(status, target, cx));
         }
-        if !self.onboarding
-            && status.client.client_id.is_some()
+        if self.onboarding {
+            return page.child(self.step_card(status, a.stage, cx));
+        }
+        if status.client.client_id.is_some()
             && let Some(stage) = a.stage
         {
             page = page.child(self.setup(status, stage, cx));
@@ -1149,7 +1168,6 @@ impl Preferences {
                     "Allow connections to this computer",
                     allowed,
                 )
-                .small()
                 .disabled(a.busy() && (!allowed || a.busy == Some(Busy::Disabling)))
                 .on_change(cx.listener(move |this, _, _, cx| {
                     this.run_remote(Request::Incoming(change.clone()), cx)

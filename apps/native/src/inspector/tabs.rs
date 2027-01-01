@@ -1,6 +1,7 @@
 //! Keep navigation separate from loaded content. A background file keeps its
 //! viewport and presentation choices, never the text, bitmap or player.
 mod overview;
+pub use overview::ChangeSummary;
 pub(crate) mod saved;
 pub(super) mod strip;
 use super::*;
@@ -106,6 +107,7 @@ struct Deck {
     summary: Option<String>,
     /// Changed files for the tab, and whether the list was cut.
     changed: Option<(usize, bool)>,
+    lines: Option<(u64, u64)>,
     tree: files::TreeAnchor,
 }
 
@@ -121,6 +123,7 @@ impl Default for Deck {
             changed_paths: Vec::new(),
             summary: None,
             changed: None,
+            lines: None,
             tree: Default::default(),
         }
     }
@@ -220,6 +223,7 @@ impl Deck {
         self.tree = Default::default();
         self.summary = None;
         self.changed = None;
+        self.lines = None;
         self.changed_paths.clear();
         self.limited = false;
         if !self.order.contains(&self.current) {
@@ -334,7 +338,6 @@ pub(super) fn clear_body(screen: &mut Screen) {
     let page = &mut screen.page;
     *page = Page {
         preview_markdown: page.preview_markdown,
-        zoom: page.zoom,
         ..Default::default()
     };
 }
@@ -654,6 +657,7 @@ impl Inspector {
         let listing = &page.changes;
         deck.summary = Some(page.title.clone());
         deck.changed = Some((listing.count(), listing.truncated));
+        deck.lines = listing.totals();
         deck.changed_paths = listing
             .files
             .iter()

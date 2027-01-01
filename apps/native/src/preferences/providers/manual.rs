@@ -13,8 +13,12 @@ struct Manual {
 }
 
 impl Preferences {
-    fn manual(&self, check: &ProviderCheck, profile: Option<&ProviderProfile>) -> Option<Manual> {
-        let setup = self.in_setup(&check.provider_instance);
+    fn manual(
+        &self,
+        check: &ProviderCheck,
+        profile: Option<&ProviderProfile>,
+        setup: bool,
+    ) -> Option<Manual> {
         if !(setup || (self.onboarding && self.step == onboarding::Step::Agents))
             || (setup && profile.is_some_and(|p| p.executable_path.is_some()))
             || !idle(check)
@@ -88,13 +92,13 @@ impl Preferences {
         check: &ProviderCheck,
         profile: Option<&ProviderProfile>,
         name: &str,
+        setup: bool,
         cx: &Context<Self>,
     ) -> (Option<Button>, Option<Div>) {
-        let Some(manual) = self.manual(check, profile) else {
+        let Some(manual) = self.manual(check, profile, setup) else {
             return (None, None);
         };
         let instance = &check.provider_instance;
-        let setup = self.in_setup(instance);
         let automatic = !setup && installable(profile);
         let current = {
             let id = instance.clone();
@@ -111,7 +115,7 @@ impl Preferences {
                         .checks
                         .iter()
                         .find(|c| c.provider_instance == id && c.provider == provider)
-                        .and_then(|c| this.manual(c, profile))
+                        .and_then(|c| this.manual(c, profile, setup))
                         .as_ref()
                         == Some(&expected)
             }
@@ -121,7 +125,7 @@ impl Preferences {
             let label = if automatic {
                 format!("Open the {name} install guide")
             } else {
-                "Install ↗".to_owned()
+                "Install guide".to_owned()
             };
             button(
                 format!("setup-guide-{instance}"),
@@ -133,6 +137,7 @@ impl Preferences {
                     }
                 },
             )
+            .icon(crate::preferences::dialog::glyph("external-link"))
             .xsmall()
             .ghost()
             .disabled(self.setup_read_only || cfg!(feature = "acceptance"))
@@ -161,5 +166,68 @@ impl Preferences {
             return (inline, None);
         }
         (inline, Some(details))
+    }
+
+    /// Long search paths and the optional npm command of a missing or
+    /// signed-out provider, closed until asked for.
+    pub(super) fn setup_details(
+        &self,
+        check: &ProviderCheck,
+        profile: Option<&ProviderProfile>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if check.checking || check.sign_in.as_ref().is_some_and(|s| s.running) {
+            return None;
+        }
+        let missing = match check.failure {
+            Some(Failure::Missing) => true,
+            Some(Failure::SignedOut) => false,
+            _ => return None,
+        };
+        let command = match check.provider.as_str() {
+            _ if !missing || profile.is_some_and(|p| p.executable_path.is_some()) => None,
+            "Codex" => Some("npm install -g @openai/codex"),
+            "Claude" => Some("npm install -g @anthropic-ai/claude-code"),
+            _ => None,
+        };
+        let reason = check
+            .install
+            .as_ref()
+            .and_then(|install| install.error.clone())
+            .or_else(|| check.error.clone());
+        if command.is_none() && reason.is_none() {
+            return None;
+        }
+        let instance = check.provider_instance.clone();
+        let name = provider_name(&check.provider).to_owned();
+        let label = if command.is_some() {
+            "Install command and details"
+        } else {
+            "Check details"
+        };
+        Some(self.disclosure(
+            format!("details-{instance}"),
+            label,
+            || {
+                column()
+                    .w_full()
+                    .gap_2()
+                    .children(command.map(|command| {
+                        column()
+                            .gap_1()
+                            .child("If you use npm, run this in a terminal.")
+                            .child(self.command_to_copy(
+                                format!("setup-copy-{instance}"),
+                                command.into(),
+                                format!("Copy the {name} install command"),
+                                |this| this.visible && this.page == Page::Providers,
+                                cx,
+                            ))
+                    }))
+                    .children(reason.map(|reason| div().child(reason)))
+                    .into_any_element()
+            },
+            cx,
+        ))
     }
 }

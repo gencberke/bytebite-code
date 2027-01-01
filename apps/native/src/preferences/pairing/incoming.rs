@@ -122,7 +122,6 @@ impl Preferences {
             let manage_displayed = displayed.clone();
             let toggle = self
                 .switch(format!("{id}-manage"), MANAGE_SESSIONS, displayed.manage)
-                .small()
                 .disabled(busy)
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     if !busy

@@ -209,10 +209,13 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
             {
                 return None;
             }
-            let saved = if target.queued {
-                engine.read_queued_attachment(&target.session, &target.item, &file.id)
-            } else {
-                engine.read_message_attachment(&target.session, &target.item, &file.id)
+            let session = target.session.as_str();
+            let saved = match target.place {
+                Place::Message => engine.read_message_attachment(session, &target.item, &file.id),
+                Place::Queue => engine.read_queued_attachment(session, &target.item, &file.id),
+                Place::Draft => {
+                    engine.read_draft_attachment((!session.is_empty()).then_some(session), &file.id)
+                }
             }
             .ok()?;
             (file, saved)

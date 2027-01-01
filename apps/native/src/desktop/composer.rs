@@ -2,10 +2,11 @@
 use super::conversation::{Event, ViewCx};
 use super::delivery::Mode;
 use super::*;
-use bytebite_code_contracts::{InteractionMode, WorkspaceChoice};
+use bytebite_code_contracts::{InteractionMode, StorageFault, WorkspaceChoice};
+use bytebite_code_native::tooltip::Tooltip;
 use gpui_component::{
     Sizable as _,
-    input::{Enter, IndentInline, MoveDown, MoveUp},
+    input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline},
 };
 
 impl Conversation {
@@ -48,6 +49,124 @@ impl Conversation {
             || self.editing_queue()
     }
 
+    /// Why typing is pointless here, which the field says in place of its hint.
+    fn read_only_reason(&self, cx: &App) -> Option<String> {
+        let model = self.services.model.read(cx);
+        if model.storage_unavailable() {
+            let fault = model.snapshot.storage.as_ref().and_then(|s| s.fault);
+            return Some(
+                if fault == Some(StorageFault::WriteFailed) {
+                    "Saving stopped. Restart ByteBite Code to send"
+                } else {
+                    "History is unavailable"
+                }
+                .into(),
+            );
+        }
+        self.continuation_block(cx).map(str::to_owned)
+    }
+
+    /// Why no message can leave, in the main conversation or a Side chat.
+    pub(super) fn refusal(&self, cx: &App) -> Option<String> {
+        if !self.services.submissions.read(cx).online {
+            return Some("Connecting to the engine…".into());
+        }
+        self.read_only_reason(cx)
+    }
+
+    /// Why Send waits, whatever the draft holds.
+    fn send_reason(&self, cx: &App) -> Option<String> {
+        if let Some(reason) = self.refusal(cx) {
+            return Some(reason);
+        }
+        if self.sending.is_some() {
+            return None;
+        }
+        if self.opening.is_some() || self.session.is_some() && self.history.is_none() {
+            return Some("Loading session…".into());
+        }
+        self.send_block(cx)
+    }
+
+    /// An Enter that could not send says why beside the draft. Sending itself
+    /// decides on its own and keeps the draft either way.
+    fn hold_reason(&mut self, cx: &mut ViewCx) {
+        let waits = self.has_message()
+            && !self.composer_read_only(cx)
+            && self.sending.is_none()
+            && !self.input.read(cx).is_composing();
+        let refused = !self.services.submissions.read(cx).online
+            || self.send_block(cx).is_some() && self.failed_change(cx).is_none();
+        let reason = (waits && refused).then(|| self.send_reason(cx)).flatten();
+        if self.enter_reason().replace(reason.clone()) != reason {
+            self.changed(cx);
+        }
+    }
+
+    /// The line above the draft.
+    pub(super) fn shown_reason(&self, cx: &App) -> Option<String> {
+        if self
+            .active_turn()
+            .is_some_and(|turn| self.controls.armed.as_ref() == Some(&turn.id))
+        {
+            return Some("Press Esc again to stop".into());
+        }
+        if let Some(reason) = self.read_only_reason(cx) {
+            // The empty field of an open Session already says it.
+            return (self.has_message() || self.session.is_none()).then_some(reason);
+        }
+        // A reason that ended does not come back with the next one like it.
+        let mut held = self.enter_reason().borrow_mut();
+        if held.is_some() && (!self.has_message() || *held != self.send_reason(cx)) {
+            *held = None;
+        }
+        held.clone()
+    }
+
+    /// Backspace at the very start takes the last Skill.
+    fn take_last_skill(&mut self, cx: &mut ViewCx) -> bool {
+        let input = self.input.read(cx);
+        if self.draft.skills.is_empty()
+            || self.composer_read_only(cx)
+            || self.sending.is_some()
+            || input.is_composing()
+            || input.selected_range() != (0..0)
+        {
+            return false;
+        }
+        self.draft.skills.pop();
+        self.persist(cx);
+        self.changed(cx);
+        true
+    }
+
+    /// Four spaces at the caret, or before each selected line. The field that
+    /// grows with its text has no indent of its own.
+    fn indent_draft(&self, window: &mut Window, cx: &mut ViewCx) {
+        const INDENT: &str = "    ";
+        self.input.update(cx, |input, cx| {
+            let range = input.selected_range();
+            if range.is_empty() {
+                input.replace(INDENT, window, cx);
+                return;
+            }
+            let text = input.value();
+            let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+            let selected = &text[line..range.end];
+            // An end at column zero belongs to the line before it.
+            let (body, end) = match selected.strip_suffix('\n') {
+                Some(body) => (body, "\n"),
+                None => (selected, ""),
+            };
+            let body = body.replace('\n', &format!("\n{INDENT}"));
+            let indented = format!("{INDENT}{body}{end}");
+            let after = range.start + INDENT.len()..line + indented.len();
+            input.set_selected_range(line..range.end, cx);
+            input.replace(indented, window, cx);
+            input.set_selected_range(after, cx);
+        });
+    }
+
     pub(super) fn can_change_context(&self, cx: &App) -> bool {
         self.editor.loaded()
             && (!self.uncertain
@@ -78,10 +197,20 @@ impl Conversation {
     }
 
     pub(super) fn sync_composer_hint(&self, window: &mut Window, cx: &mut App) {
-        if self.is_side(cx) || self.archive.is_some() {
+        if self.archive.is_some() {
             return;
         }
-        let hint = if self.active_turn().is_none() {
+        let side = self.is_side(cx);
+        let reason = self.read_only_reason(cx).filter(|_| !side);
+        let hint = if side {
+            if self.draft.comments.is_empty() {
+                "Ask a follow-up"
+            } else {
+                "Ask about this quote"
+            }
+        } else if let Some(reason) = &reason {
+            reason.as_str()
+        } else if self.active_turn().is_none() {
             "Message ByteBite Code"
         } else if self.stopping_turn(cx).is_some() {
             "Queue a message, then choose Resume"
@@ -92,6 +221,7 @@ impl Conversation {
         };
         // set_placeholder notifies the view. Only a transition needs an update.
         if self.input.read(cx).presentation().placeholder().as_str() != hint {
+            let hint = hint.to_owned();
             self.input
                 .clone()
                 .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
@@ -101,18 +231,44 @@ impl Conversation {
 
 fn composer_surface(cx: &App) -> Hsla {
     let p = Palette::current(cx);
-    p.background
-        .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }))
+    if p.dark {
+        p.background.blend(p.foreground.opacity(0.04))
+    } else {
+        p.background
+    }
 }
 
+/// A pane with a light rim and sheen along its top and a darker rim at its foot.
 pub(super) fn composer_frame(cx: &App) -> Div {
+    let p = Palette::current(cx);
+    let (sheen, rim, shade, edge) = if p.dark {
+        (0.035, 0.1, 0.3, 0.09)
+    } else {
+        (0.55, 0.9, 0.03, 0.11)
+    };
+    let inset = |y: f32, color: Hsla| gpui::BoxShadow::new(px(0.), px(y), color).inset();
+    let pane = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(22.))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(white().opacity(sheen), 0.),
+            gpui::linear_color_stop(white().opacity(0.), 0.45),
+        ))
+        .shadow(vec![
+            inset(1., white().opacity(rim)),
+            inset(-1., black().opacity(shade)),
+        ]);
     column()
+        .relative()
         .w_full()
         .rounded(px(23.))
         .bg(composer_surface(cx).opacity(cx.global::<Appearance>().composer_opacity))
         .border_1()
-        .border_color(Palette::current(cx).border)
+        .border_color(p.foreground.opacity(edge))
         .p(px(8.))
+        .child(pane)
 }
 
 /// The room a message field takes in the composer. The small editor supplies
@@ -141,15 +297,96 @@ pub(super) fn field_text(input: &Entity<TextareaState>, p: Palette, cx: &App) ->
         .line_height(px(reading * 1.4))
 }
 
+/// What a draft carries stands above its text, which keeps its own place.
+pub(super) fn above_field(rows: Vec<AnyElement>) -> Option<Div> {
+    (!rows.is_empty()).then(|| {
+        column()
+            .w_full()
+            .flex_none()
+            .pt(px(4.))
+            .mb(px(-4.))
+            .children(rows)
+    })
+}
+
+/// One part of the draft, such as a Skill or a quote.
+pub(super) fn pill(p: Palette) -> Div {
+    row()
+        .max_w_full()
+        .min_w_0()
+        .rounded(px(8.))
+        .bg(p.hover)
+        .text_size(px((p.ui_size - 2.).max(10.)))
+        .line_height(relative(4. / 3.))
+}
+
+/// The cross that takes a part out of the draft. The caret stays where it is.
+pub(super) fn pill_cross<V: 'static>(
+    name: String,
+    label: impl Into<SharedString>,
+    tip: &'static str,
+    p: Palette,
+    cx: &Context<V>,
+    act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    action(name, label, p, cx, act)
+        .size(px(20.))
+        .rounded(px(4.))
+        .justify_center()
+        .child(mark("x", 12., p.muted))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+}
+
+/// The shadow of the card in use. Every frame of the scene behind a new
+/// session draws it again, so only what the card leaves visible is drawn.
+pub(super) fn lifted(in_use: bool, card: Div, p: Palette, cx: &App) -> Div {
+    let card = card.when(in_use, |frame| frame.border_color(p.ring.opacity(0.7)));
+    // Glass would show the shadow's part below the card's round corners.
+    if !in_use || cx.global::<Appearance>().composer_opacity < 1. {
+        return card;
+    }
+    let shadow = canvas(
+        |_, _, _| (),
+        move |card, _, window, _| {
+            let shadows = p.lifted_shadow();
+            // Farther out the cast shadow changes no color by half a step.
+            let all = Bounds::new(card.origin + point(px(0.), px(12.)), card.size).dilate(px(27.));
+            // Lies within the round corners, whose radius is 23.
+            let hidden = card.dilate(px(-8.));
+            let sides = [
+                Bounds::from_corners(all.origin, point(all.right(), hidden.top())),
+                Bounds::from_corners(point(all.left(), hidden.bottom()), all.bottom_right()),
+                Bounds::from_corners(
+                    point(all.left(), hidden.top()),
+                    point(hidden.left(), hidden.bottom()),
+                ),
+                Bounds::from_corners(
+                    point(hidden.right(), hidden.top()),
+                    point(all.right(), hidden.bottom()),
+                ),
+            ];
+            for bounds in sides {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    window.paint_drop_shadows(card, px(23.).into(), &shadows)
+                });
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    div().relative().w_full().child(shadow).child(card)
+}
+
 /// The one filled control at the end of the composer.
-pub(super) fn round_button(
+pub(super) fn round_button<V: 'static>(
     name: String,
     label: &'static str,
     glyph: &'static str,
     ready: bool,
     p: Palette,
-    cx: &ViewCx,
-    act: impl Fn(&mut Conversation, &mut Window, &mut ViewCx) + 'static,
+    cx: &Context<V>,
+    act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let ink = if ready {
         p.accent_text
@@ -209,91 +446,103 @@ impl Conversation {
         })
     }
 
-    /// `queue` is the tray that the message frame partly covers.
-    pub(super) fn composer(&self, narrow: bool, queue: Option<AnyElement>, cx: &ViewCx) -> Div {
+    /// `tray` holds the requests and the queue. The message frame partly covers it.
+    pub(super) fn composer(&self, narrow: bool, tray: Option<AnyElement>, cx: &ViewCx) -> Div {
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
         // Each looks its Session and delivery journal up. One answer serves a frame.
         let read_only = self.composer_read_only(cx);
         let keys = self.delivery_keys(cx);
-        let mut body = composer_frame(cx)
-            .when(self.in_use, |frame| frame.border_color(p.ring.opacity(0.7)))
-            .children(self.editor_notice(cx));
+        let mut body = composer_frame(cx).children(self.editor_notice(cx));
+        let reason = self.shown_reason(cx).map(|reason| {
+            caption(reason.clone(), p)
+                .id(format!("composer-reason-{}", self.key))
+                .role(Role::Status)
+                .aria_label(reason)
+                .px(px(8.))
+                .py(px(4.))
+                .into_any_element()
+        });
         // A queued message takes the frame. The Session's draft waits out of
         // it with its files, and the edit's own field owns Enter.
         let editing = self.queue_edit_fields(cx);
         let edits = editing.is_some();
         body = match editing {
-            Some(fields) => body.child(fields),
-            None => body
-                .children(self.draft_tray(p, cx))
-                .child(self.message_field(read_only, p, cx)),
+            Some(fields) => body.children(reason).child(fields),
+            None => {
+                let rows = [
+                    self.draft_files_row(p, cx),
+                    self.intake_feedback(p, cx),
+                    reason,
+                    self.review_row(cx),
+                    self.skill_row(read_only, p, cx),
+                    self.reference_row(read_only, p, cx),
+                ];
+                body.children(above_field(rows.into_iter().flatten().collect()))
+                    .child(self.message_field(read_only, p, cx))
+            }
         };
         let mut tools = self.message_settings(narrow, read_only, p, cx);
         if let Some(turn) = self.active_turn() {
-            if self.controls.armed.as_ref() == Some(&turn.id) {
-                tools = tools.child(caption("Esc again to stop", p));
-            }
             tools = tools.child(self.stop_button(turn, &keys, read_only, p, cx));
         } else if edits {
             tools = tools.children(self.save_edit_button(cx));
         } else {
             tools = tools.child(self.send_button(&keys, read_only, p, cx));
         }
-        let outer = self.delivery_status(&keys, p, cx).children(queue);
+        let outer = self.delivery_status(&keys, p, cx).children(tray);
+        let card = div()
+            .relative()
+            .w_full()
+            .child(lifted(self.in_use, body.child(tools), p, cx))
+            .children(self.suggestion_menu(p, cx));
         if edits {
-            return outer.child(self.lifted(body.child(tools), p, cx));
+            return outer.child(card);
         }
-        if self.controls.dropping {
-            body = body.border_color(p.accent).child(
-                caption("Drop files to attach", p)
-                    .text_color(p.accent)
-                    .px(px(8.)),
-            );
-        }
-        let card = self.lifted(body.child(tools), p, cx);
+        let card = card.when(self.controls.dropping, |card| {
+            card.child(
+                row()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .gap(px(8.))
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(p.ring)
+                    .bg(p.background.opacity(0.95))
+                    .text_size(px(p.ui_size))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(mark("file-upload", 16., p.foreground))
+                    .child("Drop files to attach"),
+            )
+        });
         self.reference_target(outer.child(card), cx)
     }
 
-    /// The shadow of the card in use. Every frame of the scene behind a new
-    /// session draws it again, so only what the card leaves visible is drawn.
-    fn lifted(&self, card: Div, p: Palette, cx: &App) -> Div {
-        // Glass would show the shadow's part below the card's round corners.
-        if !self.in_use || cx.global::<Appearance>().composer_opacity < 1. {
-            return card;
+    /// The `/` and `@` menu floats over the conversation, from the card up.
+    fn suggestion_menu(&self, p: Palette, cx: &ViewCx) -> Option<Div> {
+        let state = self.state(cx);
+        if state.active != self.key || state.covered() || !self.suggestions.read(cx).is_open() {
+            return None;
         }
-        let shadow = canvas(
-            |_, _, _| (),
-            move |card, _, window, _| {
-                let shadows = p.lifted_shadow();
-                // Farther out the cast shadow changes no color by half a step.
-                let all =
-                    Bounds::new(card.origin + point(px(0.), px(12.)), card.size).dilate(px(27.));
-                // Lies within the round corners, whose radius is 23.
-                let hidden = card.dilate(px(-8.));
-                let sides = [
-                    Bounds::from_corners(all.origin, point(all.right(), hidden.top())),
-                    Bounds::from_corners(point(all.left(), hidden.bottom()), all.bottom_right()),
-                    Bounds::from_corners(
-                        point(all.left(), hidden.top()),
-                        point(hidden.left(), hidden.bottom()),
-                    ),
-                    Bounds::from_corners(
-                        point(hidden.right(), hidden.top()),
-                        point(all.right(), hidden.bottom()),
-                    ),
-                ];
-                for bounds in sides {
-                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                        window.paint_drop_shadows(card, px(23.).into(), &shadows)
-                    });
-                }
-            },
+        let menu = div().w_full().child(self.suggestions.clone());
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(relative(1.))
+                .pb(px(8.))
+                .child(bytebite_code_native::motion::floating(
+                    format!("composer-menu-{}", self.key),
+                    menu,
+                    false,
+                    p.motion,
+                    cx,
+                )),
         )
-        .absolute()
-        .inset_0();
-        div().relative().w_full().child(shadow).child(card)
     }
 
     fn has_message(&self) -> bool {
@@ -304,19 +553,56 @@ impl Conversation {
             || !self.draft.skills.is_empty()
     }
 
-    fn send_block(&self, cx: &App) -> Option<&'static str> {
+    fn send_block(&self, cx: &App) -> Option<String> {
+        self.change_block(cx)
+            .map(str::to_owned)
+            .or_else(|| self.setup_block(cx))
+    }
+
+    fn change_block(&self, cx: &App) -> Option<&'static str> {
         let submissions = self.services.submissions.read(cx);
         submissions.configuration.blocked(self.session.as_deref())
     }
 
-    fn draft_tray(&self, p: Palette, cx: &ViewCx) -> Option<Stateful<Div>> {
-        let key = self.key;
-        if self.draft.comments.is_empty()
-            && self.draft.attachment_ids.is_empty()
-            && self.draft.skills.is_empty()
+    /// The engine refuses a first message until its provider is checked. The
+    /// draft waits here instead, as that refusal would outlive its cause.
+    pub(super) fn setup_block(&self, cx: &App) -> Option<String> {
+        if self.session.is_some()
+            || self.uncertain
+            || self.pending_branch.is_some()
+            || self.is_side(cx)
         {
             return None;
         }
+        let model = self.services.model.read(cx);
+        let draft = model.snapshot.draft.as_ref()?;
+        let required = model
+            .check(&draft.provider_instance)
+            .is_some_and(|check| check.check_required);
+        let ready = !draft.checking
+            && draft.error.is_none()
+            && draft.availability.is_some()
+            && draft.selection.is_some();
+        (required && !ready).then(|| {
+            let provider = provider_label(&draft.provider);
+            format!("Complete {provider} setup before sending")
+        })
+    }
+
+    /// A change that failed needs the user. One that runs ends by itself and
+    /// speaks only where a send waits for it.
+    fn failed_change(&self, cx: &App) -> Option<&'static str> {
+        self.change_block(cx)
+            .filter(|reason| !reason.ends_with('…'))
+    }
+
+    fn draft_files_row(&self, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
+        let key = self.key;
+        let preparing = self.intake.names();
+        if self.draft.attachment_ids.is_empty() && preparing.is_empty() {
+            return None;
+        }
+        // The crosses stand out of their tiles, and the row cuts at its edge.
         let mut tray = row()
             .id(format!("draft-tray-{key}-{}", self.generation))
             .w_full()
@@ -324,8 +610,10 @@ impl Conversation {
             .overflow_y_scroll()
             .flex_wrap()
             .gap(px(8.))
-            .py(px(6.))
-            .px(px(4.));
+            .px(px(8.))
+            .mt(px(-2.))
+            .pt(px(8.))
+            .pb(px(4.));
         for (index, file) in self.draft.attachment_ids.iter().enumerate() {
             let label = self
                 .draft_files
@@ -333,6 +621,7 @@ impl Conversation {
                 .map(|entry| entry.name.clone())
                 .unwrap_or_else(|| format!("Attachment {}", index + 1));
             let file = file.clone();
+            let inspect = file.clone();
             let remove = format!("Remove {label}");
             let tile = self.draft_tile(&file, label.clone(), index + 1, p, cx);
             tray = tray.child(
@@ -341,61 +630,101 @@ impl Conversation {
                     .flex_none()
                     .child(
                         tile.id(format!("draft-file-{key}-{file}"))
-                            .aria_label(label.clone())
-                            .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
-                            }),
+                            .role(Role::Button)
+                            .aria_label(format!("Inspect {label}"))
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .group("draft-file")
+                            .relative()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(px(8.))
+                                    .group_hover("draft-file", move |wash| wash.bg(p.hover)),
+                            )
+                            .focus_visible(move |tile| tile.shadow(p.focus_halo()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.inspect_draft_file(&inspect, cx)
+                            }))
+                            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx)),
                     )
                     .child(
                         div()
                             .absolute()
-                            .top(px(-5.))
-                            .right(px(-4.))
-                            .size(px(20.))
+                            .top(px(-8.))
+                            .right(px(-8.))
                             .rounded_full()
+                            .border_1()
+                            .border_color(p.border)
                             .bg(p.popover)
                             .child(
-                                icon(
+                                pill_cross(
                                     format!("detach-{file}"),
                                     remove,
-                                    "x",
+                                    "Remove",
                                     p,
                                     cx,
                                     move |this, w, cx| this.detach_file(&file, w, cx),
                                 )
-                                .size(px(20.))
+                                .size(px(18.))
                                 .rounded_full(),
                             ),
                     ),
             );
         }
-        if !self.draft.comments.is_empty() {
-            tray = tray.children(self.review_controls(cx));
+        let first = self.draft.attachment_ids.len() + 1;
+        for (index, name) in preparing.iter().enumerate() {
+            tray = tray.child(Self::preparing_tile(name, first + index, p, cx));
         }
-        for (index, skill) in self.draft.skills.iter().enumerate() {
-            tray = tray.child(
-                row()
-                    .pl(px(8.))
-                    .rounded(px(8.))
-                    .bg(p.code)
-                    .child(caption(skill.name.clone(), p))
-                    .child(icon(
+        Some(tray.into_any_element())
+    }
+
+    fn skill_row(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
+        if self.draft.skills.is_empty() {
+            return None;
+        }
+        let key = self.key;
+        let fixed = read_only || self.sending.is_some();
+        let skills = self.draft.skills.iter().enumerate().map(|(index, skill)| {
+            let expected = skill.clone();
+            pill(p)
+                .h(px(24.))
+                .gap(px(4.))
+                .pl(px(6.))
+                .pr(px(if fixed { 6. } else { 2. }))
+                .child(mark("tools-skills", 12., p.muted))
+                .child(div().min_w_0().truncate().child(skill.name.clone()))
+                .when(!fixed, |pill| {
+                    pill.child(pill_cross(
                         format!("remove-skill-{key}-{index}"),
-                        "Remove skill",
-                        "x",
+                        format!("Remove {}", skill.name),
+                        "Remove",
                         p,
                         cx,
                         move |this, _, cx| {
-                            if index < this.draft.skills.len() {
+                            if this.draft.skills.get(index) == Some(&expected) {
                                 this.draft.skills.remove(index);
                                 this.persist(cx);
                                 this.changed(cx);
                             }
                         },
-                    )),
-            );
-        }
-        Some(tray)
+                    ))
+                })
+        });
+        Some(
+            row()
+                .id(format!("draft-skills-{key}"))
+                .role(Role::List)
+                .aria_label("Skills")
+                .flex_wrap()
+                .gap(px(6.))
+                .px(px(8.))
+                .pt(px(6.))
+                .children(skills)
+                .into_any_element(),
+        )
     }
 
     fn message_field(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Div {
@@ -412,7 +741,15 @@ impl Conversation {
                     .children(acceptance::render::editor(self, cx));
                 body
             })
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.accept_enter()))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.accept_enter();
+                *this.tab_leaves() = false;
+            }))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                if !matches!(event.keystroke.key.as_str(), "escape" | "tab") {
+                    *this.tab_leaves() = false;
+                }
+            }))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
                 if event.keystroke.key == "enter" {
                     this.enter_released();
@@ -420,6 +757,7 @@ impl Conversation {
             }))
             // Bound input actions run before the raw keyboard listener.
             .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
+                *this.tab_leaves() = false;
                 if this.suggestions.read(cx).is_open() {
                     this.suggestion_key("up", w, cx);
                 } else if this.recall(conversation::Recall::Up, w, cx) {
@@ -429,13 +767,40 @@ impl Conversation {
             .capture_action(cx.listener(move |this, _: &MoveDown, w, cx| {
                 this.suggestion_key("down", w, cx);
             }))
+            // Tab indents. Escape and then Tab moves the focus on.
             .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| {
-                this.suggestion_key("tab", w, cx);
+                let leaves = std::mem::take(this.tab_leaves());
+                if this.input.read(cx).is_composing() || this.suggestion_key("tab", w, cx) {
+                    return;
+                }
+                cx.stop_propagation();
+                if leaves || read_only {
+                    w.focus_next(cx);
+                } else {
+                    this.indent_draft(w, cx);
+                }
+            }))
+            .capture_action(cx.listener(move |this, _: &OutdentInline, w, cx| {
+                *this.tab_leaves() = false;
+                cx.stop_propagation();
+                w.focus_prev(cx);
+            }))
+            .capture_action(cx.listener(move |this, _: &Escape, _, cx| {
+                let closed = !this.suggestions.read(cx).is_open();
+                *this.tab_leaves() = closed;
+            }))
+            .capture_action(cx.listener(move |this, _: &Backspace, _, cx| {
+                *this.tab_leaves() = false;
+                if this.take_last_skill(cx) {
+                    cx.stop_propagation();
+                }
             }))
             .capture_action(cx.listener(move |this, action: &Enter, w, cx| {
-                if !action.shift && !action.secondary {
-                    this.suggestion_key("enter", w, cx);
+                *this.tab_leaves() = false;
+                if action.shift || !action.secondary && this.suggestion_key("enter", w, cx) {
+                    return;
                 }
+                this.hold_reason(cx);
             }))
             // The input already emitted PressEnter. Don't insert a second newline.
             .on_action(|_: &Enter, _, cx| cx.stop_propagation())
@@ -458,6 +823,8 @@ impl Conversation {
         let selected = self.selection(cx);
         let provider = self.check(cx);
         let model_name = self.model_name(narrow, cx);
+        let full_name = self.model_name(false, cx);
+        let ended = self.continuation_block(cx).is_some();
         let permission = self.work_modes(cx).and_then(|modes| {
             let catalog = provider?.work_mode_catalog.as_ref()?;
             let mode = catalog
@@ -512,7 +879,8 @@ impl Conversation {
                     .size(px(36.))
                     .rounded_full()
                     .justify_center()
-                    .child(mark("plus", 18., p.foreground))
+                    .child(mark("plus", 20., p.foreground))
+                    .tooltip(|w, cx| Tooltip::new("Attach file").build(w, cx))
                     .when(read_only, |v| {
                         v.tab_stop(false).cursor_default().opacity(0.5)
                     }),
@@ -541,7 +909,7 @@ impl Conversation {
                     })
                     .max_w(px(160.))
                     .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                        bytebite_code_native::tooltip::Tooltip::new(hint.clone()).build(w, cx)
                     }),
                 )
             })
@@ -564,8 +932,25 @@ impl Conversation {
                     cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ))
-                .child(div().truncate().min_w_0().child(model_name)),
+                .child(div().truncate().min_w_0().child(model_name))
+                .tooltip(move |w, cx| Tooltip::new(full_name.clone()).build(w, cx)),
             )
+            .when(ended, |tools| {
+                tools.child(
+                    action(
+                        format!("leave-session-{key}"),
+                        "New session",
+                        p,
+                        cx,
+                        |_, w, cx| w.dispatch_action(Box::new(crate::NewSession), cx),
+                    )
+                    .px(px(8.))
+                    .mr(px(8.))
+                    .rounded_full()
+                    .child(mark("compose-edit-square", 16., p.foreground))
+                    .child("New session"),
+                )
+            })
     }
 
     fn stop_button(
@@ -577,7 +962,7 @@ impl Conversation {
         cx: &ViewCx,
     ) -> Stateful<Div> {
         let key = self.key;
-        let blocked = self.send_block(cx);
+        let blocked = self.send_reason(cx);
         let disabled_ink = disabled_ink(p, cx);
         let stopping = self.stopping_turn(cx).is_some();
         let turn_id = turn.id.clone();
@@ -615,7 +1000,7 @@ impl Conversation {
         let stop = stop.relative().child(acceptance::stop_target(key));
         stop.when(!stopping && self.has_message() && !read_only, |el| {
             let hint = if let Some(reason) = blocked {
-                reason.to_string()
+                reason
             } else {
                 let verb = |action: edits::Action| match action {
                     edits::Action { checking: true, .. } => "check delivery",
@@ -636,7 +1021,7 @@ impl Conversation {
                 hint
             };
             el.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                bytebite_code_native::tooltip::Tooltip::new(hint.clone()).build(window, cx)
             })
         })
     }
@@ -651,6 +1036,7 @@ impl Conversation {
         let key = self.key;
         let primary_check = keys.primary.checking;
         let blocked = self.send_block(cx);
+        let reason = self.send_reason(cx);
         let ready = self.services.submissions.read(cx).online
             && !read_only
             && !self.closing(cx)
@@ -678,6 +1064,21 @@ impl Conversation {
         } else {
             "arrow-up"
         };
+        let hint = reason.or_else(|| {
+            let other = match keys.alternate? {
+                edits::Action { checking: true, .. } => "check delivery",
+                edits::Action {
+                    mode: Mode::Send, ..
+                } => "send",
+                edits::Action {
+                    mode: Mode::Steer, ..
+                } => "steer",
+                edits::Action {
+                    mode: Mode::Queue, ..
+                } => "queue",
+            };
+            Some(format!("{label} · {} to {other}", shortcut("↵")))
+        });
         round_button(
             format!("send-{key}"),
             label,
@@ -691,6 +1092,9 @@ impl Conversation {
                 }
             },
         )
+        .when_some(hint, |button, hint| {
+            button.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+        })
     }
 
     /// What keeps this draft from being sent, and the last delivery's state.
@@ -703,13 +1107,15 @@ impl Conversation {
         {
             outer = outer.child(hint.px(px(8.)));
         }
-        if let Some(status) = self.send_block(cx) {
+        if let Some(status) = self.failed_change(cx) {
             outer = outer.child(caption(status, p).px(px(8.)));
         }
         if !self.editor.loaded() {
             outer = outer.child(self.draft_recovery(p, cx));
         }
-        if let Some(fault) = &self.fault {
+        if let Some(fault) = &self.fault
+            && !self.intake.explains(fault)
+        {
             outer = outer.child(
                 row()
                     .gap(px(6.))
@@ -783,8 +1189,6 @@ impl Conversation {
                         move |s, _, cx| s.cancel_file_send(cx),
                     )),
             );
-        } else if self.intake.preparing() {
-            outer = outer.child(caption("Preparing attachments…", p).px(px(8.)));
         } else if self.recalling() {
             outer = outer.child(caption("Restoring message…", p).px(px(8.)));
         } else if self.retry_preparing() {
@@ -796,7 +1200,6 @@ impl Conversation {
     pub(super) fn welcome_content(&self, width: f32, window: &Window, cx: &ViewCx) -> Div {
         let key = self.key;
         let p = Palette::current(cx);
-        let selection = self.selection_controls(cx);
         let draft = self.services.model.read(cx).snapshot.draft.as_ref();
         let place = draft
             .and_then(|d| d.project_id.as_ref())
@@ -832,10 +1235,30 @@ impl Conversation {
                 format!("{} sessions need you", waiting.len())
             };
             let session_id = next.id.clone();
-            button("waiting", label, p, cx, move |_, _, cx| {
-                cx.emit(Event::Open(session_id.clone()))
-            })
-            .into_any_element()
+            row()
+                .gap(px(4.))
+                .text_size(px(p.ui_size))
+                .line_height(px(20.))
+                .child(
+                    action(
+                        "waiting",
+                        label.clone(),
+                        within_row(p),
+                        cx,
+                        move |_, _, cx| cx.emit(Event::Open(session_id.clone())),
+                    )
+                    .h_auto()
+                    .rounded(px(4.))
+                    .child(underlined(
+                        "waiting",
+                        label,
+                        false,
+                        p.foreground,
+                        p,
+                    )),
+                )
+                .child(caption(shortcut("J"), p).text_color(p.chat_faint()))
+                .into_any_element()
         } else {
             div()
                 .text_size(px(p.ui_size))
@@ -860,23 +1283,20 @@ impl Conversation {
             });
         let selected = place.is_some();
         if let Some(place) = place {
+            let open = self.state(cx).popover == Some(Popover::Workspace(key));
+            let whole = place.clone();
             title = title.child(
                 menu_action(
                     format!("headline-place-{key}"),
                     "Choose workspace",
-                    p,
+                    within_row(p),
                     cx,
                     move |_, _, cx| cx.emit(Event::Toggle(Popover::Workspace(key))),
                 )
-                .max_w(px(width * 0.64))
+                .max_w(px(224.))
                 .rounded(px(4.))
-                .child(
-                    div()
-                        .truncate()
-                        .border_b_1()
-                        .border_color(p.chat_faint())
-                        .child(place),
-                ),
+                .tooltip(move |w, cx| Tooltip::new(whole.clone()).build(w, cx))
+                .child(underlined("headline-place", place, open, p.foreground, p)),
             );
             if let Some(checkout) = draft.and_then(|d| d.checkout.as_ref()) {
                 let (lead, words) = match draft.and_then(|d| d.workspace_choice.as_ref()) {
@@ -892,14 +1312,20 @@ impl Conversation {
                             .clone(),
                     ),
                 };
-                let branch = menu_action("select-branch", "Workspace", p, cx, move |_, _, cx| {
-                    cx.emit(Event::Branch)
-                });
+                let branch = menu_action(
+                    "select-branch",
+                    "Workspace",
+                    within_row(p),
+                    cx,
+                    |_, _, cx| cx.emit(Event::Branch),
+                );
                 #[cfg(feature = "driver")]
                 let branch = branch.child(acceptance::control_target(
                     key,
                     acceptance::Control::Workspace,
                 ));
+                let open = self.state(cx).popover == Some(Popover::Checkout);
+                let whole = words.clone();
                 title = title
                     .child(
                         div()
@@ -913,13 +1339,14 @@ impl Conversation {
                             .rounded(px(4.))
                             .text_color(p.chat_faint())
                             .font_weight(FontWeight::NORMAL)
-                            .child(
-                                div()
-                                    .truncate()
-                                    .border_b_1()
-                                    .border_color(p.chat_faint())
-                                    .child(words),
-                            ),
+                            .tooltip(move |w, cx| Tooltip::new(whole.clone()).build(w, cx))
+                            .child(underlined(
+                                "headline-checkout",
+                                words,
+                                open,
+                                p.chat_faint(),
+                                p,
+                            )),
                     );
             }
             title = title.child("?");
@@ -942,12 +1369,6 @@ impl Conversation {
             );
         }
         let narrow = width < 470.;
-        if self.state(cx).active == key && self.suggestions.read(cx).is_open() {
-            input = input.child(self.suggestions.clone());
-        }
-        if let Some(bar) = selection {
-            input = input.child(bar);
-        }
         input = input.child(self.composer(narrow, None, cx)).child(
             row()
                 .justify_center()
@@ -1009,6 +1430,25 @@ impl Conversation {
             .font_weight(FontWeight::MEDIUM),
         )
     }
+}
+
+/// A word of the headline that opens something. Its line darkens under the
+/// pointer and while that is open.
+fn underlined(
+    group: &'static str,
+    words: impl Into<SharedString>,
+    open: bool,
+    ink: Hsla,
+    p: Palette,
+) -> Div {
+    div().group(group).min_w_0().child(
+        div()
+            .truncate()
+            .border_b_1()
+            .border_color(if open { ink } else { p.chat_faint() })
+            .group_hover(group, move |line| line.border_color(ink))
+            .child(words.into()),
+    )
 }
 
 fn primary(p: Palette, enabled: bool) -> Palette {

@@ -1,6 +1,6 @@
 //! Local conversation branches. Forks retain an exact completed turn and
 //! side chats get an independent draft, history and approval target.
-use super::conversation::ViewCx;
+use super::conversation::{ViewCx, notices};
 use super::*;
 use bytebite_code_contracts::SessionWorktreeState;
 use bytebite_code_native::submissions::configuration::Configuration;
@@ -534,7 +534,7 @@ impl Desktop {
             buttons = buttons.child(icon(
                 format!("fork-session-{key}"),
                 "Fork session",
-                "git-fork",
+                "branch-alt",
                 p,
                 cx,
                 move |this, _, cx| this.create_fork(key, &source, &point, false, cx),
@@ -590,8 +590,8 @@ impl Conversation {
             let source = source.id.clone();
             buttons = buttons.child(icon(
                 format!("fork-turn-{key}-{point}"),
-                "Fork from here",
-                "git-fork",
+                "Fork from this response",
+                "branch-alt",
                 p,
                 cx,
                 move |_, _, cx| cx.emit(conversation::Event::Fork(source.clone(), point.clone())),

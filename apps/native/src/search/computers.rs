@@ -286,7 +286,6 @@ impl SearchView {
                                     state: session_state(&s, false),
                                     title: s.title,
                                     provider: s.provider,
-                                    unread: s.unread,
                                     project: c.label.clone(),
                                 },
                             );

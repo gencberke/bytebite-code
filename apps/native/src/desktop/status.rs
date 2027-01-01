@@ -66,7 +66,11 @@ impl Desktop {
             .size(px(24.))
             .justify_center()
             .child(mark("settings", 14., p.sidebar_secondary))
-            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Settings").build(w, cx)),
+            .tooltip(|w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new("Settings")
+                    .key_binding(Some(shortcut_keys(",", cx)))
+                    .build(w, cx)
+            }),
         );
         for (which, popover, glyph) in [
             (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
@@ -125,14 +129,24 @@ impl Desktop {
                     if which == usage::Panel::Resources {
                         Self::resource_tooltip(owner.clone(), cx)
                     } else {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                        bytebite_code_native::tooltip::Tooltip::new(label.clone()).build(window, cx)
                     }
                 })
                 .size(px(24.))
-                .when(
-                    highlight || self.state(cx).popover.as_ref() == Some(&popup),
-                    |d| d.bg(p.selected),
-                ),
+                .when(highlight, |d| {
+                    d.relative().child(
+                        div()
+                            .absolute()
+                            .top(px(3.))
+                            .right(px(3.))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(p.foreground),
+                    )
+                })
+                .when(self.state(cx).popover.as_ref() == Some(&popup), |d| {
+                    d.bg(p.selected)
+                }),
             );
         }
         let awake = self.awake.status();
@@ -179,7 +193,7 @@ impl Desktop {
             .when(open, |d| d.bg(p.hover))
             .child(cup)
             .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                bytebite_code_native::tooltip::Tooltip::new(label.clone()).build(w, cx)
             }),
         );
         footer.into_any_element()

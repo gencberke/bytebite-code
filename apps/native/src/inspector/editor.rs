@@ -3,7 +3,7 @@ use super::*;
 use bytebite_code_contracts::EditorOpenRequest;
 use gpui::{AnyElement, Role, div, px};
 use gpui_component::{
-    IconName, Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
 };
 use std::rc::Rc;
@@ -76,7 +76,7 @@ impl EditorAttempt {
                 Button::new("copy-editor-target")
                     .ghost()
                     .small()
-                    .icon(IconName::Copy)
+                    .icon(Icon::empty().path("icons/copy.svg"))
                     .accessibility_label("Copy file target")
                     .tooltip("Copy file target")
                     .on_click(move |_, _, cx| crate::clipboard::write(label.clone(), cx)),

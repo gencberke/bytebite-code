@@ -2,7 +2,7 @@
 use crate::inspector::Inspector;
 use gpui::{Context, Div, Focusable, KeyDownEvent, Window, prelude::*};
 use gpui_component::{
-    Disableable, Sizable,
+    Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
 };
 
@@ -49,21 +49,19 @@ impl Inspector {
     ) -> Div {
         let zoom = self.screen.document_zoom;
         let generation = self.generation;
-        for (id, label, action, next) in [
-            ("zoom-out", "−".to_owned(), "Zoom out", zoom.step(-1)),
-            (
-                "fit-page",
-                format!("{}%", zoom.percent()),
-                "Fit page",
-                Zoom::default(),
-            ),
-            ("zoom-in", "+".to_owned(), "Zoom in", zoom.step(1)),
+        for (id, icon, action, next) in [
+            ("zoom-out", Some("minus"), "Zoom out", zoom.step(-1)),
+            ("fit-page", None, "Fit page", Zoom::default()),
+            ("zoom-in", Some("plus"), "Zoom in", zoom.step(1)),
         ] {
             tools = tools.child(
                 Button::new(id)
                     .ghost()
-                    .small()
-                    .label(label)
+                    .xsmall()
+                    .map(|button| match icon {
+                        Some(icon) => button.icon(Icon::empty().path(format!("icons/{icon}.svg"))),
+                        None => button.label(format!("{}%", zoom.percent())),
+                    })
                     .accessibility_label(action)
                     .tooltip(action)
                     .disabled(next == zoom && id != "fit-page")

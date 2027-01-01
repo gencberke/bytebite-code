@@ -236,7 +236,7 @@ impl Preferences {
                 Button::new("refresh-scenes")
                     .ghost()
                     .small()
-                    .icon(IconName::RefreshCw)
+                    .icon(crate::preferences::dialog::glyph("arrow-rotate-cw"))
                     .accessibility_label("Refresh scenes")
                     .tooltip("Refresh scenes")
                     .on_click(cx.listener(|this, _, _, cx| this.enter_scene(cx))),

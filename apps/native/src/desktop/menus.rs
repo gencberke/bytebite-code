@@ -92,7 +92,63 @@ impl Desktop {
         )
     }
 
+    /// Whether the open menu is a dialog, which the window waits for.
+    pub(super) fn menu_is_dialog(&self, cx: &App) -> bool {
+        match &self.state(cx).popover {
+            Some(Popover::Shortcuts) => true,
+            Some(Popover::Session(_)) => self.sidebar.read(cx).editing_session(),
+            Some(Popover::Project(_)) => self.sidebar.read(cx).editing_project(),
+            _ => false,
+        }
+    }
+
+    /// A menu of plain rows, which reads no keys itself.
+    fn menu_has_rows(&self, cx: &App) -> bool {
+        match &self.state(cx).popover {
+            Some(Popover::Project(_)) => !self.sidebar.read(cx).editing_project(),
+            Some(
+                Popover::Activity
+                | Popover::PeerSession(_)
+                | Popover::ArchiveIds(_)
+                | Popover::Environment
+                | Popover::Awake,
+            ) => true,
+            _ => false,
+        }
+    }
+
+    /// The arrow keys walk the rows of such a menu, from wherever the keyboard
+    /// was when it opened.
+    pub(super) fn menu_key(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) -> bool {
+        let key = event.keystroke.key.as_str();
+        if !self.menu_has_rows(cx)
+            || event.keystroke.modifiers.modified()
+            || !matches!(key, "up" | "down")
+        {
+            return false;
+        }
+        if !self.menu_focus.contains_focused(window, cx) {
+            self.menu_focus.focus(window, cx);
+        }
+        let before = window.focused(cx);
+        if key == "down" {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        // The first and the last row hold it.
+        if !self.menu_focus.contains_focused(window, cx)
+            && let Some(before) = before
+        {
+            before.focus(window, cx);
+        }
+        true
+    }
+
     pub(super) fn menu(&mut self, window: &mut Window, cx: &mut Cx) -> Option<Div> {
+        if self.sidebar.read(cx).renames_in_row(cx) {
+            return None;
+        }
         let which = &self.state(cx).popover.clone()?;
         let p = Palette::current(cx);
         let target = self.state(cx).menu_anchor;
@@ -193,13 +249,18 @@ impl Desktop {
                         .child(self.session_menu(target, p, window, cx).flex_shrink_0()),
                 )
             }
-            Popover::Session(session)
-                if self
-                    .state(cx)
-                    .menu_trigger
-                    .as_ref()
-                    .is_some_and(|id| id.starts_with("tab-actions-")) =>
-            {
+            Popover::Project(project) if self.sidebar.read(cx).editing_project() => {
+                let top = ((height - 300.) / 2.).max(40.);
+                slot = slot.left(px(((width - 420.) / 2.).max(8.))).top(px(top));
+                self.sidebar
+                    .update(cx, |rail, cx| rail.project_menu(project, p, cx))
+            }
+            Popover::Project(project) if self.state(cx).menu_trigger.is_some() => {
+                attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
+                self.sidebar
+                    .update(cx, |rail, cx| rail.project_menu(project, p, cx))
+            }
+            Popover::Session(session) if self.state(cx).menu_trigger.is_some() => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
                 self.session_menu(session, p, window, cx)
                     .max_w(px((width - 16.).max(1.)))
@@ -264,7 +325,20 @@ impl Desktop {
                 }
             }
         };
+        let body = body.when(self.menu_has_rows(cx), |menu| {
+            menu.track_focus(&self.menu_focus)
+        });
+        // Another menu, or the dialog that follows one, arrives on its own.
+        let arrival = ElementId::Name(
+            format!(
+                "menu-{:?}-{}",
+                std::mem::discriminant(which),
+                self.menu_is_dialog(cx)
+            )
+            .into(),
+        );
         if let Some((corner, anchor, offset)) = attachment {
+            let below = offset >= 0.;
             Some(
                 div().absolute().inset_0().child(
                     anchored()
@@ -272,10 +346,21 @@ impl Desktop {
                         .anchor(anchor)
                         .offset(point(px(offset_x), px(offset)))
                         .snap_to_window_with_margin(px(8.))
-                        .child(body.occlude()),
+                        .child(motion::floating(
+                            arrival,
+                            body.occlude(),
+                            below,
+                            p.motion,
+                            cx,
+                        )),
                 ),
             )
         } else {
+            let body = if self.menu_is_dialog(cx) {
+                motion::dialog(arrival, body, p.motion, cx)
+            } else {
+                motion::floating(arrival, body, true, p.motion, cx)
+            };
             Some(slot.child(body))
         }
     }

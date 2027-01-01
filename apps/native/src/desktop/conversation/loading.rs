@@ -296,6 +296,8 @@ impl Conversation {
         self.generation += 1;
         self.opening = Some(self.generation);
         self.paging = false;
+        self.conversation.older_failed = None;
+        self.conversation.older_asks = false;
         if self.history.is_none() {
             self.loading.behind = false;
         }

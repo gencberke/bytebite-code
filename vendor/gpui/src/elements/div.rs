@@ -2460,7 +2460,12 @@ impl Interactivity {
                     }
                     if let Some(active_tooltip) = element_state.active_tooltip.as_ref() {
                         if self.tooltip_builder.is_some() {
-                            self.tooltip_id = set_tooltip_on_window(active_tooltip, window);
+                            let anchor = element_state
+                                .tooltip_source_bounds
+                                .get_or_insert_with(Default::default)
+                                .clone();
+                            self.tooltip_id =
+                                set_tooltip_on_window(active_tooltip, Some(anchor), window);
                         } else {
                             // If there is no longer a tooltip builder, remove the active tooltip.
                             if let Some(long_press_tooltip_active) =
@@ -3350,6 +3355,7 @@ impl Interactivity {
                     check_is_hovered_during_prepaint,
                     long_press_tooltip_active,
                     self.tooltip_show_delay,
+                    element_state.tooltip_source_bounds.clone(),
                     window,
                 );
             }
@@ -3782,6 +3788,8 @@ pub struct ElementHoverState {
 pub(crate) enum ActiveTooltip {
     /// Currently delaying before showing the tooltip.
     WaitingForShow { _task: Task<()> },
+    /// The element was pressed. Its tooltip stays away until the mouse leaves it.
+    Dismissed,
     /// Tooltip is visible, element was hovered or for hoverable tooltips, the tooltip was hovered.
     Visible {
         tooltip: AnyTooltip,
@@ -3801,7 +3809,7 @@ pub(crate) fn clear_active_tooltip(
 ) {
     match active_tooltip.borrow_mut().take() {
         None => {}
-        Some(ActiveTooltip::WaitingForShow { .. }) => {}
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => {}
         Some(ActiveTooltip::Visible { .. }) => window.refresh(),
         Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
     }
@@ -3813,7 +3821,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => false,
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
         Some(ActiveTooltip::WaitingForHide { .. }) => false,
     };
@@ -3825,15 +3833,16 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
 
 pub(crate) fn set_tooltip_on_window(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
+    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
     window: &mut Window,
 ) -> Option<TooltipId> {
     let tooltip = match active_tooltip.borrow().as_ref() {
         None => return None,
-        Some(ActiveTooltip::WaitingForShow { .. }) => return None,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => return None,
         Some(ActiveTooltip::Visible { tooltip, .. }) => tooltip.clone(),
         Some(ActiveTooltip::WaitingForHide { tooltip, .. }) => tooltip.clone(),
     };
-    Some(window.set_tooltip(tooltip))
+    Some(window.set_anchored_tooltip(tooltip, anchor))
 }
 
 pub(crate) fn register_tooltip_mouse_handlers(
@@ -3844,6 +3853,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
     check_is_hovered_during_prepaint: Rc<dyn Fn(&Window) -> bool>,
     long_press_tooltip_active: Rc<Cell<bool>>,
     show_delay: Option<Duration>,
+    anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
     window: &mut Window,
 ) {
     let current_view = window.current_view();
@@ -3854,6 +3864,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
         let build_tooltip = build_tooltip.clone();
         let check_is_hovered = check_is_hovered.clone();
         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
+        let anchor = anchor.clone();
         move |_: &MouseMoveEvent, phase, window, cx| {
             handle_tooltip_mouse_move(
                 &active_tooltip,
@@ -3864,6 +3875,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
                 current_view,
                 phase,
                 show_delay,
+                &anchor,
                 window,
                 cx,
             )
@@ -3872,8 +3884,16 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
+        let anchor = anchor.clone();
         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+            let pressed = active_tooltip.borrow().is_some()
+                && anchor
+                    .as_ref()
+                    .is_some_and(|bounds| bounds.get().contains(&window.mouse_position()));
+            if pressed {
+                clear_active_tooltip(&active_tooltip, window);
+                *active_tooltip.borrow_mut() = Some(ActiveTooltip::Dismissed);
+            } else if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
             }
         }
@@ -3955,6 +3975,7 @@ fn handle_tooltip_mouse_move(
     current_view: EntityId,
     phase: DispatchPhase,
     show_delay: Duration,
+    anchor: &Option<Rc<Cell<Bounds<Pixels>>>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -3972,6 +3993,16 @@ fn handle_tooltip_mouse_move(
             let is_hovered = check_is_hovered(window);
             if is_hovered && phase.bubble() {
                 Action::ScheduleShow
+            } else {
+                Action::None
+            }
+        }
+        Some(ActiveTooltip::Dismissed) => {
+            let left = anchor
+                .as_ref()
+                .is_none_or(|bounds| !bounds.get().contains(&window.mouse_position()));
+            if left {
+                Action::CancelShow
             } else {
                 Action::None
             }
@@ -4135,7 +4166,9 @@ fn handle_tooltip_check_visible_and_update(
                 Action::None
             }
         }
-        None | Some(ActiveTooltip::WaitingForShow { .. }) => Action::None,
+        None | Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Dismissed) => {
+            Action::None
+        }
     };
 
     match action {

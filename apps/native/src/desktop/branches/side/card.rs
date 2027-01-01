@@ -1,6 +1,8 @@
 use super::*;
 
 impl Desktop {
+    /// Side chat answers with the main Session's permissions and model, so its
+    /// foot only names them.
     pub(super) fn side_settings(&self, key: TabId, p: Palette, cx: &App) -> Div {
         let Some(s) = self.summary(key, cx) else {
             return div();
@@ -42,25 +44,60 @@ impl Desktop {
         let name = model
             .effort
             .as_ref()
-            .map_or_else(|| name.clone(), |effort| format!("{name} · {effort}"));
+            .filter(|effort| !effort.is_empty())
+            .map_or_else(
+                || name.clone(),
+                |effort| format!("{name} · {}", choices::model::effort_label(effort)),
+            );
+        let plan = modes
+            .is_some_and(|m| m.interaction_mode == bytebite_code_contracts::InteractionMode::Plan);
+        let mode = modes
+            .or_else(|| catalog.map(|c| &c.default_modes))
+            .and_then(|m| {
+                let known = &catalog?.runtime_modes;
+                known.iter().find(|entry| entry.id == m.runtime_mode)
+            });
+        let (glyph, ink) = match mode {
+            Some(mode) if !plan => (
+                choices::permissions::permission_icon(mode),
+                if choices::permissions::warning(mode) {
+                    p.warning
+                } else {
+                    p.foreground
+                },
+            ),
+            _ => ("hand-raised", p.foreground),
+        };
         row()
-            .gap(px(6.))
-            .flex_wrap()
+            .w_full()
+            .h(px(36.))
+            .gap(px(4.))
+            .font_family(Theme::global(cx).font_family.clone())
+            .text_size(px(p.ui_size))
+            .text_color(p.foreground)
             .child(
-                caption(label, p)
-                    .truncate()
-                    .rounded_full()
-                    .bg(p.hover)
-                    .px(px(7.))
-                    .py(px(3.)),
+                row()
+                    .flex_none()
+                    .max_w(px(160.))
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .text_color(ink)
+                    .child(mark(glyph, 14., ink))
+                    .child(div().min_w_0().truncate().child(label)),
             )
+            .child(fill())
             .child(
-                caption(name, p)
-                    .truncate()
-                    .rounded_full()
-                    .bg(p.hover)
-                    .px(px(7.))
-                    .py(px(3.)),
+                row()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .mr(px(8.))
+                    .child(sidebar::provider_mark(
+                        &s.provider,
+                        cx.global::<Appearance>().preferences.provider_colors,
+                        p,
+                    ))
+                    .child(div().min_w_0().truncate().child(name)),
             )
     }
 
@@ -139,13 +176,17 @@ impl Desktop {
                 })
                 .unwrap_or_default();
             card = card.child(
-                caption(
-                    format!("Recent messages copied at {time}. Newer messages aren’t included."),
-                    p,
-                )
-                .px(px(12.))
-                .py(px(8.))
-                .flex_shrink_0(),
+                div()
+                    .flex_none()
+                    .px(px(12.))
+                    .pt(px(8.))
+                    .child(notices::plain(
+                        Some(mark("clock", 16., p.muted)),
+                        format!(
+                            "Recent messages copied at {time}. Newer messages aren’t included."
+                        ),
+                        p,
+                    )),
             );
             return card.child(
                 fill()
@@ -171,7 +212,7 @@ impl Desktop {
                 .px(px(12.))
                 .pb(px(12.))
                 .flex_shrink_0()
-                .child(self.first_side_composer(key, &parent, p, cx)),
+                .child(self.first_side_composer(key, &parent, p, w, cx)),
         )
     }
 }

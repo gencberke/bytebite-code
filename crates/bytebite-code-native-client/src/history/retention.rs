@@ -230,6 +230,10 @@ impl History {
         self.bytes = budget.bytes;
     }
 
+    pub(super) fn has_space(&mut self, entries: usize, bytes: usize) -> bool {
+        !self.budget(entries, bytes).full()
+    }
+
     // Plan before mutating: a rejected page must not discard visible work.
     pub(super) fn reserve_page(
         &mut self,

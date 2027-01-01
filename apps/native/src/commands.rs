@@ -11,10 +11,9 @@ use bytebite_code_contracts::{
     CommandCatalog, CommandCatalogState, ProviderCommand, SessionSummary, SkillSelection,
 };
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
-use gpui::{
-    Context, EventEmitter, ScrollStrategy, Task, UniformListScrollHandle, Window, prelude::*,
-};
-use std::sync::Arc;
+use gpui::{Context, EventEmitter, Pixels, ScrollStrategy, Size, Task, Window, prelude::*};
+use gpui_component::VirtualListScrollHandle;
+use std::{rc::Rc, sync::Arc};
 
 use edit::Token;
 pub use edit::{split_session_references, with_session_reference};
@@ -176,8 +175,11 @@ pub struct Commands {
     token: Option<Token>,
     dismissed: Option<Token>,
     choices: Choices,
+    /// The choices under their headings, and the height of each line.
+    lines: Vec<render::Line>,
+    sizes: Rc<Vec<Size<Pixels>>>,
     manage_focus: bool,
-    scroll: UniformListScrollHandle,
+    scroll: VirtualListScrollHandle,
     status: Option<String>,
     catalog: Option<CommandCatalog>,
     previous_profile: Option<CommandCatalog>,
@@ -200,8 +202,10 @@ impl Commands {
             token: None,
             dismissed: None,
             choices: Choices::default(),
+            lines: vec![],
+            sizes: Default::default(),
             manage_focus: false,
-            scroll: UniformListScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
             status: None,
             catalog: None,
             previous_profile: None,
@@ -240,6 +244,12 @@ impl Commands {
         })
     }
 
+    /// A file menu that has nothing to choose leaves Enter to the draft.
+    pub fn takes_enter(&self) -> bool {
+        let files = self.token.as_ref().is_some_and(|token| token.files);
+        self.is_open() && !(files && !self.filtering && self.choices.active.is_none())
+    }
+
     fn reset(&mut self) {
         self.generation += 1;
         self.revision += 1;
@@ -249,13 +259,14 @@ impl Commands {
         self.expected.clear();
         self.token = None;
         self.choices = Choices::default();
+        self.lay_out();
         self.status = None;
         self.catalog = None;
         self.previous_profile = None;
         self.read_error = None;
         self.files = None;
         self.manage_focus = false;
-        self.scroll = UniformListScrollHandle::new();
+        self.scroll = VirtualListScrollHandle::new();
     }
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
@@ -281,8 +292,12 @@ impl Commands {
             || self.palette.foreground != palette.foreground
             || self.palette.selected != palette.selected
             || self.palette.ui_size != palette.ui_size
+            || self.palette.code_size != palette.code_size
             || self.palette.accent != palette.accent;
         self.palette = palette;
+        if appearance {
+            self.lay_out();
+        }
         let (body, _) = split_session_references(text);
         let Some(token) = Token::at(body, cursor_byte) else {
             self.hide(cx);
@@ -394,8 +409,16 @@ impl Commands {
     fn install(&mut self, items: Vec<Choice>, preserve: bool) {
         self.revision += 1;
         self.choices.replace(items, preserve);
-        self.scroll
-            .scroll_to_item(self.choices.active.unwrap_or(0), ScrollStrategy::Nearest);
+        self.lay_out();
+        self.reveal(self.choices.active.unwrap_or(0));
+    }
+
+    fn reveal(&self, choice: usize) {
+        let line = match choice {
+            0 => 0,
+            _ => render::line_of(&self.lines, choice),
+        };
+        self.scroll.scroll_to_item(line, ScrollStrategy::Nearest);
     }
 
     fn read_catalog(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -574,7 +597,7 @@ impl Commands {
                 } else {
                     self.choices.step(matches!(key, "down" | "ArrowDown"));
                     if let Some(index) = self.choices.active {
-                        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                        self.reveal(index);
                     }
                 }
             }

@@ -7,6 +7,7 @@ mod reader;
 pub(crate) mod revision;
 mod seek;
 mod video;
+pub mod viewer;
 pub use video::{VideoPlayback, VideoPosition};
 
 use crate::theme::Palette;
@@ -79,6 +80,8 @@ pub struct Media {
     outdated: HashSet<String>,
     inserted: u64,
     selection: Option<gallery::Selection>,
+    /// What the replies call their pictures, by path.
+    labels: HashMap<String, String>,
     gallery_focus: gpui::FocusHandle,
     audio: Option<Playback>,
     checked_audio: Option<audio::Recording>,
@@ -129,6 +132,7 @@ impl Media {
             outdated: HashSet::new(),
             inserted: 0,
             selection: None,
+            labels: HashMap::new(),
             gallery_focus: cx.focus_handle(),
             audio: None,
             checked_audio: None,
@@ -178,6 +182,7 @@ impl Media {
         self.session = None;
         self.workspace.clear();
         self.selection = None;
+        self.labels.clear();
         self.audio = None;
         self.checked_audio = None;
         self.paused = Default::default();
@@ -278,7 +283,7 @@ impl Media {
         let node = match card {
             Card::Image(node) => node,
             Card::Audio(node) if audio_path(path) => {
-                return self.audio_card(node, path, label, p, cx);
+                return self.audio_card(node, path, label, p, window, cx);
             }
             Card::Audio(_) => return self.link(path, label, p, cx),
         };

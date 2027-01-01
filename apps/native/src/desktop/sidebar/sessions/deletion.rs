@@ -104,11 +104,18 @@ impl Deletion {
                     }
                 },
             )
-            .child(mark(
-                if removing { "square-check" } else { "square" },
-                16.,
-                p.muted,
-            ))
+            .child(
+                row()
+                    .size(px(16.))
+                    .flex_none()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if removing { p.accent } else { p.border })
+                    .when(removing, |tick| {
+                        tick.bg(p.accent).child(mark("check", 14., p.accent_text))
+                    }),
+            )
             .child("Also remove the worktree"),
         );
         if w.locked {

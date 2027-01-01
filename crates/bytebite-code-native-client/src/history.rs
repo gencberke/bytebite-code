@@ -1,5 +1,6 @@
 //! The connection owns event continuity and selection generations. Each engine
 //! read fences only the collection it returned, never the whole conversation.
+pub mod child_words;
 mod children;
 pub mod display;
 mod live;
@@ -128,6 +129,17 @@ fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
 }
 
 impl Older {
+    /// Its entries and bytes in a history.
+    fn size(&self) -> (usize, usize) {
+        let children = self.children.iter();
+        let entries = self.turns.entries.len()
+            + children
+                .map(|(i, r)| i.entries.len() + r.entries.len())
+                .sum::<usize>();
+        let bytes = encoded(&self.turns.entries) + encoded(&self.children);
+        (entries, bytes)
+    }
+
     fn read(
         workspace: &LocalWorkspace,
         session: &str,
@@ -352,32 +364,49 @@ impl History {
         Ok(history)
     }
 
+    #[cfg(feature = "test-support")]
+    fn page_fixture<T>(
+        control: &SessionControl,
+        parent: Option<&str>,
+        entries: Vec<T>,
+    ) -> HistoryPage<T> {
+        HistoryPage {
+            epoch: control.epoch.clone(),
+            sequence: control.sequence,
+            session_id: control.session_id.clone(),
+            parent_id: parent.map(str::to_owned),
+            collection_revision: None,
+            entries,
+            before_cursor: None,
+            after_cursor: None,
+            has_older: false,
+            has_newer: false,
+        }
+    }
+
+    /// An older page of this history with one Turn and no items.
+    #[cfg(feature = "test-support")]
+    pub fn older_fixture(&self, turn: TurnOverview) -> Older {
+        let id = turn.id.clone();
+        let children = vec![(
+            Self::page_fixture(&self.control, Some(&id), Vec::new()),
+            Self::page_fixture(&self.control, Some(&id), Vec::new()),
+        )];
+        Older {
+            cursor: self.before.clone(),
+            turns: Self::page_fixture(&self.control, None, vec![turn]),
+            children,
+        }
+    }
+
     /// A Session with one Turn and one item, for tests of what draws it.
     #[cfg(feature = "test-support")]
     pub fn fixture(control: SessionControl, turn: TurnOverview, item: HistoryItem) -> Self {
-        fn page<T>(
-            control: &SessionControl,
-            parent: Option<&str>,
-            entries: Vec<T>,
-        ) -> HistoryPage<T> {
-            HistoryPage {
-                epoch: control.epoch.clone(),
-                sequence: control.sequence,
-                session_id: control.session_id.clone(),
-                parent_id: parent.map(str::to_owned),
-                collection_revision: None,
-                entries,
-                before_cursor: None,
-                after_cursor: None,
-                has_older: false,
-                has_newer: false,
-            }
-        }
         let children = vec![(
-            page(&control, Some(&turn.id), vec![item]),
-            page(&control, Some(&turn.id), Vec::new()),
+            Self::page_fixture(&control, Some(&turn.id), vec![item]),
+            Self::page_fixture(&control, Some(&turn.id), Vec::new()),
         )];
-        let turns = page(&control, None, vec![turn]);
+        let turns = Self::page_fixture(&control, None, vec![turn]);
         Self::from_page(
             control,
             Older {
@@ -584,15 +613,15 @@ impl History {
         }
     }
 
+    /// Whether a page can be added without the release of anything loaded.
+    pub fn has_room(&mut self, page: &Older) -> bool {
+        let (entries, bytes) = page.size();
+        self.has_space(entries, bytes)
+    }
+
     fn install(&mut self, page: Older) -> usize {
         let count = page.turns.entries.len();
-        let added = count
-            + page
-                .children
-                .iter()
-                .map(|(i, r)| i.entries.len() + r.entries.len())
-                .sum::<usize>();
-        let bytes = encoded(&page.turns.entries) + encoded(&page.children);
+        let (added, bytes) = page.size();
         if !self.reserve_page(added, bytes, None) {
             return 0;
         }

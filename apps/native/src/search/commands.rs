@@ -149,7 +149,7 @@ pub(super) fn commands(
                 Spec::new(
                     Stop(id),
                     "Stop the running turn",
-                    "circle-stop",
+                    "stop-circle",
                     "cancel interrupt",
                 )
                 .detail(&s.title),
@@ -159,13 +159,13 @@ pub(super) fn commands(
         list.push(Spec::new(
             Changes,
             "Show or hide changes",
-            "git-compare",
+            "compare",
             "diff git panel toggle",
         ));
         list.push(Spec::new(
             Files,
             "Browse files",
-            "file-text",
+            "file-document",
             "open file panel explorer",
         ));
         if s.delegated_by.is_none() {
@@ -176,7 +176,7 @@ pub(super) fn commands(
             row(
                 Pin(!s.pinned),
                 if s.pinned { "Unpin" } else { "Pin" },
-                if s.pinned { "pin-off" } else { "pin" },
+                if s.pinned { "unpin" } else { "pin" },
             );
             row(
                 Unread(!s.unread),
@@ -188,7 +188,7 @@ pub(super) fn commands(
                 "mail",
             );
             if let Some(point) = fork {
-                row(Fork(point), "Fork", "git-fork");
+                row(Fork(point), "Fork", "branch-alt");
             }
             if s.project_id.is_none() {
                 row(
@@ -287,11 +287,11 @@ pub(super) fn commands(
         "toggle collapse",
     ));
     list.push(Spec::new(Sidebar(false), "Projects view", "folders", "sidebar").detail("Sidebar"));
-    list.push(Spec::new(Sidebar(true), "Activity view", "activity", "sidebar").detail("Sidebar"));
+    list.push(Spec::new(Sidebar(true), "Activity view", "pulse", "sidebar").detail("Sidebar"));
     list.push(Spec::new(
         Shortcuts,
         "Keyboard shortcuts",
-        "circle-question-mark",
+        "question-mark-circle",
         "keys help bindings",
     ));
     list

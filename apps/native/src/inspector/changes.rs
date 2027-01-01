@@ -9,7 +9,7 @@ mod patch;
 mod review;
 mod sections;
 pub(super) use comment::{CommentEditor, DraftCheck, Shown};
-pub(super) use panel::change_counts;
+pub use panel::change_counts;
 pub(super) use sections::Sections;
 
 /// The changed files of one read, by Git layer in the order shown.
@@ -99,8 +99,17 @@ impl super::Inspector {
         let Some(patch) = file.patch.clone() else {
             return;
         };
-        let id = file_id(file);
-        let copied = crate::clipboard::CopyIntent::begin(cx).write(patch, cx);
+        self.copy_confirmed(file_id(file), patch, cx);
+    }
+
+    /// Copies, and says so on the button named by `id` for a moment.
+    pub(super) fn copy_confirmed(
+        &mut self,
+        id: String,
+        text: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let copied = crate::clipboard::CopyIntent::begin(cx).write(text, cx);
         let fade = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(1200))

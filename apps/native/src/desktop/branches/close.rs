@@ -75,8 +75,15 @@ impl Desktop {
             return;
         }
         let tab = self.tabs[&key].read(cx);
+        if tab.uncertain {
+            self.notices.show(
+                "Check the previous send before closing this chat.".into(),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         if tab.sending.is_some()
-            || tab.uncertain
             || row.side_chat_expires_at_ms.is_some()
             || self.branches.pending(&parent, false).is_some()
         {
@@ -92,10 +99,7 @@ impl Desktop {
             return;
         };
         let background = self.side_background(&row.id, cx);
-        let confirm = row.latest_turn_status.is_active()
-            || background
-            || row.pending_requests > 0
-            || tab.draft != Draft::default();
+        let confirm = row.latest_turn_status.is_active() || background || row.pending_requests > 0;
         let job = Closing {
             key,
             parent,

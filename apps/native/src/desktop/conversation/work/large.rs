@@ -5,7 +5,8 @@ use super::*;
 pub(super) enum Action {
     Install,
     Page(HistoryTextValue, usize, Option<u32>),
-    Copy(HistoryTextValue, CopySource),
+    /// The name is the one of the button that was clicked.
+    Copy(HistoryTextValue, CopySource, String),
 }
 
 #[derive(Clone)]

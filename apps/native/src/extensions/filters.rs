@@ -3,7 +3,7 @@ use super::render::{button, row};
 use super::*;
 use gpui::{Anchor, AnyElement, Div, FontWeight, div, px};
 use gpui_component::{
-    Icon, IconName, Sizable,
+    Icon, Sizable,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -44,7 +44,8 @@ impl Extensions {
                     .font_weight(FontWeight::NORMAL)
                     .child(div().flex_1().truncate().child(current))
                     .child(
-                        Icon::new(IconName::ChevronDown)
+                        Icon::empty()
+                            .path("icons/chevron-down-md.svg")
                             .size(px(16.))
                             .text_color(p.muted),
                     ),

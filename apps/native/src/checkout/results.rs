@@ -238,7 +238,7 @@ impl Checkout {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .font_family("monospace")
+                                .font_family(crate::scene::mono_font_family(cx))
                                 .text_size(px(p.code_size))
                                 .child(label),
                         )

@@ -50,8 +50,6 @@ impl Preferences {
         &self,
         description: &str,
         selected: &str,
-        saved: Option<&str>,
-        full_access_possible: bool,
         cx: &App,
     ) -> Div {
         let level = match selected {
@@ -64,9 +62,6 @@ impl Preferences {
         let mut lines = column()
             .gap_1()
             .child(self.note(description.to_owned(), cx));
-        if let Some(saved) = saved {
-            lines = lines.child(self.note(format!("Last confirmed: {saved}."), cx));
-        }
         let modes = ["Codex", "Claude", "Antigravity", "OpenCode"]
             .into_iter()
             .filter_map(|provider| {
@@ -93,17 +88,9 @@ impl Preferences {
             })
             .collect::<Vec<_>>();
         if !modes.is_empty() {
-            let modes = modes.join(" · ");
-            lines = lines.child(self.note(
-                if saved.is_some() {
-                    format!("Preview: {modes}")
-                } else {
-                    modes
-                },
-                cx,
-            ));
+            lines = lines.child(self.note(modes.join(" · "), cx));
         }
-        if level == Some(PermissionLevel::FullAccess) || full_access_possible {
+        if level == Some(PermissionLevel::FullAccess) {
             lines = lines.child(self.note("With Full access, agents edit files and run commands without asking first. Use it only for workspaces you trust.", cx).text_color(Palette::current(cx).warning));
         }
         lines

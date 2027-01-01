@@ -557,7 +557,7 @@ impl Conversation {
             .child(icon(
                 format!("source-{id}"),
                 format!("Open source of {}", page.label),
-                "file-code",
+                "code-square-slash",
                 p,
                 cx,
                 move |_, _, cx| cx.emit(conversation::Event::PageSource(source.clone())),

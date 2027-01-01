@@ -78,7 +78,6 @@ impl Conversation {
         let card_focus = state.focus.clone();
         let editor = form.editors[i].clone();
         let answered = form.answered(i, cx);
-        let missing = state.missing && !answered && !locked;
         let selected_ids: HashSet<_> = form.selections[i].iter().cloned().collect();
         let prompt = Prompt {
             target: target.clone(),
@@ -96,18 +95,18 @@ impl Conversation {
             .flex_shrink_0()
             .w_full()
             .max_h(px(height))
-            .rounded(px(16.))
-            .bg(p.panel)
+            // The tray frames the card. Its own edge shows the keyboard only.
+            .rounded_t(px(11.))
             .border_1()
-            .border_color(color.opacity(0.5))
+            .border_color(transparent_black())
             .focus_visible(move |d| d.border_color(color))
-            .pt(px(12.))
-            .pb(px(6.))
+            .pt(px(16.))
+            .pb(px(8.))
             .gap(px(6.));
         // Keep the answer row in view even when the prompt or step labels wrap.
         let line = (p.ui_size * 1.4).round();
         let heading_height = (height * 0.4 / line).floor() * line;
-        let mut heading = column().w_full().flex_none().gap(px(6.)).child(
+        let heading = column().w_full().flex_none().gap(px(6.)).child(
             row()
                 .items_start()
                 .gap(px(8.))
@@ -119,15 +118,9 @@ impl Conversation {
                         .whitespace_normal()
                         .line_height(px(line))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(q.prompt.clone()),
+                        .child(named(target.child(), &q.prompt)),
                 ),
         );
-        for title in [&target.title, &target.request.child_title]
-            .into_iter()
-            .flatten()
-        {
-            heading = heading.child(caption(title.clone(), p));
-        }
         // Large requests keep both ends reachable. The middle window
         // overlaps as the user moves so every answer can be revisited.
         let compact = questions.len() > 128;
@@ -209,13 +202,6 @@ impl Conversation {
                 .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
         let mut card = card.child(header.vertical_scrollbar(&header_scroll));
-        if missing {
-            card = card.child(
-                caption("Answer this question to continue.", p)
-                    .text_color(color)
-                    .px(px(16.)),
-            );
-        }
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
             let navigation = Navigation::new(q.options.len(), cx);
             if let Some(n) = q.options.iter().position(|o| selected_ids.contains(&o.id)) {

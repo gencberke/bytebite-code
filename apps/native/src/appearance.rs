@@ -5,7 +5,8 @@ mod material;
 
 use crate::theme::{self, Palette};
 use bytebite_code_contracts::{
-    AppearancePreferences, CodeFont, ConversationFont, InterfaceFont, Translucency,
+    AppearancePreferences, CodeFont, ConversationFont, InterfaceFont, MotionPreference,
+    Translucency,
 };
 use gpui::*;
 use gpui_component::Theme;
@@ -118,6 +119,9 @@ impl Appearance {
             ];
             self.installed = cx.text_system().add_fonts(fonts).is_ok();
         }
+        if self.dark.is_none() || self.preferences.motion != value.motion {
+            follow_motion(value.motion, cx);
+        }
         let fonts = theme::Fonts::new(&value);
         // CoreText keeps the system's own monospaced face out of its list.
         let listed_mono = !cfg!(target_os = "macos") || value.code_font == CodeFont::Classic;
@@ -163,9 +167,30 @@ impl Appearance {
             t.colors.primary = p.accent;
             t.colors.ring = p.ring;
             t.colors.primary_foreground = p.accent_text;
-            t.colors.popover = p.panel;
+            t.colors.popover = p.popover;
+            t.radius = px(8.);
+            t.colors.accent = p.hover;
+            t.colors.accent_foreground = p.foreground;
+            t.colors.button = if p.dark {
+                p.input.opacity(0.3)
+            } else {
+                p.background
+            };
+            t.colors.button_hover = p.hover;
+            t.colors.button_active = p.pressed;
+            t.colors.button_foreground = p.foreground;
+            t.colors.button_primary = p.accent;
+            t.colors.button_primary_hover = p.accent.opacity(0.9);
+            t.colors.button_primary_active = p.accent.opacity(0.8);
+            t.colors.button_primary_foreground = p.accent_text;
+            t.colors.button_danger = p.danger;
+            t.colors.button_danger_hover = p.danger.opacity(0.9);
+            t.colors.button_danger_active = p.danger.opacity(0.8);
+            t.colors.button_danger_foreground =
+                rgb(if p.dark { 0x450a0a } else { 0xffffff }).into();
             t.colors.popover_foreground = p.foreground;
             t.colors.input = p.input;
+            t.colors.selection = p.diff_selection();
             // The beta scrim behind dialogs and sheets.
             t.colors.overlay = black().opacity(if p.dark { 0.56 } else { 0.36 });
         });
@@ -200,6 +225,18 @@ impl Appearance {
     }
 }
 
+/// The user's choice wins over the system's. Without this the toolkit skips
+/// every transition while the system reduces motion.
+fn follow_motion(motion: MotionPreference, cx: &mut App) {
+    use gpui_base::ReduceMotionPreference;
+    let preference = match motion {
+        MotionPreference::System => ReduceMotionPreference::System,
+        MotionPreference::Full => ReduceMotionPreference::Allow,
+        MotionPreference::Reduced => ReduceMotionPreference::Reduce,
+    };
+    gpui_base::set_reduce_motion_preference(preference, cx);
+}
+
 // The conversation is a second layer over a sidebar-colored window.
 fn opacity(level: Translucency, material: bool) -> (f32, f32, f32) {
     use Translucency::*;
@@ -217,4 +254,22 @@ fn opacity(level: Translucency, material: bool) -> (f32, f32, f32) {
         (Max, false) => (0.80, 0.40, 0.84),
     };
     (shell, shell + (1. - shell) * main, composer)
+}
+
+#[cfg(test)]
+mod tests {
+    // A glob would also import GPUI's own test attribute.
+    use super::{MotionPreference, follow_motion};
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn the_chosen_motion_wins_over_the_system(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            follow_motion(MotionPreference::Full, cx);
+            assert!(!cx.reduce_motion());
+            follow_motion(MotionPreference::Reduced, cx);
+            assert!(cx.reduce_motion());
+        });
+    }
 }

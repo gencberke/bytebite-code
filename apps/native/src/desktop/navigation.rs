@@ -63,6 +63,11 @@ impl Conversation {
         submissions: &Entity<Submissions>,
         cx: &mut App,
     ) {
+        // A live reply can be partly revealed. Neither mode starts from the
+        // documents of the other.
+        if self.archive.is_some() != entry.is_some() {
+            self.forget_documents();
+        }
         if let Some(old) = self.archive.take() {
             submissions.update(cx, |s, _| s.archive_changed(&old.details.session_id, false));
         }
@@ -154,7 +159,7 @@ impl Desktop {
         self.next_tab += 1;
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 10)
+                .auto_grow(1, 8)
                 .submit_on_enter(true)
                 .placeholder(if session.is_some() {
                     "Message ByteBite Code"

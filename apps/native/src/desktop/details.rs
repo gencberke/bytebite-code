@@ -8,7 +8,13 @@ use bytebite_code_contracts::{
     BackgroundTask, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage,
     TurnContextUsage,
 };
+use bytebite_code_native::inspector::{
+    ChangeSummary, change_counts,
+    marks::{Badge, child_stack},
+};
+use bytebite_code_native::tooltip::Tooltip;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
+use gpui_component::scroll::ScrollableElement;
 
 type ViewCx<'a> = Context<'a, Details>;
 
@@ -85,8 +91,9 @@ pub(super) struct Details {
     epoch: String,
     session: String,
     workspace: String,
-    changes: Option<String>,
+    changes: Option<ChangeSummary>,
     agents: String,
+    agent_providers: Vec<Option<String>>,
     agent_items: Option<HashSet<String>>,
     agent_changes: crate::inspector::AgentChanges,
     agents_idle: bool,
@@ -134,38 +141,91 @@ fn line() -> Div {
         .gap(px(8.))
 }
 
+/// The beta's ring: a track at a quarter strength and the used part over it.
+fn context_ring(fraction: f64, ink: Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let radius = 6.;
+            let at = |turn: f64| {
+                let angle = turn * std::f64::consts::TAU;
+                bounds.center()
+                    + point(
+                        px(angle.sin() as f32 * radius),
+                        px(-angle.cos() as f32 * radius),
+                    )
+            };
+            let mut arc = |turn: f64, ink: Hsla| {
+                let mut path = gpui::PathBuilder::default().with_style(gpui::PathStyle::Stroke(
+                    gpui::StrokeOptions {
+                        line_width: 2.,
+                        line_cap: gpui::LineCap::Round,
+                        ..Default::default()
+                    },
+                ));
+                path.move_to(at(0.));
+                // Half a turn at most in one arc, so its way round is never in doubt.
+                for part in [turn.min(0.5), turn]
+                    .into_iter()
+                    .take(if turn > 0.5 { 2 } else { 1 })
+                {
+                    let radii = point(px(radius), px(radius));
+                    path.arc_to(radii, px(0.), false, true, at(part));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, ink);
+                }
+            };
+            arc(1., ink.opacity(0.25));
+            if fraction > 0. {
+                arc(fraction, ink);
+            }
+        },
+    )
+    .size(px(16.))
+    .flex_none()
+}
+
+fn grouped(tokens: u32) -> String {
+    let digits = tokens.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 fn context_row(usage: Option<&TurnContextUsage>, p: Palette) -> Div {
-    let mut view = line().text_color(p.muted);
+    let view = line().text_color(p.muted);
     let Some(usage) = usage else {
         return view
-            .child(mark("empty-circle", 16., p.muted))
+            .child(context_ring(0., p.muted))
             .child("Context not reported yet");
     };
-    let used = usage.used_tokens;
-    if let Some(limit) = usage.max_tokens.filter(|n| *n > 0) {
-        let fraction = (f64::from(used) / f64::from(limit)).min(1.);
-        let ink = if fraction >= 0.9 {
-            p.warning
-        } else {
-            p.foreground
-        };
-        view = view
-            .child(mark("empty-circle", 16., ink))
-            .child(
-                div()
-                    .text_color(ink)
-                    .child(format!("{:.0}% context", fraction * 100.)),
-            )
-            .child(fill())
-            .child(caption(format!("{used} of {limit}"), p));
-    } else {
-        view = view.child(mark("empty-circle", 16., p.muted)).child(
+    let used = grouped(usage.used_tokens);
+    let Some(limit) = usage.max_tokens.filter(|n| *n > 0) else {
+        return view.child(context_ring(0., p.muted)).child(
             div()
                 .flex_1()
                 .child(format!("{used} tokens, window size not reported")),
         );
-    }
-    view
+    };
+    let fraction = (f64::from(usage.used_tokens) / f64::from(limit)).min(1.);
+    let critical = fraction >= 0.9;
+    view.child(context_ring(
+        fraction,
+        if critical { p.danger } else { p.muted },
+    ))
+    .child(
+        div()
+            .text_color(if critical { p.danger } else { p.foreground })
+            .child(format!("{:.0}% context", fraction * 100.)),
+    )
+    .child(fill())
+    .child(caption(format!("{used} of {}", grouped(limit)), p))
 }
 
 impl Desktop {
@@ -223,6 +283,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let menu = panel(p)
+            .rounded(px(16.))
             .w(px((width - 16.).clamp(96., 288.)))
             .gap_0()
             .bg(p.background);
@@ -309,6 +370,7 @@ impl Details {
             workspace: summary.workspace.clone(),
             changes: None,
             agents: String::new(),
+            agent_providers: Vec::new(),
             agent_items: None,
             agent_changes: Default::default(),
             agents_idle: false,
@@ -368,12 +430,17 @@ impl Details {
             && !self.files.busy
     }
 
-    pub(super) fn changes<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+    #[cfg(feature = "driver")]
+    pub(super) fn changes(&self, cx: &App) -> Option<String> {
+        self.change_summary(cx).map(|changes| changes.label)
+    }
+
+    fn change_summary(&self, cx: &App) -> Option<ChangeSummary> {
         let summary = self.summary(cx)?;
         self.inspector
             .read(cx)
             .changes_summary(summary)
-            .or(self.changes.as_deref())
+            .or_else(|| self.changes.clone())
     }
 
     #[cfg(feature = "driver")]
@@ -488,7 +555,10 @@ impl Details {
                 // The return reads what changed unseen during this read.
                 let current = result.is_ok() && !std::mem::take(&mut this.counts_unseen);
                 this.counts_read = current.then(Instant::now);
-                this.changes = Some(result.unwrap_or_else(|_| "Changes unavailable".into()));
+                this.changes = Some(result.unwrap_or_else(|_| ChangeSummary {
+                    label: "Changes unavailable".into(),
+                    ..Default::default()
+                }));
                 cx.notify();
             });
         }));
@@ -542,6 +612,7 @@ impl Details {
                 }
                 if let Ok(agents) = agents {
                     this.agents = agents.label;
+                    this.agent_providers = agents.providers;
                     this.agent_changes = agents.changes;
                     this.agents_idle = !agents.active;
                     this.agent_items = Some(agents.items);
@@ -588,7 +659,7 @@ impl Details {
         let mut list = column()
             .id("details-files")
             .max_h(px(144.))
-            .overflow_y_scroll();
+            .overflow_y_scrollbar();
         for (item, file) in &files.entries {
             let name = file.name.clone();
             let preview = if file.kind == MessageAttachmentKind::Image {
@@ -631,13 +702,10 @@ impl Details {
             if files.busy {
                 section = section.child(caption("Loading…", p).px(px(8.)));
             } else {
-                if files.failed {
-                    section = section.child(caption("Attachments unavailable", p).px(px(8.)));
-                }
                 section = section.child(button(
                     "details-more",
                     if files.failed {
-                        "Try again"
+                        "Couldn’t load attachments. Retry"
                     } else {
                         "Show more"
                     },
@@ -659,70 +727,113 @@ impl Details {
         height: f32,
         window: &mut Window,
         cx: &mut ViewCx,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<impl IntoElement + use<>> {
         let session = self.summary(cx)?;
         let tab = self.tab(cx)?;
+        let colors = cx.global::<Appearance>().preferences.provider_colors;
         let control = tab.control();
         let checkout = control.and_then(|c| c.checkout.as_ref());
-        let change = self.changes(cx).unwrap_or("Reading changes…");
+        let changes = self.change_summary(cx);
+        let change = changes
+            .as_ref()
+            .map_or("Reading changes…", |changes| changes.label.as_str());
         let git = change != "No Git";
-        let mut location = line()
-            .min_h(px(32.))
-            .child(mark(
-                if checkout.is_some_and(|c| c.is_worktree) {
-                    "folder-git-2"
-                } else {
-                    "folder"
-                },
-                16.,
-                p.muted,
-            ))
-            .child(div().min_w_0().truncate().child(folder(&self.workspace)));
-        if git {
+        let changed = changes.as_ref().filter(|changes| changes.changed);
+        let worktree = checkout.is_some_and(|c| c.is_worktree);
+        let path = self.workspace.clone();
+        let name = div()
+            .id("details-folder")
+            .min_w_0()
+            .truncate()
+            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+            .child(folder(&self.workspace));
+        let branch = git.then(|| {
             let branch = checkout
                 .map(|b| b.label.as_str())
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Choose branch");
-            location = location.child(
-                action(
-                    "details-branch",
-                    format!("Choose branch, {branch}"),
-                    p,
-                    cx,
-                    |_, _, cx| cx.emit(Event::Branch),
-                )
-                .min_w_0()
-                .flex_shrink(1.)
-                .px(px(4.))
-                .gap(px(5.))
-                .text_size(px(p.ui_size - 2.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(mark("branch", 14., p.muted))
-                .child(div().min_w_0().truncate().child(branch.to_owned())),
+            action(
+                "details-branch",
+                format!("Choose branch, {branch}"),
+                p,
+                cx,
+                |_, _, cx| cx.emit(Event::Branch),
+            )
+            .min_w_0()
+            .flex_shrink(1.)
+            .px(px(4.))
+            .gap(px(5.))
+            .text_size(px(p.ui_size - 2.))
+            .font_weight(FontWeight::MEDIUM)
+            .when(changed.is_none(), |el| {
+                el.child(mark("branch", 14., p.muted))
+            })
+            .child(div().min_w_0().truncate().child(branch.to_owned()))
+        });
+        let location = if let Some(changes) = changed {
+            let open = action(
+                "details-changes",
+                format!("Open Changes, {change}"),
+                p,
+                cx,
+                |s, _, cx| s.show(Event::Changes, cx),
             );
-        }
-        let mut workspace = column()
+            // The whole row opens Changes. The branch on it keeps its own press.
+            div()
+                .relative()
+                .w_full()
+                .h(px(36.))
+                .child(open.absolute().inset_0().size_full())
+                .child(
+                    row()
+                        .size_full()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .child(mark(
+                            if worktree { "folder-git-2" } else { "branch" },
+                            16.,
+                            p.foreground,
+                        ))
+                        .child(name)
+                        .child("·")
+                        .children(branch.map(|branch| branch.occlude()))
+                        .child(fill())
+                        .child(match changes.lines {
+                            Some((additions, deletions)) => change_counts(additions, deletions, p),
+                            None => caption(change.to_owned(), p).flex_none(),
+                        }),
+                )
+        } else {
+            line()
+                .min_h(px(32.))
+                .child(mark(
+                    if worktree { "folder-git-2" } else { "folder" },
+                    16.,
+                    p.muted,
+                ))
+                .child(name)
+                .children(branch)
+                .when(!git, |el| {
+                    el.child(fill()).child(caption("No Git", p).flex_none())
+                })
+        };
+        let workspace = column()
             .flex_shrink_0()
             .child(heading(if git { "Changes" } else { "Workspace" }, p))
-            .child(location);
-        if git {
-            workspace = workspace.child(
-                action("details-changes", "View changes", p, cx, |s, _, cx| {
-                    s.show(Event::Changes, cx)
-                })
-                .w_full()
-                .px(px(8.))
-                .gap(px(8.))
-                .text_color(p.muted)
-                .child(mark("compare", 16., p.muted))
-                .child(fill().truncate().child(change.to_owned())),
-            );
-        }
+            .child(location)
+            .when(git && changed.is_none(), |el| {
+                el.child(
+                    line()
+                        .text_color(p.muted)
+                        .child(mark("compare", 16., p.muted))
+                        .child(fill().truncate().child(change.to_owned())),
+                )
+            });
         let mut list = column()
             .id("details-list")
             .max_h(px((height - 62.).max(40.)))
             .gap(px(8.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(workspace)
             .child(
                 column()
@@ -749,14 +860,31 @@ impl Details {
                     .flex_shrink_0()
                     .child(heading("Subagents", p))
                     .child(
-                        action("details-agents", "View subagents", p, cx, |s, _, cx| {
-                            s.show(Event::Agents, cx)
-                        })
+                        action(
+                            "details-agents",
+                            format!("Open Subagents, {}", self.agents),
+                            p,
+                            cx,
+                            |s, _, cx| s.show(Event::Agents, cx),
+                        )
+                        .h(px(36.))
                         .px(px(8.))
                         .gap(px(8.))
-                        .child(mark("chats", 16., p.muted))
+                        .when(!self.agent_providers.is_empty(), |el| {
+                            let providers: Vec<_> = self
+                                .agent_providers
+                                .iter()
+                                .map(|own| own.as_ref().unwrap_or(&session.provider).clone())
+                                .collect();
+                            let badge = if self.agents_idle {
+                                Badge::Done
+                            } else {
+                                Badge::Running
+                            };
+                            el.child(child_stack(&providers, badge, colors, p))
+                        })
                         .child(fill().truncate().child(self.agents.clone()))
-                        .child(mark("chevron-right", 14., p.muted)),
+                        .child(mark("chevron-right-md", 16., p.muted)),
                     ),
             );
         }
@@ -771,11 +899,7 @@ impl Details {
             .child(heading("Model", p))
             .child(
                 line()
-                    .child(sidebar::provider_mark(
-                        &session.provider,
-                        cx.global::<Appearance>().preferences.provider_colors,
-                        p,
-                    ))
+                    .child(sidebar::provider_mark(&session.provider, colors, p))
                     .child(div().min_w_0().flex_1().child(name)),
             )
             .child(context_row(usage, p));

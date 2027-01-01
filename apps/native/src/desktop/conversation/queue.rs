@@ -10,11 +10,15 @@ use bytebite_code_contracts::{
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
 #[derive(Default)]
-pub(super) struct Tray {
+pub(in crate::desktop) struct Tray {
     edit: Option<Edit>,
     pending: Option<Command>,
     resume: Option<Resume>,
     stray_enter: Option<StrayEnter>,
+    /// Why the last Enter in the message field could not send.
+    held: std::cell::RefCell<Option<String>>,
+    /// Escape was pressed, so the next Tab leaves the message field.
+    tab_leaves: bool,
 }
 
 /// Enter was meant for an edit that just ended. The own field ignores it until
@@ -440,7 +444,7 @@ impl Controls {
         )
         .when_some(hint, |el, hint| {
             el.tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                bytebite_code_native::tooltip::Tooltip::new(hint.clone()).build(w, cx)
             })
         })
     }
@@ -1113,6 +1117,15 @@ impl Conversation {
         });
     }
 
+    /// Why the last Enter in the message field could not send.
+    pub(in crate::desktop) fn enter_reason(&self) -> &std::cell::RefCell<Option<String>> {
+        &self.conversation.queue.held
+    }
+
+    pub(in crate::desktop) fn tab_leaves(&mut self) -> &mut bool {
+        &mut self.conversation.queue.tab_leaves
+    }
+
     pub(in crate::desktop) fn accept_enter(&mut self) {
         self.conversation.queue.stray_enter = None;
     }
@@ -1160,14 +1173,59 @@ impl Conversation {
         )
     }
 
-    /// The tray above the composer. `attached` tucks its foot behind the
-    /// composer. `tallest` keeps room for the transcript in a low window.
-    pub(in crate::desktop) fn queue_view(
+    /// The tray above the composer, which covers its foot. It holds what waits
+    /// for an answer, then the queue, and keeps room for the conversation.
+    pub(in crate::desktop) fn composer_tray(
         &self,
-        attached: bool,
+        requests: Option<AnyElement>,
         tallest: Pixels,
         cx: &ViewCx,
     ) -> Option<AnyElement> {
+        let p = Palette::current(cx);
+        let asks = requests.is_some();
+        let queue = self.queue_view(!asks, cx);
+        if !asks && queue.is_none() {
+            return None;
+        }
+        Some(
+            column()
+                .id(format!("composer-tray-{}", self.key))
+                .mx(px(TRAY_INSET))
+                .max_h(tallest)
+                .rounded_t(px(12.))
+                // The gap above the composer, then the part behind it.
+                .mb(px(-18.))
+                .pb(px(12.))
+                .bg(card(p))
+                .border_1()
+                .border_color(if p.dark {
+                    gpui::transparent_black()
+                } else {
+                    p.border
+                })
+                .shadow_sm()
+                .map(|tray| {
+                    // A lone queue keeps its header and scrolls its messages.
+                    if asks {
+                        tray.overflow_y_scroll()
+                    } else {
+                        tray.overflow_hidden()
+                    }
+                })
+                .children(requests)
+                .children(queue.map(|queue| {
+                    if asks {
+                        queue.flex_none().border_t_1().border_color(p.border)
+                    } else {
+                        queue
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// `first` rounds its wash with the corner of the tray.
+    fn queue_view(&self, first: bool, cx: &ViewCx) -> Option<Stateful<Div>> {
         let key = self.key;
         let tray = &self.conversation.queue;
         let p = Palette::current(cx);
@@ -1272,44 +1330,22 @@ impl Conversation {
             if held { "held" } else { "queued" },
             if count == 1 { "" } else { "s" }
         );
-        let inner = column()
-            .min_h_0()
-            .flex_shrink(1.)
-            .bg(p.code)
-            // A hidden overflow still cuts square. The wash follows the corner.
-            .rounded_t(px(11.))
-            .text_size(px(small(p)))
-            .line_height(px(16.))
-            .when(!collapsed, |inner| inner.pb(px(8.)))
-            .children(status)
-            .child(header)
-            .children(list);
         Some(
             column()
                 .id(format!("queue-{key}"))
                 .role(Role::Group)
                 .aria_label(name)
-                .mx(px(TRAY_INSET))
-                .max_h(tallest)
-                .overflow_hidden()
-                .map(|tray| {
-                    if attached {
-                        // The gap above the composer, then the part behind it.
-                        tray.rounded_t(px(12.)).mb(px(-18.)).pb(px(12.))
-                    } else {
-                        tray.rounded(px(12.))
-                    }
-                })
-                .bg(card(p))
-                .border_1()
-                .border_color(if p.dark {
-                    gpui::transparent_black()
-                } else {
-                    p.border
-                })
-                .shadow_sm()
-                .child(inner)
-                .into_any_element(),
+                .min_h_0()
+                .flex_shrink(1.)
+                .bg(p.code)
+                // A hidden overflow still cuts square. The wash follows the corner.
+                .when(first, |inner| inner.rounded_t(px(11.)))
+                .text_size(px(small(p)))
+                .line_height(px(16.))
+                .when(!collapsed, |inner| inner.pb(px(8.)))
+                .children(status)
+                .child(header)
+                .children(list),
         )
     }
 
@@ -1512,7 +1548,7 @@ impl Conversation {
                         .truncate()
                         .child(note.clone())
                         .tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(note.clone()).build(w, cx)
+                            bytebite_code_native::tooltip::Tooltip::new(note.clone()).build(w, cx)
                         })
                 })),
         )
@@ -1644,7 +1680,9 @@ impl Conversation {
         )
         .max_w_full()
         .rounded(px(4.))
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx));
+        .tooltip(move |w, cx| {
+            bytebite_code_native::tooltip::Tooltip::new(name.clone()).build(w, cx)
+        });
         if file.kind == MessageAttachmentKind::Image {
             return tile
                 .h(px(32.))
@@ -1970,7 +2008,7 @@ impl Conversation {
                     }
                 },
             )
-            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Save").build(w, cx)),
+            .tooltip(|w, cx| bytebite_code_native::tooltip::Tooltip::new("Save").build(w, cx)),
         )
     }
 }
@@ -2226,6 +2264,99 @@ mod window {
                 tab.writing_field().read(cx).value().to_string(),
             )
         })
+    }
+
+    fn write(shown: &mut Shown, text: &'static str) {
+        with_tab(shown, |tab, window, cx| {
+            tab.draft.text = text.into();
+            tab.input.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+                input.focus(window, cx);
+            });
+        });
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_the_draft_takes_its_last_skill() {
+        let name = "desktop::conversation::queue::window::backspace_at_the_start_of_the_draft_takes_its_last_skill";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            write(shown, "Fix it");
+            with_tab(shown, |tab, _, _| {
+                for name in ["review", "tests"] {
+                    let skill = json!({
+                        "providerInstance":"codex","workspace":"/test",
+                        "name":name,"source":"project"
+                    });
+                    tab.draft
+                        .skills
+                        .push(serde_json::from_value(skill).unwrap());
+                }
+            });
+            let held = |shown: &mut Shown| {
+                shown.read(|this, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    let skills = tab.draft.skills.iter().map(|skill| skill.name.clone());
+                    (
+                        skills.collect::<Vec<_>>().join(" "),
+                        tab.input.read(cx).value().to_string(),
+                    )
+                })
+            };
+            keys(shown, &["end", "backspace"]);
+            assert_eq!(held(shown), ("review tests".into(), "Fix i".into()));
+            keys(shown, &["home", "backspace"]);
+            assert_eq!(held(shown), ("review".into(), "Fix i".into()));
+        });
+    }
+
+    #[test]
+    fn tab_indents_the_draft_and_leaves_it_after_escape() {
+        let name = "desktop::conversation::queue::window::tab_indents_the_draft_and_leaves_it_after_escape";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            write(shown, "one\ntwo");
+            let focused = |shown: &mut Shown| {
+                let mut focused = false;
+                with_tab(shown, |tab, window, cx| {
+                    focused = tab.input.focus_handle(cx).is_focused(window);
+                });
+                focused
+            };
+            keys(shown, &["cmd-down", "tab"]);
+            assert_eq!(drafts(shown).0, "one\ntwo    ");
+            keys(shown, &["cmd-a", "tab"]);
+            assert_eq!(drafts(shown).0, "    one\n    two    ");
+            assert!(focused(shown));
+            keys(shown, &["escape", "tab"]);
+            assert_eq!(drafts(shown).0, "    one\n    two    ");
+            assert!(!focused(shown));
+        });
+    }
+
+    #[test]
+    fn an_enter_that_cannot_send_says_why_until_that_ends() {
+        let name = "desktop::conversation::queue::window::an_enter_that_cannot_send_says_why_until_that_ends";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            write(shown, "Later");
+            let connect = |shown: &mut Shown, online: bool| {
+                shown.act(|this, _, cx| this.submissions.update(cx, |sub, _| sub.online = online));
+            };
+            let reason = |shown: &mut Shown| {
+                shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).shown_reason(cx))
+            };
+            connect(shown, false);
+            assert_eq!(reason(shown), None);
+            keys(shown, &["enter"]);
+            assert_eq!(reason(shown).as_deref(), Some("Connecting to the engine…"));
+            assert_eq!(drafts(shown).0, "Later");
+            assert!(!tried_to_send(shown));
+            connect(shown, true);
+            assert_eq!(reason(shown), None);
+            connect(shown, false);
+            assert_eq!(reason(shown), None);
+        });
     }
 
     #[test]

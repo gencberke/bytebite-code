@@ -30,15 +30,42 @@ const COLLECTIONS: [Collection; 2] = [
 
 /// The mark of a directory entry. Any other server gets the common one.
 pub fn logo(id: &str, small: bool, p: Palette) -> Div {
-    let size = if small { 16. } else { 24. };
-    let frame = div()
+    if small {
+        drawn(id, "mcp", 16., frame(28., 8., p.panel), p)
+    } else {
+        drawn(id, "mcp", 24., frame(40., 12., p.code), p)
+    }
+}
+
+/// The picture of an installed extension, in its row or on its own page.
+pub(super) fn artwork(service: Option<&str>, kind: ExtensionKind, large: bool, p: Palette) -> Div {
+    let common = match kind {
+        ExtensionKind::McpServer => "mcp",
+        ExtensionKind::Skill => "tools-skills",
+        ExtensionKind::Plugin => "plugin",
+    };
+    let (size, side) = if large { (36., 64.) } else { (24., 40.) };
+    drawn(
+        service.unwrap_or_default(),
+        common,
+        size,
+        frame(side, 12., p.code),
+        p,
+    )
+}
+
+fn frame(side: f32, radius: f32, color: gpui::Hsla) -> Div {
+    div()
         .flex()
         .items_center()
         .justify_center()
         .flex_none()
-        .size(px(if small { 28. } else { 40. }))
-        .rounded(px(if small { 8. } else { 12. }))
-        .bg(if small { p.panel } else { p.code });
+        .size(px(side))
+        .rounded(px(radius))
+        .bg(color)
+}
+
+fn drawn(id: &str, common: &'static str, size: f32, frame: Div, p: Palette) -> Div {
     let data: &[u8] = match id {
         "figma" | "cloudflare" => {
             static FIGMA: OnceLock<Arc<Image>> = OnceLock::new();
@@ -65,7 +92,7 @@ pub fn logo(id: &str, small: bool, p: Palette) -> Div {
         "sentry" => include_bytes!("../../../desktop/src/assets/extension-marks/sentry.svg"),
         "vercel" => include_bytes!("../../../desktop/src/assets/extension-marks/vercel.svg"),
         "openai-docs" => include_bytes!("../../../desktop/src/assets/provider-marks/openai.svg"),
-        _ => return frame.child(mark("mcp", size, p.foreground)),
+        _ => return frame.child(mark(common, size, p.foreground)),
     };
     frame.child(svg().data(data).size(px(size)).text_color(p.foreground))
 }
@@ -225,7 +252,7 @@ impl Extensions {
                                 view.back(window, cx);
                             },
                         )
-                        .icon(gpui_component::IconName::ArrowLeft),
+                        .icon(super::render::named("arrow-left")),
                     )
                     .child(title(collection.title).text_size(px(p.ui_size + 6.)))
                     .child(self.note(collection.description, cx)),

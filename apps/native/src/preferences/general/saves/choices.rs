@@ -181,11 +181,9 @@ impl Preferences {
             cx.notify();
         });
         if field == Choice::Permissions {
-            let saved = form.draft.map(|_| field.label(form.committed));
-            let warn = form.committed == "full-access" || form.needs_write;
             self.row_with_detail(
                 title,
-                Some(self.permission_detail(detail, selected, saved, warn, cx)),
+                Some(self.permission_detail(detail, selected, cx)),
                 control,
             )
         } else if selected.is_empty() {

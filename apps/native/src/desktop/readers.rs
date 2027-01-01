@@ -17,6 +17,13 @@ pub(super) struct ReaderTabs {
     entries: HashMap<TabId, ReaderTab>,
 }
 
+pub(super) struct ReaderFace {
+    pub title: String,
+    pub computer: String,
+    pub laptop: bool,
+    pub provider: Option<String>,
+}
+
 struct ReaderTab {
     peer: Peer,
     label: String,
@@ -110,21 +117,26 @@ impl Desktop {
             .filter_map(|t| t.view.as_ref())
     }
 
-    pub(super) fn reader_title(&self, key: TabId, cx: &App) -> Option<String> {
+    /// How a tab names work on another computer: the computer is a mark
+    /// beside the title, as in `TabComputer`.
+    pub(super) fn reader_face(&self, key: TabId, cx: &App) -> Option<ReaderFace> {
         let tab = self.readers.entries.get(&key)?;
+        let sidebar = self.sidebar.read(cx);
+        let listed = sidebar.listed_reader(&tab.peer, &tab.destination);
         let title = tab
             .view
             .as_ref()
             .and_then(|v| v.read(cx).tab_title())
-            .or_else(|| {
-                self.sidebar
-                    .read(cx)
-                    .listed_reader_title(&tab.peer, &tab.destination)
-            });
-        Some(match title {
-            Some(title) => format!("{} · {title}", tab.label),
-            None if tab.destination.starting => format!("{} · New session", tab.label),
-            None => tab.label.clone(),
+            .or_else(|| listed.map(|s| s.title.as_str()).filter(|t| !t.is_empty()));
+        Some(ReaderFace {
+            title: match title {
+                Some(title) => title.to_owned(),
+                None if tab.destination.starting => "New session".into(),
+                None => tab.label.clone(),
+            },
+            computer: tab.label.clone(),
+            laptop: sidebar.on_laptop(&tab.peer),
+            provider: listed.map(|s| s.provider.clone()),
         })
     }
 

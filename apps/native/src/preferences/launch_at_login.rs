@@ -97,7 +97,6 @@ impl Preferences {
         if let Some(enabled) = self.login.enabled {
             let switch = self
                 .switch("launch-at-login", LABEL, enabled)
-                .small()
                 .disabled(self.login.busy || self.pairing_status().is_none())
                 .on_change(cx.listener(move |this, next: &bool, _, cx| {
                     if !this.login.busy
