@@ -46,6 +46,15 @@ the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 `composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
 the preview; the app needs one. `composer/shown-models-draft` is not approved.
 
+**Edits in the chat and changes in Files ([D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)).**
+Proposed on 2027-01-01, not approved and not in the app. Use
+`session-timeline/edit-run-draft` and `files-panel/file-reader-draft`. The PDF pages
+there are drawn samples, not a rendered PDF.
+
+**App icon trials ([GEN-271](https://linear.app/gencberke/issue/GEN-271)).**
+Proposed on 2027-01-01, not approved. Use `brand/app-icon-trials:comparison`. The
+app keeps its icon ([D-87](../decisions.md#d-87-the-high-contrast-hammerhead-icon)).
+
 **Open Session details ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).**
 On 2026-12-31 the owner approved the card that stays open. This approves the
 design; the app does not have it yet. Pin `154e74db`, neutral, 2×, in
@@ -107,8 +116,9 @@ preview beside the project or above the draft, and a right panel. The
 `importDialog`, `importLocal`, `importPanel`, `captureDialog`, `captureLocal`
 and `capturePanel` states show each layout without the comparison controls.
 These are synthetic proposals. The import entry and continuation policy
-were accepted for **macOS daily use**. Capture consent and layout remain
-separate decisions on GEN-345.
+were accepted for **macOS daily use**. Window capture left the scope
+([D-110](../decisions.md#d-110-window-capture-leaves-the-scope)); its states are
+unused.
 
 **Multi-Session workspace (pending).** GEN-329, GEN-366 and GEN-367 use
 `session-list/session-preview` (temporaryProjects and activityPreview),
@@ -126,11 +136,6 @@ records the approved layout at `44e75964` with Import session below the
 composer and project defaults in the model picker. The native
 `external-sessions` case also shows the Recents shortcut and interrupted
 message action. The layout decision does not verify Windows input.
-
-**Window capture ([GEN-83](https://linear.app/gencberke/issue/GEN-83)).**
-Reference in `attachments/window-capture` with `review`,
-`inspectText`, `textTruncated`, `textUnavailable`, `windowUnavailable`, `sessionChanged`,
-`inDraft` and `inDraftWithText`. No connected capture or approved parity.
 
 **Diff comments ([GEN-50](https://linear.app/gencberke/issue/GEN-50)).**
 Diff comments and quoted follow-ups were accepted for **macOS daily use**. Compare

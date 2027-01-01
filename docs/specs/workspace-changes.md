@@ -2,6 +2,9 @@
 
 Status: agreed
 
+[D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)
+moves this view into Files. Until that is built, this describes the app.
+
 For the D-43 query and panel, the owner accepted the
 scoped behavior and appearance on 2026-11-15
 ([GEN-12](https://linear.app/gencberke/issue/GEN-12)). The redesigned Changes
