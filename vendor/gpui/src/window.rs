@@ -2248,6 +2248,8 @@ impl Window {
                 if draw_in_progress() {
                     log::debug!("deferring re-entrant window draw request");
                     deferred_force_render |= request_frame_options.force_render;
+                    // A frame source that waits for demand has to be asked again.
+                    invalidator.wake_platform();
                     #[cfg(feature = "profiler")]
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                     return;
@@ -2435,12 +2437,13 @@ impl Window {
 
                 // Platforms that stop requesting frames for idle windows only
                 // deliver another request after a wakeup. If demand remains
-                // after this frame (the window was re-invalidated mid-draw, or
-                // animations scheduled next-frame callbacks), re-arm the frame
-                // source explicitly.
+                // after this frame (the window was re-invalidated mid-draw,
+                // animations scheduled next-frame callbacks, or the display is
+                // kept fast after input), re-arm the frame source explicitly.
                 if invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
                     || scene_animation_interval.get().is_some()
+                    || keep_display_fast
                 {
                     invalidator.wake_platform();
                 }
@@ -10190,6 +10193,40 @@ mod tests {
             test_window.frame_wake_count() > baseline,
             "scheduling a next-frame callback in an idle window must wake the frame source"
         );
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+
+        // After fast input the same frame is shown again at every refresh.
+        window
+            .update(cx, |_, window, _| {
+                for _ in 0..6 {
+                    window.input_rate_tracker.borrow_mut().record_input();
+                }
+            })
+            .unwrap();
+        for _ in 0..3 {
+            let baseline = test_window.frame_wake_count();
+            test_window.simulate_frame_request(RequestFrameOptions::default());
+            assert!(
+                test_window.frame_wake_count() > baseline,
+                "keeping the display fast must ask for the next refresh"
+            );
+        }
+    }
+
+    /// A request that arrives while a draw runs is skipped, so it has to ask
+    /// for another one.
+    #[gpui::test]
+    fn test_frame_request_during_a_draw_is_not_lost(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let test_window = cx.test_window(window.into());
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+
+        let baseline = test_window.frame_wake_count();
+        let arena = RefCell::new(crate::Arena::new(1024));
+        let draw = crate::ElementArenaScope::enter(&arena);
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+        let _ = draw.exit(&arena);
+        assert!(test_window.frame_wake_count() > baseline);
     }
 
     /// A frame request that arrives while next-frame callbacks are pending

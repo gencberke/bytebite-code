@@ -1,0 +1,562 @@
+Our change to gpui_platform_linux 0.3.0. `vendor/gpui_platform_linux` is the
+published crate with this patch applied. On X11 the refresh timer of a window
+draws only when GPUI wants a frame and rests otherwise, as on Wayland.
+`x11/frame_pace.rs` holds that decision. To upgrade, unpack the new crate over
+`vendor/gpui_platform_linux`, run `patch -p1 < ../gpui-platform-linux.patch`
+there and write the result back here with `diff -ruN a b | sed 's/^ $//'`, as
+our whitespace check refuses the space that marks an empty line.
+
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -3,6 +3,7 @@
+ use calloop::{
+     LoopHandle, RegistrationToken,
+     generic::{FdWrapper, Generic},
++    ping::{Ping, PingSource},
+ };
+ use core::str;
+ use gpui::{Capslock, GraphicalEnvironment};
+@@ -185,6 +186,8 @@
+     /// A weak pointer to this state, for event-loop callbacks registered by its methods.
+     this: X11ClientStatePtr,
+     pub(crate) loop_handle: LoopHandle<'static, ()>,
++    /// Has the loop start the refresh timers anew of windows that asked for a frame.
++    frame_ping: Ping,
+     /// Long-lived sources this client registered on the loop, removed when its
+     /// [`X11Connection`] drops.
+     registrations: Vec<RegistrationToken>,
+@@ -499,6 +502,9 @@
+             None
+         };
+
++        let (frame_ping, frame_ping_source) =
++            calloop::ping::make_ping().context("failed to create X11 frame ping")?;
++
+         let background_executor = common.borrow().background_executor.clone();
+         let connection = X11Connection(X11Client(Rc::new_cyclic(|this| {
+             RefCell::new(X11ClientState {
+@@ -513,6 +519,7 @@
+                 last_modifiers_changed_event: Modifiers::default(),
+                 last_capslock_changed_event: Capslock::default(),
+                 loop_handle: handle.clone(),
++                frame_ping,
+                 common,
+                 last_click: Instant::now(),
+                 last_mouse_button: None,
+@@ -559,7 +566,7 @@
+             })
+         })));
+         // From here on, `Drop` removes whatever was registered if a later step fails.
+-        connection.register_sources(&handle, background_executor)?;
++        connection.register_sources(&handle, frame_ping_source, background_executor)?;
+         let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
+         xcb_flush(&xcb_connection);
+         Ok(connection)
+@@ -573,6 +580,7 @@
+     fn register_sources(
+         &self,
+         handle: &LoopHandle<'static, ()>,
++        frame_ping_source: PingSource,
+         background_executor: gpui::BackgroundExecutor,
+     ) -> anyhow::Result<()> {
+         let this = self.0.borrow().this.clone();
+@@ -602,6 +610,18 @@
+         self.0.borrow_mut().registrations.push(token);
+
+         let token = handle
++            .insert_source(frame_ping_source, {
++                let this = this.clone();
++                move |_, _, _| {
++                    if let Some(client) = this.get_client() {
++                        client.0.borrow_mut().restart_refresh_loops();
++                    }
++                }
++            })
++            .map_err(|err| anyhow!("Failed to initialize X11 frame source: {err:?}"))?;
++        self.0.borrow_mut().registrations.push(token);
++
++        let token = handle
+             .insert_source(XDPEventSource::new(&background_executor), {
+                 let this = this.clone();
+                 move |event, _, _| {
+@@ -814,6 +834,8 @@
+                         signal_at: PlatformFrameSignal::capture(Instant::now),
+                         signal_source: FrameRequestSource::NativeCallback,
+                     });
++                    // The timer has to stay awake after this frame as after its own.
++                    window.request_frame();
+                 }
+             }
+         }
+@@ -1736,6 +1758,7 @@
+             parent_window,
+             supports_xinput_gestures,
+             is_bgr,
++            state.frame_ping.clone(),
+         )?;
+         check_reply(
+             || "Failed to set XdndAware property",
+@@ -1993,6 +2016,7 @@
+                 }),
+             ) => {
+                 self.loop_handle.remove(event_loop_token);
++                window_ref.window.frames.stop();
+                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
+             }
+             (true, Some(RefreshState::Hidden { refresh_rate })) => {
+@@ -2054,42 +2078,75 @@
+         }
+     }
+
++    /// Starts the resting timers anew of windows that asked for a frame.
++    fn restart_refresh_loops(&mut self) {
++        let windows = self
++            .windows
++            .iter()
++            .filter(|(_, window_ref)| window_ref.window.frames.needs_restart())
++            .map(|(x_window, _)| *x_window)
++            .collect::<SmallVec<[_; 4]>>();
++        for x_window in windows {
++            let Some(WindowRef {
++                refresh_state:
++                    Some(RefreshState::PeriodicRefresh {
++                        refresh_rate,
++                        event_loop_token,
++                    }),
++                ..
++            }) = self.windows.get(&x_window)
++            else {
++                continue;
++            };
++            let refresh_rate = *refresh_rate;
++            self.loop_handle.remove(*event_loop_token);
++            let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
++            if let Some(window_ref) = self.windows.get_mut(&x_window) {
++                window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
++                    refresh_rate,
++                    event_loop_token,
++                });
++            }
++        }
++    }
++
+     #[must_use]
+     fn start_refresh_loop(
+         &self,
+         x_window: xproto::Window,
+         refresh_rate: Duration,
+     ) -> RegistrationToken {
++        if let Some(window_ref) = self.windows.get(&x_window) {
++            window_ref.window.frames.start();
++        }
+         self.loop_handle
+             .insert_source(calloop::timer::Timer::immediate(), {
+                 let this = self.this.clone();
+-                move |mut instant, (), _| {
++                move |instant, (), _| {
+                     let Some(client) = this.get_client() else {
+                         return calloop::timer::TimeoutAction::Drop;
+                     };
+-                    let xcb_connection = {
+-                        let mut state = client.0.borrow_mut();
+-                        let xcb_connection = state.xcb_connection.clone();
+-                        if let Some(window) = state.windows.get_mut(&x_window) {
+-                            let window = window.window.clone();
+-                            drop(state);
+-                            window.refresh(RequestFrameOptions {
+-                                require_presentation: false,
+-                                force_render: false,
+-                                signal_at: PlatformFrameSignal::capture(|| instant),
+-                                signal_source: FrameRequestSource::LocalSchedule,
+-                            });
+-                        }
+-                        xcb_connection
++                    let (xcb_connection, window) = {
++                        let state = client.0.borrow();
++                        let Some(window_ref) = state.windows.get(&x_window) else {
++                            return calloop::timer::TimeoutAction::Drop;
++                        };
++                        (state.xcb_connection.clone(), window_ref.window.clone())
+                     };
++                    if window.frames.begin_tick() {
++                        window.refresh(RequestFrameOptions {
++                            require_presentation: false,
++                            force_render: false,
++                            signal_at: PlatformFrameSignal::capture(|| instant),
++                            signal_source: FrameRequestSource::LocalSchedule,
++                        });
++                    }
+                     client.process_x11_events(&xcb_connection).log_err();
+
+-                    // Take into account that some frames have been skipped
+-                    let now = Instant::now();
+-                    while instant < now {
+-                        instant += refresh_rate;
+-                    }
+-                    calloop::timer::TimeoutAction::ToInstant(instant)
++                    let next = window
++                        .frames
++                        .end_tick(instant, Instant::now(), refresh_rate);
++                    calloop::timer::TimeoutAction::ToInstant(next)
+                 }
+             })
+             .expect("Failed to initialize window refresh timer")
+diff -ruN a/src/linux/x11/frame_pace.rs b/src/linux/x11/frame_pace.rs
+--- a/src/linux/x11/frame_pace.rs
++++ b/src/linux/x11/frame_pace.rs
+@@ -0,0 +1,228 @@
++//! Decides when the refresh timer of a window fires and when it rests.
++
++use std::{
++    cell::Cell,
++    time::{Duration, Instant},
++};
++
++/// How many refreshes the timer follows after the last frame. They also pick up
++/// input early after a frame, for the reason that [`LOOK_INTERVAL`] gives.
++const AWAKE_REFRESHES: u8 = 3;
++
++/// The timer also stays awake for this long. It follows the first monitor, and
++/// the window can be on one that takes longer to show a frame.
++const AWAKE_TIME: Duration = Duration::from_millis(50);
++
++/// How often the resting timer looks for events. While a graphics driver waits
++/// for its frame to be shown, its thread can read our events from the
++/// connection too. They then sit in xcb's queue, and nothing wakes the loop.
++const LOOK_INTERVAL: Duration = Duration::from_millis(250);
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum RefreshTimer {
++    /// The window is hidden.
++    Stopped,
++    /// Fires at every refresh. `quiet` of them in a row had no frame.
++    Awake { quiet: u8 },
++    /// Only looks for events now and then.
++    Resting,
++    /// Was resting when the window asked for a frame.
++    Restarting,
++}
++
++/// What a window wants from its refresh timer. It is shared with GPUI, which
++/// can ask for a frame while the client or the window is borrowed.
++pub(crate) struct FramePace {
++    wanted: Cell<bool>,
++    timer: Cell<RefreshTimer>,
++}
++
++impl FramePace {
++    pub(crate) fn new() -> Self {
++        Self {
++            wanted: Cell::new(false),
++            timer: Cell::new(RefreshTimer::Stopped),
++        }
++    }
++
++    /// Asks for a frame. Returns whether the caller has to have the timer
++    /// started anew, as it would fire too late.
++    pub(crate) fn request(&self) -> bool {
++        self.wanted.set(true);
++        let resting = self.timer.get() == RefreshTimer::Resting;
++        if resting {
++            self.timer.set(RefreshTimer::Restarting);
++        }
++        resting
++    }
++
++    pub(crate) fn needs_restart(&self) -> bool {
++        self.timer.get() == RefreshTimer::Restarting
++    }
++
++    /// The timer was started, and its first tick draws the window.
++    pub(crate) fn start(&self) {
++        self.wanted.set(true);
++        self.timer.set(RefreshTimer::Awake { quiet: 0 });
++    }
++
++    pub(crate) fn stop(&self) {
++        self.timer.set(RefreshTimer::Stopped);
++    }
++
++    /// Returns whether this tick is for a frame.
++    pub(crate) fn begin_tick(&self) -> bool {
++        let wanted = self.wanted.take();
++        if wanted {
++            self.timer.set(RefreshTimer::Awake { quiet: 0 });
++        } else if let RefreshTimer::Awake { quiet } = self.timer.get() {
++            self.timer.set(RefreshTimer::Awake {
++                quiet: quiet.saturating_add(1),
++            });
++        }
++        wanted
++    }
++
++    /// Returns when the timer fires after the tick of `tick`.
++    pub(crate) fn end_tick(&self, tick: Instant, now: Instant, refresh_rate: Duration) -> Instant {
++        match self.timer.get() {
++            RefreshTimer::Awake { quiet }
++                if quiet < AWAKE_REFRESHES
++                    || refresh_rate * u32::from(quiet) < AWAKE_TIME
++                    || self.wanted.get() =>
++            {
++                let mut next = tick;
++                // Take into account that some frames have been skipped
++                while next < now {
++                    next += refresh_rate;
++                }
++                next
++            }
++            // A look found input, and nothing was drawn in this refresh.
++            RefreshTimer::Restarting => {
++                self.timer.set(RefreshTimer::Awake { quiet: 0 });
++                now
++            }
++            RefreshTimer::Awake { .. } | RefreshTimer::Resting => {
++                self.timer.set(RefreshTimer::Resting);
++                now + LOOK_INTERVAL
++            }
++            // The tick hid the window, which removed this timer.
++            RefreshTimer::Stopped => now + LOOK_INTERVAL,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const REFRESH: Duration = Duration::from_millis(16);
++    const DRAW: Duration = Duration::from_millis(5);
++
++    /// One tick, in which the window asks for another frame if `again`.
++    fn tick(pace: &FramePace, at: Instant, again: bool) -> (bool, Instant) {
++        let drew = pace.begin_tick();
++        if again {
++            assert!(!pace.request(), "the timer fires soon anyway");
++        }
++        (drew, pace.end_tick(at, at + DRAW, REFRESH))
++    }
++
++    fn rest(pace: &FramePace, mut at: Instant) -> Instant {
++        for _ in 0..10 {
++            let (_, next) = tick(pace, at, false);
++            if next == at + DRAW + LOOK_INTERVAL {
++                return next;
++            }
++            assert_eq!(next, at + REFRESH);
++            at = next;
++        }
++        panic!("the timer never rests");
++    }
++
++    #[test]
++    fn a_steady_animation_draws_at_every_refresh() {
++        let pace = FramePace::new();
++        pace.start();
++        let mut at = Instant::now();
++        for _ in 0..100 {
++            let (drew, next) = tick(&pace, at, true);
++            assert!(drew);
++            assert_eq!(next, at + REFRESH);
++            at = next;
++        }
++    }
++
++    #[test]
++    fn a_request_between_ticks_waits_for_the_next_refresh() {
++        let pace = FramePace::new();
++        pace.start();
++        let (_, next) = tick(&pace, Instant::now(), false);
++        assert!(!pace.request());
++        assert!(tick(&pace, next, false).0);
++    }
++
++    #[test]
++    fn the_timer_rests_without_requests_and_a_request_restarts_it_once() {
++        let pace = FramePace::new();
++        pace.start();
++        let look = rest(&pace, Instant::now());
++        let (drew, next) = tick(&pace, look, false);
++        assert!(!drew);
++        assert_eq!(next, look + DRAW + LOOK_INTERVAL);
++
++        assert!(pace.request());
++        assert!(pace.needs_restart());
++        assert!(!pace.request(), "the loop was told already");
++        pace.start();
++        assert!(!pace.needs_restart());
++        assert!(tick(&pace, Instant::now(), false).0);
++    }
++
++    #[test]
++    fn a_fast_monitor_does_not_shorten_the_time_awake() {
++        let pace = FramePace::new();
++        pace.start();
++        let refresh = Duration::from_millis(4);
++        let start = Instant::now();
++        let mut at = start;
++        loop {
++            pace.begin_tick();
++            let next = pace.end_tick(at, at, refresh);
++            if next == at + LOOK_INTERVAL {
++                break;
++            }
++            at = next.max(at + refresh);
++        }
++        assert!(at - start >= AWAKE_TIME);
++    }
++
++    #[test]
++    fn a_look_that_finds_input_draws_at_once() {
++        let pace = FramePace::new();
++        pace.start();
++        let look = rest(&pace, Instant::now());
++        assert!(!pace.begin_tick());
++        pace.request();
++        let now = look + DRAW;
++        assert_eq!(pace.end_tick(look, now, REFRESH), now);
++        assert!(!pace.needs_restart());
++        assert!(tick(&pace, now, false).0);
++    }
++
++    #[test]
++    fn a_hidden_window_wakes_nothing_and_draws_when_it_is_shown() {
++        let pace = FramePace::new();
++        pace.start();
++        rest(&pace, Instant::now());
++        // The events of a tick can hide the window.
++        pace.begin_tick();
++        pace.stop();
++        pace.end_tick(Instant::now(), Instant::now(), REFRESH);
++        assert!(!pace.request());
++        assert!(!pace.needs_restart());
++        pace.start();
++        assert!(tick(&pace, Instant::now(), false).0);
++    }
++}
+diff -ruN a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -1,4 +1,5 @@
+ use anyhow::{Context as _, anyhow};
++use calloop::ping::Ping;
+ use x11rb::connection::RequestConnection;
+
+ use crate::linux::X11ClientStatePtr;
+@@ -29,10 +30,16 @@
+ };
+
+ use std::{
+-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
++    cell::RefCell,
++    ffi::c_void,
++    fmt::Display,
++    num::NonZeroU32,
++    ptr::NonNull,
++    rc::Rc,
++    sync::{Arc, atomic::Ordering},
+ };
+
+-use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
++use super::{FramePace, X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+
+ x11rb::atom_manager! {
+     pub XcbAtoms: AtomsCookie {
+@@ -315,6 +322,8 @@
+ pub(crate) struct X11WindowStatePtr {
+     pub state: Rc<RefCell<X11WindowState>>,
+     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
++    pub(crate) frames: Rc<FramePace>,
++    frame_ping: Ping,
+     xcb: Rc<XCBConnection>,
+     pub(crate) x_window: xproto::Window,
+ }
+@@ -939,6 +948,7 @@
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
+         is_bgr: bool,
++        frame_ping: Ping,
+     ) -> anyhow::Result<Self> {
+         let ptr = X11WindowStatePtr {
+             state: Rc::new(RefCell::new(X11WindowState::new(
+@@ -960,6 +970,8 @@
+                 is_bgr,
+             )?)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
++            frames: Rc::new(FramePace::new()),
++            frame_ping,
+             xcb: xcb.clone(),
+             x_window,
+         };
+@@ -1053,6 +1065,13 @@
+ }
+
+ impl X11WindowStatePtr {
++    /// Asks for a frame at the next refresh, or at once after a pause.
++    pub(crate) fn request_frame(&self) {
++        if self.frames.request() {
++            self.frame_ping.ping();
++        }
++    }
++
+     pub fn should_close(&self) -> bool {
+         let mut cb = self.callbacks.borrow_mut();
+         if let Some(mut should_close) = cb.should_close.take() {
+@@ -1727,6 +1746,19 @@
+         self.0.state.borrow().fullscreen
+     }
+
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let (frames, frame_ping) = (self.0.frames.clone(), self.0.frame_ping.clone());
++        Some(Rc::new(move || {
++            if frames.request() {
++                frame_ping.ping();
++            }
++        }))
++    }
++
++    fn schedule_frame(&self) {
++        self.0.request_frame();
++    }
++
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         self.0.callbacks.borrow_mut().request_frame = Some(callback);
+     }
+@@ -1802,13 +1834,18 @@
+             }
+
+             inner.force_render_after_recovery = true;
++            self.schedule_frame();
+             return;
+         }
+
+-        renderer.draw(scene);
++        if !renderer.draw(scene) {
++            // Nothing was shown, such as while the surface followed a new size.
++            scene.present_again().store(true, Ordering::Relaxed);
++        }
+
+         if renderer.needs_redraw() {
+             inner.force_render_after_recovery = true;
++            self.schedule_frame();
+         }
+     }
+
+diff -ruN a/src/linux/x11.rs b/src/linux/x11.rs
+--- a/src/linux/x11.rs
++++ b/src/linux/x11.rs
+@@ -2,6 +2,7 @@
+ mod clipboard;
+ mod display;
+ mod event;
++mod frame_pace;
+ mod window;
+ mod xim_handler;
+
+@@ -9,5 +10,6 @@
+ pub(crate) use clipboard::wait_for_clipboard_handovers;
+ pub(crate) use display::*;
+ pub(crate) use event::*;
++pub(crate) use frame_pace::*;
+ pub(crate) use window::*;
+ pub(crate) use xim_handler::*;

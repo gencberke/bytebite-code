@@ -22,6 +22,9 @@ wry = { path = "vendor/wry" }
 gpui = { path = "vendor/gpui" }
 # GEN-410: clear frames to their backdrop, no depth prepass on translucent ones (vendor/gpui-platform-apple.patch).
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+# GEN-410: ask for frames only when a window wants one (vendor/gpui-platform-windows.patch and vendor/gpui-platform-linux.patch).
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 # The desktop command bridge dominates the last compiler job on hosted
 # runners. Split its code generation without lowering release optimization.

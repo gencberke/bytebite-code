@@ -15,7 +15,9 @@ keeps its last frame also keeps its accessibility nodes, actions and focus and
 its window control hitboxes. One that lies in another cached view is drawn again
 after a frame that replayed only the outer one, because its ranges no longer
 point to it. `Window::set_fixed_display_rate` stops frames from
-being shown again after fast input on a display that can't slow down. A
+being shown again after fast input on a display that can't slow down. A request
+for a frame during a draw asks for another one, and so does such a repeated frame,
+because every platform now waits until a frame is wanted. A
 shadow's blur radius means the same as in CSS, where the shaders got twice the
 spread. To upgrade, unpack the new crate over
 `vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
@@ -3725,7 +3727,16 @@ diff -ruN a/src/window.rs b/src/window.rs
              let mut deferred_force_render = false;
              let mut frame_pacer = FramePacer::default();
              move |request_frame_options| {
-@@ -2253,13 +2271,17 @@
+@@ -2230,6 +2248,8 @@
+                 if draw_in_progress() {
+                     log::debug!("deferring re-entrant window draw request");
+                     deferred_force_render |= request_frame_options.force_render;
++                    // A frame source that waits for demand has to be asked again.
++                    invalidator.wake_platform();
+                     #[cfg(feature = "profiler")]
+                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
+                     return;
+@@ -2253,13 +2273,17 @@
                  // Keep presenting briefly after high-rate input to prevent display
                  // underclocking, but subject to the same power limits as redraws.
                  let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
@@ -3744,7 +3755,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  let has_frame_demand =
                      has_demand_besides_animation || scene_animation_interval.get().is_some();
 
-@@ -2355,7 +2377,7 @@
+@@ -2355,7 +2379,7 @@
                  let needs_present = request_frame_options.require_presentation
                      || needs_present.get()
                      || scene_animation_interval.get().is_some()
@@ -3753,7 +3764,24 @@ diff -ruN a/src/window.rs b/src/window.rs
                  if should_draw {
                      measure("frame duration", || {
                          handle
-@@ -2723,6 +2745,11 @@
+@@ -2413,12 +2437,13 @@
+
+                 // Platforms that stop requesting frames for idle windows only
+                 // deliver another request after a wakeup. If demand remains
+-                // after this frame (the window was re-invalidated mid-draw, or
+-                // animations scheduled next-frame callbacks), re-arm the frame
+-                // source explicitly.
++                // after this frame (the window was re-invalidated mid-draw,
++                // animations scheduled next-frame callbacks, or the display is
++                // kept fast after input), re-arm the frame source explicitly.
+                 if invalidator.is_dirty()
+                     || !next_frame_callbacks.borrow().is_empty()
+                     || scene_animation_interval.get().is_some()
++                    || keep_display_fast
+                 {
+                     invalidator.wake_platform();
+                 }
+@@ -2723,6 +2748,11 @@
 
          platform_window.map_window().unwrap();
 
@@ -3765,7 +3793,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          Ok(Window {
              handle,
              invalidator,
-@@ -2752,8 +2779,9 @@
+@@ -2752,8 +2782,9 @@
              requested_autoscroll: None,
              last_text_input_configuration: None,
              focused_text_input: None,
@@ -3777,7 +3805,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              next_frame_callbacks,
              next_hitbox_id: HitboxId(0),
              native_views: Vec::new(),
-@@ -2779,8 +2807,11 @@
+@@ -2779,8 +2810,11 @@
              visibility_observers: SingleSubscriberSet::new(),
              hovered,
              needs_present,
@@ -3789,7 +3817,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
-@@ -2938,6 +2969,7 @@
+@@ -2938,6 +2972,7 @@
              "frame": {
                  "dirty": self.invalidator.is_dirty(),
                  "needs_present": self.needs_present.get(),
@@ -3797,7 +3825,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  "refreshing": self.refreshing,
                  "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
              },
-@@ -4170,6 +4202,12 @@
+@@ -4170,6 +4205,12 @@
          self.last_input_modality == InputModality::Keyboard
      }
 
@@ -3810,7 +3838,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      /// Returns whether the last input event came from a touch screen.
      pub fn last_input_was_touch(&self) -> bool {
          self.last_input_modality == InputModality::Touch
-@@ -4198,6 +4236,7 @@
+@@ -4198,6 +4239,7 @@
          if self.platform_window.prepare_frame() {
              self.refresh();
          }
@@ -3818,7 +3846,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.invalidate_entities();
          cx.entities.clear_accessed();
          debug_assert!(self.rendered_entity_stack.is_empty());
-@@ -4291,6 +4330,7 @@
+@@ -4291,6 +4333,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -3826,7 +3854,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4400,7 +4440,13 @@
+@@ -4400,7 +4443,13 @@
                  || self.scene_animation_interval.get().is_some(),
              self.scene_animation_interval.get().is_some(),
          );
@@ -3841,7 +3869,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          profiling::finish_frame!();
      }
 
-@@ -4457,6 +4503,7 @@
+@@ -4457,6 +4506,7 @@
          self.tooltip_bounds.take();
 
          self.a11y.sync_active_flag();
@@ -3849,7 +3877,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          if self.a11y.is_active() {
              self.a11y.begin_frame();
          }
-@@ -4561,6 +4608,7 @@
+@@ -4561,6 +4611,7 @@
          let a11y_active_end_of_frame = self.a11y.is_active();
 
          let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
@@ -3857,7 +3885,7 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4787,6 +4835,7 @@
+@@ -4787,6 +4838,7 @@
 
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -3865,7 +3893,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -4797,6 +4846,7 @@
+@@ -4797,6 +4849,7 @@
      }
 
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -3873,7 +3901,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -4851,6 +4901,7 @@
+@@ -4851,6 +4904,7 @@
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
@@ -3881,7 +3909,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
-@@ -4872,6 +4923,12 @@
+@@ -4872,6 +4926,12 @@
              self.next_frame
                  .record_debug_bounds(selector.clone(), *bounds);
          }
@@ -3894,7 +3922,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -5377,7 +5434,8 @@
+@@ -5377,7 +5437,8 @@
              if shape_bounds.is_empty() {
                  continue;
              }
@@ -3904,7 +3932,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
                  blur_radius,
-@@ -5426,7 +5484,7 @@
+@@ -5426,7 +5487,7 @@
              };
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
@@ -3913,3 +3941,44 @@ diff -ruN a/src/window.rs b/src/window.rs
                  bounds: element_bounds,
                  content_mask,
                  corner_radii: element_corner_radii,
+@@ -10132,6 +10193,40 @@
+             test_window.frame_wake_count() > baseline,
+             "scheduling a next-frame callback in an idle window must wake the frame source"
+         );
++        test_window.simulate_frame_request(RequestFrameOptions::default());
++
++        // After fast input the same frame is shown again at every refresh.
++        window
++            .update(cx, |_, window, _| {
++                for _ in 0..6 {
++                    window.input_rate_tracker.borrow_mut().record_input();
++                }
++            })
++            .unwrap();
++        for _ in 0..3 {
++            let baseline = test_window.frame_wake_count();
++            test_window.simulate_frame_request(RequestFrameOptions::default());
++            assert!(
++                test_window.frame_wake_count() > baseline,
++                "keeping the display fast must ask for the next refresh"
++            );
++        }
++    }
++
++    /// A request that arrives while a draw runs is skipped, so it has to ask
++    /// for another one.
++    #[gpui::test]
++    fn test_frame_request_during_a_draw_is_not_lost(cx: &mut TestAppContext) {
++        let window = cx.add_window(|_, _| EmptyView);
++        let test_window = cx.test_window(window.into());
++        test_window.simulate_frame_request(RequestFrameOptions::default());
++
++        let baseline = test_window.frame_wake_count();
++        let arena = RefCell::new(crate::Arena::new(1024));
++        let draw = crate::ElementArenaScope::enter(&arena);
++        test_window.simulate_frame_request(RequestFrameOptions::default());
++        let _ = draw.exit(&arena);
++        assert!(test_window.frame_wake_count() > baseline);
+     }
+
+     /// A frame request that arrives while next-frame callbacks are pending

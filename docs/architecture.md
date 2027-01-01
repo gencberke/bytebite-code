@@ -157,7 +157,28 @@ shadow anew for each frame. In a window that is drawn steadily,
 as while a reply streams, a new step of the scene or the clock waits up to 100 ms
 and shares the next frame.
 
-When upgrading, start from the published crates, replay both patches, review
+Stock GPUI asks a window for a frame at every display refresh on Windows and on
+X11, also when nothing changes. Cargo therefore uses the published
+`gpui_platform_windows` and `gpui_platform_linux` 0.3.0 from `vendor/` with
+[one patch](../vendor/gpui-platform-windows.patch)
+[each](../vendor/gpui-platform-linux.patch). GPUI already tells the platform when
+a window wants a frame, as macOS and Wayland need it, and both crates now wait
+for that. The first frame after a pause comes at once and the next ones follow
+the display. The source stays awake for three refreshes after the last frame, on
+X11 for at least 50 ms, so a steady animation does not stop and start.
+
+On Windows `frame_clock.rs` decides when the vsync thread ticks. While it sleeps
+it wakes four times a second, because Windows sends no message about a lost
+device or a window on another virtual desktop. A hidden window keeps its request
+until it is seen. A touchpad gesture asks for every refresh from the first touch
+to the end of its inertia, because Direct Manipulation moves only when it is
+updated. On X11 `x11/frame_pace.rs` decides when the refresh timer of a window
+fires. At rest it only looks for events four times a second, because the thread of
+a graphics driver can read them from the connection without waking the loop. A
+hidden window has no timer. The core asks for one more frame when a request came
+during a draw, and at every refresh while it keeps the display fast after input.
+
+When upgrading, start from the published crates, replay all four patches, review
 the [notices](../THIRD_PARTY_NOTICES.md) and run the scene and region tests.
 Drop each patch when upstream GPUI offers the same.
 

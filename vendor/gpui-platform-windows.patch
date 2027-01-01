@@ -1,0 +1,911 @@
+Our change to gpui_platform_windows 0.3.0. `vendor/gpui_platform_windows` is the
+published crate with this patch applied. The vsync thread asks a window for a
+frame only when GPUI, a resize, a touchpad gesture or a put off draw wants one,
+and sleeps otherwise. `frame_clock.rs` holds that decision. To upgrade, unpack
+the new crate over `vendor/gpui_platform_windows`, run
+`patch -p1 < ../gpui-platform-windows.patch` there and write the result back here
+with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check refuses the space
+that marks an empty line.
+
+diff -ruN a/src/direct_manipulation.rs b/src/direct_manipulation.rs
+--- a/src/direct_manipulation.rs
++++ b/src/direct_manipulation.rs
+@@ -1,5 +1,6 @@
+ use std::cell::{Cell, RefCell};
+ use std::rc::Rc;
++use std::sync::Arc;
+
+ use anyhow::Result;
+ use gpui::*;
+@@ -26,10 +27,12 @@
+     window: HWND,
+     scale_factor: Rc<Cell<f32>>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    gesture: Rc<Gesture>,
++    frames: Arc<WindowFrames>,
+ }
+
+ impl DirectManipulationHandler {
+-    pub fn new(window: HWND, scale_factor: f32) -> Result<Self> {
++    pub fn new(window: HWND, scale_factor: f32, frames: Arc<WindowFrames>) -> Result<Self> {
+         unsafe {
+             let manager: IDirectManipulationManager =
+                 CoCreateInstance(&DirectManipulationManager, None, CLSCTX_INPROC_SERVER)?;
+@@ -65,12 +68,15 @@
+
+             let scale_factor = Rc::new(Cell::new(scale_factor));
+             let pending_events = Rc::new(RefCell::new(Vec::new()));
++            let gesture = Rc::new(Gesture::default());
+
+             let event_handler: IDirectManipulationViewportEventHandler =
+                 DirectManipulationEventHandler::new(
+                     window,
+                     Rc::clone(&scale_factor),
+                     Rc::clone(&pending_events),
++                    Rc::clone(&gesture),
++                    Arc::clone(&frames),
+                 )
+                 .into();
+
+@@ -86,6 +92,8 @@
+                 window,
+                 scale_factor,
+                 pending_events,
++                gesture,
++                frames,
+             })
+         }
+     }
+@@ -101,13 +109,19 @@
+             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
+             {
+                 self.viewport.SetContact(pointer_id).log_err();
++                self.frames.request(|| true);
+             }
+         }
+     }
+
+-    pub fn update(&self) {
++    /// Returns whether a gesture needs the next update at the next refresh.
++    pub fn update(&self) -> bool {
+         unsafe {
+             self.update_manager.Update(None).log_err();
++            let moving = self.viewport.GetStatus().is_ok_and(|status| {
++                status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
++            });
++            self.gesture.needs_update(moving)
+         }
+     }
+
+@@ -133,7 +147,10 @@
+     Pinch,
+ }
+
+-#[windows_core::implement(IDirectManipulationViewportEventHandler)]
++#[windows_core::implement(
++    IDirectManipulationViewportEventHandler,
++    IDirectManipulationInteractionEventHandler
++)]
+ struct DirectManipulationEventHandler {
+     window: HWND,
+     scale_factor: Rc<Cell<f32>>,
+@@ -143,6 +160,8 @@
+     last_y_offset: Cell<f32>,
+     scroll_phase: Cell<TouchPhase>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    gesture: Rc<Gesture>,
++    frames: Arc<WindowFrames>,
+ }
+
+ impl DirectManipulationEventHandler {
+@@ -150,6 +169,8 @@
+         window: HWND,
+         scale_factor: Rc<Cell<f32>>,
+         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++        gesture: Rc<Gesture>,
++        frames: Arc<WindowFrames>,
+     ) -> Self {
+         Self {
+             window,
+@@ -160,33 +181,38 @@
+             last_y_offset: Cell::new(0.0),
+             scroll_phase: Cell::new(TouchPhase::Started),
+             pending_events,
++            gesture,
++            frames,
+         }
+     }
+
++    /// Only a draw hands the events on, so ask for one in case they come
++    /// outside of its update.
++    fn push(&self, event: PlatformInput) {
++        self.pending_events.borrow_mut().push(event);
++        self.frames.request(|| true);
++    }
++
+     fn end_gesture(&self) {
+         let position = self.mouse_position();
+         let modifiers = current_modifiers();
+         match self.gesture_kind.get() {
+             GestureKind::Scroll => {
+-                self.pending_events
+-                    .borrow_mut()
+-                    .push(PlatformInput::Scroll(ScrollEvent {
+-                        position,
+-                        delta: ScrollDelta::Pixels(point(px(0.0), px(0.0))),
+-                        modifiers,
+-                        touch_phase: TouchPhase::Ended,
+-                        source: ScrollSource::Pointer,
+-                    }));
++                self.push(PlatformInput::Scroll(ScrollEvent {
++                    position,
++                    delta: ScrollDelta::Pixels(point(px(0.0), px(0.0))),
++                    modifiers,
++                    touch_phase: TouchPhase::Ended,
++                    source: ScrollSource::Pointer,
++                }));
+             }
+             GestureKind::Pinch => {
+-                self.pending_events
+-                    .borrow_mut()
+-                    .push(PlatformInput::Pinch(PinchEvent {
+-                        position,
+-                        delta: 0.0,
+-                        modifiers,
+-                        phase: TouchPhase::Ended,
+-                    }));
++                self.push(PlatformInput::Pinch(PinchEvent {
++                    position,
++                    delta: 0.0,
++                    modifiers,
++                    phase: TouchPhase::Ended,
++                }));
+             }
+             GestureKind::None => {}
+         }
+@@ -204,6 +230,24 @@
+     }
+ }
+
++/// Fingers can rest on the touchpad for long before they move, and until then
++/// only this tells that updates are needed.
++impl IDirectManipulationInteractionEventHandler_Impl for DirectManipulationEventHandler_Impl {
++    fn OnInteraction(
++        &self,
++        _viewport: windows_core::Ref<'_, IDirectManipulationViewport2>,
++        interaction: DIRECTMANIPULATION_INTERACTION_TYPE,
++    ) -> windows_core::Result<()> {
++        if interaction == DIRECTMANIPULATION_INTERACTION_BEGIN {
++            self.gesture.set_touching(true);
++            self.frames.request(|| true);
++        } else if interaction == DIRECTMANIPULATION_INTERACTION_END {
++            self.gesture.set_touching(false);
++        }
++        Ok(())
++    }
++}
++
+ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHandler_Impl {
+     fn OnViewportStatusChanged(
+         &self,
+@@ -241,6 +285,7 @@
+                             )
+                             .log_err();
+                     }
++                    self.frames.request(|| true);
+                 }
+             }
+
+@@ -303,14 +348,12 @@
+             if self.gesture_kind.get() != GestureKind::Pinch {
+                 self.end_gesture();
+                 self.gesture_kind.set(GestureKind::Pinch);
+-                self.pending_events
+-                    .borrow_mut()
+-                    .push(PlatformInput::Pinch(PinchEvent {
+-                        position,
+-                        delta: 0.0,
+-                        modifiers,
+-                        phase: TouchPhase::Started,
+-                    }));
++                self.push(PlatformInput::Pinch(PinchEvent {
++                    position,
++                    delta: 0.0,
++                    modifiers,
++                    phase: TouchPhase::Started,
++                }));
+             }
+         } else if self.gesture_kind.get() == GestureKind::None {
+             self.gesture_kind.set(GestureKind::Scroll);
+@@ -323,26 +366,22 @@
+                 let dy = y_offset - last_y;
+                 let touch_phase = self.scroll_phase.get();
+                 self.scroll_phase.set(TouchPhase::Moved);
+-                self.pending_events
+-                    .borrow_mut()
+-                    .push(PlatformInput::Scroll(ScrollEvent {
+-                        position,
+-                        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+-                        modifiers,
+-                        touch_phase,
+-                        source: ScrollSource::Pointer,
+-                    }));
++                self.push(PlatformInput::Scroll(ScrollEvent {
++                    position,
++                    delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
++                    modifiers,
++                    touch_phase,
++                    source: ScrollSource::Pointer,
++                }));
+             }
+             GestureKind::Pinch => {
+                 let scale_delta = scale / last_scale;
+-                self.pending_events
+-                    .borrow_mut()
+-                    .push(PlatformInput::Pinch(PinchEvent {
+-                        position,
+-                        delta: scale_delta - 1.0,
+-                        modifiers,
+-                        phase: TouchPhase::Moved,
+-                    }));
++                self.push(PlatformInput::Pinch(PinchEvent {
++                    position,
++                    delta: scale_delta - 1.0,
++                    modifiers,
++                    phase: TouchPhase::Moved,
++                }));
+             }
+             GestureKind::None => {}
+         }
+diff -ruN a/src/events.rs b/src/events.rs
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -1308,6 +1308,8 @@
+     // update completes, as activation does. The state is read at delivery so
+     // a burst of messages collapses to the final value.
+     fn report_visibility(self: &Rc<Self>) {
++        // A window that is seen again has to show what changed meanwhile.
++        self.schedule_frame();
+         if self.state.last_visibility.get().is_none() {
+             return;
+         }
+@@ -1380,15 +1382,20 @@
+             // Validate the region so a nested message pump doesn't keep
+             // re-dispatching WM_PAINT for the still-invalid region in a busy
+             // loop until the in-progress draw unwinds. The vsync thread
+-            // re-invalidates every window on each vsync (see
+-            // `begin_vsync_thread`), so the deferred frame still gets drawn,
+-            // at most one vsync late.
++            // invalidates the window again, so the deferred frame still gets
++            // drawn, at most one vsync late.
+             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
++            self.schedule_frame();
+             return Some(0);
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
++        // Before the draw, as the vsync thread can answer a request that the
++        // draw makes while it still runs.
++        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+
+-        self.state.direct_manipulation.update();
++        if self.state.direct_manipulation.update() {
++            self.schedule_frame();
++        }
+
+         let events = self.state.direct_manipulation.drain_events();
+         if !events.is_empty() {
+@@ -1419,7 +1426,6 @@
+
+         self.state.callbacks.request_frame.set(Some(request_frame));
+         self.update_ime_enabled(handle);
+-        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+
+         Some(0)
+     }
+diff -ruN a/src/frame_clock.rs b/src/frame_clock.rs
+--- a/src/frame_clock.rs
++++ b/src/frame_clock.rs
+@@ -0,0 +1,307 @@
++//! Decides when the vsync thread asks the windows for a frame and when it sleeps.
++
++use std::{
++    cell::Cell,
++    mem,
++    sync::{
++        Arc,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::Duration,
++};
++
++use gpui::FrameRequestSource;
++use parking_lot::{Condvar, Mutex};
++
++/// How many refreshes the thread follows after the last frame. A window draws
++/// and asks for its next frame while the thread already waits for the next
++/// refresh, so a steady animation would stop and start without them.
++const AWAKE_REFRESHES: u8 = 3;
++
++/// How often the sleeping thread looks for what Windows sends no message
++/// about: a lost device, and a window that was cloaked or uncloaked.
++const LOOK_INTERVAL: Duration = Duration::from_millis(250);
++
++/// Wakes the vsync thread. All windows share it.
++#[derive(Default)]
++pub(crate) struct FrameClock {
++    state: Mutex<ClockState>,
++    changed: Condvar,
++}
++
++#[derive(Default)]
++struct ClockState {
++    woken: bool,
++    stopped: bool,
++}
++
++impl FrameClock {
++    fn wake(&self) {
++        let mut state = self.state.lock();
++        if !mem::replace(&mut state.woken, true) {
++            self.changed.notify_one();
++        }
++    }
++
++    /// Ends the thread. It isn't joined, as it can be sending the caller's
++    /// thread a message.
++    pub(crate) fn stop(&self) {
++        self.state.lock().stopped = true;
++        self.changed.notify_one();
++    }
++}
++
++/// The vsync thread's side of a [`FrameClock`].
++pub(crate) struct FrameTicker {
++    clock: Arc<FrameClock>,
++    refreshes_left: u8,
++}
++
++impl FrameTicker {
++    pub(crate) fn new(clock: Arc<FrameClock>) -> Self {
++        Self {
++            clock,
++            refreshes_left: 0,
++        }
++    }
++
++    /// Waits until it's time to go through the windows, and returns `None` when
++    /// the thread has to end. The first frame after a pause is due at once, as
++    /// nothing else was drawn in that refresh.
++    pub(crate) fn next(
++        &mut self,
++        wait_for_vsync: impl Fn() -> FrameRequestSource,
++    ) -> Option<FrameRequestSource> {
++        while self.refreshes_left > 0 {
++            self.refreshes_left -= 1;
++            let source = wait_for_vsync();
++            let mut state = self.clock.state.lock();
++            if state.stopped {
++                return None;
++            }
++            if mem::take(&mut state.woken) {
++                self.refreshes_left = AWAKE_REFRESHES;
++                return Some(source);
++            }
++        }
++
++        let mut state = self.clock.state.lock();
++        self.clock.changed.wait_while_for(
++            &mut state,
++            |state| !state.woken && !state.stopped,
++            LOOK_INTERVAL,
++        );
++        if state.stopped {
++            return None;
++        }
++        if mem::take(&mut state.woken) {
++            self.refreshes_left = AWAKE_REFRESHES;
++        }
++        Some(FrameRequestSource::LocalSchedule)
++    }
++}
++
++/// Whether one window wants a frame. Shared with the vsync thread.
++pub(crate) struct WindowFrames {
++    clock: Arc<FrameClock>,
++    wanted: AtomicBool,
++    /// Whether the window was presentable when the vsync thread last looked.
++    presentable: AtomicBool,
++}
++
++impl WindowFrames {
++    pub(crate) fn new(clock: Arc<FrameClock>) -> Self {
++        Self {
++            clock,
++            wanted: AtomicBool::new(false),
++            presentable: AtomicBool::new(false),
++        }
++    }
++
++    /// Asks for a frame. A window that can't be seen keeps the request until it
++    /// can, without waking the thread. `is_presentable` is only asked when the
++    /// last look found it hidden, which it may no longer be.
++    pub(crate) fn request(&self, is_presentable: impl FnOnce() -> bool) {
++        self.wanted.store(true, Ordering::Release);
++        if self.presentable.load(Ordering::Acquire) || is_presentable() {
++            self.clock.wake();
++        }
++    }
++
++    /// Records what the vsync thread saw and returns whether it changed.
++    pub(crate) fn set_presentable(&self, presentable: bool) -> bool {
++        self.presentable.swap(presentable, Ordering::AcqRel) != presentable
++    }
++
++    /// Takes the request of a presentable window.
++    pub(crate) fn take_request(&self) -> bool {
++        self.presentable.load(Ordering::Acquire) && self.wanted.swap(false, Ordering::AcqRel)
++    }
++}
++
++/// Whether Direct Manipulation needs an update at every refresh. It reports the
++/// fingers on the touchpad and the inertia after them only from its updates.
++#[derive(Default)]
++pub(crate) struct Gesture {
++    touching: Cell<bool>,
++    moving: Cell<bool>,
++}
++
++impl Gesture {
++    pub(crate) fn set_touching(&self, touching: bool) {
++        self.touching.set(touching);
++    }
++
++    /// Call after each update. One more follows the last movement, because the
++    /// end of a gesture resets the viewport, which takes another update.
++    pub(crate) fn needs_update(&self, moving: bool) -> bool {
++        let moving = moving || self.touching.get();
++        self.moving.replace(moving) || moving
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{cell::Cell, sync::mpsc, thread, time::Instant};
++
++    const VSYNC: FrameRequestSource = FrameRequestSource::NativeCallback;
++    const AT_ONCE: FrameRequestSource = FrameRequestSource::LocalSchedule;
++
++    fn visible_window(clock: &Arc<FrameClock>) -> WindowFrames {
++        let window = WindowFrames::new(clock.clone());
++        window.set_presentable(true);
++        window
++    }
++
++    #[test]
++    fn a_request_wakes_the_sleeping_thread_at_once() {
++        let clock = Arc::new(FrameClock::default());
++        let window = Arc::new(visible_window(&clock));
++        let (ticks, tick) = mpsc::channel();
++        let thread = thread::spawn({
++            let (window, clock) = (window.clone(), clock.clone());
++            move || {
++                let mut ticker = FrameTicker::new(clock);
++                while ticker.next(|| VSYNC).is_some() {
++                    if window.take_request() {
++                        ticks.send(Instant::now()).unwrap();
++                    }
++                }
++            }
++        });
++        // Let the thread fall asleep first.
++        thread::sleep(Duration::from_millis(20));
++        let asked = Instant::now();
++        window.request(|| false);
++        let ticked = tick.recv().unwrap();
++        assert!(ticked - asked < LOOK_INTERVAL / 2);
++
++        let asked = Instant::now();
++        clock.stop();
++        thread.join().unwrap();
++        assert!(asked.elapsed() < LOOK_INTERVAL / 2);
++    }
++
++    #[test]
++    fn a_request_during_a_tick_gets_the_next_refresh() {
++        let clock = Arc::new(FrameClock::default());
++        let window = visible_window(&clock);
++        let mut ticker = FrameTicker::new(clock);
++        window.request(|| true);
++        assert_eq!(ticker.next(|| VSYNC), Some(AT_ONCE));
++        for _ in 0..10 {
++            assert!(window.take_request());
++            // The window asks while it draws.
++            window.request(|| true);
++            assert_eq!(ticker.next(|| VSYNC), Some(VSYNC));
++        }
++        // Here it is done drawing only one refresh later.
++        assert!(window.take_request());
++        let refreshes = Cell::new(0);
++        let source = ticker.next(|| {
++            refreshes.set(refreshes.get() + 1);
++            if refreshes.get() == 2 {
++                window.request(|| true);
++            }
++            VSYNC
++        });
++        assert_eq!((source, refreshes.get()), (Some(VSYNC), 2));
++        assert!(window.take_request());
++    }
++
++    #[test]
++    fn without_requests_only_the_slow_look_is_left() {
++        let clock = Arc::new(FrameClock::default());
++        let window = visible_window(&clock);
++        let mut ticker = FrameTicker::new(clock);
++        window.request(|| true);
++        ticker.next(|| VSYNC);
++        window.take_request();
++
++        let refreshes = Cell::new(0);
++        let started = Instant::now();
++        for _ in 0..2 {
++            ticker.next(|| {
++                refreshes.set(refreshes.get() + 1);
++                VSYNC
++            });
++            assert!(!window.take_request());
++        }
++        assert!(refreshes.get() < 10);
++        assert!(started.elapsed() >= LOOK_INTERVAL * 2);
++    }
++
++    #[test]
++    fn a_hidden_window_keeps_its_request_until_it_is_seen() {
++        let clock = Arc::new(FrameClock::default());
++        let window = WindowFrames::new(clock.clone());
++        let mut ticker = FrameTicker::new(clock);
++        let started = Instant::now();
++        window.request(|| false);
++        ticker.next(|| VSYNC);
++        assert!(started.elapsed() >= LOOK_INTERVAL);
++        assert!(!window.take_request());
++
++        // Another desktop was chosen and the window asks before the next look.
++        let started = Instant::now();
++        window.request(|| true);
++        ticker.next(|| VSYNC);
++        assert!(started.elapsed() < LOOK_INTERVAL / 2);
++        assert!(window.set_presentable(true));
++        assert!(window.take_request());
++    }
++
++    #[test]
++    fn a_gesture_ticks_at_every_refresh_until_its_inertia_ends() {
++        let clock = Arc::new(FrameClock::default());
++        let window = visible_window(&clock);
++        let mut ticker = FrameTicker::new(clock);
++        let gesture = Gesture::default();
++        gesture.set_touching(true);
++        window.request(|| true);
++        ticker.next(|| VSYNC);
++        // A finger rests, moves and lifts, and inertia goes on for a while.
++        for refresh in 0..60 {
++            gesture.set_touching(refresh < 40);
++            assert!(window.take_request());
++            assert!(gesture.needs_update(refresh > 20));
++            window.request(|| true);
++            assert_eq!(ticker.next(|| VSYNC), Some(VSYNC));
++        }
++        assert!(gesture.needs_update(false));
++        assert!(!gesture.needs_update(false));
++    }
++
++    #[test]
++    fn a_stop_ends_a_thread_that_follows_the_display() {
++        let clock = Arc::new(FrameClock::default());
++        let window = visible_window(&clock);
++        let mut ticker = FrameTicker::new(clock.clone());
++        window.request(|| true);
++        ticker.next(|| VSYNC);
++        window.request(|| true);
++        clock.stop();
++        assert_eq!(ticker.next(|| VSYNC), None);
++    }
++}
+diff -ruN a/src/gpui_platform_windows.rs b/src/gpui_platform_windows.rs
+--- a/src/gpui_platform_windows.rs
++++ b/src/gpui_platform_windows.rs
+@@ -8,6 +8,7 @@
+ mod dispatcher;
+ mod display;
+ mod events;
++mod frame_clock;
+ mod graphics;
+ mod keyboard;
+ mod platform;
+@@ -24,6 +25,7 @@
+ pub(crate) use dispatcher::*;
+ pub(crate) use display::*;
+ pub(crate) use events::*;
++pub(crate) use frame_clock::*;
+ pub(crate) use keyboard::*;
+ pub(crate) use platform::*;
+ pub(crate) use system_notifications::*;
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -42,9 +42,7 @@
+ struct TrackedWindow {
+     handle: SafeHwnd,
+     frame_signal: Arc<PlatformFrameSignal>,
+-    /// Whether the window was presentable at the last vsync. Only the vsync
+-    /// thread uses it.
+-    presentable: AtomicBool,
++    frames: Arc<WindowFrames>,
+ }
+
+ impl TrackedWindow {
+@@ -58,8 +56,8 @@
+     raw_window_handles: Arc<RwLock<SmallVec<[TrackedWindow; 4]>>>,
+     /// The windowing mode to start in, applied when `run` starts. Windowed when unset.
+     initial_windowing: RefCell<Option<WindowingRequest>>,
+-    /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
+-    vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
++    /// Wakes and stops the current `VSyncProvider` thread, which runs while windowed.
++    frame_clock: RefCell<Option<Arc<FrameClock>>>,
+     // The below members will never change throughout the entire lifecycle of the app.
+     /// Created with `headless()`: never windowed, and without a real text system.
+     headless: bool,
+@@ -277,7 +275,7 @@
+             handle,
+             raw_window_handles,
+             initial_windowing: RefCell::new(None),
+-            vsync_stop: RefCell::new(None),
++            frame_clock: RefCell::new(None),
+             headless,
+             icon,
+             background_executor,
+@@ -316,6 +314,11 @@
+             .borrow()
+             .clone()
+             .context("cannot open windows while headless")?;
++        let frame_clock = self
++            .frame_clock
++            .borrow()
++            .clone()
++            .context("the vsync thread is not running")?;
+         Ok(WindowCreationInfo {
+             icon: self.icon,
+             executor: self.foreground_executor.clone(),
+@@ -332,6 +335,7 @@
+             windows_build_number: self.windows_build_number,
+             graphics,
+             draw_coordinator: self.inner.state.draw_coordinator.clone(),
++            frame_clock,
+         })
+     }
+
+@@ -455,17 +459,17 @@
+
+     /// Stops vsync and releases the graphics session. No window may be open.
+     fn detach_gpu(&self) {
+-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
+-            // Not joined: the thread can be sending this thread a message. It exits after its
+-            // next vsync, and drops its reference to the devices then.
+-            stop.store(true, Ordering::Release);
++        if let Some(frame_clock) = self.frame_clock.borrow_mut().take() {
++            // The thread drops its reference to the devices when it exits, after its next vsync
++            // at the latest.
++            frame_clock.stop();
+         }
+         self.inner.state.graphics.borrow_mut().take();
+     }
+
+     fn begin_vsync_thread(&self, mut device_monitor: impl FnMut() -> Result<()> + Send + 'static) {
+-        let stop = Arc::new(AtomicBool::new(false));
+-        *self.vsync_stop.borrow_mut() = Some(stop.clone());
++        let frame_clock = Arc::new(FrameClock::default());
++        *self.frame_clock.borrow_mut() = Some(frame_clock.clone());
+         let validation_number = self.inner.validation_number;
+         let all_windows = Arc::downgrade(&self.raw_window_handles);
+
+@@ -473,12 +477,9 @@
+             .name("VSyncProvider".to_owned())
+             .spawn(move || {
+                 let vsync_provider = VSyncProvider::new();
+-                loop {
+-                    let signal_source = vsync_provider.wait_for_vsync();
++                let mut ticker = FrameTicker::new(frame_clock);
++                while let Some(signal_source) = ticker.next(|| vsync_provider.wait_for_vsync()) {
+                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+-                    if stop.load(Ordering::Acquire) {
+-                        break;
+-                    }
+                     if let Err(err) = device_monitor() {
+                         panic!("Device lost: {err}");
+                     }
+@@ -487,7 +488,7 @@
+                     };
+                     for hwnd in all_windows.read().iter() {
+                         let presentable = is_window_presentable(hwnd.as_raw());
+-                        if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
++                        if hwnd.frames.set_presentable(presentable) {
+                             unsafe {
+                                 PostMessageW(
+                                     Some(hwnd.as_raw()),
+@@ -498,15 +499,17 @@
+                             }
+                             .log_err();
+                         }
+-                        if let Some(signal_at) = signal_at {
+-                            if presentable {
+-                                hwnd.frame_signal.record(signal_at, signal_source);
+-                            } else {
++                        if !hwnd.frames.take_request() {
++                            if !presentable {
+                                 // Hidden, minimized or cloaked windows may not
+                                 // paint until shown, so don't latch a signal.
+                                 hwnd.frame_signal.take();
+                             }
++                            continue;
+                         }
++                        if let Some(signal_at) = signal_at {
++                            hwnd.frame_signal.record(signal_at, signal_source);
++                        }
+                         unsafe {
+                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
+                                 .ok()
+@@ -782,7 +785,7 @@
+         self.raw_window_handles.write().push(TrackedWindow {
+             handle: handle.into(),
+             frame_signal: window.state.frame_signal.clone(),
+-            presentable: AtomicBool::new(false),
++            frames: window.state.frames.clone(),
+         });
+
+         Ok(Box::new(window))
+@@ -1511,8 +1514,8 @@
+
+ impl Drop for WindowsPlatform {
+     fn drop(&mut self) {
+-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
+-            stop.store(true, Ordering::Release);
++        if let Some(frame_clock) = self.frame_clock.borrow_mut().take() {
++            frame_clock.stop();
+         }
+         unsafe {
+             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
+@@ -1544,6 +1547,7 @@
+     pub(crate) graphics: GraphicsSession,
+     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
+     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
++    pub(crate) frame_clock: Arc<FrameClock>,
+ }
+
+ struct PlatformWindowCreateContext {
+diff -ruN a/src/vsync.rs b/src/vsync.rs
+--- a/src/vsync.rs
++++ b/src/vsync.rs
+@@ -39,8 +39,14 @@
+     }
+
+     pub(crate) fn wait_for_vsync(&self) -> FrameRequestSource {
+-        let vsync_start = Instant::now();
+-        let wait_succeeded = (self.f)();
++        let mut vsync_start = Instant::now();
++        let mut wait_succeeded = (self.f)();
++        // The thread sleeps while nothing changes, so its first wait can begin
++        // just before a refresh. Wait for the one after it instead of sleeping.
++        if wait_succeeded && vsync_start.elapsed() < VSYNC_INTERVAL_THRESHOLD {
++            vsync_start = Instant::now();
++            wait_succeeded = (self.f)();
++        }
+         let elapsed = vsync_start.elapsed();
+         // DwmFlush and DCompositionWaitForCompositorClock returns very early
+         // instead of waiting until vblank when the monitor goes to sleep or is
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -58,6 +58,7 @@
+
+     pub callbacks: Callbacks,
+     pub frame_signal: Arc<PlatformFrameSignal>,
++    pub(crate) frames: Arc<WindowFrames>,
+     pub input_handler: Cell<Option<PlatformInputHandler>>,
+     pub ime_enabled: Cell<bool>,
+     pub pending_surrogate: Cell<Option<u16>>,
+@@ -125,6 +126,7 @@
+         min_size: Option<Size<Pixels>>,
+         appearance: WindowAppearance,
+         draw_coordinator: Rc<DrawCoordinator>,
++        frame_clock: Arc<FrameClock>,
+     ) -> Result<Self> {
+         let scale_factor = {
+             let monitor_dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+@@ -159,8 +161,10 @@
+         let fullscreen = None;
+         let initial_placement = None;
+
+-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
+-            .context("initializing Direct Manipulation")?;
++        let frames = Arc::new(WindowFrames::new(frame_clock));
++        let direct_manipulation =
++            DirectManipulationHandler::new(hwnd, scale_factor, frames.clone())
++                .context("initializing Direct Manipulation")?;
+
+         Ok(Self {
+             origin: Cell::new(origin),
+@@ -174,6 +178,7 @@
+             min_size,
+             callbacks,
+             frame_signal: Arc::new(PlatformFrameSignal::new()),
++            frames,
+             input_handler: Cell::new(input_handler),
+             ime_enabled: Cell::new(true),
+             pending_surrogate: Cell::new(pending_surrogate),
+@@ -264,6 +269,13 @@
+         }
+     }
+
++    /// Asks the vsync thread for a frame.
++    pub(crate) fn schedule_frame(&self) {
++        self.state
++            .frames
++            .request(|| is_window_presentable(self.hwnd));
++    }
++
+     /// Whether the window is being presented: shown and not minimized. Windows
+     /// has no notification for a window fully covered by other windows, so
+     /// that case reports `Visible`.
+@@ -286,6 +298,7 @@
+             context.min_size,
+             context.appearance,
+             context.draw_coordinator.clone(),
++            context.frame_clock.clone(),
+         )?;
+
+         Ok(Rc::new(Self {
+@@ -440,6 +453,7 @@
+     windows_build_number: u32,
+     graphics: GraphicsSession,
+     draw_coordinator: Rc<DrawCoordinator>,
++    frame_clock: Arc<FrameClock>,
+     parent_hwnd: Option<HWND>,
+ }
+
+@@ -468,6 +482,7 @@
+             windows_build_number,
+             graphics,
+             draw_coordinator,
++            frame_clock,
+         } = creation_info;
+         register_window_class(icon);
+         let parent_hwnd = if params.kind == WindowKind::Dialog {
+@@ -553,6 +568,7 @@
+             windows_build_number,
+             graphics,
+             draw_coordinator,
++            frame_clock,
+             parent_hwnd,
+         };
+         let creation_result = unsafe {
+@@ -987,6 +1003,18 @@
+
+     fn is_fullscreen(&self) -> bool {
+         self.state.is_fullscreen()
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let frames = self.state.frames.clone();
++        let hwnd = self.inner.hwnd;
++        Some(Rc::new(move || {
++            frames.request(|| is_window_presentable(hwnd))
++        }))
++    }
++
++    fn schedule_frame(&self) {
++        self.inner.schedule_frame();
+     }
+
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
