@@ -367,43 +367,47 @@ impl State {
             Some(limit) => (limit as usize).min(MAX_PAGE),
         };
         let after = query.cursor.as_deref().map(parse_cursor).transpose()?;
-        let mut rows: Vec<ArchivedSession> = self
+        let mut rows: Vec<(SessionArchive, &SessionSummary)> = self
             .sessions
             .values()
-            .filter_map(|session| {
-                let summary = &session.summary;
-                let archive = summary.archive?;
-                Some(ArchivedSession {
-                    session_id: summary.id.clone(),
-                    provider_conversation_reference: summary
-                        .provider_conversation_reference
-                        .clone(),
-                    title: summary.title.clone(),
-                    project_id: summary.project_id.clone(),
-                    project_name: summary
-                        .project_id
-                        .as_ref()
-                        .and_then(|id| self.projects.get(id))
-                        .map(|project| project.name.clone()),
-                    workspace: summary.workspace.clone(),
-                    archived_at_ms: archive.archived_at_ms,
-                    reason: archive.reason,
+            .filter_map(|session| Some((session.summary.archive?, &session.summary)))
+            .filter(|(archive, summary)| {
+                after.is_none_or(|(at, id)| {
+                    archive.archived_at_ms < at
+                        || (archive.archived_at_ms == at && summary.id.as_str() > id)
                 })
             })
             .collect();
         // Newest archived first; the id orders Sessions archived at the same time.
-        rows.sort_by(|a, b| {
+        let order = |(a, one): &(SessionArchive, &SessionSummary),
+                     (b, other): &(SessionArchive, &SessionSummary)| {
             b.archived_at_ms
                 .total_cmp(&a.archived_at_ms)
-                .then_with(|| a.session_id.cmp(&b.session_id))
-        });
-        let start = after.map_or(0, |(at, id)| {
-            rows.partition_point(|row| {
-                row.archived_at_ms > at
-                    || (row.archived_at_ms == at && row.session_id.as_str() <= id)
+                .then_with(|| one.id.cmp(&other.id))
+        };
+        // Only this page is sorted and copied, however long the archive is.
+        if rows.len() > limit + 1 {
+            rows.select_nth_unstable_by(limit, order);
+            rows.truncate(limit + 1);
+        }
+        rows.sort_unstable_by(order);
+        let mut sessions: Vec<_> = rows
+            .into_iter()
+            .map(|(archive, summary)| ArchivedSession {
+                session_id: summary.id.clone(),
+                provider_conversation_reference: summary.provider_conversation_reference.clone(),
+                title: summary.title.clone(),
+                project_id: summary.project_id.clone(),
+                project_name: summary
+                    .project_id
+                    .as_ref()
+                    .and_then(|id| self.projects.get(id))
+                    .map(|project| project.name.clone()),
+                workspace: summary.workspace.clone(),
+                archived_at_ms: archive.archived_at_ms,
+                reason: archive.reason,
             })
-        });
-        let mut sessions: Vec<_> = rows.into_iter().skip(start).take(limit + 1).collect();
+            .collect();
         let next_cursor = (sessions.len() > limit).then(|| {
             sessions.truncate(limit);
             cursor(sessions.last().expect("a full page"))

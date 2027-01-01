@@ -2,7 +2,7 @@
 //! owner out, and a start on the copy that runs no provider, Git or timer.
 use super::{
     HistoryStore, ProviderRegistry, background_task_store, delegated_tasks, history_recovery,
-    history_store, now, provider_profiles,
+    history_store, now, provider_profiles, restart_continuation,
 };
 use bytebite_code_checkpoint::folder_link;
 use bytebite_code_contracts::{
@@ -91,6 +91,8 @@ fn leave_shared_work(history: &Connection) -> rusqlite::Result<()> {
         INACTIVITY_ARCHIVE_SETTING_KEY,
         ARCHIVE_RETENTION_SETTING_KEY,
         AUTO_RESUME_LIMITED_SETTING_KEY,
+        // After a crash it would continue work that the other app shares.
+        restart_continuation::SETTING,
     ] {
         tx.execute("DELETE FROM settings WHERE key=?1", params![key])?;
     }

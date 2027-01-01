@@ -312,13 +312,13 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(timeout).await;
             let _ = this.update_in(cx, |this, _, cx| {
-                if this
-                    .branches
-                    .closing
-                    .get(&parent)
-                    .is_some_and(|job| job.ticket == ticket)
-                {
-                    this.branches.closing.remove(&parent);
+                let job = this.branches.closing.get(&parent);
+                if let Some(job) = job.filter(|job| job.ticket == ticket) {
+                    // A close that was already sent can still be accepted. The
+                    // chat takes no new text until its answer arrives.
+                    if job.phase != Phase::Closing || job.waiting.is_empty() {
+                        this.branches.closing.remove(&parent);
+                    }
                     this.notices.show(
                         "Side chat did not finish updating. Check its status before trying again."
                             .into(),
@@ -351,7 +351,11 @@ impl Desktop {
         job.waiting.remove(token);
         if matches!(result,Ok(r) if r.command_id==token && r.accepted) {
             self.sync_close(window, cx);
-        } else if job.stopped && job.phase == Phase::Closing && result.is_ok() {
+        } else if job.stopped
+            && job.phase == Phase::Closing
+            && result.is_ok()
+            && Instant::now() < job.deadline
+        {
             // The Turn and its tasks read as ended before the engine has saved
             // their last output, and until then it refuses. Nothing changed, so
             // check everything again shortly, within the same deadline.
@@ -412,7 +416,8 @@ impl Desktop {
             }
             return;
         }
-        if !job.waiting.is_empty() || Instant::now() >= job.deadline {
+        let late = job.phase != Phase::Closing && Instant::now() >= job.deadline;
+        if !job.waiting.is_empty() || late {
             self.branches.closing.insert(job.parent.clone(), job);
             return;
         }

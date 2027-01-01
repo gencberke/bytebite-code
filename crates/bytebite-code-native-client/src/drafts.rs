@@ -330,6 +330,8 @@ impl DraftStore {
 
     /// An explicitly cleared target retains an empty row so importing an old
     /// export again cannot resurrect sent or intentionally discarded work.
+    /// Each Send saves the draft before and after it, mostly unchanged. That
+    /// must not cost a synced write.
     pub fn save(&self, scope: &str, key: &str, draft: &Draft) -> Result<(), String> {
         target(key)?;
         let mut encoded = serde_json::to_string(draft).map_err(error)?;
@@ -347,15 +349,37 @@ impl DraftStore {
             .execute(
                 if self.paired && scope == LOCAL {
                     "INSERT INTO composer(scope,target,draft,paired_edit) VALUES(?,?,?,1)
-                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft, paired_edit=paired_edit+1"
+                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft, paired_edit=paired_edit+1
+                     WHERE draft IS NOT excluded.draft"
                 } else {
                     "INSERT INTO composer(scope,target,draft) VALUES(?,?,?)
-                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft"
+                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft
+                     WHERE draft IS NOT excluded.draft"
                 },
                 params![scope, key, encoded],
             )
             .map_err(error)?;
         Ok(())
+    }
+
+    /// How many local drafts hold something, and how many messages wait for an
+    /// answer.
+    pub(crate) fn unsent(&self) -> Result<(usize, usize), String> {
+        let mut rows = self
+            .db
+            .prepare("SELECT draft,attempts FROM composer WHERE scope=?")
+            .map_err(error)?;
+        let mut rows = rows.query([LOCAL]).map_err(error)?;
+        let (mut drafts, mut pending) = (0, 0);
+        while let Some(row) = rows.next().map_err(error)? {
+            let (draft, attempts): (String, String) =
+                (row.get(0).map_err(error)?, row.get(1).map_err(error)?);
+            let draft: Draft = serde_json::from_str(&draft).map_err(error)?;
+            let attempts: Vec<Attempt> = serde_json::from_str(&attempts).map_err(error)?;
+            drafts += usize::from(draft != Draft::default());
+            pending += attempts.len();
+        }
+        Ok((drafts, pending))
     }
 
     fn save_attempts(&self, scope: &str, key: &str, attempts: &[Attempt]) -> Result<(), String> {

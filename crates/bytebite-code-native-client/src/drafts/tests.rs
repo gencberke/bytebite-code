@@ -48,6 +48,26 @@ fn large_edits_keep_trailing_whitespace_and_the_pending_command_across_reopen() 
 }
 
 #[test]
+fn an_unchanged_draft_is_not_written_again() {
+    for paired in [false, true] {
+        let dir = tempdir().unwrap();
+        let key = session_key("one");
+        let mut store = DraftStore::open(dir.path()).unwrap();
+        let tx = store.transaction().unwrap();
+        database::prepare_recovery(&tx).unwrap();
+        tx.commit().unwrap();
+        store.paired = paired;
+        store.save(LOCAL, &key, &draft("words")).unwrap();
+        let written = store.db.total_changes();
+        store.save(LOCAL, &key, &draft("words")).unwrap();
+        assert_eq!(store.db.total_changes(), written);
+        store.save(LOCAL, &key, &draft("more words")).unwrap();
+        assert!(store.db.total_changes() > written);
+        assert_eq!(store.load(LOCAL, &key).unwrap(), draft("more words"));
+    }
+}
+
+#[test]
 fn a_late_receipt_preserves_indent_on_either_side_of_the_newline() {
     for prefix in ["line", "line\n", "line\r\n"] {
         let dir = tempdir().unwrap();

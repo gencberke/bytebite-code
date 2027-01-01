@@ -122,7 +122,7 @@ use rusqlite::{OptionalExtension, params};
 pub use session_archive::{LocalArchiveEntry, LocalArchivePage};
 use session_state::SessionState;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -224,6 +224,10 @@ impl std::fmt::Display for RuntimeRecovery {
         })
     }
 }
+
+/// More than one window sends before it reads an answer.
+const UNSAVED_RECEIPTS: usize = 64;
+
 /// All engine state behind the one engine lock, grouped by what it is. Unit
 /// tests reach some fields directly, so the groups are sections, not nested types.
 struct State {
@@ -258,6 +262,9 @@ struct State {
     draft_model: Option<String>,
     draft_effort: Option<String>,
     selected_session: Option<String>,
+    /// Answers to the last commands that saved nothing. A repeated selection
+    /// must not select again or clear a newer unread mark.
+    unsaved_receipts: VecDeque<CommandReceipt>,
     search: session_search::SearchState,
     runtime_recovery_error: Option<RuntimeRecovery>,
     startup_checks_started: bool,
@@ -1387,6 +1394,7 @@ impl Engine {
             startup_checks_started: false,
             startup_check_waiter: None,
             selected_session: None,
+            unsaved_receipts: VecDeque::new(),
             search: Default::default(),
             order: vec![],
             draft,
@@ -2878,6 +2886,10 @@ impl Engine {
             }
             _ => {}
         }
+        let mut unsaved = state.unsaved_receipts.iter();
+        if let Some(receipt) = unsaved.find(|receipt| receipt.command_id == command.id()) {
+            return receipt.clone();
+        }
         // Resolve Stop once under the admission lock. The local guard and
         // the interrupt effect must address the same Turn.
         if let Command::Interrupt {
@@ -3113,6 +3125,12 @@ impl Engine {
             receipt.refusal = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
+        }
+        if decision.unsaved {
+            if state.unsaved_receipts.len() == UNSAVED_RECEIPTS {
+                state.unsaved_receipts.pop_front();
+            }
+            state.unsaved_receipts.push_back(receipt.clone());
         }
         // The receipt is committed: the engine's durable acceptance or refusal.
         #[cfg(feature = "measure")]

@@ -177,6 +177,26 @@ async fn all_organization_commands_are_idempotent_and_delete_receipt_survives_re
         assert!(receipt("select").is_some());
         assert!(receipt("select-none").is_none());
     }
+    // A repeat of a selection that saved nothing cannot clear a newer mark.
+    let again = Command::SelectSession {
+        command_id: "select-read".into(),
+        session_id: Some(session.clone()),
+    };
+    assert!(engine.dispatch(again.clone()).accepted);
+    repeated(
+        &engine,
+        Command::MarkSession {
+            command_id: "mark-again".into(),
+            session_id: session.clone(),
+            unread: true,
+        },
+    );
+    assert!(engine.dispatch(again).accepted);
+    assert!(
+        engine.0.state.lock().unwrap().sessions[&session]
+            .summary
+            .unread
+    );
     repeated(
         &engine,
         Command::RemoveProject {

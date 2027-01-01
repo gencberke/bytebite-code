@@ -271,9 +271,9 @@ pub(super) fn preserve(next: &mut HistoryTextValue, old: &HistoryTextValue) {
 }
 
 // Report the encoded bytes displaced and added, and whether a complete text
-// only got longer. A preview replaces the
-// previous value outright. For a growing complete body, only the metadata,
-// trimmed prefix and new fragment can change the budget.
+// only got longer. For a growing complete body, only the metadata, trimmed
+// prefix and new fragment can change the budget. Anything else replaces the
+// previous value outright.
 pub(super) fn append(
     old: &mut HistoryTextValue,
     previous: &str,
@@ -282,8 +282,7 @@ pub(super) fn append(
     trim: usize,
     field: ContentField,
 ) -> (usize, usize, bool) {
-    if !value.complete
-        && old.complete
+    if old.complete
         && (field != ContentField::Output || History::tool_pages(value).is_none())
         && old.text_ref.id == value.text_ref.id
         && old.text_ref.revision == previous
@@ -293,6 +292,7 @@ pub(super) fn append(
         // restored one. The durable field remains readable in full by page.
         && end <= OPEN_BUDGET
         && value.byte_length == end.to_string()
+        && (!value.complete || value.preview.len() == end)
     {
         let original = old.preview.len();
         old.preview.push_str(fragment);
@@ -456,6 +456,38 @@ mod tests {
             has_earlier: start > 0,
             has_later: end < text.len(),
         }
+    }
+
+    #[test]
+    fn a_short_text_grows_in_place_and_keeps_its_exact_size() {
+        let whole = |text: &str, revision: usize| HistoryTextValue {
+            preview: text.into(),
+            complete: true,
+            byte_length: text.len().to_string(),
+            text_ref: HistoryTextRef {
+                id: "reply".into(),
+                revision: revision.to_string(),
+            },
+        };
+        let mut old = whole("A \"reply\"", 9);
+        old.preview.reserve(512);
+        let (held, mut bytes) = (old.preview.as_ptr(), encoded(&old));
+        let mut text = old.preview.clone();
+        for (step, fragment) in ["\n🦈", "\t\\ é", "", " \u{1}end"].into_iter().enumerate() {
+            text.push_str(fragment);
+            let (from, to) = ((step + 9).to_string(), whole(&text, step + 10));
+            let (removed, added, grew) =
+                append(&mut old, &from, &to, fragment, 0, ContentField::Text);
+            bytes = bytes + added - removed;
+            assert!(grew && old == to);
+            assert_eq!(bytes, encoded(&to));
+            assert_eq!(old.preview.as_ptr(), held, "the text was copied");
+        }
+        // Another text of the same length is no append.
+        let other = whole(&text.replace("end", "END?"), 14);
+        let (removed, added, grew) = append(&mut old, "13", &other, "?", 0, ContentField::Text);
+        assert!(!grew && old == other);
+        assert_eq!(bytes + added - removed, encoded(&other));
     }
 
     #[test]

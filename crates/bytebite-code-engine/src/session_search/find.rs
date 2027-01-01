@@ -1,5 +1,6 @@
-//! Find visits the open Session in history order. Keep one count per Item,
-//! never one result per occurrence or a second copy of the conversation.
+//! Find visits the open Session in history order. Keep one count per message,
+//! never one result per occurrence or a second copy of the conversation. While
+//! a reply streams, read only the messages that changed since the last Find.
 use super::{
     DISPLAYED_TEXT, Engine, SearchState, State, displays_text, matching, proceed, readable,
 };
@@ -22,9 +23,20 @@ pub(crate) struct FindCounts(Mutex<Counts>);
 
 #[derive(Default)]
 struct Counts {
+    /// Empty when the next Find must read every message again.
     session_id: String,
     query: String,
-    by_item: HashMap<String, (HistoryTextRef, u32)>,
+    /// The messages of the Session in history order, as of the last snapshot.
+    entries: Vec<Entry>,
+    #[cfg(test)]
+    rows_read: usize,
+}
+
+impl Counts {
+    /// The saved rows are not what the list says, so it cannot be trusted.
+    fn distrust(&mut self) {
+        self.session_id.clear();
+    }
 }
 
 struct Entry {
@@ -33,16 +45,26 @@ struct Entry {
     position: u32,
     kind: ItemKind,
     text: HistoryTextRef,
-    live: Option<String>,
+    /// Its text still grows, without an event that names it as changed.
+    live: bool,
+    /// None until this text was searched for the query.
+    count: Option<u32>,
 }
 
 struct Snapshot {
     epoch: String,
     sequence: u32,
     start: Option<u32>,
-    entries: Vec<Entry>,
-    changed: Option<HashSet<String>>,
+    /// Unsaved text that has no count yet, by position.
+    bodies: HashMap<u32, String>,
 }
+
+/// What Find shows of a Session: its messages, but none of a child's.
+const MESSAGES: &str = r#"SELECT i.id, i.turn_id, i.position, i.kind, i.completed, t.id, t.revision
+   FROM paging_items i LEFT JOIN paging_texts t
+     ON t.session_id=i.session_id AND t.owner_id=i.id AND t.field='text'
+   WHERE i.session_id=?1 AND i.child_item_id IS NULL
+     AND i.kind IN ('"userMessage"','"assistantMessage"','"plan"')"#;
 
 // Find matches literal displayed spelling, including accents. In particular
 // it must not apply the palette's accent folding or token ranking.
@@ -159,54 +181,38 @@ impl Engine {
         let mut counts = self.0.find_counts.0.lock().map_err(|_| READ_ERROR)?;
         proceed(cancelled)?;
         let session = &input.session_id;
-        let snapshot = self.find_snapshot(input, needle.is_empty())?;
-        if counts.session_id != *session || counts.query != needle || snapshot.changed.is_none() {
-            *counts = Counts {
-                session_id: session.clone(),
-                query: needle,
-                ..Counts::default()
-            };
-        }
-        if let Some(changed) = snapshot.changed {
-            for id in changed {
-                counts.by_item.remove(&id);
+        let empty = needle.is_empty();
+        if !empty && counts.query != needle {
+            counts.query = needle;
+            for entry in &mut counts.entries {
+                entry.count = None;
             }
         }
+        let mut snapshot = self.find_snapshot(input, &mut counts, empty, cancelled)?;
+        let counts = &mut *counts;
         let mut total = 0u32;
         let mut start = 0u32;
         let mut exact = false;
-        let mut matches = Vec::new();
-        for mut entry in snapshot.entries {
-            let count = match counts.by_item.get(&entry.id) {
-                Some((version, count)) if *version == entry.text => *count,
-                _ => {
-                    proceed(cancelled)?;
-                    let visible = if let Some(text) = entry.live.take() {
-                        matching::visible(&text)
-                    } else {
-                        let item = {
-                            let state = self.0.lock_state()?;
-                            readable(&state)?
-                                .stored_item(session, &entry.turn, &entry.id, entry.kind, true)
-                                .map_err(|error| error.message)?
-                        };
-                        if item.text.text_ref != entry.text {
-                            return Err(MISSING.into());
-                        }
-                        if displays_text(&item) {
-                            self.saved_search_text(&item)?
-                        } else {
-                            String::new()
-                        }
-                    };
-                    let count = u32::try_from(literal(&visible).matches(&counts.query).count())
-                        .map_err(|_| READ_ERROR)?;
-                    counts
-                        .by_item
-                        .insert(entry.id.clone(), (entry.text.clone(), count));
-                    count
+        let searched = if empty { 0 } else { counts.entries.len() };
+        for index in 0..searched {
+            let entry = &counts.entries[index];
+            let count = if let Some(count) = entry.count {
+                count
+            } else {
+                proceed(cancelled)?;
+                let live = snapshot.bodies.remove(&entry.position);
+                match self.count_entry(session, entry, live, &counts.query) {
+                    Ok(count) => {
+                        counts.entries[index].count = Some(count);
+                        count
+                    }
+                    Err(error) => {
+                        counts.distrust();
+                        return Err(error);
+                    }
                 }
             };
+            let entry = &counts.entries[index];
             if let Some(position) = snapshot.start {
                 if entry.position < position {
                     start = total.checked_add(count).ok_or(READ_ERROR)?;
@@ -220,11 +226,7 @@ impl Engine {
                         && input.expected_text.as_ref() == Some(&entry.text);
                 }
             }
-            if count > 0 {
-                entry.live = None;
-                matches.push((total, entry));
-                total = total.checked_add(count).ok_or(READ_ERROR)?;
-            }
+            total = total.checked_add(count).ok_or(READ_ERROR)?;
         }
         if input.expected_text.is_some() && !exact {
             return Err(MISSING.into());
@@ -234,18 +236,26 @@ impl Engine {
         } else {
             let index =
                 (i64::from(start) + i64::from(input.offset)).rem_euclid(i64::from(total)) as u32;
-            let (base, entry) = matches
-                .into_iter()
-                .rev()
-                .find(|(base, _)| *base <= index)
+            let mut occurrence = index;
+            let entry = counts
+                .entries
+                .iter()
+                .find(|entry| {
+                    let count = entry.count.unwrap_or(0);
+                    let here = occurrence < count;
+                    if !here {
+                        occurrence -= count;
+                    }
+                    here
+                })
                 .ok_or(READ_ERROR)?;
             Some(SessionFindTarget {
-                turn_id: entry.turn,
+                turn_id: entry.turn.clone(),
                 position: SessionFindPosition {
-                    item_id: entry.id,
-                    occurrence: index - base,
+                    item_id: entry.id.clone(),
+                    occurrence,
                 },
-                text_ref: entry.text,
+                text_ref: entry.text.clone(),
                 index,
             })
         };
@@ -270,6 +280,7 @@ impl Engine {
                 )
                 .map_err(|_| READ_ERROR)?
         {
+            counts.distrust();
             return Err(MISSING.into());
         }
         Ok(SessionFindResults {
@@ -280,6 +291,35 @@ impl Engine {
             total_matches: total,
             target,
         })
+    }
+
+    /// How often this message says the query. `live` is its unsaved text.
+    fn count_entry(
+        &self,
+        session: &str,
+        entry: &Entry,
+        live: Option<String>,
+        query: &str,
+    ) -> Result<u32, String> {
+        let visible = if entry.live {
+            matching::visible(&live.ok_or(READ_ERROR)?)
+        } else {
+            let item = {
+                let state = self.0.lock_state()?;
+                readable(&state)?
+                    .stored_item(session, &entry.turn, &entry.id, entry.kind, true)
+                    .map_err(|error| error.message)?
+            };
+            if item.text.text_ref != entry.text {
+                return Err(MISSING.into());
+            }
+            if displays_text(&item) {
+                self.saved_search_text(&item)?
+            } else {
+                String::new()
+            }
+        };
+        u32::try_from(literal(&visible).matches(query).count()).map_err(|_| READ_ERROR.into())
     }
 
     /// A long message opens by page. Name the page of one occurrence, and its
@@ -310,9 +350,24 @@ impl Engine {
         Ok(source_range(&body, query, occurrence).and_then(|range| page_range(&body, range, size)))
     }
 
-    /// Capture just ordered identities, text revisions and any unsaved live
-    /// reply under one fence. Read saved text by revision after releasing it.
-    fn find_snapshot(&self, input: &SessionFindQuery, empty: bool) -> Result<Snapshot, String> {
+    /// Bring the ordered identities, text revisions and any unsaved live reply
+    /// up to date under one fence. Read saved text by revision after releasing
+    /// it. A Session's messages keep their position and leave only with it, so
+    /// the changed and the unfinished ones are all that can differ.
+    fn find_snapshot(
+        &self,
+        input: &SessionFindQuery,
+        counts: &mut Counts,
+        empty: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Snapshot, String> {
+        // What was counted of an unfinished message holds until its text grows.
+        let live: HashMap<String, (HistoryTextRef, Option<u32>)> = counts
+            .entries
+            .iter()
+            .filter(|entry| entry.live)
+            .map(|entry| (entry.id.clone(), (entry.text.clone(), entry.count)))
+            .collect();
         let mut state = self.0.lock_state()?;
         let store = readable(&state)?;
         let session = state.sessions.get(&input.session_id).ok_or(MISSING)?;
@@ -321,8 +376,7 @@ impl Engine {
             epoch: state.epoch.clone(),
             sequence: state.sequence,
             start: None,
-            entries: Vec::new(),
-            changed: None,
+            bodies: HashMap::new(),
         };
         if empty {
             return Ok(snapshot);
@@ -341,49 +395,57 @@ impl Engine {
                     .ok_or(MISSING)?,
             );
         }
-        let mut stmt = store
-            .connection
-            .prepare_cached(
-                r#"SELECT i.id, i.turn_id, i.position, i.kind, i.completed, t.id, t.revision
-               FROM paging_items i LEFT JOIN paging_texts t
-                 ON t.session_id=i.session_id AND t.owner_id=i.id AND t.field='text'
-               WHERE i.session_id=?1 AND i.child_item_id IS NULL
-                 AND i.kind IN ('"userMessage"','"assistantMessage"','"plan"')
-               ORDER BY i.position"#,
-            )
-            .map_err(|_| READ_ERROR)?;
-        let mut rows = stmt.query([&input.session_id]).map_err(|_| READ_ERROR)?;
-        while let Some(row) = rows.next().map_err(|_| READ_ERROR)? {
+        // No list of changes, or one of another Session, proves nothing.
+        let changed = state
+            .search
+            .find_changes
+            .as_ref()
+            .filter(|(id, _)| *id == input.session_id && *id == counts.session_id)
+            .map(|(_, ids)| ids);
+        let mut entries = Vec::new();
+        let mut add = |row: &rusqlite::Row<'_>| -> Result<(), String> {
+            proceed(cancelled)?;
             let id: String = row.get(0).map_err(|_| READ_ERROR)?;
+            let position: u32 = row.get(2).map_err(|_| READ_ERROR)?;
             let completed: bool = row.get(4).map_err(|_| READ_ERROR)?;
-            let (text, live) = if completed {
+            let mut count = None;
+            let text = if completed {
                 let revision: String = row.get(6).map_err(|_| READ_ERROR)?;
-                (
-                    HistoryTextRef {
-                        id: row.get(5).map_err(|_| READ_ERROR)?,
-                        revision: format!("{}:{revision}", state.epoch),
-                    },
-                    None,
-                )
+                HistoryTextRef {
+                    id: row.get(5).map_err(|_| READ_ERROR)?,
+                    revision: format!("{}:{revision}", state.epoch),
+                }
             } else {
                 // Unfinished text has no durable body after restart.
                 let Some(header) = session.live_headers.get(&id) else {
-                    continue;
+                    return Ok(());
                 };
                 if !displays_text(header) {
-                    continue;
+                    return Ok(());
                 }
-                let body = session
-                    .items
+                let text = header.text.text_ref.clone();
+                // A text revision alone cannot distinguish a rendered message
+                // from a generated notice, so a change drops the count.
+                count = live
                     .get(&id)
-                    .and_then(|i| session.detail.items.get(*i))
-                    .ok_or(READ_ERROR)?;
-                (header.text.text_ref.clone(), Some(body.text.clone()))
+                    .filter(|(counted, _)| {
+                        *counted == text && changed.is_some_and(|ids| !ids.contains(&id))
+                    })
+                    .and_then(|(_, count)| *count);
+                if count.is_none() {
+                    let body = session
+                        .items
+                        .get(&id)
+                        .and_then(|i| session.detail.items.get(*i))
+                        .ok_or(READ_ERROR)?;
+                    snapshot.bodies.insert(position, body.text.clone());
+                }
+                text
             };
-            snapshot.entries.push(Entry {
+            entries.push(Entry {
                 id,
                 turn: row.get(1).map_err(|_| READ_ERROR)?,
-                position: row.get(2).map_err(|_| READ_ERROR)?,
+                position,
                 kind: serde_json::from_str(
                     row.get_ref(3)
                         .map_err(|_| READ_ERROR)?
@@ -392,19 +454,56 @@ impl Engine {
                 )
                 .map_err(|_| READ_ERROR)?,
                 text,
-                live,
+                live: !completed,
+                count,
             });
+            Ok(())
+        };
+        let touched: Option<HashSet<&String>> =
+            changed.map(|ids| ids.iter().chain(live.keys()).collect());
+        if let Some(touched) = &touched {
+            let mut stmt = store
+                .connection
+                .prepare_cached(&format!("{MESSAGES} AND i.id=?2"))
+                .map_err(|_| READ_ERROR)?;
+            for id in touched {
+                proceed(cancelled)?;
+                let mut rows = stmt
+                    .query(params![input.session_id, id])
+                    .map_err(|_| READ_ERROR)?;
+                if let Some(row) = rows.next().map_err(|_| READ_ERROR)? {
+                    add(row)?;
+                }
+            }
+        } else {
+            let mut stmt = store
+                .connection
+                .prepare_cached(&format!("{MESSAGES} ORDER BY i.position"))
+                .map_err(|_| READ_ERROR)?;
+            let mut rows = stmt.query([&input.session_id]).map_err(|_| READ_ERROR)?;
+            while let Some(row) = rows.next().map_err(|_| READ_ERROR)? {
+                add(row)?;
+            }
         }
-        drop(rows);
-        drop(stmt);
+        #[cfg(test)]
+        {
+            counts.rows_read += entries.len();
+        }
+        match touched {
+            Some(touched) if touched.is_empty() => {}
+            Some(touched) => {
+                counts.entries.retain(|entry| !touched.contains(&entry.id));
+                counts.entries.append(&mut entries);
+                counts.entries.sort_by_key(|entry| entry.position);
+            }
+            None => {
+                counts.entries = entries;
+                counts.session_id.clone_from(&input.session_id);
+            }
+        }
         // Consume invalidations only after a successful read, under the
         // snapshot fence. A writer never needs the Find worker's mutex.
-        snapshot.changed = state
-            .search
-            .find_changes
-            .replace((input.session_id.clone(), HashSet::new()))
-            .filter(|(id, _)| id == &input.session_id)
-            .map(|(_, ids)| ids);
+        state.search.find_changes = Some((input.session_id.clone(), HashSet::new()));
         Ok(snapshot)
     }
 }
@@ -446,7 +545,132 @@ fn check_palette_target(state: &State, input: &SessionFindQuery) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::{find_count, page_range, source_range};
+    use super::{Counts, find_count, page_range, source_range};
+    use crate::history_paging_tests::{item, live_engine_fixture};
+    use bytebite_code_contracts::{
+        EntityUpdate, Item, ItemKind, SessionFindPosition, SessionFindQuery, SessionFindResults,
+    };
+    use bytebite_code_provider::protocol::ProviderEvent;
+
+    #[test]
+    fn a_refresh_reads_what_changed_and_finds_what_a_fresh_search_finds() {
+        let (_dir, engine, session, turn) = live_engine_fixture();
+        let change = |items: Vec<Item>| {
+            let updates = items
+                .into_iter()
+                .map(|item| EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item,
+                })
+                .collect();
+            let mut state = engine.0.lock_state().unwrap();
+            assert!(engine.transition(&mut state, updates, None, true));
+        };
+        let message = |position: u32, text: &str| {
+            item(
+                &session,
+                &turn,
+                position,
+                ItemKind::UserMessage,
+                text.into(),
+            )
+        };
+        change(
+            (1000..1300)
+                .map(|n| message(n * 2, "A needle in the hay"))
+                .collect(),
+        );
+        let find = |query: &str, start: Option<&SessionFindPosition>| {
+            engine.find_in_session(SessionFindQuery {
+                session_id: session.clone(),
+                query: query.into(),
+                start: start.cloned(),
+                expected_text: None,
+                offset: 0,
+            })
+        };
+        let rows = || std::mem::take(&mut engine.0.find_counts.0.lock().unwrap().rows_read);
+        // A refresh, and how many rows it read. A search without what earlier
+        // ones left behind must answer the same.
+        let refresh = |query: &str| -> (SessionFindResults, usize) {
+            let start = SessionFindPosition {
+                item_id: "item-2100".into(),
+                occurrence: 0,
+            };
+            rows();
+            let shown = find(query, Some(&start)).unwrap();
+            let read = rows();
+            let kept = std::mem::take(&mut *engine.0.find_counts.0.lock().unwrap());
+            let changes = engine.0.lock_state().unwrap().search.find_changes.take();
+            assert_eq!(find(query, Some(&start)).unwrap(), shown);
+            assert!(rows() > 300);
+            *engine.0.find_counts.0.lock().unwrap() = kept;
+            engine.0.lock_state().unwrap().search.find_changes = changes;
+            (shown, read)
+        };
+        let (first, read) = refresh("needle");
+        assert_eq!((first.total_matches, read > 300), (300, true));
+        let stream = |text: &str| {
+            engine.ingest(&session, &turn, ProviderEvent::Text { text: text.into() });
+        };
+        stream("One needle");
+        let (found, read) = refresh("needle");
+        assert_eq!((found.total_matches, read), (301, 1));
+        // Nothing but text says that the reply grows.
+        stream(" and another needle");
+        let (found, read) = refresh("needle");
+        assert_eq!((found.total_matches, read), (302, 1));
+        assert_eq!(found.target.as_ref().unwrap().index, 50);
+        // Another query counts again, over the same messages.
+        let (found, read) = refresh("another");
+        assert_eq!((found.total_matches, read), (1, 1));
+        engine.ingest(
+            &session,
+            &turn,
+            ProviderEvent::TextCompleted {
+                text: "No match at all".into(),
+            },
+        );
+        let (found, read) = refresh("needle");
+        assert_eq!((found.total_matches, read), (300, 1));
+        assert_eq!(refresh("needle").1, 0);
+
+        // One is rewritten, one arrives between two others, one becomes the
+        // work of a child, one a notice and one another kind of Item.
+        let mut child = message(2020, "A needle in the hay");
+        child.child_item_id = Some("task".into());
+        let mut notice = message(2022, "A needle in the hay");
+        notice.delegated_task_ids = Some(Default::default());
+        let mut other = message(2024, "A needle in the hay");
+        other.kind = ItemKind::Notice;
+        change(vec![
+            message(2010, "Needle, needle and needle"),
+            message(2031, "A new needle"),
+            child,
+            notice,
+            other,
+        ]);
+        let (found, read) = refresh("needle");
+        assert_eq!((found.total_matches, read), (300, 3));
+
+        // A replaced search stops between rows, and the next one is complete.
+        *engine.0.find_counts.0.lock().unwrap() = Counts::default();
+        let checks = std::cell::Cell::new(0);
+        let query = SessionFindQuery {
+            session_id: session.clone(),
+            query: "needle".into(),
+            start: None,
+            expected_text: None,
+            offset: 0,
+        };
+        let stopped = engine.find_in_session_until_cancelled(query, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() > 20
+        });
+        assert!(stopped.is_err());
+        assert_eq!((checks.get(), rows()), (21, 0));
+        assert_eq!(refresh("needle").0, found);
+    }
 
     #[test]
     fn an_occurrence_maps_back_to_the_source_that_spells_it() {

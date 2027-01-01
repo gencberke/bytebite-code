@@ -97,6 +97,45 @@ impl Conversation {
             });
         })
         .detach();
-        self.changed(cx);
+        // Only the button above the first row shows that a read runs.
+        App::notify(cx, self.body.entity_id());
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::desktop::test_window::on_a_window;
+    use ::core::prelude::v1::test;
+
+    #[test]
+    fn a_read_of_earlier_work_draws_its_transcript_and_not_the_window() {
+        on_a_window(
+            "desktop::conversation::paging::tests::a_read_of_earlier_work_draws_its_transcript_and_not_the_window",
+            |shown| {
+                shown.work(1);
+                let desktop = shown.desktop.clone();
+                let drawn = |this: &Desktop, cx: &App| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    (tab.transcript_renders.get(), tab.composer_renders.get())
+                };
+                let before = shown.read(drawn);
+                // The answer cannot arrive before the window waits again.
+                shown
+                    .window
+                    .update(&mut shown.cx, |_, window, cx| {
+                        desktop.update(cx, |this, cx| {
+                            let active = this.state(cx).active;
+                            this.tabs[&active].update(cx, |tab, cx| {
+                                tab.history.as_mut().unwrap().before = Some(Boundary::Latest);
+                                tab.older(window, cx);
+                                assert!(tab.paging);
+                            });
+                        });
+                    })
+                    .unwrap();
+                assert_eq!(shown.read(drawn), (before.0 + 1, before.1));
+            },
+        );
     }
 }

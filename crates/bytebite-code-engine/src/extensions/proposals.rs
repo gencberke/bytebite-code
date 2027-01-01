@@ -187,31 +187,34 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// The agent whose live proposal this is.
+    pub(super) fn proposing_agent(&self, id: &str) -> Option<AddedBy> {
+        let state = self.0.lock_state().ok()?;
+        state.live.iter().find_map(|(session, live)| {
+            live.extension_proposal
+                .as_ref()
+                .filter(|proposal| proposal.id == id)?;
+            let summary = &state.sessions.get(session)?.summary;
+            Some(AddedBy {
+                provider: summary.provider.clone(),
+                session: summary.title.clone(),
+            })
+        })
+    }
+
     /// Record the agent behind an approved addition, and forget a removed server.
     pub(super) fn remember_agent(
         &self,
-        proposal: Option<String>,
+        agent: Option<AddedBy>,
         added: Option<String>,
         removed: Option<String>,
     ) -> Result<(), String> {
         let mut state = self.0.lock_state()?;
         let mut names = saved(&state);
         let mut changed = removed.is_some_and(|name| names.remove(&name).is_some());
-        if let (Some(id), Some(name)) = (proposal, added) {
-            let source = state.live.iter().find_map(|(session, live)| {
-                live.extension_proposal
-                    .as_ref()
-                    .filter(|proposal| proposal.id == id)?;
-                let summary = &state.sessions.get(session)?.summary;
-                Some(AddedBy {
-                    provider: summary.provider.clone(),
-                    session: summary.title.clone(),
-                })
-            });
-            if let Some(source) = source {
-                names.insert(name, source);
-                changed = true;
-            }
+        if let (Some(agent), Some(name)) = (agent, added) {
+            names.insert(name, agent);
+            changed = true;
         }
         if changed && let Ok(value) = serde_json::to_value(names) {
             let setting = Setting {

@@ -65,7 +65,9 @@ impl Engine {
     /// Apply one reviewed change, with the harness's command where it owns the file.
     pub async fn apply_extension(&self, change: ExtensionChange) -> Result<(), String> {
         let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
+        // The agent can replace its proposal while this is being written.
         let proposal = change.proposal.clone();
+        let agent = proposal.and_then(|id| self.proposing_agent(&id));
         let removed = match &change.edit {
             ExtensionEdit::RemoveServer { name } => Some(name.clone()),
             _ => None,
@@ -89,7 +91,7 @@ impl Engine {
             self.forget_command_catalogs(&mut state, &instance);
             result?;
         }
-        self.remember_agent(proposal, written.added, removed)
+        self.remember_agent(agent, written.added, removed)
     }
 
     /// Wait for the user to finish in the browser. Dropping this stops the harness.

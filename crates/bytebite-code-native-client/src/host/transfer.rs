@@ -248,8 +248,6 @@ fn copy_scenes(from: &Path, to: &Path) -> Result<(), String> {
 struct Interface {
     /// The export that the composer import reads, without paired computers.
     items: Map<String, Value>,
-    drafts: usize,
-    pending: usize,
     left_remote: usize,
     left_remote_drafts: usize,
 }
@@ -281,15 +279,17 @@ fn read_interface(path: &Path, file: &Path) -> Result<Interface, String> {
     let mut rows = rows.query([]).map_err(text)?;
     while let Some(row) = rows.next().map_err(text)? {
         let key: String = row.get(0).map_err(text)?;
-        let draft = key.contains("composerDraft.v");
-        let pending = key.contains("composerPending.v");
         if key.starts_with("bytebite.remote.") {
             found.left_remote += 1;
-            found.left_remote_drafts += usize::from(draft || pending);
+            let unsent = [
+                "composerDraft.v",
+                "composerDrafts.v",
+                "composerPending.v",
+                "composerReviewComments.v",
+            ];
+            found.left_remote_drafts += usize::from(unsent.iter().any(|k| key.contains(k)));
             continue;
         }
-        found.drafts += usize::from(draft);
-        found.pending += usize::from(pending);
         let value: Vec<u8> = row.get(1).map_err(text)?;
         let units: Vec<u16> = value
             .as_chunks::<2>()
@@ -454,6 +454,8 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
         let drafts = DraftStore::open(&directory)?;
         drafts.import_beta_profile(&export.to_string(), &[])?;
         drafts.seed_local_preferences(&directory)?;
+        // One record can hold several drafts or messages. Count what arrived.
+        let (unsent, pending) = drafts.unsent()?;
         drop(drafts);
         // Only the names of built-in providers are compared here.
         let providers = ProviderRegistry::new(
@@ -473,8 +475,8 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
         Copied {
             sessions: opened.0,
             turns: opened.1,
-            drafts: interface.drafts,
-            pending: interface.pending,
+            drafts: unsent,
+            pending,
             left_remote: interface.left_remote,
             left_remote_drafts: interface.left_remote_drafts,
             missing_attachments,
@@ -585,7 +587,7 @@ mod tests {
         let db = Connection::open(profile.join("history.sqlite3")).unwrap();
         db.execute_batch(
             "INSERT INTO settings VALUES('appearance','{}'),('general.autoResumeLimited','true'),
-              ('general.archiveAfterInactiveDays','14'),('general.deleteAfterArchivedDays','3');",
+              ('general.autoContinue','true'),('general.archiveAfterInactiveDays','14'),('general.deleteAfterArchivedDays','3');",
         )
         .unwrap();
         for (id, field, value) in [
@@ -680,9 +682,9 @@ mod tests {
 
             let history = Connection::open(destination.join("history.sqlite3")).unwrap();
             let automatic = "SELECT count(*)||'' FROM settings WHERE key IN
-                ('general.autoResumeLimited','general.archiveAfterInactiveDays',
+                ('general.autoResumeLimited','general.autoContinue','general.archiveAfterInactiveDays',
                  'general.deleteAfterArchivedDays')";
-            let kept = if beside { "0" } else { "3" };
+            let kept = if beside { "0" } else { "4" };
             assert_eq!(one(&history, automatic).unwrap(), kept);
             let limit = |field: &str| {
                 one(

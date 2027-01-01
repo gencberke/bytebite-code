@@ -1,7 +1,7 @@
 //! Compare each event with the projection immediately preceding it. The
 //! borrowed facts expire before apply; only batch facts survive the event.
 use super::*;
-use crate::activity::state::{is_working_state, session_state};
+use crate::activity::state::{SessionState, is_working_state, session_state};
 use crate::activity::{age_with_deadline, local_day_start_ms};
 use std::collections::HashSet;
 
@@ -27,8 +27,8 @@ enum Reach<'a> {
     Readout,
 }
 
-/// Whether a Session at work only said more. Every other fact of a summary
-/// can move a row, a mark or a control. A new field has to be placed here.
+/// Whether only the activity time and the preview moved. Every other fact of a
+/// summary can move a row, a mark or a control. A new field has to be placed here.
 fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
     let SessionSummary {
         last_activity_at_ms: _,
@@ -74,8 +74,7 @@ fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
         archive_wait,
         running_delegated_tasks,
     } = next;
-    old.latest_turn_status.is_active()
-        && *latest_turn_status == old.latest_turn_status
+    *latest_turn_status == old.latest_turn_status
         && *id == old.id
         && *title == old.title
         && *unread == old.unread
@@ -117,10 +116,23 @@ fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
         && *external_origin == old.external_origin
 }
 
-/// Whether a later activity time can move the row of a Session at work.
-/// Activity orders running Turns by their start and the other rows by this time.
-fn placed_by_activity(session: &SessionSummary) -> bool {
-    session.latest_turn_started_at_ms.is_none() || !is_working_state(session_state(session, false))
+/// Whether the mark of this Session stays as it is when its activity goes on.
+/// Background work can outlive the Turn. A finished Session's news mark fades
+/// some time after its last activity.
+fn goes_on(session: &SessionSummary, background: bool) -> bool {
+    session.latest_turn_status.is_active()
+        || !matches!(
+            session_state(session, background),
+            SessionState::Done | SessionState::Failed | SessionState::Idle
+        )
+}
+
+/// Whether a later activity time can move the row of such a Session.
+/// Activity orders running work by the start of its Turn and the other rows by
+/// this time.
+fn placed_by_activity(session: &SessionSummary, background: bool) -> bool {
+    session.latest_turn_started_at_ms.is_none()
+        || !is_working_state(session_state(session, background))
 }
 
 /// Whether the age a line shows now reads differently.
@@ -156,21 +168,29 @@ pub struct Change<'a> {
 }
 
 impl Model {
+    fn has_background_work(&self, id: &str) -> bool {
+        let sessions = &self.snapshot.background_task_sessions;
+        sessions.iter().flatten().any(|listed| listed == id)
+    }
+
     pub fn change<'a>(&self, event: &'a EngineEvent) -> Change<'a> {
         use EngineUpdate::*;
         let mut change = Change::default();
         change.session = match &event.update {
             SessionChanged { session } => {
                 let previous = self.session(&session.id);
+                let background = self.has_background_work(&session.id);
                 // Every durable event of a Turn repeats the summary with a
                 // later activity time.
-                if let Some(old) = previous.filter(|old| only_line_moved(old, session)) {
+                if let Some(old) =
+                    previous.filter(|old| goes_on(old, background) && only_line_moved(old, session))
+                {
                     change.reach = Reach::Line {
                         preview: old.latest_turn_preview != session.latest_turn_preview,
                         age: age_moved(old.last_activity_at_ms, session.last_activity_at_ms),
                         day: day_moved(old.last_activity_at_ms, session.last_activity_at_ms),
                         place: old.last_activity_at_ms != session.last_activity_at_ms
-                            && placed_by_activity(session),
+                            && placed_by_activity(session, background),
                     };
                 } else {
                     change.summaries = true;
@@ -200,15 +220,15 @@ impl Model {
             } => {
                 let old = self.session(session_id);
                 let moved = old.zip(last_activity_at_ms.as_ref());
-                if moved.is_some_and(|(old, _)| !old.latest_turn_status.is_active()) {
-                    // Background work of a settled Session keeps its mark fresh.
+                let background = self.has_background_work(session_id);
+                if moved.is_some_and(|(old, _)| !goes_on(old, background)) {
                     change.summaries = true;
                 } else {
                     change.reach = Reach::Line {
                         preview: old.is_none_or(|old| old.latest_turn_preview != *preview),
                         age: moved.is_some_and(|(old, at)| age_moved(old.last_activity_at_ms, *at)),
                         day: moved.is_some_and(|(old, at)| day_moved(old.last_activity_at_ms, *at)),
-                        place: moved.is_some_and(|(old, _)| placed_by_activity(old)),
+                        place: moved.is_some_and(|(old, _)| placed_by_activity(old, background)),
                     };
                 }
                 Some(session_id)
@@ -231,11 +251,7 @@ impl Model {
                 has_background_tasks,
                 ..
             } => {
-                let listed = self
-                    .snapshot
-                    .background_task_sessions
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(session_id));
+                let listed = self.has_background_work(session_id);
                 if has_background_tasks.is_some_and(|tasks| tasks != listed) {
                     change.summaries = true;
                 } else {

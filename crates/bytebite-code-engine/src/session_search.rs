@@ -20,8 +20,8 @@ pub(super) struct SearchState {
     revision: u32,
     /// None until the first body query, or when the next query must rebuild.
     pending: Option<IndexChanges>,
-    // Only the last Find Session has cached counts. A text revision alone
-    // cannot distinguish a rendered message from a generated notice.
+    // Only the last Find Session keeps its messages and their counts. None
+    // when the next Find must read them all.
     find_changes: Option<(String, HashSet<String>)>,
     visits: HashMap<String, (f64, u32)>,
     written: HashMap<String, f64>,
@@ -41,13 +41,10 @@ impl SearchState {
         sequence: u32,
     ) {
         if let EntityUpdate::ItemChanged { session_id, item } = update
-            && matches!(
-                item.kind,
-                ItemKind::UserMessage | ItemKind::AssistantMessage | ItemKind::Plan
-            )
             && let Some((session, ids)) = &mut self.find_changes
             && session == session_id
         {
+            // Of any kind, in case it was a message before.
             ids.insert(item.id.clone());
             if ids.len() > 4096 {
                 self.find_changes = None;

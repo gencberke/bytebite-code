@@ -144,6 +144,14 @@ fn title(agent: &str, change: &ProposedChange, known: Option<&Listing>) -> Strin
     }
 }
 
+const SEVERAL_IN_ONE_FILE: &str =
+    "One settings file lists this server more than once. Change it in Extensions.";
+
+fn repeats_a_file(changes: &[ExtensionChange]) -> bool {
+    let mut files = BTreeSet::new();
+    !changes.iter().all(|change| files.insert(&change.id))
+}
+
 /// The declarations the agent named that are not yet as it asks.
 fn pending<'a>(
     files: &'a [ExtensionFile],
@@ -578,6 +586,12 @@ impl ProposalCard {
         if changes.is_empty() {
             return;
         }
+        // Each change names the file it was reviewed in. The first one written
+        // makes the others stale, and would leave half of the work done.
+        if repeats_a_file(&changes) {
+            self.fault = Some(SEVERAL_IN_ONE_FILE.into());
+            return cx.notify();
+        }
         self.progress = Progress::Busy;
         self.fault = None;
         let engine = self.engine.clone();
@@ -786,6 +800,17 @@ impl ProposalCard {
             .filter(|t| matches!(self.outcome(&t.file.id), Some(Outcome::Failed(_))))
             .map(|t| t.names.clone())
             .collect();
+        // A file that became unreadable is no longer listed, but still failed.
+        let lost: Vec<_> = self
+            .results
+            .iter()
+            .filter(|(id, _)| !targets.iter().any(|target| target.file.id == *id))
+            .filter_map(|(_, outcome)| match outcome {
+                Outcome::Failed(error) => Some(error.clone()),
+                _ => None,
+            })
+            .collect();
+        let failures = failed.len() + lost.len();
         let listing = listed_address(url);
         let shown = shown_name(listing.as_ref(), name);
 
@@ -808,7 +833,12 @@ impl ProposalCard {
                         .text_color(p.muted)
                         .child("New sessions can use it. Restart open sessions to use it there."),
                 )
-                .child(self.answers(&targets, (name, url), listing.as_ref(), p, cx));
+                .child(self.answers(&targets, (name, url), listing.as_ref(), p, cx))
+                .children(lost.into_iter().map(|error| {
+                    div().text_color(p.danger).child(format!(
+                        "A settings file could not be changed, and is no longer listed. {error}"
+                    ))
+                }));
             if !failed.is_empty() && !working {
                 body = body.child(div().text_color(p.muted).child(format!(
                     "{} kept its previous settings. The other harnesses are not affected.",
@@ -828,7 +858,7 @@ impl ProposalCard {
             heading
         } else if working {
             format!("Setting up {shown}")
-        } else if !failed.is_empty() {
+        } else if failures > 0 {
             "Some harnesses need attention".into()
         } else {
             format!("{shown} is added")
@@ -838,7 +868,7 @@ impl ProposalCard {
             let saved = targets
                 .iter()
                 .find(|t| matches!(self.outcome(&t.file.id), Some(Outcome::Added)));
-            let mut actions = vec![self.done(failed.len() < self.results.len() || present, p, cx)];
+            let mut actions = vec![self.done(failures < self.results.len() || present, p, cx)];
             actions.extend(saved.map(|t| self.view_saved(&t.file.id, name, p, cx)));
             actions
         } else {
@@ -1462,6 +1492,24 @@ mod tests {
             "writer":"codex", "revision":"r", "owners":[], "library":false, "entries":entries
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn one_file_with_two_matching_servers_is_not_half_changed() {
+        let change = |id: &str| ExtensionChange {
+            id: id.into(),
+            revision: "r".into(),
+            edit: ExtensionEdit::RemoveServer {
+                name: "docs".into(),
+            },
+            proposal: None,
+        };
+        assert!(!repeats_a_file(&[change("work"), change("home")]));
+        assert!(repeats_a_file(&[
+            change("work"),
+            change("home"),
+            change("work")
+        ]));
     }
 
     #[test]

@@ -1,6 +1,12 @@
 use bytebite_code_contracts::Item;
 use std::collections::VecDeque;
 
+/// The most a provider adapter keeps of a live output. A split fragment passes
+/// it until its last piece brings the trim.
+const RETAINED: usize = 8 * 1024 * 1024;
+/// Room added past that, so a long fragment does not grow the ring per piece.
+const OVERSHOOT: usize = 1024 * 1024;
+
 /// Retains a live command output tail in a UTF-8-aligned ring buffer so capped
 /// head trims advance the front without shifting retained bytes under the lock.
 #[derive(Clone, Default)]
@@ -73,6 +79,16 @@ impl LiveOutputTail {
         if from_output > 0 {
             self.bytes.drain(..from_output);
         }
+        let needed = self.bytes.len() + kept.len();
+        if needed > self.bytes.capacity() {
+            // The ring keeps its room after the trim, so never double past the cap.
+            let capacity = if needed <= RETAINED {
+                needed.next_power_of_two()
+            } else {
+                needed.next_multiple_of(OVERSHOOT)
+            };
+            self.bytes.reserve_exact(capacity - self.bytes.len());
+        }
         self.bytes.extend(kept.as_bytes());
         true
     }
@@ -125,7 +141,30 @@ impl LiveOutputTail {
 
 #[cfg(test)]
 mod tests {
-    use super::LiveOutputTail;
+    use super::{LiveOutputTail, OVERSHOOT, RETAINED};
+    use crate::live_fragments::pieces;
+
+    #[test]
+    fn a_split_fragment_at_the_cap_does_not_double_the_ring() {
+        let mut tail = LiveOutputTail::default();
+        let line = "a line of output é\n".repeat(3000);
+        while tail.len() + line.len() <= RETAINED {
+            assert!(tail.append(&line, 0));
+        }
+        assert!(tail.append(&"b".repeat(RETAINED - tail.len()), 0));
+        assert_eq!(tail.bytes.capacity(), RETAINED);
+        let fragment = "c".repeat(128 * 1024);
+        let trim = line.len() * 3;
+        for _ in 0..4 {
+            let mut expected = tail.materialize().split_off(trim);
+            expected.push_str(&fragment);
+            for (piece, trim) in pieces(&fragment, trim as u32) {
+                assert!(tail.append(piece, trim));
+            }
+            assert!(tail.equals_str(&expected));
+            assert!(tail.bytes.capacity() <= RETAINED + OVERSHOOT);
+        }
+    }
 
     #[test]
     fn preserves_utf8_preview_slicing_and_equality_across_deque_wrap() {

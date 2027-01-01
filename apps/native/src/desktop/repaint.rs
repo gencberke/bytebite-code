@@ -247,3 +247,56 @@ mod tests {
         assert!(!sidebar_lines_shown(false, false, true, true));
     }
 }
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod window_tests {
+    use super::*;
+    use crate::desktop::test_window::on_a_window;
+    use ::core::prelude::v1::test;
+    use serde_json::json;
+
+    #[test]
+    fn background_work_of_a_settled_session_draws_nothing_that_did_not_change() {
+        on_a_window(
+            "desktop::repaint::window_tests::background_work_of_a_settled_session_draws_nothing_that_did_not_change",
+            |shown| {
+                shown.work(1);
+                let now = chrono::Utc::now().timestamp_millis();
+                shown.event(json!({"kind":"sessionChanged","session":{
+                    "id":"one","title":"One","workspace":"/test","provider":"codex",
+                    "providerInstance":"codex","createdAtMs":1,"lastActivityAtMs":now,
+                    "latestTurnStatus":"completed","latestTurnStartedAtMs":now,"pendingRequests":0,
+                    "latestModelSelection":{"provider":"codex","model":"test"}
+                }}));
+                shown.event(json!({
+                    "kind":"sessionControlChanged","sessionId":"one","runtimePresent":true,
+                    "hasBackgroundTasks":true
+                }));
+                let drawn = |this: &Desktop, cx: &App| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    (
+                        this.sidebar.read(cx).session_rows.read(cx).renders,
+                        this.strips[0].region.read(cx).renders,
+                        tab.transcript_renders.get(),
+                        tab.composer_renders.get(),
+                    )
+                };
+                let before = shown.read(drawn);
+                for tick in 1..=3 {
+                    shown.apply(json!({
+                        "kind":"sessionPreviewChanged","sessionId":"one",
+                        "lastActivityAtMs":now + tick
+                    }));
+                }
+                assert_eq!(shown.read(drawn), before);
+                // The end of the work changes the mark in every place.
+                shown.apply(json!({
+                    "kind":"sessionControlChanged","sessionId":"one","runtimePresent":true,
+                    "hasBackgroundTasks":false
+                }));
+                let after = shown.read(drawn);
+                assert!(after.0 > before.0 && after.1 > before.1);
+            },
+        );
+    }
+}

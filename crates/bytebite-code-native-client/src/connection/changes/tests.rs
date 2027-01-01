@@ -172,12 +172,60 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
     session.title = "Renamed".into();
     assert!(drawn(&mut model, changed(session.clone())).1);
     session.latest_turn_status = TurnStatus::Completed;
+    session.pending_requests = 0;
     assert!(drawn(&mut model, changed(session.clone())).0.window);
     // The activity of a settled Session decides when its mark fades.
     session.last_activity_at_ms = now + 2.;
     assert!(drawn(&mut model, changed(session)).0.window);
     let (moved, grouped) = drawn(&mut model, progress(now + 3.));
     assert!(moved.window && grouped);
+}
+
+#[tokio::test]
+async fn background_work_of_a_settled_session_leaves_the_rows_where_they_are() {
+    let mut model = model();
+    let now = chrono::Utc::now().timestamp_millis() as f64;
+    let mut session = row();
+    session.latest_turn_status = TurnStatus::Completed;
+    session.latest_turn_started_at_ms = Some(now - 60_000.);
+    session.last_activity_at_ms = now;
+    drawn(&mut model, changed(session.clone()));
+    let tasks = |tasks| EngineUpdate::SessionControlChanged {
+        session_id: "one".into(),
+        runtime_present: true,
+        has_background_tasks: Some(tasks),
+        waiting_for_background_tasks: None,
+    };
+    assert!(drawn(&mut model, tasks(true)).1);
+    let progress = |at| EngineUpdate::SessionPreviewChanged {
+        session_id: "one".into(),
+        preview: None,
+        last_activity_at_ms: Some(at),
+    };
+    let still = |(moved, grouped): (Drawn, bool)| {
+        moved.lines && !(moved.window || grouped || moved.places || moved.ages || moved.previews)
+    };
+    assert!(still(drawn(&mut model, progress(now + 1.))));
+    session.last_activity_at_ms = now + 2.;
+    assert!(still(drawn(&mut model, changed(session.clone()))));
+    // The mark of a delegated task holds just the same.
+    session.running_delegated_tasks = Some(1);
+    assert!(drawn(&mut model, changed(session.clone())).1);
+    assert!(drawn(&mut model, tasks(false)).1);
+    assert!(still(drawn(&mut model, progress(now + 3.))));
+
+    // A row that waits is ordered by its activity.
+    session.last_activity_at_ms = now + 3.;
+    session.pending_requests = 1;
+    assert!(drawn(&mut model, changed(session.clone())).1);
+    let (moved, grouped) = drawn(&mut model, progress(now + 4.));
+    assert!(moved.places && !moved.window && !grouped);
+    // With the work gone, the time decides when the mark fades.
+    session.last_activity_at_ms = now + 4.;
+    session.pending_requests = 0;
+    session.running_delegated_tasks = None;
+    assert!(drawn(&mut model, changed(session)).1);
+    assert!(drawn(&mut model, progress(now + 5.)).1);
 }
 
 #[tokio::test]

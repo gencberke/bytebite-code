@@ -5,6 +5,8 @@ use bytebite_code_contracts::SessionFindTarget;
 use std::collections::VecDeque;
 
 const REPLAY_LIMIT: usize = 256;
+/// Fragments of a command's output can hold 64 KiB each.
+const REPLAY_BYTES: usize = 2 * 1024 * 1024;
 
 pub(in crate::desktop) enum Destination {
     Turn(navigator::Destination),
@@ -68,6 +70,8 @@ struct Replay {
     retry_on_error: bool,
     incomplete: bool,
     dropped_control: u32,
+    /// The text of the fragments in `events`.
+    bytes: usize,
     events: VecDeque<EngineEvent>,
 }
 
@@ -110,7 +114,12 @@ impl Loading {
                 EngineUpdate::ContentAppended { .. } | EngineUpdate::ItemChanged { .. }
             )
         };
-        if !replay.incomplete && replay.events.len() == REPLAY_LIMIT {
+        if let EngineUpdate::ContentAppended { fragment, .. } = &event.update {
+            replay.bytes += fragment.len();
+        }
+        if !replay.incomplete
+            && (replay.events.len() == REPLAY_LIMIT || replay.bytes > REPLAY_BYTES)
+        {
             replay.incomplete = true;
             replay.events.retain(control);
         }
@@ -660,9 +669,56 @@ mod tests {
         }
     }
 
+    fn fragment(sequence: u32, text: &str) -> EngineEvent {
+        use bytebite_code_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
+        EngineEvent {
+            sequence,
+            update: EngineUpdate::ContentAppended {
+                session_id: "session".into(),
+                item_id: "reply".into(),
+                field: ContentField::Text,
+                previous_revision: (sequence - 1).to_string(),
+                value: HistoryTextValue {
+                    preview: "a".into(),
+                    complete: false,
+                    byte_length: sequence.to_string(),
+                    text_ref: HistoryTextRef {
+                        id: "text".into(),
+                        revision: sequence.to_string(),
+                    },
+                },
+                fragment: text.into(),
+                trim_start_bytes: 0,
+                output_dropped_bytes: None,
+            },
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn large_fragments_end_a_replay_before_their_number_does() {
+        let mut loading = Loading {
+            pending: Some(request(1)),
+            ..Default::default()
+        };
+        loading.start().unwrap();
+        loading.record(&event(1));
+        let piece = "a".repeat(64 * 1024);
+        let whole = (REPLAY_BYTES / piece.len()) as u32;
+        for n in 0..whole {
+            loading.record(&fragment(2 + n, &piece));
+        }
+        let replay = loading.replay.as_ref().unwrap();
+        assert_eq!(replay.transcript().unwrap().len(), 1 + whole as usize);
+        loading.record(&fragment(2 + whole, &piece));
+        loading.record(&event(3 + whole));
+        // The text is read again; what a Stop or an approval needs stays.
+        let kept: Vec<_> = loading.events(0).unwrap().map(|e| e.sequence).collect();
+        assert_eq!(kept, [1, 3 + whole]);
+        assert!(loading.finish().unwrap().transcript().is_none());
+    }
+
     #[::core::prelude::v1::test]
     fn streaming_overflow_preserves_stop_and_control_catchup() {
-        use bytebite_code_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
         let mut loading = Loading {
             pending: Some(request(1)),
             ..Default::default()
@@ -677,27 +733,7 @@ mod tests {
         }
         loading.record(&stopped);
         for sequence in 11..=1035 {
-            loading.record(&EngineEvent {
-                sequence,
-                update: EngineUpdate::ContentAppended {
-                    session_id: "session".into(),
-                    item_id: "reply".into(),
-                    field: ContentField::Text,
-                    previous_revision: (sequence - 1).to_string(),
-                    value: HistoryTextValue {
-                        preview: "a".into(),
-                        complete: false,
-                        byte_length: sequence.to_string(),
-                        text_ref: HistoryTextRef {
-                            id: "text".into(),
-                            revision: sequence.to_string(),
-                        },
-                    },
-                    fragment: "a".into(),
-                    trim_start_bytes: 0,
-                    output_dropped_bytes: None,
-                },
-            });
+            loading.record(&fragment(sequence, "a"));
         }
         let mut updates = loading
             .events(9)

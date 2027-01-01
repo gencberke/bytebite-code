@@ -171,11 +171,13 @@ fn read_rows(
     requested: usize,
     mut read: impl FnMut(ArchivedSessionQuery) -> Result<LocalArchivePage, String>,
 ) -> Result<LocalArchivePage, String> {
-    let mut sessions = Vec::new();
+    let mut sessions: Vec<LocalArchiveEntry> = Vec::new();
+    let requested = requested.next_multiple_of(PAGE_SIZE);
     loop {
         let page = read(ArchivedSessionQuery {
             cursor: cursor.clone(),
-            limit: Some(PAGE_SIZE as u32),
+            // The engine may answer with fewer and a cursor for the rest.
+            limit: Some((requested - sessions.len()) as u32),
         })?;
         if page.next_cursor.is_some() && (page.sessions.is_empty() || page.next_cursor == cursor) {
             return Err("The archive changed.".into());
@@ -467,7 +469,8 @@ mod tests {
                 Some("opaque-next") => 50,
                 _ => panic!("unexpected cursor"),
             };
-            let count = query.limit.unwrap() as usize;
+            // The engine gives no more than its own largest page.
+            let count = (query.limit.unwrap() as usize).min(50);
             Ok(LocalArchivePage {
                 sessions: (offset..offset + count).map(entry).collect(),
                 next_cursor: Some(if offset == 0 { "opaque-next" } else { "third" }.into()),
@@ -484,6 +487,23 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_refresh_reads_the_loaded_prefix_in_the_largest_pages() {
+        let mut reads = 0;
+        let page = read_rows(None, 500, |query| {
+            reads += 1;
+            let offset = query.cursor.map_or(0, |cursor| cursor.parse().unwrap());
+            let count = (query.limit.unwrap() as usize).min(200);
+            Ok(LocalArchivePage {
+                sessions: (offset..offset + count).map(entry).collect(),
+                next_cursor: Some((offset + count).to_string()),
+            })
+        })
+        .unwrap();
+        assert_eq!((page.sessions.len(), reads), (500, 3));
+        assert_eq!(page.next_cursor.as_deref(), Some("500"));
     }
 
     #[::core::prelude::v1::test]
