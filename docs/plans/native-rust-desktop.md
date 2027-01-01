@@ -547,7 +547,7 @@ Turns. The beta's data was not written and stays as the way back.
 
 | Target | Package | State |
 | --- | --- | --- |
-| macOS | `e702b7c5`, 45 of 45 package checks | Replaces the installed `2faf8ffb` when the owner next closes the app |
+| macOS | `e702b7c5`, 45 of 45 package checks | Installed beside the beta, in use |
 | Windows 11 x64 | `3e10fe04`, packaged | Installed beside the beta. The installed app itself was not opened yet. |
 | Debian and Arch | `3e10fe04` | Building on the Linux laptop |
 
