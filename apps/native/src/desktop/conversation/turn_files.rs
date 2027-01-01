@@ -247,7 +247,8 @@ impl Conversation {
                 line = line.child(card);
             }
             if pair.len() < columns && shown.len() > 1 {
-                line = line.child(fill());
+                // The cards' own padding, or the last card would be wider.
+                line = line.child(fill().px(px(12.)));
             }
             group = group.child(line);
         }

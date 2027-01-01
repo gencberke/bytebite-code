@@ -17,6 +17,8 @@ pub(super) struct Closing {
     turn: Option<String>,
     background: bool,
     failed: bool,
+    /// Work was stopped for this close, and the engine may still be settling it.
+    stopped: bool,
     phase: Phase,
     waiting: HashSet<String>,
     ticket: String,
@@ -101,6 +103,7 @@ impl Desktop {
             turn: Some(turn.id.clone()),
             background,
             failed: row.latest_turn_status == TurnStatus::Failed,
+            stopped: false,
             phase: Phase::Confirm,
             waiting: HashSet::new(),
             ticket: id(),
@@ -247,6 +250,7 @@ impl Desktop {
                 return;
             }
         }
+        job.stopped = !job.waiting.is_empty();
         job.phase = Phase::Stopping;
         self.track_close(job, window, cx);
     }
@@ -288,6 +292,7 @@ impl Desktop {
                 turn: None,
                 background: false,
                 failed: false,
+                stopped: false,
                 phase: Phase::Restoring,
                 waiting: HashSet::from([command_id]),
                 ticket: id(),
@@ -346,6 +351,25 @@ impl Desktop {
         job.waiting.remove(token);
         if matches!(result,Ok(r) if r.command_id==token && r.accepted) {
             self.sync_close(window, cx);
+        } else if job.stopped && job.phase == Phase::Closing && result.is_ok() {
+            // The Turn and its tasks read as ended before the engine has saved
+            // their last output, and until then it refuses. Nothing changed, so
+            // check everything again shortly, within the same deadline.
+            let (parent, ticket) = (job.parent.clone(), job.ticket.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(job) = this.branches.closing.get_mut(&parent)
+                        && job.ticket == ticket
+                    {
+                        job.phase = Phase::Stopping;
+                        this.sync_close(window, cx);
+                    }
+                });
+            })
+            .detach();
         } else {
             let parent = job.parent.clone();
             self.branches.closing.remove(&parent);
