@@ -1,7 +1,9 @@
 Our change to gpui 0.3.0. `vendor/gpui` is the published crate with this patch
 applied. `Window::paint_live_layer` paints glyphs as one flat layer, and
 `Window::repaint_live_layer` replaces them in the last frame and presents it
-again without drawing a view. In a window that is drawn steadily the new glyphs
+again without drawing a view. `Window::change_live_layer` changes only some cells
+of a layer painted with `GlyphPainter::paint_cell`, and the layer then knows which
+tiles of the window differ. In a window that is drawn steadily the new glyphs
 wait up to 60 ms for its next frame, because the system composites the whole
 window for each one. `Scene::backdrop` names the color a renderer can
 clear a frame to and the quads that then need no painting. `SceneChanges` tells
@@ -177,13 +179,14 @@ diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 --- a/src/scene/changes.rs
 +++ b/src/scene/changes.rs
-@@ -0,0 +1,675 @@
+@@ -0,0 +1,891 @@
 +use super::{
-+    MonochromeSprite, PaintNativeView, PaintSurface, PaintedPath, PolychromeSprite, PrimitiveBatch,
-+    Quad, Scene, Shadow, SubpixelSprite, TransformationMatrix, Underline,
++    DrawOrder, MonochromeSprite, PaintNativeView, PaintSurface, PaintedPath, PolychromeSprite,
++    PrimitiveBatch, PrimitiveKind, Quad, Scene, Shadow, SubpixelSprite, TransformationMatrix,
++    Underline, live_layer::LayerSprite,
 +};
 +use crate::{Bounds, DevicePixels, ScaledPixels, Size, point};
-+use std::{ops::Range, ptr, rc::Rc, slice};
++use std::{mem, ops::Range, ptr, rc::Rc, slice};
 +
 +/// The side of a tile, in device pixels.
 +pub const CHANGE_TILE: usize = 32;
@@ -215,12 +218,31 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    pub(super) quads: Drawing<Quad>,
 +    pub(super) paths: Drawing<PaintedPath>,
 +    pub(super) underlines: Drawing<Underline>,
-+    pub(super) monochrome_sprites: Drawing<MonochromeSprite>,
-+    pub(super) subpixel_sprites: Drawing<SubpixelSprite>,
++    pub(super) monochrome_sprites: Pieces<MonochromeSprite>,
++    pub(super) subpixel_sprites: Pieces<SubpixelSprite>,
 +    pub(super) polychrome_sprites: Drawing<PolychromeSprite>,
 +    pub(super) native_views: Drawing<PaintNativeView>,
 +    /// Where the surfaces are. Holding one would keep its pixels in use.
 +    pub(super) surfaces: Vec<Span>,
++    /// The live layers that tell themselves what changed, as their sprites lie in
++    /// the lists. These are not in the drawings.
++    pub(super) live: Vec<Live>,
++    last_live: Vec<Live>,
++    /// The version of what the drawings hold.
++    still: u64,
++}
++
++/// A live layer whose cells are known.
++pub(super) struct Live {
++    /// Its place among the live layers of the scene.
++    pub(super) index: usize,
++    pub(super) order: DrawOrder,
++    pub(super) kind: PrimitiveKind,
++    pub(super) range: Range<usize>,
++    id: u64,
++    area: Span,
++    /// Its last change.
++    change: u64,
 +}
 +
 +impl SceneChanges {
@@ -234,7 +256,8 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +        seed: u64,
 +        compares: bool,
 +    ) -> bool {
-+        let known = compares && self.frame > 0 && self.target == target && self.seed == seed;
++        let is_sized = self.frame > 0 && self.target == target;
++        let known = compares && is_sized && self.seed == seed;
 +        self.start(target);
 +        self.seed = seed;
 +        if !known {
@@ -249,18 +272,50 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +            frame: self.frame,
 +            is_full: !known,
 +        };
-+        self.shadows.follow(&scene.shadows, known, &mut marks);
-+        self.quads.follow(&scene.quads, known, &mut marks);
-+        self.paths.follow(&scene.paths, known, &mut marks);
-+        self.underlines.follow(&scene.underlines, known, &mut marks);
-+        self.monochrome_sprites
-+            .follow(&scene.monochrome_sprites, known, &mut marks);
-+        self.subpixel_sprites
-+            .follow(&scene.subpixel_sprites, known, &mut marks);
-+        self.polychrome_sprites
-+            .follow(&scene.polychrome_sprites, known, &mut marks);
-+        self.native_views
-+            .follow(&scene.native_views, known, &mut marks);
++        mem::swap(&mut self.live, &mut self.last_live);
++        let are_all_known = find_live(scene, marks.grid, &mut self.live);
++        let live = &self.live;
++        // Nothing else changed while only live layers did.
++        let places = |live: &Live| (live.id, live.order, live.kind);
++        let is_still = is_sized
++            && are_all_known
++            && self.still == scene.still_version
++            && scene.version != 0
++            && live
++                .iter()
++                .map(places)
++                .eq(self.last_live.iter().map(places));
++        if !is_still || known {
++            let how = if is_still {
++                How::Same
++            } else if known {
++                How::Known
++            } else {
++                How::Anew
++            };
++            self.shadows.follow(&scene.shadows, how, &mut marks);
++            self.quads.follow(&scene.quads, how, &mut marks);
++            self.paths.follow(&scene.paths, how, &mut marks);
++            self.underlines.follow(&scene.underlines, how, &mut marks);
++            self.monochrome_sprites
++                .follow(&scene.monochrome_sprites, live, how, &mut marks);
++            self.subpixel_sprites
++                .follow(&scene.subpixel_sprites, live, how, &mut marks);
++            self.polychrome_sprites
++                .follow(&scene.polychrome_sprites, how, &mut marks);
++            self.native_views
++                .follow(&scene.native_views, how, &mut marks);
++        }
++        self.still = if scene.version != 0 {
++            scene.still_version
++        } else {
++            0
++        };
++        if known {
++            for at in 0..live.len().max(self.last_live.len()) {
++                mark_live(scene, self.last_live.get(at), live.get(at), &mut marks);
++            }
++        }
 +        // The pixels of a surface can change in place.
 +        if known {
 +            self.surfaces.iter().for_each(|span| marks.mark(*span));
@@ -311,6 +366,14 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +        self.changed_in[tile] <= frame
 +    }
 +
++    /// Writes a one for each tile that changed after a frame, and a zero for the
++    /// others.
++    pub(super) fn mark_since(&self, frame: u64, marked: &mut Vec<u8>) {
++        marked.clear();
++        let changed = self.changed_in.iter();
++        marked.extend(changed.map(|changed_in| u8::from(*changed_in > frame)));
++    }
++
 +    /// Whether an earlier frame shows all of the current one.
 +    pub fn is_all_same(&self, frame: u64) -> bool {
 +        self.last_change <= frame
@@ -318,7 +381,7 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +/// The tiles a primitive can change pixels of: some columns in some rows.
-+#[derive(Clone, Copy, Default)]
++#[derive(Clone, Copy, Default, PartialEq)]
 +pub(super) struct Span {
 +    pub(super) left: u16,
 +    pub(super) top: u16,
@@ -327,6 +390,11 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +impl Span {
++    /// How many tiles it has.
++    pub(super) fn tiles(self) -> usize {
++        usize::from(self.right - self.left) * usize::from(self.bottom - self.top)
++    }
++
 +    pub(super) fn is_empty(self) -> bool {
 +        self.left == self.right
 +    }
@@ -367,12 +435,56 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +#[derive(Clone, Copy)]
-+struct TileGrid {
++pub(super) struct TileGrid {
 +    columns: usize,
 +    rows: usize,
 +}
 +
 +impl TileGrid {
++    /// For what knows no target.
++    pub(super) const UNLIMITED: Self = Self {
++        columns: u16::MAX as usize,
++        rows: u16::MAX as usize,
++    };
++
++    /// The tiles in which bounds have a pixel.
++    pub(super) fn area(self, bounds: Bounds<ScaledPixels>) -> Span {
++        let span = self.span(&Sides::of(&bounds));
++        let sides = Sides::of(&bounds);
++        let last = |at: f32| (at.ceil() as usize).div_ceil(CHANGE_TILE) as u16;
++        if span.is_empty() {
++            return span;
++        }
++        // Without the room for rounding, which ends at the next tile.
++        Span {
++            left: span.left.max((sides.left as usize / CHANGE_TILE) as u16),
++            top: span.top.max((sides.top as usize / CHANGE_TILE) as u16),
++            right: span.right.min(last(sides.right)),
++            bottom: span.bottom.min(last(sides.bottom)),
++        }
++    }
++
++    /// The tiles of an item that is clipped to other bounds with this area.
++    #[inline]
++    pub(super) fn span_within(
++        self,
++        bounds: Bounds<ScaledPixels>,
++        clip: &Bounds<ScaledPixels>,
++        area: Span,
++    ) -> Span {
++        let span = self.span(&Sides::of(&bounds).within(clip));
++        let span = Span {
++            left: span.left.max(area.left),
++            top: span.top.max(area.top),
++            right: span.right.min(area.right),
++            bottom: span.bottom.min(area.bottom),
++        };
++        if span.left >= span.right || span.top >= span.bottom {
++            return Span::default();
++        }
++        span
++    }
++
 +    #[inline]
 +    fn span(self, shown: &Sides) -> Span {
 +        // A pixel is drawn when its middle is inside, which leaves room for the
@@ -426,6 +538,109 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    }
 +}
 +
++/// Finds the live layers that know their changes, as their sprites lie. Returns
++/// whether these are all, as one that reaches out of the target is ordinary.
++fn find_live(scene: &Scene, grid: TileGrid, live: &mut Vec<Live>) -> bool {
++    live.clear();
++    for (index, placed) in scene.live_layers.iter().enumerate() {
++        let Some((kind, range)) = placed.sprites.clone() else {
++            continue;
++        };
++        let cells = placed.layer.cells().borrow();
++        let area = cells.area();
++        if usize::from(area.right) <= grid.columns && usize::from(area.bottom) <= grid.rows {
++            live.push(Live {
++                index,
++                order: placed.order,
++                kind,
++                range,
++                id: placed.layer.id(),
++                area,
++                change: cells.change(),
++            });
++        }
++    }
++    live.sort_by_key(|live| (live.kind, live.range.start));
++    live.len() == scene.live_layers.len()
++}
++
++/// Marks where a live layer shows something else than the one that was drawn at
++/// the same place in the sequence.
++fn mark_live(scene: &Scene, old: Option<&Live>, new: Option<&Live>, marks: &mut Marks) {
++    let same = old.zip(new).filter(|(old, new)| {
++        (old.id, old.order, old.kind, old.area) == (new.id, new.order, new.kind, new.area)
++    });
++    let Some((old, new)) = same else {
++        for live in old.into_iter().chain(new) {
++            marks.mark(live.area);
++        }
++        return;
++    };
++    if old.change == new.change {
++        return;
++    }
++    let cells = scene.live_layers[new.index].layer.cells().borrow();
++    for (line, changed_in) in new.area.lines(marks.grid.columns).zip(cells.changed_in()) {
++        for (tile, change) in marks.changed_in[line].iter_mut().zip(changed_in) {
++            if *change > old.change {
++                *tile = marks.frame;
++            }
++        }
++    }
++}
++
++/// How to follow a list.
++#[derive(Clone, Copy, PartialEq)]
++enum How {
++    /// Nothing of the last frame is of use, as all of it changes.
++    Anew,
++    Known,
++    /// It is the same.
++    Same,
++}
++
++/// What lies before, between and behind the sprites of `live` layers in a list.
++pub(super) fn pieces<'a, T>(
++    list: &'a [T],
++    live: &'a [Live],
++    kind: PrimitiveKind,
++) -> impl Iterator<Item = (&'a [T], Option<&'a Live>)> {
++    let live = live.iter().filter(move |live| live.kind == kind);
++    let mut start = 0;
++    live.map(Some).chain([None]).map(move |live| {
++        let (end, next) = live.map_or((list.len(), 0), |live| (live.range.start, live.range.end));
++        let piece = &list[start..end];
++        start = next;
++        (piece, live)
++    })
++}
++
++/// A list without the sprites of the live layers that know their changes.
++pub(super) struct Pieces<T>(pub(super) Vec<Drawing<T>>);
++
++impl<T> Default for Pieces<T> {
++    fn default() -> Self {
++        Self(Vec::new())
++    }
++}
++
++impl<T: Drawn + LayerSprite> Pieces<T> {
++    fn follow(&mut self, new: &[T], live: &[Live], how: How, marks: &mut Marks) {
++        let mut count = 0;
++        for (piece, _) in pieces(new, live, T::KIND) {
++            if count == self.0.len() {
++                self.0.push(Drawing::default());
++            }
++            self.0[count].follow(piece, how, marks);
++            count += 1;
++        }
++        for drawing in &mut self.0[count..] {
++            drawing.follow(&[], how, marks);
++        }
++        self.0.truncate(count);
++    }
++}
++
 +/// What the last frame drew of one kind, and where.
 +pub(super) struct Drawing<T> {
 +    items: Vec<T>,
@@ -449,10 +664,9 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +        &self.spans
 +    }
 +
-+    /// Marks what differs from the last frame, and keeps the new one. Nothing
-+    /// of the last one is `known` to be of use when all of it changes.
-+    fn follow(&mut self, new: &[T], known: bool, marks: &mut Marks) {
-+        if !known {
++    /// Marks what differs from the last frame, and keeps the new one.
++    fn follow(&mut self, new: &[T], how: How, marks: &mut Marks) {
++        if how == How::Anew {
 +            self.items.clear();
 +            self.items.extend_from_slice(new);
 +            // Found when the next frame needs them.
@@ -461,7 +675,11 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +        }
 +        if self.spans.len() != self.items.len() {
 +            let spans = self.items.iter().map(|item| marks.grid.span(&item.shown()));
++            self.spans.clear();
 +            self.spans.extend(spans);
++        }
++        if how == How::Same {
++            return;
 +        }
 +        let old = &mut self.items;
 +        let start = same_start(old, new);
@@ -603,7 +821,7 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +
 +/// The edges of an area, in device pixels.
 +#[derive(Clone, Copy)]
-+pub(super) struct Sides {
++pub(crate) struct Sides {
 +    pub(super) left: f32,
 +    pub(super) top: f32,
 +    pub(super) right: f32,
@@ -650,7 +868,7 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +/// A primitive as one of its renderers draws it.
-+pub(super) trait Drawn: Clone {
++pub(crate) trait Drawn: Clone {
 +    fn order(&self) -> u32;
 +    /// Where it can change pixels.
 +    fn shown(&self) -> Sides;
@@ -853,10 +1071,410 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +            + self.native_views.len()
 +    }
 +}
+diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
+--- a/src/scene/live_cells.rs
++++ b/src/scene/live_cells.rs
+@@ -0,0 +1,396 @@
++use super::{
++    DrawOrder, MonochromeSprite, PrimitiveKind, Scene, SubpixelSprite,
++    changes::{Drawn, Span, TileGrid},
++    live_layer::{LayerSprite, mark, of_order},
++};
++use crate::{Bounds, Hsla, LiveLayer, ScaledPixels};
++use std::{mem, ops::Range};
++
++/// The cells of a live layer whose glyphs were painted one in each, from the
++/// first to the last. A moving picture changes some of them at a time. Only
++/// these are painted then, and it is known which tiles of the window they touch.
++///
++/// The sprites themselves are in the lists of the scene that shows the layer.
++#[derive(Default)]
++pub(crate) struct LiveCells {
++    /// Those with a sprite, in their sequence.
++    glyphs: Vec<LiveGlyph>,
++    /// Whether one of them may touch more than two tiles in a direction.
++    has_large: bool,
++    /// The kind and the texture of all of them.
++    look: Option<(PrimitiveKind, u32)>,
++    /// Whether they are not of one look, or not in cells.
++    is_mixed: bool,
++    /// The tiles the layer can touch, and the change in which each did last.
++    area: Span,
++    changed_in: Vec<u64>,
++    change: u64,
++    /// Room for the glyphs after a change.
++    next: Vec<LiveGlyph>,
++}
++
++/// A cell with a sprite, and the tiles that this can change pixels of.
++#[derive(Clone, Copy)]
++pub(super) struct LiveGlyph {
++    cell: u32,
++    pub(super) span: Span,
++}
++
++impl LiveCells {
++    /// Starts listing all glyphs of a layer with these bounds anew.
++    pub(crate) fn start(&mut self, layer: Bounds<ScaledPixels>) {
++        self.area = TileGrid::UNLIMITED.area(layer);
++        self.glyphs.clear();
++        self.has_large = false;
++        self.look = None;
++        self.is_mixed = false;
++    }
++
++    /// Adds a glyph that was painted last.
++    #[inline]
++    pub(crate) fn add<T: LayerSprite + Drawn>(
++        &mut self,
++        cell: Option<u32>,
++        sprite: &T,
++        bounds: Bounds<ScaledPixels>,
++        layer: &Bounds<ScaledPixels>,
++    ) {
++        let look = Some((T::KIND, sprite.texture()));
++        let follows = |cell: &u32| self.glyphs.last().is_none_or(|last| last.cell < *cell);
++        match cell.filter(follows) {
++            Some(cell) if !self.is_mixed && (self.look == look || self.look.is_none()) => {
++                self.look = look;
++                let span = TileGrid::UNLIMITED.span_within(bounds, layer, self.area);
++                self.has_large |= !span.is_empty() && !span.is_small();
++                self.glyphs.push(LiveGlyph { cell, span });
++            }
++            _ => self.is_mixed = true,
++        }
++    }
++
++    /// Ends listing the glyphs of a layer. All may differ.
++    pub(crate) fn finish(&mut self) {
++        self.change += 1;
++        self.changed_in.clear();
++        self.changed_in.resize(self.area.tiles(), self.change);
++    }
++
++    #[inline]
++    fn mark(&mut self, span: Span) {
++        let area = self.area;
++        let columns = usize::from(area.right - area.left);
++        let width = usize::from(span.right - span.left);
++        for row in span.top..span.bottom {
++            let first = usize::from(row - area.top) * columns + usize::from(span.left - area.left);
++            for tile in &mut self.changed_in[first..first + width] {
++                *tile = self.change;
++            }
++        }
++    }
++
++    pub(super) fn area(&self) -> Span {
++        self.area
++    }
++
++    pub(super) fn change(&self) -> u64 {
++        self.change
++    }
++
++    /// For each row of the area, in which change its tiles did last.
++    pub(super) fn changed_in(&self) -> impl Iterator<Item = &[u64]> {
++        let columns = usize::from(self.area.right - self.area.left).max(1);
++        self.changed_in.chunks_exact(columns)
++    }
++
++    pub(super) fn glyphs(&self) -> &[LiveGlyph] {
++        &self.glyphs
++    }
++
++    pub(super) fn has_large(&self) -> bool {
++        self.has_large
++    }
++}
++
++/// The cells of a layer that differ from now on, for its sprites in a list.
++pub(crate) struct ChangedCells<T> {
++    list: Vec<T>,
++    live: LiveCells,
++    /// Where the sprites of the layer are in the list.
++    range: Range<usize>,
++    /// The first of them in a cell that is not before the last changed one.
++    at: usize,
++    /// The list anew, once a sprite was added or taken out, and how many of the
++    /// layer's sprites were looked at for it.
++    next: Vec<T>,
++    copied: Option<usize>,
++    layer: Bounds<ScaledPixels>,
++    order: DrawOrder,
++    mark: u32,
++}
++
++impl<T: LayerSprite + Drawn> ChangedCells<T> {
++    /// Finds the sprite in the cell, if it has one.
++    #[inline]
++    fn seek(&mut self, cell: u32) -> bool {
++        let before = self.live.glyphs[self.at..].iter();
++        self.at += before.take_while(|glyph| glyph.cell < cell).count();
++        let glyph = self.live.glyphs.get(self.at);
++        glyph.is_some_and(|glyph| glyph.cell == cell)
++    }
++
++    /// Shows `sprite` at `bounds` in `color` in the cell.
++    #[inline]
++    pub(crate) fn put(&mut self, cell: u32, sprite: &T, bounds: Bounds<ScaledPixels>, color: Hsla) {
++        if self.live.look != Some((T::KIND, sprite.texture())) {
++            self.live.is_mixed = true;
++            return;
++        }
++        let mut sprite = *sprite;
++        sprite.place(self.order, self.mark, bounds, color);
++        let is_replaced = self.seek(cell);
++        if is_replaced {
++            let old = &mut self.list[self.range.start + self.at];
++            let stays = old.bounds() == bounds;
++            *old = sprite;
++            if stays {
++                // Only its glyph or its color changed.
++                self.live.mark(self.live.glyphs[self.at].span);
++                return;
++            }
++        }
++        let span = TileGrid::UNLIMITED.span_within(bounds, &self.layer, self.live.area);
++        self.live.has_large |= !span.is_empty() && !span.is_small();
++        self.live.mark(span);
++        if is_replaced {
++            let before = mem::replace(&mut self.live.glyphs[self.at].span, span);
++            if before != span {
++                self.live.mark(before);
++            }
++        } else {
++            self.copy_up_to(self.at);
++            self.next.push(sprite);
++            self.live.next.push(LiveGlyph { cell, span });
++        }
++    }
++
++    /// Shows nothing in the cell.
++    #[inline]
++    pub(crate) fn clear(&mut self, cell: u32) {
++        if self.seek(cell) {
++            self.copy_up_to(self.at);
++            self.copied = Some(self.at + 1);
++            self.live.mark(self.live.glyphs[self.at].span);
++        }
++    }
++
++    fn copy_up_to(&mut self, at: usize) {
++        let start = self.range.start;
++        let copied = self.copied.unwrap_or_else(|| {
++            self.next.extend_from_slice(&self.list[..start]);
++            0
++        });
++        if copied < at {
++            self.next
++                .extend_from_slice(&self.list[start + copied..start + at]);
++            let live = &mut self.live;
++            live.next.extend_from_slice(&live.glyphs[copied..at]);
++        }
++        self.copied = Some(at.max(copied));
++    }
++
++    /// Returns the list as it is now, what the layer shows, and the list that
++    /// is of no use any more.
++    fn finish(mut self) -> (Vec<T>, LiveCells, Vec<T>) {
++        if self.copied.is_some() {
++            self.copy_up_to(self.live.glyphs.len());
++            self.next.extend_from_slice(&self.list[self.range.end..]);
++            mem::swap(&mut self.list, &mut self.next);
++            mem::swap(&mut self.live.glyphs, &mut self.live.next);
++            self.live.next.clear();
++        }
++        self.next.clear();
++        (self.list, self.live, self.next)
++    }
++}
++
++/// The same for whichever kind of glyphs the layer shows.
++pub(crate) enum LiveChanges {
++    Monochrome(ChangedCells<MonochromeSprite>),
++    Subpixel(ChangedCells<SubpixelSprite>),
++}
++
++impl LiveChanges {
++    #[inline]
++    pub(crate) fn clear(&mut self, cell: u32) {
++        match self {
++            Self::Monochrome(changes) => changes.clear(cell),
++            Self::Subpixel(changes) => changes.clear(cell),
++        }
++    }
++
++    /// Something can't be shown in these cells. All have to be painted again.
++    pub(crate) fn give_up(&mut self) {
++        match self {
++            Self::Monochrome(changes) => changes.live.is_mixed = true,
++            Self::Subpixel(changes) => changes.live.is_mixed = true,
++        }
++    }
++}
++
++impl Scene {
++    /// Finds the sprites of the layers painted in cells.
++    pub(super) fn find_live_cells(&mut self) {
++        for (index, placed) in self.live_layers.iter_mut().enumerate() {
++            let live = placed.layer.cells().borrow();
++            let (order, count) = (placed.order, live.glyphs.len());
++            placed.sprites = live.look.filter(|_| !live.is_mixed).and_then(|(kind, _)| {
++                let range = match kind {
++                    PrimitiveKind::MonochromeSprite => {
++                        marked_range(&self.monochrome_sprites, order, mark(index), count)
++                    }
++                    _ => marked_range(&self.subpixel_sprites, order, mark(index), count),
++                };
++                Some((kind, range?))
++            });
++        }
++    }
++
++    /// Starts changing single cells of a layer in this finished scene, or returns
++    /// `None` when that can't be done. `spare` is a scene that shows nothing.
++    pub(crate) fn begin_changing_live_cells(
++        &mut self,
++        layer: &LiveLayer,
++        spare: &mut Scene,
++    ) -> Option<LiveChanges> {
++        fn changes<T>(
++            lists: (&mut Vec<T>, &mut Vec<T>),
++            live: LiveCells,
++            range: Range<usize>,
++            (layer, order, mark): (Bounds<ScaledPixels>, DrawOrder, u32),
++        ) -> ChangedCells<T> {
++            let mut next = mem::take(lists.1);
++            next.clear();
++            next.reserve(lists.0.len());
++            ChangedCells {
++                list: mem::take(lists.0),
++                live,
++                range,
++                at: 0,
++                next,
++                copied: None,
++                layer,
++                order,
++                mark,
++            }
++        }
++        let index = self
++            .live_layers
++            .iter()
++            .position(|placed| placed.layer.is(layer))?;
++        let placed = &self.live_layers[index];
++        let (kind, range) = placed.sprites.clone()?;
++        let mut live = layer.cells().take();
++        live.change += 1;
++        let place = (layer.bounds(), placed.order, mark(index));
++        Some(if kind == PrimitiveKind::MonochromeSprite {
++            let lists = (&mut self.monochrome_sprites, &mut spare.monochrome_sprites);
++            LiveChanges::Monochrome(changes(lists, live, range, place))
++        } else {
++            let lists = (&mut self.subpixel_sprites, &mut spare.subpixel_sprites);
++            LiveChanges::Subpixel(changes(lists, live, range, place))
++        })
++    }
++
++    /// Returns whether the layer shows all of the changes now. Otherwise it has
++    /// to be painted anew.
++    pub(crate) fn end_changing_live_cells(
++        &mut self,
++        layer: &LiveLayer,
++        changes: LiveChanges,
++        spare: &mut Scene,
++    ) -> bool {
++        let live;
++        match changes {
++            LiveChanges::Monochrome(changes) => {
++                (self.monochrome_sprites, live, spare.monochrome_sprites) = changes.finish();
++            }
++            LiveChanges::Subpixel(changes) => {
++                (self.subpixel_sprites, live, spare.subpixel_sprites) = changes.finish();
++            }
++        }
++        let is_whole = !live.is_mixed;
++        layer.cells().replace(live);
++        self.find_live_cells();
++        self.find_animated_sprites();
++        self.set_live_changed();
++        is_whole
++    }
++}
++
++/// Where the `count` sprites with this mark are. They lie next to each other, as
++/// they have one texture.
++fn marked_range<T: LayerSprite>(
++    list: &[T],
++    order: DrawOrder,
++    mark: u32,
++    count: usize,
++) -> Option<Range<usize>> {
++    let of_order = of_order(list, order);
++    let marked = |sprite: &T| sprite.mark() == mark;
++    let start = of_order.start + list[of_order].iter().position(marked)?;
++    let range = start..start + count;
++    debug_assert!(list[range.clone()].iter().all(marked));
++    Some(range)
++}
++
++/// Live layers without a window, for the tests of renderers.
++#[cfg(any(test, feature = "test-support"))]
++impl Scene {
++    /// Paints a live layer, a sprite in each of some cells.
++    pub fn paint_cells(
++        &mut self,
++        bounds: Bounds<ScaledPixels>,
++        sprites: impl IntoIterator<Item = (u32, MonochromeSprite)>,
++    ) -> LiveLayer {
++        let layer = LiveLayer::new(bounds, 1.);
++        let mut glyphs = self.begin_live_layer(&layer);
++        let mut cells = LiveCells::default();
++        cells.start(bounds);
++        for (cell, sprite) in sprites {
++            glyphs.monochrome.push(&sprite, sprite.bounds, sprite.color);
++            cells.add(Some(cell), &sprite, sprite.bounds, &bounds);
++        }
++        cells.finish();
++        layer.cells().replace(cells);
++        self.end_live_layer(glyphs);
++        layer
++    }
++
++    /// Paints the layer as another scene shows it.
++    pub fn replay_cells(&mut self, layer: &LiveLayer, shown: &Scene) {
++        let index = shown.live_layers.iter().position(|at| at.layer.is(layer));
++        self.replay_live_layer(index.expect("the scene shows it"), shown);
++    }
++
++    /// Changes some cells. Returns whether the scene shows all of that. `spare` is
++    /// a scene that shows nothing.
++    pub fn change_cells(
++        &mut self,
++        layer: &LiveLayer,
++        spare: &mut Scene,
++        sprites: impl IntoIterator<Item = (u32, Option<MonochromeSprite>)>,
++    ) -> bool {
++        let Some(mut changes) = self.begin_changing_live_cells(layer, spare) else {
++            return false;
++        };
++        if let LiveChanges::Monochrome(changes) = &mut changes {
++            for (cell, sprite) in sprites {
++                match sprite {
++                    Some(sprite) => changes.put(cell, &sprite, sprite.bounds, sprite.color),
++                    None => changes.clear(cell),
++                }
++            }
++        }
++        self.end_changing_live_cells(layer, changes, spare)
++    }
++}
 diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 --- a/src/scene/live_layer.rs
 +++ b/src/scene/live_layer.rs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,554 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
 +    SubpixelSprite, sort_in_place,
@@ -867,8 +1485,10 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +/// A live layer in a scene. Its sprites are only in the scene's sprite lists,
 +/// marked with the layer's index, so replacing them there is all it takes.
 +pub(super) struct PlacedLiveLayer {
-+    layer: LiveLayer,
-+    order: DrawOrder,
++    pub(super) layer: LiveLayer,
++    pub(super) order: DrawOrder,
++    /// Where its sprites are, when it was painted in cells.
++    pub(super) sprites: Option<(PrimitiveKind, Range<usize>)>,
 +}
 +
 +/// The glyphs a live layer is being given, in the sprite lists of its scene.
@@ -972,6 +1592,16 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        }
 +    }
 +
++    /// Adds sprites of another scene's list to the end of this one.
++    fn push_all(&mut self, sprites: &[T]) {
++        let start = self.list.len();
++        self.list.extend_from_slice(sprites);
++        for sprite in &mut self.list[start..] {
++            sprite.mark_as(self.order, self.mark);
++        }
++        self.old = self.list.len()..self.list.len();
++    }
++
 +    fn into_sprites(self) -> Vec<T> {
 +        self.list
 +    }
@@ -993,16 +1623,19 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +
 +/// A sprite that can be marked as part of a live layer.
 +pub(crate) trait LayerSprite: Copy {
++    const KIND: PrimitiveKind;
 +    const UNMARKED: u32;
 +    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla);
++    fn mark_as(&mut self, order: DrawOrder, mark: u32);
 +    fn mark(&self) -> u32;
++    fn bounds(&self) -> Bounds<ScaledPixels>;
 +    fn order(&self) -> DrawOrder;
 +    fn texture(&self) -> u32;
 +}
 +
 +/// The mark of a live layer. Sprites carry it in a field that aligns them and
 +/// that renderers ignore. The high bit tells it from the ids of animations.
-+fn mark(layer: usize) -> u32 {
++pub(super) fn mark(layer: usize) -> u32 {
 +    1 << 31 | layer as u32
 +}
 +
@@ -1023,16 +1656,24 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +}
 +
 +impl LayerSprite for MonochromeSprite {
++    const KIND: PrimitiveKind = PrimitiveKind::MonochromeSprite;
 +    const UNMARKED: u32 = SpriteAnimationId::NONE.0;
 +    #[inline]
 +    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
-+        self.order = order;
-+        self.animation = SpriteAnimationId(mark);
++        self.mark_as(order, mark);
 +        self.bounds = bounds;
 +        self.color = color;
 +    }
++    #[inline]
++    fn mark_as(&mut self, order: DrawOrder, mark: u32) {
++        self.order = order;
++        self.animation = SpriteAnimationId(mark);
++    }
 +    fn mark(&self) -> u32 {
 +        self.animation.0
++    }
++    fn bounds(&self) -> Bounds<ScaledPixels> {
++        self.bounds
 +    }
 +    fn order(&self) -> DrawOrder {
 +        self.order
@@ -1043,16 +1684,24 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +}
 +
 +impl LayerSprite for SubpixelSprite {
++    const KIND: PrimitiveKind = PrimitiveKind::SubpixelSprite;
 +    const UNMARKED: u32 = 0;
 +    #[inline]
 +    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
-+        self.order = order;
-+        self.pad = mark;
++        self.mark_as(order, mark);
 +        self.bounds = bounds;
 +        self.color = color;
 +    }
++    #[inline]
++    fn mark_as(&mut self, order: DrawOrder, mark: u32) {
++        self.order = order;
++        self.pad = mark;
++    }
 +    fn mark(&self) -> u32 {
 +        self.pad
++    }
++    fn bounds(&self) -> Bounds<ScaledPixels> {
++        self.bounds
 +    }
 +    fn order(&self) -> DrawOrder {
 +        self.order
@@ -1080,6 +1729,7 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        self.live_layers.push(PlacedLiveLayer {
 +            layer: layer.clone(),
 +            order,
++            sprites: None,
 +        });
 +        self.paint_operations.push(PaintOperation::LiveLayer(index));
 +        LiveGlyphs {
@@ -1111,10 +1761,25 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +    }
 +
 +    pub(super) fn replay_live_layer(&mut self, index: usize, prev_scene: &Scene) {
-+        let PlacedLiveLayer { layer, order } = &prev_scene.live_layers[index];
++        let PlacedLiveLayer {
++            layer,
++            order,
++            sprites,
++        } = &prev_scene.live_layers[index];
++        let mut glyphs = self.begin_live_layer(layer);
++        if let Some((kind, range)) = sprites.clone() {
++            if kind == PrimitiveKind::MonochromeSprite {
++                let sprites = &prev_scene.monochrome_sprites[range];
++                glyphs.monochrome.push_all(sprites);
++            } else {
++                let sprites = &prev_scene.subpixel_sprites[range];
++                glyphs.subpixel.push_all(sprites);
++            }
++            self.end_live_layer(glyphs);
++            return;
++        }
 +        let monochrome = marked(&prev_scene.monochrome_sprites, *order, index);
 +        let subpixel = marked(&prev_scene.subpixel_sprites, *order, index);
-+        let mut glyphs = self.begin_live_layer(layer);
 +        monochrome.for_each(|sprite| glyphs.monochrome.push(&sprite, sprite.bounds, sprite.color));
 +        subpixel.for_each(|sprite| glyphs.subpixel.push(&sprite, sprite.bounds, sprite.color));
 +        self.end_live_layer(glyphs);
@@ -1149,13 +1814,14 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +    pub(crate) fn end_replacing_live_layer(&mut self, glyphs: LiveGlyphs) {
 +        self.monochrome_sprites = glyphs.monochrome.replaced();
 +        self.subpixel_sprites = glyphs.subpixel.replaced();
++        self.find_live_cells();
 +        self.set_changed();
 +        self.find_animated_sprites();
 +    }
 +}
 +
 +/// Where the sprites of an order are in a sorted list.
-+fn of_order<T: LayerSprite>(sprites: &[T], order: DrawOrder) -> Range<usize> {
++pub(super) fn of_order<T: LayerSprite>(sprites: &[T], order: DrawOrder) -> Range<usize> {
 +    let start = sprites.partition_point(|sprite| sprite.order() < order);
 +    let end = sprites.partition_point(|sprite| sprite.order() <= order);
 +    start..end
@@ -1366,12 +2032,15 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 --- a/src/scene/part.rs
 +++ b/src/scene/part.rs
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,518 @@
 +use super::{
 +    PrimitiveBatch, PrimitiveKind, Quad, Scene, backdrop,
-+    changes::{CHANGE_TILE, Drawn, SceneChanges, Sides, Span},
++    changes::{CHANGE_TILE, Drawn, Live, Pieces, SceneChanges, Sides, Span, pieces},
++    live_cells::LiveGlyph,
++    live_layer::LayerSprite,
 +};
 +use crate::{Bounds, Rgba, ScaledPixels, Size, point};
++use std::ops::Range;
 +
 +/// Some tiles of a frame, as few rectangles, and what has to be drawn to get
 +/// exactly their pixels: each rectangle cleared to its color, then the scene.
@@ -1393,6 +2062,13 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +    /// How many of these are in rectangles: a tile, the one to its right and the
 +    /// two below them.
 +    around: Vec<u8>,
++    /// One for each marked tile.
++    marked: Vec<u8>,
++    /// The marked tiles that lie next to each other in a row, and how many of
++    /// these runs there are before each row.
++    runs: Vec<Range<usize>>,
++    runs_before: Vec<usize>,
++    /// What is known of marked tiles.
 +    tiles: Vec<Tile>,
 +    sides: Vec<Sides>,
 +    /// The lowest place of a live layer's sprites, in any tile.
@@ -1446,32 +2122,27 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +}
 +
 +impl ScenePart {
-+    /// Takes what `scene`, which `changes` followed last, shows in the `marked`
-+    /// tiles, row by row, of a target that is cleared to `color` at first.
-+    pub fn cut(
-+        &mut self,
-+        scene: &Scene,
-+        changes: &SceneChanges,
-+        marked: impl ExactSizeIterator<Item = bool>,
-+        color: [u8; 4],
-+    ) {
++    /// Takes what `scene`, which `changes` followed last, shows in the tiles that
++    /// changed after frame `since`, of a target that is cleared to `color` at first.
++    pub fn cut(&mut self, scene: &Scene, changes: &SceneChanges, since: u64, color: [u8; 4]) {
 +        let target = changes.target();
 +        let target = target.map(|side| i32::from(side).max(0) as usize);
 +        self.columns = changes.columns();
 +        self.rows = changes.tiles() / self.columns.max(1);
-+        assert_eq!(marked.len(), changes.tiles());
++        changes.mark_since(since, &mut self.marked);
 +        self.area_of.clear();
-+        self.area_of
-+            .extend(marked.map(|marked| if marked { 0 } else { CLEAN }));
-+        self.tiles.clear();
-+        self.tiles.resize(
-+            self.area_of.len(),
-+            Tile {
-+                color,
-+                first_quad: u32::MAX,
-+                first_other: u64::MAX,
-+            },
-+        );
++        self.area_of.resize(self.marked.len(), CLEAN);
++        let tile = Tile {
++            color,
++            first_quad: u32::MAX,
++            first_other: u64::MAX,
++        };
++        self.tiles.resize(self.area_of.len(), tile);
++        self.find_runs();
++        for run in &self.runs {
++            self.tiles[run.clone()].fill(tile);
++        }
++        self.look_around();
 +        self.first_live = u64::MAX;
 +
 +        // Where nothing but plain quads lie at the bottom, their color is known.
@@ -1483,16 +2154,8 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +            it.underlines.spans(),
 +            PrimitiveKind::Underline,
 +        );
-+        self.note(
-+            &scene.monochrome_sprites,
-+            it.monochrome_sprites.spans(),
-+            PrimitiveKind::MonochromeSprite,
-+        );
-+        self.note(
-+            &scene.subpixel_sprites,
-+            it.subpixel_sprites.spans(),
-+            PrimitiveKind::SubpixelSprite,
-+        );
++        self.note_pieces(&scene.monochrome_sprites, &it.monochrome_sprites, &it.live);
++        self.note_pieces(&scene.subpixel_sprites, &it.subpixel_sprites, &it.live);
 +        self.note(
 +            &scene.polychrome_sprites,
 +            it.polychrome_sprites.spans(),
@@ -1506,7 +2169,6 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +        );
 +        self.fold_quads(&scene.quads, it.quads.spans(), target);
 +        self.join(target);
-+        self.look_around();
 +
 +        let mut out = std::mem::take(&mut self.scene);
 +        out.clear();
@@ -1522,15 +2184,21 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +            it.underlines.spans(),
 +            &mut out.underlines,
 +        );
-+        self.clip_all(
++        let sprites = &mut out.monochrome_sprites;
++        self.clip_pieces(
++            scene,
 +            &scene.monochrome_sprites,
-+            it.monochrome_sprites.spans(),
-+            &mut out.monochrome_sprites,
++            &it.monochrome_sprites,
++            &it.live,
++            sprites,
 +        );
-+        self.clip_all(
++        let sprites = &mut out.subpixel_sprites;
++        self.clip_pieces(
++            scene,
 +            &scene.subpixel_sprites,
-+            it.subpixel_sprites.spans(),
-+            &mut out.subpixel_sprites,
++            &it.subpixel_sprites,
++            &it.live,
++            sprites,
 +        );
 +        self.clip_all(
 +            &scene.native_views,
@@ -1547,6 +2215,48 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +        self.scene = out;
 +    }
 +
++    fn find_runs(&mut self) {
++        self.runs.clear();
++        self.runs_before.clear();
++        let rows = self.marked.chunks_exact(self.columns.max(1));
++        for (row, tiles) in rows.enumerate() {
++            self.runs_before.push(self.runs.len());
++            let mut at = 0;
++            while at < tiles.len() {
++                const NONE: [u8; 16] = [0; 16];
++                if tiles[at] == 0 {
++                    at += if tiles[at..].starts_with(&NONE) {
++                        16
++                    } else {
++                        1
++                    };
++                    continue;
++                }
++                let length = tiles[at..].iter().take_while(|marked| **marked != 0);
++                let end = at + length.count();
++                self.runs
++                    .push(row * self.columns + at..row * self.columns + end);
++                at = end;
++            }
++        }
++        self.runs_before.push(self.runs.len());
++    }
++
++    /// The marked tiles of a span.
++    fn marked_in(&self, span: Span) -> impl Iterator<Item = Range<usize>> {
++        let (top, bottom) = (usize::from(span.top), usize::from(span.bottom));
++        // A span without tiles can lie anywhere.
++        let rows = if span.is_empty() { 0..0 } else { top..bottom };
++        rows.flat_map(move |row| {
++            let left = row * self.columns + usize::from(span.left);
++            let right = row * self.columns + usize::from(span.right);
++            self.runs[self.runs_before[row]..self.runs_before[row + 1]]
++                .iter()
++                .map(move |run| run.start.max(left)..run.end.min(right))
++                .filter(|run| !run.is_empty())
++        })
++    }
++
 +    /// Remembers where a list lies lowest in each tile.
 +    fn note<T: Drawn>(&mut self, list: &[T], spans: &[Span], kind: PrimitiveKind) {
 +        for (item, span) in list.iter().zip(spans) {
@@ -1557,21 +2267,41 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +                continue;
 +            }
 +            if let Some(corners) = span.corners(self.columns) {
++                if self.around[corners[0]] == 0 {
++                    continue;
++                }
 +                for tile in corners {
 +                    let tile = &mut self.tiles[tile];
 +                    tile.first_other = tile.first_other.min(place);
 +                }
 +                continue;
 +            }
-+            for line in span.lines(self.columns) {
-+                for tile in &mut self.tiles[line] {
++            let mut tiles = std::mem::take(&mut self.tiles);
++            for run in self.marked_in(*span) {
++                for tile in &mut tiles[run] {
 +                    tile.first_other = tile.first_other.min(place);
 +                }
++            }
++            self.tiles = tiles;
++        }
++    }
++
++    fn note_pieces<T: Drawn + LayerSprite>(
++        &mut self,
++        list: &[T],
++        drawn: &Pieces<T>,
++        live: &[Live],
++    ) {
++        for ((piece, live), drawing) in pieces(list, live, T::KIND).zip(&drawn.0) {
++            self.note(piece, drawing.spans(), T::KIND);
++            if let Some(live) = live {
++                self.first_live = self.first_live.min(place(live.order, live.kind));
 +            }
 +        }
 +    }
 +
 +    fn fold_quads(&mut self, quads: &[Quad], spans: &[Span], target: Size<usize>) {
++        let mut tiles = std::mem::take(&mut self.tiles);
 +        for (index, (quad, span)) in quads.iter().zip(spans).enumerate() {
 +            let shown = quad.shown();
 +            let plain = backdrop::plain(quad);
@@ -1580,13 +2310,11 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +                let start = tile * CHANGE_TILE;
 +                from <= start as f32 && to >= (start + CHANGE_TILE).min(end) as f32
 +            };
-+            for row in usize::from(span.top)..usize::from(span.bottom) {
++            for run in self.marked_in(*span) {
++                let (row, column) = (run.start / self.columns, run.start % self.columns);
 +                let covers_row = within(shown.top, shown.bottom, row, target.height);
-+                let columns = usize::from(span.left)..usize::from(span.right);
-+                let line = row * self.columns + columns.start..row * self.columns + columns.end;
-+                let tiles = self.area_of[line.clone()].iter().zip(&mut self.tiles[line]);
-+                for (column, (area, tile)) in columns.zip(tiles) {
-+                    if *area == CLEAN || tile.first_quad != u32::MAX {
++                for (column, tile) in (column..).zip(&mut tiles[run]) {
++                    if tile.first_quad != u32::MAX {
 +                        continue;
 +                    }
 +                    let first = tile.first_other.min(self.first_live);
@@ -1604,6 +2332,7 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +                }
 +            }
 +        }
++        self.tiles = tiles;
 +    }
 +
 +    /// Joins tiles that start alike into rectangles.
@@ -1614,13 +2343,18 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +        let side = |tiles: usize, most: usize| (tiles * CHANGE_TILE).min(most) as u32;
 +        let start = |tile: &Tile| (tile.color, tile.first_quad);
 +        for row in 0..self.rows {
-+            let mut at = row * columns;
-+            let end = at + columns;
-+            while let Some(first) = self.area_of[at..end].iter().position(|area| *area != CLEAN) {
-+                at += first;
++            let runs = self.runs_before[row]..self.runs_before[row + 1];
++            let (mut runs, mut at, mut end) = (self.runs[runs].iter(), 0, 0);
++            loop {
++                if at == end {
++                    let Some(run) = runs.next() else {
++                        break;
++                    };
++                    (at, end) = (run.start, run.end);
++                }
 +                let first = start(&self.tiles[at]);
 +                let length = (at..end)
-+                    .position(|at| self.area_of[at] == CLEAN || start(&self.tiles[at]) != first)
++                    .position(|at| start(&self.tiles[at]) != first)
 +                    .unwrap_or(end - at);
 +                let column = at - row * columns;
 +                let sides = [
@@ -1662,13 +2396,13 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +
 +    fn look_around(&mut self) {
 +        self.around.clear();
-+        let is_drawn = self.area_of.iter().map(|area| u8::from(*area != CLEAN));
-+        self.around.extend(is_drawn);
++        self.around.extend_from_slice(&self.marked);
 +        // Past the last column comes the first of the next row, which only makes
-+        // for a second look. Each reads what the ones before it left alone.
-+        for next in [1, self.columns] {
-+            for tile in 0..self.around.len().saturating_sub(next) {
-+                self.around[tile] += self.around[tile + next];
++        // for a second look.
++        for next in [1, self.columns, self.columns + 1] {
++            let others = self.marked.get(next..).unwrap_or_default();
++            for (around, other) in self.around.iter_mut().zip(others) {
++                *around += other;
 +            }
 +        }
 +    }
@@ -1742,6 +2476,55 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 +        }
 +    }
 +
++    /// The same for glyphs that each have at most two tiles in each direction.
++    fn clip_small<T: Drawn>(&self, list: &[T], glyphs: &[LiveGlyph], out: &mut Vec<T>) {
++        let (around, columns) = (&self.around[..], self.columns);
++        let marked = |glyph: &LiveGlyph| around[glyph.span.first(columns)];
++        let mut at = 0;
++        while let Some(first) = glyphs.get(at) {
++            // Neighbors mostly share their tiles.
++            let count = marked(first);
++            let alike = glyphs[at..]
++                .iter()
++                .take_while(|glyph| marked(glyph) == count);
++            let end = at + alike.count();
++            match count {
++                0 => {}
++                4 => out.extend_from_slice(&list[at..end]),
++                _ => {
++                    for (item, glyph) in list[at..end].iter().zip(&glyphs[at..end]) {
++                        self.clip(item, glyph.span, out, |_| true);
++                    }
++                }
++            }
++            at = end;
++        }
++    }
++
++    fn clip_pieces<T: Drawn + LayerSprite>(
++        &self,
++        scene: &Scene,
++        list: &[T],
++        drawn: &Pieces<T>,
++        live: &[Live],
++        out: &mut Vec<T>,
++    ) {
++        for ((piece, live), drawing) in pieces(list, live, T::KIND).zip(&drawn.0) {
++            self.clip_all(piece, drawing.spans(), out);
++            if let Some(live) = live {
++                let cells = scene.live_layers[live.index].layer.cells().borrow();
++                let list = &list[live.range.clone()];
++                if cells.has_large() {
++                    for (item, glyph) in list.iter().zip(cells.glyphs()) {
++                        self.clip(item, glyph.span, out, |_| true);
++                    }
++                } else {
++                    self.clip_small(list, cells.glyphs(), out);
++                }
++            }
++        }
++    }
++
 +    /// Adds what touches the rectangles as it is.
 +    fn take<T: Drawn>(&self, list: &[T], spans: &[Span], out: &mut Vec<T>) {
 +        for (item, span) in list.iter().zip(spans) {
@@ -1771,12 +2554,13 @@ diff -ruN a/src/scene/part.rs b/src/scene/part.rs
 diff -ruN a/src/scene.rs b/src/scene.rs
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -9,11 +9,31 @@
+@@ -9,11 +9,33 @@
      NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
      bounds_tree::BoundsTree,
  };
 +pub use backdrop::Backdrop;
 +pub use changes::{CHANGE_TILE, SceneChanges};
++pub(crate) use live_cells::{LiveCells, LiveChanges};
 +pub(crate) use live_layer::LiveGlyphs;
 +use live_layer::PlacedLiveLayer;
 +pub use part::{PartArea, ScenePart};
@@ -1798,19 +2582,22 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 
 +mod backdrop;
 +mod changes;
++mod live_cells;
 +mod live_layer;
 +mod part;
 +
  #[expect(missing_docs)]
  pub type DrawOrder = u32;
 
-@@ -65,11 +85,36 @@
+@@ -65,11 +87,46 @@
      pub surfaces: Vec<PaintSurface>,
      pub native_views: Vec<PaintNativeView>,
      animations: Vec<SpriteAnimation>,
 +    live_layers: Vec<PlacedLiveLayer>,
 +    /// What the scene draws now, or zero while it is being painted.
 +    version: u64,
++    /// The version in which anything but the cells of live layers changed last.
++    still_version: u64,
 +    /// Of the window that shows it.
 +    pub(crate) present_again: Arc<AtomicBool>,
  }
@@ -1834,6 +2621,14 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 +    fn set_changed(&mut self) {
 +        static LAST: AtomicU64 = AtomicU64::new(0);
 +        self.version = LAST.fetch_add(1, Ordering::Relaxed) + 1;
++        self.still_version = self.version;
++    }
++
++    /// Only the cells of live layers changed.
++    fn set_live_changed(&mut self) {
++        let still = self.still_version;
++        self.set_changed();
++        self.still_version = still;
 +    }
 +
      pub fn clear(&mut self) {
@@ -1841,7 +2636,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          self.paint_operations.clear();
          self.primitive_bounds.clear();
          self.layer_stack.clear();
-@@ -84,6 +129,7 @@
+@@ -84,6 +141,7 @@
          self.surfaces.clear();
          self.native_views.clear();
          self.animations.clear();
@@ -1849,7 +2644,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
      }
 
      /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-@@ -118,6 +164,10 @@
+@@ -118,6 +176,10 @@
      /// Moves every animated sprite to its pose at `elapsed` time on the app's
      /// synced animation clock, without the scene being rebuilt.
      pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
@@ -1860,7 +2655,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          for animation in &self.animations {
              let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                  continue;
-@@ -253,6 +303,7 @@
+@@ -253,6 +315,7 @@
      }
 
      fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -1868,7 +2663,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          match primitive {
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
              Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
-@@ -299,6 +350,7 @@
+@@ -299,6 +362,7 @@
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -1876,12 +2671,13 @@ diff -ruN a/src/scene.rs b/src/scene.rs
              }
          }
      }
-@@ -324,7 +376,12 @@
+@@ -324,7 +388,13 @@
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
 
 -        // Sorting moved the sprites, so animations learn where theirs ended up.
 +        self.find_animated_sprites();
++        self.find_live_cells();
 +        self.set_changed();
 +    }
 +
@@ -1890,7 +2686,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                  if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-@@ -486,6 +543,8 @@
+@@ -486,6 +556,8 @@
      Primitive(Primitive),
      StartLayer,
      EndLayer,
@@ -2317,16 +3113,18 @@ diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
 diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 --- a/src/window/live_layer.rs
 +++ b/src/window/live_layer.rs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,484 @@
 +use super::round_half_toward_zero;
 +use crate::{
 +    App, Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
 +    RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
 +    SubpixelSprite, Task, TransformationMatrix, Window,
-+    scene::{LiveGlyphs, SpriteAnimationId},
++    scene::{LiveCells, LiveChanges, LiveGlyphs, SpriteAnimationId},
 +};
 +use std::{
++    cell::RefCell,
 +    rc::Rc,
++    sync::atomic::{AtomicU64, Ordering},
 +    time::{Duration, Instant},
 +};
 +
@@ -2343,12 +3141,16 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    /// this and not from the glyphs of one moment, so it holds for all of them.
 +    bounds: Bounds<ScaledPixels>,
 +    opacity: f32,
++    /// Tells it from every other layer.
++    id: u64,
++    /// What it shows in the newest scene, if it was painted in cells.
++    cells: RefCell<LiveCells>,
 +}
 +
 +/// The longest time between the frames of a window that is drawn steadily, as
 +/// while text streams in. New glyphs of a layer wait this long for the next one.
 +/// Less than the time between two steps of a scene, so each is still shown.
-+const STEADY: Duration = Duration::from_millis(80);
++const STEADY: Duration = Duration::from_millis(100);
 +
 +/// How often the window is drawn. The system composites all of a window for
 +/// each frame, however small the change, so a layer shares one that comes soon.
@@ -2382,7 +3184,21 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +
 +impl LiveLayer {
 +    pub(crate) fn new(bounds: Bounds<ScaledPixels>, opacity: f32) -> Self {
-+        Self(Rc::new(Area { bounds, opacity }))
++        static LAST: AtomicU64 = AtomicU64::new(0);
++        Self(Rc::new(Area {
++            bounds,
++            opacity,
++            id: LAST.fetch_add(1, Ordering::Relaxed),
++            cells: RefCell::default(),
++        }))
++    }
++
++    pub(crate) fn id(&self) -> u64 {
++        self.0.id
++    }
++
++    pub(crate) fn cells(&self) -> &RefCell<LiveCells> {
++        &self.0.cells
 +    }
 +
 +    pub(crate) fn bounds(&self) -> Bounds<ScaledPixels> {
@@ -2414,14 +3230,58 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    }
 +
 +    /// Replaces the glyphs of a layer in the last frame and presents that frame
-+    /// again, or the next one when it is about to come. Returns false, having changed nothing, when the last frame does
-+    /// not show the layer or can't be shown again. Notify its view instead.
++    /// again, or the next one when it is about to come. Returns false, having
++    /// changed nothing, when the last frame does not show the layer or can't be
++    /// shown again. Notify its view instead.
 +    pub fn repaint_live_layer(
 +        &mut self,
 +        layer: &LiveLayer,
 +        cx: &App,
 +        paint: impl FnOnce(&mut GlyphPainter),
 +    ) -> bool {
++        if !self.can_repaint(layer) {
++            return false;
++        }
++        let Some(glyphs) = self.rendered_frame.scene.begin_replacing_live_layer(layer) else {
++            return false;
++        };
++        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
++        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
++        self.present_live_layer(cx);
++        true
++    }
++
++    /// Changes only some cells of a layer whose glyphs were all painted with
++    /// [`GlyphPainter::paint_cell`]. `paint` paints or clears these in the same
++    /// sequence. Returns false when the layer does not show all of that now. Paint
++    /// all of it again then, with [`Self::repaint_live_layer`].
++    pub fn change_live_layer(
++        &mut self,
++        layer: &LiveLayer,
++        cx: &App,
++        paint: impl FnOnce(&mut GlyphPainter),
++    ) -> bool {
++        if !self.can_repaint(layer) {
++            return false;
++        }
++        let (scene, spare) = (&mut self.rendered_frame.scene, &mut self.next_frame.scene);
++        let Some(changes) = scene.begin_changing_live_cells(layer, spare) else {
++            return false;
++        };
++        let painted = self.paint_live(layer, Painted::Changes(changes), paint);
++        let Painted::Changes(changes) = painted else {
++            unreachable!("painting does not change what is painted");
++        };
++        let (scene, spare) = (&mut self.rendered_frame.scene, &mut self.next_frame.scene);
++        if !scene.end_changing_live_cells(layer, changes, spare) {
++            return false;
++        }
++        self.present_live_layer(cx);
++        true
++    }
++
++    /// Whether the last frame can show other glyphs of the layer.
++    fn can_repaint(&mut self, layer: &LiveLayer) -> bool {
 +        // A pending refresh paints every view again, perhaps at another scale.
 +        // A window that is only dirty is fine: views that did not change replay
 +        // the last frame, and with it the glyphs put there now.
@@ -2437,13 +3297,12 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +            self.refresh();
 +            return false;
 +        }
-+        let Some(glyphs) = self.rendered_frame.scene.begin_replacing_live_layer(layer) else {
-+            return false;
-+        };
-+        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
-+        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
++        true
++    }
++
++    fn present_live_layer(&mut self, cx: &App) {
 +        if self.pace.late.is_some() {
-+            return true;
++            return;
 +        }
 +        if self.pace.steady && self.pace.soon(cx.background_executor().now()) {
 +            self.pace.late = Some(self.spawn(cx, async move |cx| {
@@ -2453,7 +3312,6 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        } else {
 +            self.present_soon();
 +        }
-+        true
 +    }
 +
 +    fn present_soon(&mut self) {
@@ -2471,6 +3329,23 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        glyphs: LiveGlyphs,
 +        paint: impl FnOnce(&mut GlyphPainter),
 +    ) -> LiveGlyphs {
++        let mut cells = layer.cells().take();
++        cells.start(layer.bounds());
++        let painted = self.paint_live(layer, Painted::Glyphs(glyphs, cells), paint);
++        let Painted::Glyphs(glyphs, mut cells) = painted else {
++            unreachable!("painting does not change what is painted");
++        };
++        cells.finish();
++        layer.cells().replace(cells);
++        glyphs
++    }
++
++    fn paint_live<'a>(
++        &'a mut self,
++        layer: &LiveLayer,
++        painted: Painted,
++        paint: impl FnOnce(&mut GlyphPainter<'a>),
++    ) -> Painted {
 +        let mut painter = GlyphPainter {
 +            scale_factor: self.scale_factor(),
 +            window: self,
@@ -2480,10 +3355,10 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +            opacity: layer.0.opacity.clamp(0., 1.),
 +            looks: [const { (None, None) }; LOOKS],
 +            dilation: None,
-+            glyphs,
++            painted,
 +        };
 +        paint(&mut painter);
-+        painter.glyphs
++        painter.painted
 +    }
 +}
 +
@@ -2502,7 +3377,14 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    /// The dilation of the last color. It follows how light a color is and
 +    /// not its alpha, in which most neighboring glyphs differ.
 +    dilation: Option<([f32; 3], u8)>,
-+    glyphs: LiveGlyphs,
++    painted: Painted,
++}
++
++/// What a painter fills.
++enum Painted {
++    /// A layer anew.
++    Glyphs(LiveGlyphs, LiveCells),
++    Changes(LiveChanges),
 +}
 +
 +/// What decides how a glyph is rasterized in one layer.
@@ -2539,6 +3421,42 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        font_size: Pixels,
 +        color: Hsla,
 +    ) -> Result<()> {
++        self.paint_in(None, origin, font_id, glyph_id, font_size, color)
++    }
++
++    /// The same for the one glyph of a cell. Paint the cells by rising numbers,
++    /// so that [`Window::change_live_layer`] can change some later.
++    #[inline]
++    pub fn paint_cell(
++        &mut self,
++        cell: u32,
++        origin: Point<Pixels>,
++        font_id: FontId,
++        glyph_id: GlyphId,
++        font_size: Pixels,
++        color: Hsla,
++    ) -> Result<()> {
++        self.paint_in(Some(cell), origin, font_id, glyph_id, font_size, color)
++    }
++
++    /// Leaves a cell empty.
++    #[inline]
++    pub fn clear_cell(&mut self, cell: u32) {
++        if let Painted::Changes(changes) = &mut self.painted {
++            changes.clear(cell);
++        }
++    }
++
++    #[inline]
++    fn paint_in(
++        &mut self,
++        cell: Option<u32>,
++        origin: Point<Pixels>,
++        font_id: FontId,
++        glyph_id: GlyphId,
++        font_size: Pixels,
++        color: Hsla,
++    ) -> Result<()> {
 +        let glyph_origin = origin.scale(self.scale_factor);
 +        let quantized_origin = Point::new(
 +            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
@@ -2565,6 +3483,7 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +            self.looks[slot] = (Some(glyph), self.rasterize(glyph)?);
 +        }
 +        let Some(raster) = &self.looks[slot].1 else {
++            self.leave_empty(cell);
 +            return Ok(());
 +        };
 +        let bounds = Bounds {
@@ -2577,17 +3496,39 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +            || bounds.origin.x.0 + bounds.size.width.0 <= clip.origin.x.0
 +            || bounds.origin.y.0 + bounds.size.height.0 <= clip.origin.y.0
 +        {
++            self.leave_empty(cell);
 +            return Ok(());
 +        }
 +        let color = Hsla {
 +            a: color.a * self.opacity,
 +            ..color
 +        };
-+        match &raster.sprite {
-+            Sprite::Monochrome(sprite) => self.glyphs.monochrome.push(sprite, bounds, color),
-+            Sprite::Subpixel(sprite) => self.glyphs.subpixel.push(sprite, bounds, color),
++        match (&mut self.painted, &raster.sprite) {
++            (Painted::Glyphs(glyphs, cells), Sprite::Monochrome(sprite)) => {
++                glyphs.monochrome.push(sprite, bounds, color);
++                cells.add(cell, sprite, bounds, clip);
++            }
++            (Painted::Glyphs(glyphs, cells), Sprite::Subpixel(sprite)) => {
++                glyphs.subpixel.push(sprite, bounds, color);
++                cells.add(cell, sprite, bounds, clip);
++            }
++            (Painted::Changes(changes), sprite) => match (changes, sprite, cell) {
++                (LiveChanges::Monochrome(changes), Sprite::Monochrome(sprite), Some(cell)) => {
++                    changes.put(cell, sprite, bounds, color)
++                }
++                (LiveChanges::Subpixel(changes), Sprite::Subpixel(sprite), Some(cell)) => {
++                    changes.put(cell, sprite, bounds, color)
++                }
++                (changes, ..) => changes.give_up(),
++            },
 +        }
 +        Ok(())
++    }
++
++    fn leave_empty(&mut self, cell: Option<u32>) {
++        if let Some(cell) = cell {
++            self.clear_cell(cell);
++        }
 +    }
 +
 +    #[cold]

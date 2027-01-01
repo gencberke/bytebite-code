@@ -200,6 +200,13 @@ const RINGS: usize = 3;
 const RING_GAP: f32 = 0.035;
 const RING_WIDTH: f32 = 0.0055;
 
+// Only the nearest live ring of a drop is needed for an estimate. The other
+// two are at least half a gap and a full gap away (3.18 and 6.36 widths,
+// rounded down). In ramp steps, 7 * 10 * .62 * (exp(-3.18²) + exp(-6.36²)
+// + 2 * 1e-6) < .00186, including negative_exp error. Even 21 additions at
+// density < 5 cost < .000063 more. Near a step, ripples still sums every ring.
+const RING_MARGIN: f32 = 0.002;
+
 fn drops(aspect: f32, time: f32) -> [Drop; 7] {
     std::array::from_fn(|drop| {
         let drop = drop as f32;
@@ -244,7 +251,7 @@ fn ripples(px: f32, py: f32, water: f32, drops: &[Drop]) -> f32 {
 
 impl Drop {
     /// Adds the rings to a row of estimates. Past four widths a ring is below 1e-7.
-    fn estimate(&self, xs: &[f32], py: f32, from: usize, out: &mut [f32]) {
+    fn estimate<const REFERENCE: bool>(&self, xs: &[f32], py: f32, from: usize, out: &mut [f32]) {
         const SEEN: f32 = 4.0 * RING_WIDTH;
         let dy = py - self.y;
         let outer = self.radius + SEEN;
@@ -281,22 +288,48 @@ impl Drop {
             if start >= end {
                 continue;
             }
-            for ring in 0..RINGS {
-                let ring = ring as f32;
+            #[cfg(test)]
+            if REFERENCE {
+                for ring in 0..RINGS {
+                    let ring = ring as f32;
+                    let radius = self.radius - ring * RING_GAP;
+                    if radius <= 0.0 {
+                        break;
+                    }
+                    let strength = 0.62 * self.fade * (1.0 - 0.25 * ring);
+                    for (out, &x) in out[start - from..end - from]
+                        .iter_mut()
+                        .zip(&xs[start..end])
+                    {
+                        let dx = x - self.x;
+                        let away = (dx * dx + dy * dy).sqrt();
+                        let edge = (away - radius) / RING_WIDTH;
+                        *out += strength * negative_exp(edge * edge);
+                    }
+                }
+                continue;
+            }
+            let last = if self.radius > 2.0 * RING_GAP {
+                2.0
+            } else if self.radius > RING_GAP {
+                1.0
+            } else {
+                0.0
+            };
+            for (out, &x) in out[start - from..end - from]
+                .iter_mut()
+                .zip(&xs[start..end])
+            {
+                let dx = x - self.x;
+                let away = (dx * dx + dy * dy).sqrt();
+                let ring = ((self.radius - away) / RING_GAP)
+                    .round_ties_even()
+                    .max(0.)
+                    .min(last);
                 let radius = self.radius - ring * RING_GAP;
-                if radius <= 0.0 {
-                    break;
-                }
                 let strength = 0.62 * self.fade * (1.0 - 0.25 * ring);
-                for (out, &x) in out[start - from..end - from]
-                    .iter_mut()
-                    .zip(&xs[start..end])
-                {
-                    let dx = x - self.x;
-                    let away = (dx * dx + dy * dy).sqrt();
-                    let edge = (away - radius) / RING_WIDTH;
-                    *out += strength * negative_exp(edge * edge);
-                }
+                let edge = (away - radius) / RING_WIDTH;
+                *out += strength * negative_exp(edge * edge);
             }
         }
     }
@@ -478,6 +511,7 @@ pub(super) struct Ground {
     drops: Option<[Drop; 7]>,
     layers: Layers,
     density: Vec<f32>,
+    #[cfg(test)]
     codes: Vec<u8>,
 }
 
@@ -594,6 +628,7 @@ impl Ground {
             drops: None,
             layers,
             density: Vec::new(),
+            #[cfg(test)]
             codes: Vec::new(),
         }
     }
@@ -655,50 +690,57 @@ impl Ground {
                         Some(drops) => ripples(self.xs[col], py, density, drops),
                     }
                 };
-                self.density.resize(range.len(), 0.0);
-                self.codes.resize(range.len(), 0);
+                let line = &mut glyphs[range.clone()];
                 let reach = 1.3 * water.t.abs() + 20.0 * (self.aspect + 8.0);
-                if reach < LARGEST_PHASE {
-                    let light = &light[range.clone()];
-                    let strength = if self.drops.is_some() { 0.55 } else { 1.0 };
-                    let density = &mut self.density;
-                    let margin = if self.margin <= LARGEST_MARGIN {
-                        self.turns
-                            .estimate(water, range.clone(), light, strength, density);
-                        self.margin
-                    } else {
-                        water.estimate(&self.waves[range.clone()], light, strength, density);
-                        RAMP_MARGIN
-                    };
-                    for drop in self.drops.iter().flatten() {
-                        drop.estimate(&self.xs, py, range.start, &mut self.density);
-                    }
-                    for (code, &density) in self.codes.iter_mut().zip(&self.density) {
-                        let place = density.min(1.0) * 10.0 + 0.5;
-                        let low = (place - margin) as i32;
-                        let high = (place + margin) as i32;
-                        *code = if low == high { low as u8 } else { UNSURE };
-                    }
-                } else {
-                    self.codes.fill(UNSURE);
-                }
-                let glyphs = &mut glyphs[range.clone()];
-                for (glyph, &code) in glyphs.iter_mut().zip(&self.codes) {
-                    *glyph = if *glyph == 0 { code } else { *glyph };
-                }
-                // Few cells are unsure, so look for them eight at a time.
-                for (at, chunk) in glyphs.chunks_mut(8).enumerate() {
-                    if chunk
-                        .iter()
-                        .fold(false, |any, glyph| any | (*glyph == UNSURE))
-                    {
-                        for (col, glyph) in chunk.iter_mut().enumerate() {
-                            if *glyph == UNSURE {
-                                *glyph = ramp(exact(range.start + at * 8 + col)) as u8;
-                            }
+                if reach >= LARGEST_PHASE || !reach.is_finite() {
+                    for (col, glyph) in line.iter_mut().enumerate() {
+                        if *glyph == 0 {
+                            *glyph = ramp(exact(range.start + col)) as u8;
                         }
                     }
+                    return;
                 }
+
+                let density = &mut self.density;
+                density.resize(range.len(), 0.0);
+                let light = &light[range.clone()];
+                let strength = if self.drops.is_some() { 0.55 } else { 1.0 };
+                let mut margin = if self.margin <= LARGEST_MARGIN {
+                    self.turns
+                        .estimate(water, range.clone(), light, strength, density);
+                    self.margin
+                } else {
+                    water.estimate(&self.waves[range.clone()], light, strength, density);
+                    RAMP_MARGIN
+                };
+                if let Some(drops) = &self.drops {
+                    for drop in drops {
+                        drop.estimate::<false>(&self.xs, py, range.start, density);
+                    }
+                    margin += RING_MARGIN;
+                }
+                for (glyph, &density) in line.iter_mut().zip(density.iter()) {
+                    let place = density.min(1.0) * 10.0 + 0.5;
+                    let low = (place - margin) as i32;
+                    let high = (place + margin) as i32;
+                    let code = if low == high { low as u8 } else { UNSURE };
+                    *glyph = if *glyph == 0 { code } else { *glyph };
+                }
+                // Only UNSURE has bit 6 set. Keep covered glyphs (bit 7) intact.
+                let resolve = |start: usize, cells: &mut [u8]| {
+                    for (col, glyph) in cells.iter_mut().enumerate() {
+                        if *glyph == UNSURE {
+                            *glyph = ramp(exact(start + col)) as u8;
+                        }
+                    }
+                };
+                let (chunks, tail) = line.as_chunks_mut::<8>();
+                for (at, chunk) in chunks.iter_mut().enumerate() {
+                    if u64::from_ne_bytes(*chunk) & 0x4040_4040_4040_4040 != 0 {
+                        resolve(range.start + at * 8, chunk);
+                    }
+                }
+                resolve(range.start + chunks.len() * 8, tail);
             }
             Kind::Stars(stars) => {
                 let stars = stars.row(row);
@@ -837,6 +879,84 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The original water pass, including its independent ramp-code row.
+    impl Ground {
+        pub(in super::super) fn draw_reference(
+            &mut self,
+            row: usize,
+            range: std::ops::Range<usize>,
+            time: f32,
+            glyphs: &mut [u8],
+            inks: &mut [f32],
+        ) {
+            if range.is_empty() {
+                return;
+            }
+            let py = (row as f32 + 0.5) / self.rows as f32;
+            let cols = self.xs.len();
+            match &self.kind {
+                Kind::Water { light, .. } => {
+                    let water =
+                        WaterRow::new(self.drops.as_ref().map_or(py, |_| beneath(py)), time);
+                    let light = &light[row * cols..(row + 1) * cols];
+                    let exact = |col: usize| {
+                        let wave = self.waves[col];
+                        let density = water.density(water.ridge(wave), light[col]);
+                        match &self.drops {
+                            None => density,
+                            Some(drops) => ripples(self.xs[col], py, density, drops),
+                        }
+                    };
+                    self.density.resize(range.len(), 0.0);
+                    self.codes.resize(range.len(), 0);
+                    let reach = 1.3 * water.t.abs() + 20.0 * (self.aspect + 8.0);
+                    if reach < LARGEST_PHASE {
+                        let light = &light[range.clone()];
+                        let strength = if self.drops.is_some() { 0.55 } else { 1.0 };
+                        let density = &mut self.density;
+                        let margin = if self.margin <= LARGEST_MARGIN {
+                            self.turns
+                                .estimate(water, range.clone(), light, strength, density);
+                            self.margin
+                        } else {
+                            water.estimate(&self.waves[range.clone()], light, strength, density);
+                            RAMP_MARGIN
+                        };
+                        for drop in self.drops.iter().flatten() {
+                            drop.estimate::<true>(&self.xs, py, range.start, &mut self.density);
+                        }
+                        for (code, &density) in self.codes.iter_mut().zip(&self.density) {
+                            let place = density.min(1.0) * 10.0 + 0.5;
+                            let low = (place - margin) as i32;
+                            let high = (place + margin) as i32;
+                            *code = if low == high { low as u8 } else { UNSURE };
+                        }
+                    } else {
+                        self.codes.fill(UNSURE);
+                    }
+                    let glyphs = &mut glyphs[range.clone()];
+                    for (glyph, &code) in glyphs.iter_mut().zip(&self.codes) {
+                        *glyph = if *glyph == 0 { code } else { *glyph };
+                    }
+                    // Few cells are unsure, so look for them eight at a time.
+                    for (at, chunk) in glyphs.chunks_mut(8).enumerate() {
+                        if chunk
+                            .iter()
+                            .fold(false, |any, glyph| any | (*glyph == UNSURE))
+                        {
+                            for (col, glyph) in chunk.iter_mut().enumerate() {
+                                if *glyph == UNSURE {
+                                    *glyph = ramp(exact(range.start + at * 8 + col)) as u8;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => self.draw(row, range, time, glyphs, inks),
+            }
+        }
+    }
 
     fn noise(x: f32, y: f32) -> f32 {
         let (ix, iy) = (x.floor(), y.floor());

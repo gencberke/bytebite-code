@@ -301,8 +301,7 @@ impl KeptFrames {
             is_copied,
             &mut self.copied,
         );
-        let changed = (0..tiles).map(|tile| !changes.is_same(tile, newest));
-        self.changed.cut(scene, changes, changed, color);
+        self.changed.cut(scene, changes, newest, color);
         true
     }
 }

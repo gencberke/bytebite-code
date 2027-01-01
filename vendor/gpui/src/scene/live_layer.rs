@@ -8,8 +8,10 @@ use std::{mem, ops::Range};
 /// A live layer in a scene. Its sprites are only in the scene's sprite lists,
 /// marked with the layer's index, so replacing them there is all it takes.
 pub(super) struct PlacedLiveLayer {
-    layer: LiveLayer,
-    order: DrawOrder,
+    pub(super) layer: LiveLayer,
+    pub(super) order: DrawOrder,
+    /// Where its sprites are, when it was painted in cells.
+    pub(super) sprites: Option<(PrimitiveKind, Range<usize>)>,
 }
 
 /// The glyphs a live layer is being given, in the sprite lists of its scene.
@@ -113,6 +115,16 @@ impl<T: LayerSprite> LiveSprites<T> {
         }
     }
 
+    /// Adds sprites of another scene's list to the end of this one.
+    fn push_all(&mut self, sprites: &[T]) {
+        let start = self.list.len();
+        self.list.extend_from_slice(sprites);
+        for sprite in &mut self.list[start..] {
+            sprite.mark_as(self.order, self.mark);
+        }
+        self.old = self.list.len()..self.list.len();
+    }
+
     fn into_sprites(self) -> Vec<T> {
         self.list
     }
@@ -134,16 +146,19 @@ impl<T: LayerSprite> LiveSprites<T> {
 
 /// A sprite that can be marked as part of a live layer.
 pub(crate) trait LayerSprite: Copy {
+    const KIND: PrimitiveKind;
     const UNMARKED: u32;
     fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla);
+    fn mark_as(&mut self, order: DrawOrder, mark: u32);
     fn mark(&self) -> u32;
+    fn bounds(&self) -> Bounds<ScaledPixels>;
     fn order(&self) -> DrawOrder;
     fn texture(&self) -> u32;
 }
 
 /// The mark of a live layer. Sprites carry it in a field that aligns them and
 /// that renderers ignore. The high bit tells it from the ids of animations.
-fn mark(layer: usize) -> u32 {
+pub(super) fn mark(layer: usize) -> u32 {
     1 << 31 | layer as u32
 }
 
@@ -164,16 +179,24 @@ impl SubpixelSprite {
 }
 
 impl LayerSprite for MonochromeSprite {
+    const KIND: PrimitiveKind = PrimitiveKind::MonochromeSprite;
     const UNMARKED: u32 = SpriteAnimationId::NONE.0;
     #[inline]
     fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
-        self.order = order;
-        self.animation = SpriteAnimationId(mark);
+        self.mark_as(order, mark);
         self.bounds = bounds;
         self.color = color;
     }
+    #[inline]
+    fn mark_as(&mut self, order: DrawOrder, mark: u32) {
+        self.order = order;
+        self.animation = SpriteAnimationId(mark);
+    }
     fn mark(&self) -> u32 {
         self.animation.0
+    }
+    fn bounds(&self) -> Bounds<ScaledPixels> {
+        self.bounds
     }
     fn order(&self) -> DrawOrder {
         self.order
@@ -184,16 +207,24 @@ impl LayerSprite for MonochromeSprite {
 }
 
 impl LayerSprite for SubpixelSprite {
+    const KIND: PrimitiveKind = PrimitiveKind::SubpixelSprite;
     const UNMARKED: u32 = 0;
     #[inline]
     fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
-        self.order = order;
-        self.pad = mark;
+        self.mark_as(order, mark);
         self.bounds = bounds;
         self.color = color;
     }
+    #[inline]
+    fn mark_as(&mut self, order: DrawOrder, mark: u32) {
+        self.order = order;
+        self.pad = mark;
+    }
     fn mark(&self) -> u32 {
         self.pad
+    }
+    fn bounds(&self) -> Bounds<ScaledPixels> {
+        self.bounds
     }
     fn order(&self) -> DrawOrder {
         self.order
@@ -221,6 +252,7 @@ impl Scene {
         self.live_layers.push(PlacedLiveLayer {
             layer: layer.clone(),
             order,
+            sprites: None,
         });
         self.paint_operations.push(PaintOperation::LiveLayer(index));
         LiveGlyphs {
@@ -252,10 +284,25 @@ impl Scene {
     }
 
     pub(super) fn replay_live_layer(&mut self, index: usize, prev_scene: &Scene) {
-        let PlacedLiveLayer { layer, order } = &prev_scene.live_layers[index];
+        let PlacedLiveLayer {
+            layer,
+            order,
+            sprites,
+        } = &prev_scene.live_layers[index];
+        let mut glyphs = self.begin_live_layer(layer);
+        if let Some((kind, range)) = sprites.clone() {
+            if kind == PrimitiveKind::MonochromeSprite {
+                let sprites = &prev_scene.monochrome_sprites[range];
+                glyphs.monochrome.push_all(sprites);
+            } else {
+                let sprites = &prev_scene.subpixel_sprites[range];
+                glyphs.subpixel.push_all(sprites);
+            }
+            self.end_live_layer(glyphs);
+            return;
+        }
         let monochrome = marked(&prev_scene.monochrome_sprites, *order, index);
         let subpixel = marked(&prev_scene.subpixel_sprites, *order, index);
-        let mut glyphs = self.begin_live_layer(layer);
         monochrome.for_each(|sprite| glyphs.monochrome.push(&sprite, sprite.bounds, sprite.color));
         subpixel.for_each(|sprite| glyphs.subpixel.push(&sprite, sprite.bounds, sprite.color));
         self.end_live_layer(glyphs);
@@ -290,13 +337,14 @@ impl Scene {
     pub(crate) fn end_replacing_live_layer(&mut self, glyphs: LiveGlyphs) {
         self.monochrome_sprites = glyphs.monochrome.replaced();
         self.subpixel_sprites = glyphs.subpixel.replaced();
+        self.find_live_cells();
         self.set_changed();
         self.find_animated_sprites();
     }
 }
 
 /// Where the sprites of an order are in a sorted list.
-fn of_order<T: LayerSprite>(sprites: &[T], order: DrawOrder) -> Range<usize> {
+pub(super) fn of_order<T: LayerSprite>(sprites: &[T], order: DrawOrder) -> Range<usize> {
     let start = sprites.partition_point(|sprite| sprite.order() < order);
     let end = sprites.partition_point(|sprite| sprite.order() <= order);
     start..end

@@ -49,6 +49,23 @@ impl<'a> Figures<'a> {
         time: f64,
         metrics: &CellMetrics,
     ) -> Self {
+        let mut figures = Self::place_on_sheet(definition, sheet, time, metrics);
+        if (0.0..=16.0).contains(&(figures.cell_x * metrics.cols as f32)) {
+            for body in &mut figures.bodies {
+                if (0.02..=1.5).contains(&body.length) && (0.19..=1.0).contains(&body.wing) {
+                    body.trim(sheet, body.picture as usize);
+                }
+            }
+        }
+        figures
+    }
+
+    pub(super) fn place_on_sheet(
+        definition: &SceneDefinition,
+        sheet: &'a ShapeSheet,
+        time: f64,
+        metrics: &CellMetrics,
+    ) -> Self {
         let cell_aspect = metrics.cell_w / metrics.cell_h;
         let cell_x = cell_aspect / metrics.rows as f32;
         let cell_y = 1.0 / metrics.rows as f32;
@@ -122,6 +139,44 @@ impl<'a> Figures<'a> {
     /// Covers the open cells of the row at `py`: a figure's glyph with its ink, or `COVERED` alone
     /// where its halo hides what lies behind.
     pub(super) fn draw(&self, py: f32, xs: &[f32], glyphs: &mut [u8], inks: &mut [f32]) {
+        // Three vectors of four keep the hot loops vectorized without paying for
+        // a large partial group at the end of every short body span.
+        const LANES: usize = 12;
+        for body in &self.bodies {
+            let span = body.columns(py, self.cell_x, xs.len());
+            let (xs, tail_x) = xs[span.clone()].as_chunks::<LANES>();
+            let (glyphs, tail_glyphs) = glyphs[span.clone()].as_chunks_mut::<LANES>();
+            let (inks, tail_inks) = inks[span].as_chunks_mut::<LANES>();
+            for ((&x, glyphs), inks) in xs.iter().zip(glyphs).zip(inks) {
+                let mut cells = Cells {
+                    x,
+                    glyphs: *glyphs,
+                    inks: *inks,
+                };
+                self.cover::<LANES, false>(body, py, &mut cells);
+                *glyphs = cells.glyphs;
+                *inks = cells.inks;
+            }
+            if !tail_x.is_empty() {
+                let mut cells = Cells {
+                    x: [f32::NAN; LANES],
+                    glyphs: [COVERED; LANES],
+                    inks: [0.0; LANES],
+                };
+                let len = tail_x.len();
+                cells.x[..len].copy_from_slice(tail_x);
+                cells.glyphs[..len].copy_from_slice(tail_glyphs);
+                cells.inks[..len].copy_from_slice(tail_inks);
+                self.cover::<LANES, false>(body, py, &mut cells);
+                tail_glyphs.copy_from_slice(&cells.glyphs[..len]);
+                tail_inks.copy_from_slice(&cells.inks[..len]);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn draw_reference(&self, py: f32, xs: &[f32], glyphs: &mut [u8], inks: &mut [f32]) {
+        const LANES: usize = 16;
         for body in &self.bodies {
             let span = body.columns(py, self.cell_x, xs.len());
             for ((xs, glyphs), inks) in xs[span.clone()]
@@ -138,7 +193,7 @@ impl<'a> Figures<'a> {
                 cells.x[..xs.len()].copy_from_slice(xs);
                 cells.glyphs[..xs.len()].copy_from_slice(glyphs);
                 cells.inks[..xs.len()].copy_from_slice(inks);
-                self.cover(body, py, &mut cells);
+                self.cover::<LANES, true>(body, py, &mut cells);
                 glyphs.copy_from_slice(&cells.glyphs[..xs.len()]);
                 inks.copy_from_slice(&cells.inks[..xs.len()]);
             }
@@ -148,7 +203,12 @@ impl<'a> Figures<'a> {
     /// Draws `body` over the open ones of a few neighboring cells. The steps every cell takes are
     /// loops over all of them, which compile to vector code; only those at the outline go alone.
     #[inline]
-    fn cover(&self, body: &Body, y: f32, cells: &mut Cells) {
+    fn cover<const LANES: usize, const REFERENCE: bool>(
+        &self,
+        body: &Body,
+        y: f32,
+        cells: &mut Cells<LANES>,
+    ) {
         let &Body {
             cos,
             sin,
@@ -202,18 +262,46 @@ impl<'a> Figures<'a> {
             (texel[0][at], share[0][at]) = pixel(u * self.sheet.width as f32 - 0.5);
             (texel[1][at], share[1][at]) = pixel(uy * SIZE as f32 - 0.5);
         }
-        // The four pixels around each cell. Read for every cell: a branch here would wait for the
-        // divisions above, and guess wrong at every outline.
         let mut corners = [[0; LANES]; 4];
-        for at in 0..LANES {
-            let (near, ceiling) = self.sheet.corners(texel[0][at], texel[1][at]);
-            open[at] &= u32::from(ceiling > body.cutoff);
-            for (corners, near) in corners.iter_mut().zip(near) {
-                corners[at] = near;
+        // Use the sheet's scalar lookup if flat indices need more than 32 bits.
+        let scalar = REFERENCE || self.sheet.pixels.len() / 4 > i32::MAX as usize;
+        if scalar {
+            for at in 0..LANES {
+                let (near, ceiling) = self.sheet.corners(texel[0][at], texel[1][at]);
+                open[at] &= u32::from(ceiling > body.cutoff);
+                for (corners, near) in corners.iter_mut().zip(near) {
+                    corners[at] = near;
+                }
             }
-        }
-        if open == [0; LANES] {
-            return;
+            if open == [0; LANES] {
+                return;
+            }
+        } else {
+            // Clamp all four indices together, then gather. The depth test below
+            // subsumes the block ceiling: a red maximum <= 2 decodes below -0.98.
+            // Higher cutoffs require wing == 1 and put depth at least 1/127.5 of
+            // length * REACH beyond 1.5 cell sums. That sum is then smaller than
+            // length * REACH, leaving room for both the 0.2% in widest and rounding.
+            let width = self.sheet.width as i32;
+            let pixels = self.sheet.pixels.as_chunks::<4>().0;
+            let mut indices = [[0; LANES]; 4];
+            for at in 0..LANES {
+                let x = texel[0][at];
+                let y = texel[1][at];
+                let x0 = x.clamp(0, width - 1);
+                let x1 = x.clamp(-1, width - 2) + 1;
+                let y0 = y.clamp(0, SIZE as i32 - 1) * width;
+                let y1 = (y.clamp(-1, SIZE as i32 - 2) + 1) * width;
+                indices[0][at] = y0 + x0;
+                indices[1][at] = y0 + x1;
+                indices[2][at] = y1 + x0;
+                indices[3][at] = y1 + x1;
+            }
+            for (corner, indices) in corners.iter_mut().zip(&indices) {
+                for at in 0..LANES {
+                    corner[at] = u32::from_le_bytes(pixels[indices[at] as usize]);
+                }
+            }
         }
         // How far inside the outline the cell's middle lies, in scene heights.
         let distance = decode(blend(&corners, 0, &share));
@@ -253,6 +341,9 @@ impl<'a> Figures<'a> {
         for at in 0..LANES {
             open[at] &= u32::from(distance[at] >= -0.98) & u32::from(depth[at] > outside);
             edge |= open[at] & u32::from(depth[at] < inside);
+        }
+        if !REFERENCE && open == [0; LANES] {
+            return;
         }
         if edge != 0 {
             if wing == 1.0 {
@@ -328,11 +419,8 @@ impl<'a> Figures<'a> {
     }
 }
 
-/// How many cells are drawn together.
-const LANES: usize = 16;
-
 /// Neighboring cells of a row, copied so that their loops have a fixed length.
-struct Cells {
+struct Cells<const LANES: usize> {
     x: [f32; LANES],
     glyphs: [u8; LANES],
     inks: [f32; LANES],
@@ -359,7 +447,11 @@ fn between(corners: [u32; 4], channel: u32, [x, y]: [f32; 2]) -> f32 {
 }
 
 #[inline(always)]
-fn blend(corners: &[[u32; LANES]; 4], channel: u32, share: &[[f32; LANES]; 2]) -> [f32; LANES] {
+fn blend<const LANES: usize>(
+    corners: &[[u32; LANES]; 4],
+    channel: u32,
+    share: &[[f32; LANES]; 2],
+) -> [f32; LANES] {
     let mut out = [0.0; LANES];
     for at in 0..LANES {
         let near = [
@@ -375,7 +467,7 @@ fn blend(corners: &[[u32; LANES]; 4], channel: u32, share: &[[f32; LANES]; 2]) -
 
 /// Bytes that stand for -1 to 1.
 #[inline(always)]
-fn decode(mut channel: [f32; LANES]) -> [f32; LANES] {
+fn decode<const LANES: usize>(mut channel: [f32; LANES]) -> [f32; LANES] {
     for value in &mut channel {
         *value = (*value * 255.0 - 127.5) / 127.5;
     }
@@ -383,6 +475,38 @@ fn decode(mut channel: [f32; LANES]) -> [f32; LANES] {
 }
 
 impl Body {
+    // A block with ambiguous normals can have a high ceiling even far outside
+    // the shape. Scan the actual reds from both edges, including one column
+    // of the neighboring pictures for filtering. The same cutoff proof applies.
+    fn trim(&mut self, sheet: &ShapeSheet, picture: usize) {
+        let pixels = sheet.pixels.as_chunks::<4>().0;
+
+        let left = (picture * SIZE).saturating_sub(1);
+        let right = ((picture + 1) * SIZE + 1).min(sheet.width);
+        let reaches = |y: usize| {
+            let i = y * sheet.width;
+            pixels[i + left..i + right]
+                .iter()
+                .fold(0, |v, p| v.max(p[0]))
+                > self.cutoff
+        };
+        let top = (0..SIZE).find(|&y| reaches(y)).unwrap_or(SIZE);
+        let bottom = (top..SIZE).rfind(|&y| reaches(y)).map_or(0, |y| y + 1);
+        let edge = |y: f64| (y * EXTENT / SIZE as f64 + ORIGIN_N) * self.wing as f64;
+        // The bend multiplier is at most 0.56². Allow a full pixel past
+        // the first/last row (half for filtering, half for rounding). With
+        // wing >= .19 this leaves .00081 body lengths. Even 10 roundings at
+        // scene width 16 divided by length .02 cost less than .00048.
+        let bow = self.bend as f64 * 0.32;
+        let swing = self.wiggle.abs() as f64;
+        if top > 0 {
+            self.across[0] = self.across[0].max(edge(top as f64 - 1.0) - swing + bow.min(0.));
+        }
+        if bottom < SIZE {
+            self.across[1] = self.across[1].min(edge(bottom as f64 + 1.0) + swing + bow.max(0.));
+        }
+    }
+
     /// Limits the body to the blocks of its picture that hold anything above the cutoff. False
     /// when none does.
     fn narrow(&mut self, sheet: &ShapeSheet, picture: usize) -> bool {

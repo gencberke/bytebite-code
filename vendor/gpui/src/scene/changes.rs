@@ -1,9 +1,10 @@
 use super::{
-    MonochromeSprite, PaintNativeView, PaintSurface, PaintedPath, PolychromeSprite, PrimitiveBatch,
-    Quad, Scene, Shadow, SubpixelSprite, TransformationMatrix, Underline,
+    DrawOrder, MonochromeSprite, PaintNativeView, PaintSurface, PaintedPath, PolychromeSprite,
+    PrimitiveBatch, PrimitiveKind, Quad, Scene, Shadow, SubpixelSprite, TransformationMatrix,
+    Underline, live_layer::LayerSprite,
 };
 use crate::{Bounds, DevicePixels, ScaledPixels, Size, point};
-use std::{ops::Range, ptr, rc::Rc, slice};
+use std::{mem, ops::Range, ptr, rc::Rc, slice};
 
 /// The side of a tile, in device pixels.
 pub const CHANGE_TILE: usize = 32;
@@ -35,12 +36,31 @@ pub struct SceneChanges {
     pub(super) quads: Drawing<Quad>,
     pub(super) paths: Drawing<PaintedPath>,
     pub(super) underlines: Drawing<Underline>,
-    pub(super) monochrome_sprites: Drawing<MonochromeSprite>,
-    pub(super) subpixel_sprites: Drawing<SubpixelSprite>,
+    pub(super) monochrome_sprites: Pieces<MonochromeSprite>,
+    pub(super) subpixel_sprites: Pieces<SubpixelSprite>,
     pub(super) polychrome_sprites: Drawing<PolychromeSprite>,
     pub(super) native_views: Drawing<PaintNativeView>,
     /// Where the surfaces are. Holding one would keep its pixels in use.
     pub(super) surfaces: Vec<Span>,
+    /// The live layers that tell themselves what changed, as their sprites lie in
+    /// the lists. These are not in the drawings.
+    pub(super) live: Vec<Live>,
+    last_live: Vec<Live>,
+    /// The version of what the drawings hold.
+    still: u64,
+}
+
+/// A live layer whose cells are known.
+pub(super) struct Live {
+    /// Its place among the live layers of the scene.
+    pub(super) index: usize,
+    pub(super) order: DrawOrder,
+    pub(super) kind: PrimitiveKind,
+    pub(super) range: Range<usize>,
+    id: u64,
+    area: Span,
+    /// Its last change.
+    change: u64,
 }
 
 impl SceneChanges {
@@ -54,7 +74,8 @@ impl SceneChanges {
         seed: u64,
         compares: bool,
     ) -> bool {
-        let known = compares && self.frame > 0 && self.target == target && self.seed == seed;
+        let is_sized = self.frame > 0 && self.target == target;
+        let known = compares && is_sized && self.seed == seed;
         self.start(target);
         self.seed = seed;
         if !known {
@@ -69,18 +90,50 @@ impl SceneChanges {
             frame: self.frame,
             is_full: !known,
         };
-        self.shadows.follow(&scene.shadows, known, &mut marks);
-        self.quads.follow(&scene.quads, known, &mut marks);
-        self.paths.follow(&scene.paths, known, &mut marks);
-        self.underlines.follow(&scene.underlines, known, &mut marks);
-        self.monochrome_sprites
-            .follow(&scene.monochrome_sprites, known, &mut marks);
-        self.subpixel_sprites
-            .follow(&scene.subpixel_sprites, known, &mut marks);
-        self.polychrome_sprites
-            .follow(&scene.polychrome_sprites, known, &mut marks);
-        self.native_views
-            .follow(&scene.native_views, known, &mut marks);
+        mem::swap(&mut self.live, &mut self.last_live);
+        let are_all_known = find_live(scene, marks.grid, &mut self.live);
+        let live = &self.live;
+        // Nothing else changed while only live layers did.
+        let places = |live: &Live| (live.id, live.order, live.kind);
+        let is_still = is_sized
+            && are_all_known
+            && self.still == scene.still_version
+            && scene.version != 0
+            && live
+                .iter()
+                .map(places)
+                .eq(self.last_live.iter().map(places));
+        if !is_still || known {
+            let how = if is_still {
+                How::Same
+            } else if known {
+                How::Known
+            } else {
+                How::Anew
+            };
+            self.shadows.follow(&scene.shadows, how, &mut marks);
+            self.quads.follow(&scene.quads, how, &mut marks);
+            self.paths.follow(&scene.paths, how, &mut marks);
+            self.underlines.follow(&scene.underlines, how, &mut marks);
+            self.monochrome_sprites
+                .follow(&scene.monochrome_sprites, live, how, &mut marks);
+            self.subpixel_sprites
+                .follow(&scene.subpixel_sprites, live, how, &mut marks);
+            self.polychrome_sprites
+                .follow(&scene.polychrome_sprites, how, &mut marks);
+            self.native_views
+                .follow(&scene.native_views, how, &mut marks);
+        }
+        self.still = if scene.version != 0 {
+            scene.still_version
+        } else {
+            0
+        };
+        if known {
+            for at in 0..live.len().max(self.last_live.len()) {
+                mark_live(scene, self.last_live.get(at), live.get(at), &mut marks);
+            }
+        }
         // The pixels of a surface can change in place.
         if known {
             self.surfaces.iter().for_each(|span| marks.mark(*span));
@@ -131,6 +184,14 @@ impl SceneChanges {
         self.changed_in[tile] <= frame
     }
 
+    /// Writes a one for each tile that changed after a frame, and a zero for the
+    /// others.
+    pub(super) fn mark_since(&self, frame: u64, marked: &mut Vec<u8>) {
+        marked.clear();
+        let changed = self.changed_in.iter();
+        marked.extend(changed.map(|changed_in| u8::from(*changed_in > frame)));
+    }
+
     /// Whether an earlier frame shows all of the current one.
     pub fn is_all_same(&self, frame: u64) -> bool {
         self.last_change <= frame
@@ -138,7 +199,7 @@ impl SceneChanges {
 }
 
 /// The tiles a primitive can change pixels of: some columns in some rows.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Span {
     pub(super) left: u16,
     pub(super) top: u16,
@@ -147,6 +208,11 @@ pub(super) struct Span {
 }
 
 impl Span {
+    /// How many tiles it has.
+    pub(super) fn tiles(self) -> usize {
+        usize::from(self.right - self.left) * usize::from(self.bottom - self.top)
+    }
+
     pub(super) fn is_empty(self) -> bool {
         self.left == self.right
     }
@@ -187,12 +253,56 @@ impl Span {
 }
 
 #[derive(Clone, Copy)]
-struct TileGrid {
+pub(super) struct TileGrid {
     columns: usize,
     rows: usize,
 }
 
 impl TileGrid {
+    /// For what knows no target.
+    pub(super) const UNLIMITED: Self = Self {
+        columns: u16::MAX as usize,
+        rows: u16::MAX as usize,
+    };
+
+    /// The tiles in which bounds have a pixel.
+    pub(super) fn area(self, bounds: Bounds<ScaledPixels>) -> Span {
+        let span = self.span(&Sides::of(&bounds));
+        let sides = Sides::of(&bounds);
+        let last = |at: f32| (at.ceil() as usize).div_ceil(CHANGE_TILE) as u16;
+        if span.is_empty() {
+            return span;
+        }
+        // Without the room for rounding, which ends at the next tile.
+        Span {
+            left: span.left.max((sides.left as usize / CHANGE_TILE) as u16),
+            top: span.top.max((sides.top as usize / CHANGE_TILE) as u16),
+            right: span.right.min(last(sides.right)),
+            bottom: span.bottom.min(last(sides.bottom)),
+        }
+    }
+
+    /// The tiles of an item that is clipped to other bounds with this area.
+    #[inline]
+    pub(super) fn span_within(
+        self,
+        bounds: Bounds<ScaledPixels>,
+        clip: &Bounds<ScaledPixels>,
+        area: Span,
+    ) -> Span {
+        let span = self.span(&Sides::of(&bounds).within(clip));
+        let span = Span {
+            left: span.left.max(area.left),
+            top: span.top.max(area.top),
+            right: span.right.min(area.right),
+            bottom: span.bottom.min(area.bottom),
+        };
+        if span.left >= span.right || span.top >= span.bottom {
+            return Span::default();
+        }
+        span
+    }
+
     #[inline]
     fn span(self, shown: &Sides) -> Span {
         // A pixel is drawn when its middle is inside, which leaves room for the
@@ -246,6 +356,109 @@ impl Marks<'_> {
     }
 }
 
+/// Finds the live layers that know their changes, as their sprites lie. Returns
+/// whether these are all, as one that reaches out of the target is ordinary.
+fn find_live(scene: &Scene, grid: TileGrid, live: &mut Vec<Live>) -> bool {
+    live.clear();
+    for (index, placed) in scene.live_layers.iter().enumerate() {
+        let Some((kind, range)) = placed.sprites.clone() else {
+            continue;
+        };
+        let cells = placed.layer.cells().borrow();
+        let area = cells.area();
+        if usize::from(area.right) <= grid.columns && usize::from(area.bottom) <= grid.rows {
+            live.push(Live {
+                index,
+                order: placed.order,
+                kind,
+                range,
+                id: placed.layer.id(),
+                area,
+                change: cells.change(),
+            });
+        }
+    }
+    live.sort_by_key(|live| (live.kind, live.range.start));
+    live.len() == scene.live_layers.len()
+}
+
+/// Marks where a live layer shows something else than the one that was drawn at
+/// the same place in the sequence.
+fn mark_live(scene: &Scene, old: Option<&Live>, new: Option<&Live>, marks: &mut Marks) {
+    let same = old.zip(new).filter(|(old, new)| {
+        (old.id, old.order, old.kind, old.area) == (new.id, new.order, new.kind, new.area)
+    });
+    let Some((old, new)) = same else {
+        for live in old.into_iter().chain(new) {
+            marks.mark(live.area);
+        }
+        return;
+    };
+    if old.change == new.change {
+        return;
+    }
+    let cells = scene.live_layers[new.index].layer.cells().borrow();
+    for (line, changed_in) in new.area.lines(marks.grid.columns).zip(cells.changed_in()) {
+        for (tile, change) in marks.changed_in[line].iter_mut().zip(changed_in) {
+            if *change > old.change {
+                *tile = marks.frame;
+            }
+        }
+    }
+}
+
+/// How to follow a list.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// Nothing of the last frame is of use, as all of it changes.
+    Anew,
+    Known,
+    /// It is the same.
+    Same,
+}
+
+/// What lies before, between and behind the sprites of `live` layers in a list.
+pub(super) fn pieces<'a, T>(
+    list: &'a [T],
+    live: &'a [Live],
+    kind: PrimitiveKind,
+) -> impl Iterator<Item = (&'a [T], Option<&'a Live>)> {
+    let live = live.iter().filter(move |live| live.kind == kind);
+    let mut start = 0;
+    live.map(Some).chain([None]).map(move |live| {
+        let (end, next) = live.map_or((list.len(), 0), |live| (live.range.start, live.range.end));
+        let piece = &list[start..end];
+        start = next;
+        (piece, live)
+    })
+}
+
+/// A list without the sprites of the live layers that know their changes.
+pub(super) struct Pieces<T>(pub(super) Vec<Drawing<T>>);
+
+impl<T> Default for Pieces<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Drawn + LayerSprite> Pieces<T> {
+    fn follow(&mut self, new: &[T], live: &[Live], how: How, marks: &mut Marks) {
+        let mut count = 0;
+        for (piece, _) in pieces(new, live, T::KIND) {
+            if count == self.0.len() {
+                self.0.push(Drawing::default());
+            }
+            self.0[count].follow(piece, how, marks);
+            count += 1;
+        }
+        for drawing in &mut self.0[count..] {
+            drawing.follow(&[], how, marks);
+        }
+        self.0.truncate(count);
+    }
+}
+
 /// What the last frame drew of one kind, and where.
 pub(super) struct Drawing<T> {
     items: Vec<T>,
@@ -269,10 +482,9 @@ impl<T: Drawn> Drawing<T> {
         &self.spans
     }
 
-    /// Marks what differs from the last frame, and keeps the new one. Nothing
-    /// of the last one is `known` to be of use when all of it changes.
-    fn follow(&mut self, new: &[T], known: bool, marks: &mut Marks) {
-        if !known {
+    /// Marks what differs from the last frame, and keeps the new one.
+    fn follow(&mut self, new: &[T], how: How, marks: &mut Marks) {
+        if how == How::Anew {
             self.items.clear();
             self.items.extend_from_slice(new);
             // Found when the next frame needs them.
@@ -281,7 +493,11 @@ impl<T: Drawn> Drawing<T> {
         }
         if self.spans.len() != self.items.len() {
             let spans = self.items.iter().map(|item| marks.grid.span(&item.shown()));
+            self.spans.clear();
             self.spans.extend(spans);
+        }
+        if how == How::Same {
+            return;
         }
         let old = &mut self.items;
         let start = same_start(old, new);
@@ -423,7 +639,7 @@ fn step_in_grid(old: &Bounds<ScaledPixels>, new: &Bounds<ScaledPixels>) -> (usiz
 
 /// The edges of an area, in device pixels.
 #[derive(Clone, Copy)]
-pub(super) struct Sides {
+pub(crate) struct Sides {
     pub(super) left: f32,
     pub(super) top: f32,
     pub(super) right: f32,
@@ -470,7 +686,7 @@ impl Sides {
 }
 
 /// A primitive as one of its renderers draws it.
-pub(super) trait Drawn: Clone {
+pub(crate) trait Drawn: Clone {
     fn order(&self) -> u32;
     /// Where it can change pixels.
     fn shown(&self) -> Sides;

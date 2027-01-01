@@ -1,11 +1,14 @@
 use super::*;
 use gpui::{
-    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, MonochromeSprite, NativeViewId,
-    PaintNativeView, PathBuilder, Pixels, PlatformAtlas as _, Point, PolychromeSprite, Primitive,
-    Radians, RenderImageParams, RenderSvgParams, Shadow, TransformationMatrix, Underline, hsla,
-    linear_color_stop, linear_gradient, pattern_slash, px,
+    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, LiveLayer, MonochromeSprite,
+    NativeViewId, PaintNativeView, PathBuilder, Pixels, PlatformAtlas as _, Point,
+    PolychromeSprite, Primitive, Radians, RenderImageParams, RenderSvgParams, Shadow,
+    TransformationMatrix, Underline, hsla, linear_color_stop, linear_gradient, pattern_slash, px,
 };
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
     Bounds {
@@ -128,6 +131,23 @@ fn tile(renderer: &MetalRenderer, index: usize, filling: u64, colored: bool) -> 
         .unwrap()
 }
 
+/// Starts another texture, into which the next glyphs go.
+fn fill_texture(renderer: &MetalRenderer) {
+    let fill = |index: usize| {
+        let dims = target(200, 200);
+        let key = AtlasKey::Svg(RenderSvgParams {
+            path: format!("filling {index}").into(),
+            size: dims,
+        });
+        let tile = renderer.sprite_atlas.get_or_insert_with(key, &mut || {
+            Ok(Some((dims, Cow::Owned(vec![0; 200 * 200]))))
+        });
+        tile.unwrap().unwrap().texture_id
+    };
+    let first = fill(0);
+    assert!((1..40).any(|index| fill(index) != first));
+}
+
 fn buffer() -> CFRetained<CVPixelBuffer> {
     let attributes = CFDictionary::from_slices(
         &[unsafe { kCVPixelBufferIOSurfacePropertiesKey }],
@@ -165,10 +185,10 @@ fn repaint(buffer: &CVPixelBuffer, level: u8) {
     }
 }
 
-/// The mark that the sprites of a live layer have.
+/// A mark as the sprites of a live layer have, which is none of the scene's.
 fn live_mark() -> gpui::SpriteAnimationId {
     // SAFETY: It is an integer.
-    unsafe { mem::transmute(1u32 << 31) }
+    unsafe { mem::transmute(1u32 << 31 | 99) }
 }
 
 /// Something random of any kind a scene can hold on this platform.
@@ -350,6 +370,77 @@ fn primitive(
     }
 }
 
+const IN_ONE_TEXTURE: usize = 8;
+
+/// A moving picture of one glyph in each cell, which reach into the next ones.
+struct Picture {
+    bounds: Bounds<ScaledPixels>,
+    at: usize,
+    /// How many of the glyphs it shows. Few of them are all in one texture.
+    glyphs: usize,
+    cells: BTreeMap<u32, MonochromeSprite>,
+    layer: Option<LiveLayer>,
+}
+
+impl Picture {
+    fn new(dice: &mut Dice, width: f32, height: f32, count: usize) -> Self {
+        let side = |dice: &mut Dice, most: f32| {
+            let start = dice.between(-20., most * 0.6);
+            (start.round(), dice.between(20., most).round())
+        };
+        let ((left, wide), (top, high)) = (side(dice, width), side(dice, height));
+        let window = area(0., 0., width, height);
+        Self {
+            bounds: area(left, top, wide, high).intersect(&window),
+            at: dice.below(count + 1),
+            glyphs: if dice.one_in(4) { 12 } else { IN_ONE_TEXTURE },
+            cells: BTreeMap::new(),
+            layer: None,
+        }
+    }
+
+    /// Changes some of its cells, and returns these.
+    fn step(
+        &mut self,
+        dice: &mut Dice,
+        tiles: &[[AtlasTile; 2]],
+    ) -> Vec<(u32, Option<MonochromeSprite>)> {
+        let changed: BTreeSet<_> = (0..dice.below(60))
+            .map(|_| dice.below(400) as u32)
+            .collect();
+        let changes = changed.into_iter().map(|cell| {
+            let place = Point::new((cell % 20) as f32 * 19., (cell / 20) as f32 * 17.);
+            let tile = tiles[dice.below(self.glyphs)][0];
+            let sprite = (!dice.one_in(3)).then(|| MonochromeSprite {
+                order: 0,
+                animation: Default::default(),
+                tile,
+                bounds: Bounds {
+                    origin: self.bounds.origin + place.map(ScaledPixels),
+                    size: tile.bounds.size.map(Into::into),
+                },
+                content_mask: ContentMask {
+                    bounds: self.bounds,
+                },
+                color: dice.color(),
+                transformation: TransformationMatrix::unit(),
+            });
+            (
+                cell,
+                sprite.filter(|sprite| !sprite.bounds.intersect(&self.bounds).is_empty()),
+            )
+        });
+        let changes: Vec<_> = changes.collect();
+        for (cell, sprite) in &changes {
+            match sprite {
+                Some(sprite) => self.cells.insert(*cell, *sprite),
+                None => self.cells.remove(cell),
+            };
+        }
+        changes
+    }
+}
+
 /// Every kept frame has the pixels of the same frame drawn whole, however the
 /// scene, the size, the scale and the atlas change from one to the next.
 #[test]
@@ -372,6 +463,9 @@ fn kept_frames_match_whole_ones() {
         let mut filling = 0;
         let mut tiles: Vec<_> = (0..12)
             .map(|index| {
+                if index == IN_ONE_TEXTURE {
+                    fill_texture(&renderer);
+                }
                 [
                     tile(&renderer, index, 0, false),
                     tile(&renderer, index, 0, true),
@@ -381,6 +475,14 @@ fn kept_frames_match_whole_ones() {
         let (mut width, mut height, mut scale) = (600, 420, 2.);
         let mut painted: Vec<Primitive> = Vec::new();
         let backdrop = hsla(0.6, 0.2, 0.2, if opaque { 1. } else { 0.8 });
+        let mut pictures: Vec<Picture> = Vec::new();
+        assert_ne!(tiles[0][0].texture_id, tiles[11][0].texture_id);
+        assert_eq!(
+            tiles[0][0].texture_id,
+            tiles[IN_ONE_TEXTURE - 1][0].texture_id
+        );
+        let (mut last, mut spare) = (Scene::default(), Scene::default());
+        let mut has_backdrop = true;
         for step in 0..steps {
             let (right, bottom, factor) = (width as f32, height as f32, scale);
             let add = |dice: &mut Dice, painted: &mut Vec<Primitive>, tiles: &[[AtlasTile; 2]]| {
@@ -391,7 +493,15 @@ fn kept_frames_match_whole_ones() {
             if step == 0 {
                 (0..40).for_each(|_| add(&mut dice, &mut painted, &tiles));
             }
-            for _ in 0..1 + dice.below(2) {
+            if dice.one_in(40) || pictures.is_empty() && dice.one_in(8) {
+                let count = painted.len();
+                pictures = (0..dice.below(3))
+                    .map(|_| Picture::new(&mut dice, right, bottom, count))
+                    .collect();
+            }
+            // Often only the pictures move, at times more than once in a frame.
+            let only_moves = step > 0 && !pictures.is_empty() && dice.one_in(3);
+            for _ in 0..if only_moves { 0 } else { 1 + dice.below(2) } {
                 match dice.below(26) {
                     0..8 => add(&mut dice, &mut painted, &tiles),
                     8..16 if !painted.is_empty() => {
@@ -407,6 +517,7 @@ fn kept_frames_match_whole_ones() {
                         filling += 1;
                         let index = dice.below(tiles.len());
                         let old = tiles[index];
+                        pictures.clear();
                         renderer.sprite_atlas.remove_where(&mut |key| match key {
                             AtlasKey::Svg(svg) => svg.path.as_ref() == index.to_string(),
                             AtlasKey::Image(image) => image.image_id == ImageId(index),
@@ -433,6 +544,9 @@ fn kept_frames_match_whole_ones() {
                     }
                     21 if dice.one_in(4) => {
                         (width, height) = (300 + dice.below(400), 200 + dice.below(300));
+                        if dice.one_in(2) {
+                            pictures.clear();
+                        }
                     }
                     22 if dice.one_in(4) => {
                         scale = if scale == 2. { 1. } else { 2. };
@@ -468,30 +582,67 @@ fn kept_frames_match_whole_ones() {
                 }
             }
             let _alone = COMPOSITOR.lock();
-            let mut scene = Scene::default();
-            if !dice.one_in(20) {
-                scene.insert_primitive(Quad {
-                    bounds: area(0., 0., width as f32, height as f32),
-                    content_mask: ContentMask {
+            let mut moves = Vec::new();
+            for picture in &mut pictures {
+                let mut is_new = picture.layer.is_none();
+                for _ in 0..[1, 1, 1, 2, 0][dice.below(5)] {
+                    let changes = picture.step(&mut dice, &tiles);
+                    if let Some(layer) = picture.layer.as_ref().filter(|_| !is_new) {
+                        is_new = !last.change_cells(layer, &mut spare, changes);
+                    }
+                }
+                moves.push(is_new || dice.one_in(10));
+            }
+            if !only_moves {
+                has_backdrop = !dice.one_in(20);
+            }
+            // As the app shows it, or with everything painted afresh.
+            let mut paint = |afresh: bool| {
+                let mut scene = Scene::default();
+                if has_backdrop {
+                    scene.insert_primitive(Quad {
                         bounds: area(0., 0., width as f32, height as f32),
-                    },
-                    background: backdrop.into(),
-                    ..Default::default()
-                });
-            }
-            for (index, primitive) in painted.iter().enumerate() {
-                // Some are painted as one layer, which draws them by kind.
-                if index % 16 == 4 {
-                    scene.push_layer();
+                        content_mask: ContentMask {
+                            bounds: area(0., 0., width as f32, height as f32),
+                        },
+                        background: backdrop.into(),
+                        ..Default::default()
+                    });
                 }
-                scene.insert_primitive(primitive.clone());
-                if index % 16 == 9
-                    || (index % 16 > 3 && index % 16 < 9 && index + 1 == painted.len())
-                {
-                    scene.pop_layer();
+                for index in 0..=painted.len() {
+                    for (picture, paints) in pictures.iter_mut().zip(&moves) {
+                        if picture.at.min(painted.len() / 16 * 16) / 16 * 16 != index {
+                            continue;
+                        }
+                        let cells = picture.cells.iter().map(|(cell, sprite)| (*cell, *sprite));
+                        match &picture.layer {
+                            Some(layer) if !afresh && !paints => scene.replay_cells(layer, &last),
+                            _ if afresh => drop(scene.paint_cells(picture.bounds, cells)),
+                            _ => picture.layer = Some(scene.paint_cells(picture.bounds, cells)),
+                        }
+                    }
+                    let Some(primitive) = painted.get(index) else {
+                        break;
+                    };
+                    // Some are painted as one layer, which draws them by kind.
+                    if index % 16 == 4 {
+                        scene.push_layer();
+                    }
+                    scene.insert_primitive(primitive.clone());
+                    if index % 16 == 9
+                        || (index % 16 > 3 && index % 16 < 9 && index + 1 == painted.len())
+                    {
+                        scene.pop_layer();
+                    }
                 }
+                scene.finish();
+                scene
+            };
+            let afresh = paint(true);
+            if !only_moves || moves.contains(&true) {
+                last = paint(false);
             }
-            scene.finish();
+            let scene = &last;
 
             // Long enough for the frame before the last to come back first.
             if dice.one_in(6) {
@@ -503,7 +654,7 @@ fn kept_frames_match_whole_ones() {
                 renderer.kept.as_mut().unwrap().pace = Pace::default();
             }
             let drawn = objc2::rc::autoreleasepool(|_| {
-                let drawn = renderer.render_kept(&scene, size, 1.).unwrap();
+                let drawn = renderer.render_kept(scene, size, 1.).unwrap();
                 drawn.map(|(index, command_buffer)| {
                     command_buffer.commit();
                     command_buffer.waitUntilCompleted();
@@ -511,7 +662,7 @@ fn kept_frames_match_whole_ones() {
                     index
                 })
             });
-            let whole = renderer.render_scene_to_image(&scene, size).unwrap();
+            let whole = renderer.render_scene_to_image(&afresh, size).unwrap();
             let kept = renderer.kept.as_mut().unwrap();
             frames += 1;
             match drawn {

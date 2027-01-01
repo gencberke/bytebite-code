@@ -1,9 +1,9 @@
 //! CPU port of the two-pass scene shader in `apps/desktop/src/components/brand/scene-renderer.ts`.
 //!
 //! Resolve each row front to back, sampling the background only where it can show. The result
-//! is the same `(glyph, ink, figure)` picture the WebGL scene texture holds, listed without its
-//! empty cells: most of a scene is empty, and nothing after this needs to look at it.
+//! is the same `(glyph, ink, figure)` picture the WebGL scene texture holds, kept in [`Cells`].
 
+use super::cells::Cells;
 use super::definition::{Field, SceneDefinition};
 use super::fields::Ground;
 use super::figures::Figures;
@@ -270,9 +270,8 @@ pub(super) fn render_cells(
     time: f64,
     metrics: &CellMetrics,
     quiet: Option<&SceneQuiet>,
-    marks: &mut Vec<Mark>,
+    cells: &mut Cells,
 ) {
-    marks.clear();
     let figures = Figures::place(definition, sheet, time, metrics);
     let time = time as f32;
     let grid = Grid::for_frame(grid, *metrics, quiet.copied(), definition.field);
@@ -297,38 +296,7 @@ pub(super) fn render_cells(
             grid.ground
                 .draw(row, range, time, &mut grid.glyphs, &mut grid.inks);
         }
-        list_row(row, &grid.glyphs, &grid.inks, marks);
-    }
-}
-
-/// Appends the visible cells of a row, stepping over empty ones eight at a time.
-fn list_row(row: usize, glyphs: &[u8], inks: &[f32], marks: &mut Vec<Mark>) {
-    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
-    let mut list = |col: usize, glyph: u8| {
-        if inks[col] > 0.0 {
-            marks.push(Mark {
-                col: col as u16,
-                row: row as u16,
-                glyph: glyph & !COVERED,
-                ink: inks[col],
-                tone: if glyph & COVERED == 0 { 0.0 } else { 1.0 },
-            });
-        }
-    };
-    let (eights, rest) = glyphs.as_chunks::<8>();
-    for (at, eight) in eights.iter().enumerate() {
-        // The top bit of each byte that holds a glyph besides `COVERED`.
-        let mut drawn = ((u64::from_le_bytes(*eight) & LOW) + LOW) & !LOW;
-        while drawn != 0 {
-            let byte = drawn.trailing_zeros() as usize / 8;
-            list(at * 8 + byte, eight[byte]);
-            drawn &= drawn - 1;
-        }
-    }
-    for (at, &glyph) in rest.iter().enumerate() {
-        if glyph & !COVERED != 0 {
-            list(eights.len() * 8 + at, glyph);
-        }
+        cells.put_row(row, &grid.glyphs, &grid.inks);
     }
 }
 
@@ -367,4 +335,258 @@ fn quiet_factor(zone: &SceneQuiet, px: f32, py: f32) -> f32 {
         1.0,
         smoothstep(0.9, 1.35, distance.sqrt().sqrt()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::definition::{SceneId, scene_definition};
+    use super::super::shapes::{draw_shapes, shapes_for};
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn reference(
+        grid: &mut Option<Grid>,
+        definition: &SceneDefinition,
+        sheet: &ShapeSheet,
+        time: f64,
+        metrics: &CellMetrics,
+        quiet: Option<&SceneQuiet>,
+        cells: &mut Cells,
+    ) {
+        cells.resize(metrics.cols, metrics.rows);
+        let figures = Figures::place_on_sheet(definition, sheet, time, metrics);
+        let time = time as f32;
+        let grid = Grid::for_frame(grid, *metrics, quiet.copied(), definition.field);
+        grid.ground.begin(time);
+        let cols = metrics.cols;
+        let (glyphs, inks) = (&mut grid.glyphs, &mut grid.inks);
+        for row in 0..metrics.rows {
+            glyphs.fill(0);
+            let bare = match &grid.mask {
+                Some(mask) => {
+                    inks.copy_from_slice(&mask.shares[row * cols..(row + 1) * cols]);
+                    mask.bare[row].clone()
+                }
+                None => {
+                    inks.fill(1.0);
+                    cols..cols
+                }
+            };
+            let py = (row as f32 + 0.5) / metrics.rows as f32;
+            figures.draw_reference(py, grid.ground.xs(), glyphs, inks);
+            for range in [0..bare.start, bare.end..cols] {
+                grid.ground.draw_reference(row, range, time, glyphs, inks);
+            }
+            cells.put_row(row, glyphs, inks);
+        }
+    }
+
+    const LARGE: CellMetrics = CellMetrics {
+        cols: 285,
+        rows: 113,
+        cell_w: 4.5,
+        cell_h: 7.5,
+    };
+
+    #[test]
+    fn moving_frames_match_the_original_rows() {
+        let (mut old, mut new) = (None, None);
+        let (mut expected, mut actual) = (Cells::default(), Cells::default());
+        let mut before = Vec::new();
+        let mut compare = |def: &SceneDefinition,
+                           sheet: &ShapeSheet,
+                           time,
+                           metrics: CellMetrics,
+                           quiet: Option<SceneQuiet>| {
+            reference(
+                &mut old,
+                def,
+                sheet,
+                time,
+                &metrics,
+                quiet.as_ref(),
+                &mut expected,
+            );
+            actual.resize(metrics.cols, metrics.rows);
+            before.clear();
+            before.extend(actual.drawn());
+            render_cells(
+                &mut new,
+                def,
+                sheet,
+                time,
+                &metrics,
+                quiet.as_ref(),
+                &mut actual,
+            );
+            let place = |mark: &Mark| (mark.row, mark.col);
+            let bits = |m: &Mark| (place(m), m.glyph, m.ink.to_bits(), m.tone.to_bits());
+            let drawn: Vec<_> = actual.drawn().collect();
+            assert!(
+                drawn
+                    .iter()
+                    .map(bits)
+                    .eq(expected.drawn().map(|m| bits(&m))),
+                "{:?} at {time} {metrics:?}",
+                def.field
+            );
+            // The changes turn the last frame into this one, and are only what differs.
+            let mut shown: BTreeMap<_, _> = before.iter().map(|m| (place(m), bits(m))).collect();
+            for mark in actual.changed() {
+                let (old, new) = if mark.ink > 0. {
+                    (shown.insert(place(&mark), bits(&mark)), Some(bits(&mark)))
+                } else {
+                    (shown.remove(&place(&mark)), None)
+                };
+                assert_ne!(old, new);
+            }
+            assert!(shown.into_values().eq(drawn.iter().map(bits)));
+            actual.painted();
+        };
+        for id in SceneId::ALL {
+            let def = scene_definition(id);
+            let sheet = shapes_for(id);
+            let mut custom = def.clone();
+            custom.cast.reverse();
+            let mut front = custom.cast[0].clone();
+            front.ink = 0.1;
+            front.soft = !front.soft;
+            custom.cast.push(front);
+            custom.shapes.rotate_left(1);
+            let custom_sheet = draw_shapes(&custom.shapes);
+            let mut time = start_time(def, None);
+            for step in 0..2048 {
+                let metrics = match step % 512 {
+                    0..=2 => LARGE,
+                    3 => CellMetrics {
+                        cols: 1,
+                        rows: 1,
+                        ..LARGE
+                    },
+                    4 => CellMetrics {
+                        cols: 401,
+                        rows: 150,
+                        ..LARGE
+                    },
+                    5 => CellMetrics {
+                        cols: 317,
+                        rows: 5,
+                        ..LARGE
+                    },
+                    6..=127 => CellMetrics {
+                        cols: 64,
+                        rows: 24,
+                        ..LARGE
+                    },
+                    _ => CellMetrics {
+                        cols: 47,
+                        rows: 19,
+                        cell_w: 3.5,
+                        ..LARGE
+                    },
+                };
+                let zone = SceneQuiet {
+                    x: metrics.aspect() * 0.45,
+                    y: 0.52,
+                    width: 0.35,
+                    height: 0.24,
+                    kept: [0., 0.3, 0.6][step / 32 % 3],
+                };
+                let quiet = (step / 16 % 4 != 0).then_some(zone);
+                time = match step % 256 {
+                    40 => 9.0 - 0.0625, // across the first drop's reset
+                    90 => time + 3.731,
+                    91 => time,
+                    120 => -43.125,
+                    150 => 2_288.,
+                    155 => 2_689.,
+                    165 => 604_800.,
+                    167 => 2_600_000.,
+                    169 => start_time(def, Some(step / 256)),
+                    _ => time + [0.0625, 0.125, 0.21875][step / 256 % 3],
+                };
+                if step % 41 == 0 {
+                    compare(&custom, &custom_sheet, time, metrics, quiet);
+                } else {
+                    compare(def, sheet, time, metrics, quiet);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn instructions() -> u64 {
+        // SAFETY: the output buffer matches the requested version and lives through the call.
+        let mut usage = unsafe { std::mem::zeroed::<libc::rusage_info_v4>() };
+        let status = unsafe {
+            libc::proc_pid_rusage(
+                std::process::id() as i32,
+                libc::RUSAGE_INFO_V4,
+                std::ptr::from_mut(&mut usage).cast(),
+            )
+        };
+        assert_eq!(status, 0);
+        usage.ri_instructions
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "process-wide counters, run alone in release mode"]
+    fn instructions_per_frame() {
+        let quiet = scene_quiet(
+            Some(default_quiet_rect(1280., 850.)),
+            1280.,
+            850.,
+            &LARGE,
+            0.3,
+        );
+        let count = |start: f64, draw: &mut dyn FnMut(f64)| {
+            draw(start);
+            let before = instructions();
+            for i in 1..=256 {
+                draw(start + i as f64 / 16.);
+            }
+            (instructions() - before) / 256
+        };
+        for id in SceneId::ALL {
+            let definition = scene_definition(id);
+            let sheet = shapes_for(id);
+            let start = start_time(definition, None);
+            let [old, full] = [reference, render_cells].map(|render| {
+                let mut grid = None;
+                let mut cells = Cells::default();
+                cells.resize(LARGE.cols, LARGE.rows);
+                count(start, &mut |t| {
+                    render(
+                        &mut grid,
+                        definition,
+                        sheet,
+                        t,
+                        &LARGE,
+                        quiet.as_ref(),
+                        &mut cells,
+                    );
+                    cells.painted();
+                    std::hint::black_box(&cells);
+                })
+            });
+            println!("{id:?}: {old} -> {full} instructions/frame");
+        }
+
+        // Worm Road has a separate canvas and never goes through Grid.
+        use super::super::worm_road;
+        let road = || {
+            let mut land = None;
+            let mut marks = Vec::new();
+            count(worm_road::MOMENTS[0], &mut |t| {
+                worm_road::render(&mut land, t, &LARGE, quiet.as_ref(), &mut marks);
+                std::hint::black_box(&marks);
+            })
+        };
+        println!(
+            "Worm Road (unchanged): {} -> {} instructions/frame",
+            road(),
+            road()
+        );
+    }
 }

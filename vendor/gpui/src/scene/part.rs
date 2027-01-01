@@ -1,8 +1,11 @@
 use super::{
     PrimitiveBatch, PrimitiveKind, Quad, Scene, backdrop,
-    changes::{CHANGE_TILE, Drawn, SceneChanges, Sides, Span},
+    changes::{CHANGE_TILE, Drawn, Live, Pieces, SceneChanges, Sides, Span, pieces},
+    live_cells::LiveGlyph,
+    live_layer::LayerSprite,
 };
 use crate::{Bounds, Rgba, ScaledPixels, Size, point};
+use std::ops::Range;
 
 /// Some tiles of a frame, as few rectangles, and what has to be drawn to get
 /// exactly their pixels: each rectangle cleared to its color, then the scene.
@@ -24,6 +27,13 @@ pub struct ScenePart {
     /// How many of these are in rectangles: a tile, the one to its right and the
     /// two below them.
     around: Vec<u8>,
+    /// One for each marked tile.
+    marked: Vec<u8>,
+    /// The marked tiles that lie next to each other in a row, and how many of
+    /// these runs there are before each row.
+    runs: Vec<Range<usize>>,
+    runs_before: Vec<usize>,
+    /// What is known of marked tiles.
     tiles: Vec<Tile>,
     sides: Vec<Sides>,
     /// The lowest place of a live layer's sprites, in any tile.
@@ -77,32 +87,27 @@ impl PrimitiveBatch {
 }
 
 impl ScenePart {
-    /// Takes what `scene`, which `changes` followed last, shows in the `marked`
-    /// tiles, row by row, of a target that is cleared to `color` at first.
-    pub fn cut(
-        &mut self,
-        scene: &Scene,
-        changes: &SceneChanges,
-        marked: impl ExactSizeIterator<Item = bool>,
-        color: [u8; 4],
-    ) {
+    /// Takes what `scene`, which `changes` followed last, shows in the tiles that
+    /// changed after frame `since`, of a target that is cleared to `color` at first.
+    pub fn cut(&mut self, scene: &Scene, changes: &SceneChanges, since: u64, color: [u8; 4]) {
         let target = changes.target();
         let target = target.map(|side| i32::from(side).max(0) as usize);
         self.columns = changes.columns();
         self.rows = changes.tiles() / self.columns.max(1);
-        assert_eq!(marked.len(), changes.tiles());
+        changes.mark_since(since, &mut self.marked);
         self.area_of.clear();
-        self.area_of
-            .extend(marked.map(|marked| if marked { 0 } else { CLEAN }));
-        self.tiles.clear();
-        self.tiles.resize(
-            self.area_of.len(),
-            Tile {
-                color,
-                first_quad: u32::MAX,
-                first_other: u64::MAX,
-            },
-        );
+        self.area_of.resize(self.marked.len(), CLEAN);
+        let tile = Tile {
+            color,
+            first_quad: u32::MAX,
+            first_other: u64::MAX,
+        };
+        self.tiles.resize(self.area_of.len(), tile);
+        self.find_runs();
+        for run in &self.runs {
+            self.tiles[run.clone()].fill(tile);
+        }
+        self.look_around();
         self.first_live = u64::MAX;
 
         // Where nothing but plain quads lie at the bottom, their color is known.
@@ -114,16 +119,8 @@ impl ScenePart {
             it.underlines.spans(),
             PrimitiveKind::Underline,
         );
-        self.note(
-            &scene.monochrome_sprites,
-            it.monochrome_sprites.spans(),
-            PrimitiveKind::MonochromeSprite,
-        );
-        self.note(
-            &scene.subpixel_sprites,
-            it.subpixel_sprites.spans(),
-            PrimitiveKind::SubpixelSprite,
-        );
+        self.note_pieces(&scene.monochrome_sprites, &it.monochrome_sprites, &it.live);
+        self.note_pieces(&scene.subpixel_sprites, &it.subpixel_sprites, &it.live);
         self.note(
             &scene.polychrome_sprites,
             it.polychrome_sprites.spans(),
@@ -137,7 +134,6 @@ impl ScenePart {
         );
         self.fold_quads(&scene.quads, it.quads.spans(), target);
         self.join(target);
-        self.look_around();
 
         let mut out = std::mem::take(&mut self.scene);
         out.clear();
@@ -153,15 +149,21 @@ impl ScenePart {
             it.underlines.spans(),
             &mut out.underlines,
         );
-        self.clip_all(
+        let sprites = &mut out.monochrome_sprites;
+        self.clip_pieces(
+            scene,
             &scene.monochrome_sprites,
-            it.monochrome_sprites.spans(),
-            &mut out.monochrome_sprites,
+            &it.monochrome_sprites,
+            &it.live,
+            sprites,
         );
-        self.clip_all(
+        let sprites = &mut out.subpixel_sprites;
+        self.clip_pieces(
+            scene,
             &scene.subpixel_sprites,
-            it.subpixel_sprites.spans(),
-            &mut out.subpixel_sprites,
+            &it.subpixel_sprites,
+            &it.live,
+            sprites,
         );
         self.clip_all(
             &scene.native_views,
@@ -178,6 +180,48 @@ impl ScenePart {
         self.scene = out;
     }
 
+    fn find_runs(&mut self) {
+        self.runs.clear();
+        self.runs_before.clear();
+        let rows = self.marked.chunks_exact(self.columns.max(1));
+        for (row, tiles) in rows.enumerate() {
+            self.runs_before.push(self.runs.len());
+            let mut at = 0;
+            while at < tiles.len() {
+                const NONE: [u8; 16] = [0; 16];
+                if tiles[at] == 0 {
+                    at += if tiles[at..].starts_with(&NONE) {
+                        16
+                    } else {
+                        1
+                    };
+                    continue;
+                }
+                let length = tiles[at..].iter().take_while(|marked| **marked != 0);
+                let end = at + length.count();
+                self.runs
+                    .push(row * self.columns + at..row * self.columns + end);
+                at = end;
+            }
+        }
+        self.runs_before.push(self.runs.len());
+    }
+
+    /// The marked tiles of a span.
+    fn marked_in(&self, span: Span) -> impl Iterator<Item = Range<usize>> {
+        let (top, bottom) = (usize::from(span.top), usize::from(span.bottom));
+        // A span without tiles can lie anywhere.
+        let rows = if span.is_empty() { 0..0 } else { top..bottom };
+        rows.flat_map(move |row| {
+            let left = row * self.columns + usize::from(span.left);
+            let right = row * self.columns + usize::from(span.right);
+            self.runs[self.runs_before[row]..self.runs_before[row + 1]]
+                .iter()
+                .map(move |run| run.start.max(left)..run.end.min(right))
+                .filter(|run| !run.is_empty())
+        })
+    }
+
     /// Remembers where a list lies lowest in each tile.
     fn note<T: Drawn>(&mut self, list: &[T], spans: &[Span], kind: PrimitiveKind) {
         for (item, span) in list.iter().zip(spans) {
@@ -188,21 +232,41 @@ impl ScenePart {
                 continue;
             }
             if let Some(corners) = span.corners(self.columns) {
+                if self.around[corners[0]] == 0 {
+                    continue;
+                }
                 for tile in corners {
                     let tile = &mut self.tiles[tile];
                     tile.first_other = tile.first_other.min(place);
                 }
                 continue;
             }
-            for line in span.lines(self.columns) {
-                for tile in &mut self.tiles[line] {
+            let mut tiles = std::mem::take(&mut self.tiles);
+            for run in self.marked_in(*span) {
+                for tile in &mut tiles[run] {
                     tile.first_other = tile.first_other.min(place);
                 }
+            }
+            self.tiles = tiles;
+        }
+    }
+
+    fn note_pieces<T: Drawn + LayerSprite>(
+        &mut self,
+        list: &[T],
+        drawn: &Pieces<T>,
+        live: &[Live],
+    ) {
+        for ((piece, live), drawing) in pieces(list, live, T::KIND).zip(&drawn.0) {
+            self.note(piece, drawing.spans(), T::KIND);
+            if let Some(live) = live {
+                self.first_live = self.first_live.min(place(live.order, live.kind));
             }
         }
     }
 
     fn fold_quads(&mut self, quads: &[Quad], spans: &[Span], target: Size<usize>) {
+        let mut tiles = std::mem::take(&mut self.tiles);
         for (index, (quad, span)) in quads.iter().zip(spans).enumerate() {
             let shown = quad.shown();
             let plain = backdrop::plain(quad);
@@ -211,13 +275,11 @@ impl ScenePart {
                 let start = tile * CHANGE_TILE;
                 from <= start as f32 && to >= (start + CHANGE_TILE).min(end) as f32
             };
-            for row in usize::from(span.top)..usize::from(span.bottom) {
+            for run in self.marked_in(*span) {
+                let (row, column) = (run.start / self.columns, run.start % self.columns);
                 let covers_row = within(shown.top, shown.bottom, row, target.height);
-                let columns = usize::from(span.left)..usize::from(span.right);
-                let line = row * self.columns + columns.start..row * self.columns + columns.end;
-                let tiles = self.area_of[line.clone()].iter().zip(&mut self.tiles[line]);
-                for (column, (area, tile)) in columns.zip(tiles) {
-                    if *area == CLEAN || tile.first_quad != u32::MAX {
+                for (column, tile) in (column..).zip(&mut tiles[run]) {
+                    if tile.first_quad != u32::MAX {
                         continue;
                     }
                     let first = tile.first_other.min(self.first_live);
@@ -235,6 +297,7 @@ impl ScenePart {
                 }
             }
         }
+        self.tiles = tiles;
     }
 
     /// Joins tiles that start alike into rectangles.
@@ -245,13 +308,18 @@ impl ScenePart {
         let side = |tiles: usize, most: usize| (tiles * CHANGE_TILE).min(most) as u32;
         let start = |tile: &Tile| (tile.color, tile.first_quad);
         for row in 0..self.rows {
-            let mut at = row * columns;
-            let end = at + columns;
-            while let Some(first) = self.area_of[at..end].iter().position(|area| *area != CLEAN) {
-                at += first;
+            let runs = self.runs_before[row]..self.runs_before[row + 1];
+            let (mut runs, mut at, mut end) = (self.runs[runs].iter(), 0, 0);
+            loop {
+                if at == end {
+                    let Some(run) = runs.next() else {
+                        break;
+                    };
+                    (at, end) = (run.start, run.end);
+                }
                 let first = start(&self.tiles[at]);
                 let length = (at..end)
-                    .position(|at| self.area_of[at] == CLEAN || start(&self.tiles[at]) != first)
+                    .position(|at| start(&self.tiles[at]) != first)
                     .unwrap_or(end - at);
                 let column = at - row * columns;
                 let sides = [
@@ -293,13 +361,13 @@ impl ScenePart {
 
     fn look_around(&mut self) {
         self.around.clear();
-        let is_drawn = self.area_of.iter().map(|area| u8::from(*area != CLEAN));
-        self.around.extend(is_drawn);
+        self.around.extend_from_slice(&self.marked);
         // Past the last column comes the first of the next row, which only makes
-        // for a second look. Each reads what the ones before it left alone.
-        for next in [1, self.columns] {
-            for tile in 0..self.around.len().saturating_sub(next) {
-                self.around[tile] += self.around[tile + next];
+        // for a second look.
+        for next in [1, self.columns, self.columns + 1] {
+            let others = self.marked.get(next..).unwrap_or_default();
+            for (around, other) in self.around.iter_mut().zip(others) {
+                *around += other;
             }
         }
     }
@@ -370,6 +438,55 @@ impl ScenePart {
                 }
             }
             self.clip(item, *span, out, |_| true);
+        }
+    }
+
+    /// The same for glyphs that each have at most two tiles in each direction.
+    fn clip_small<T: Drawn>(&self, list: &[T], glyphs: &[LiveGlyph], out: &mut Vec<T>) {
+        let (around, columns) = (&self.around[..], self.columns);
+        let marked = |glyph: &LiveGlyph| around[glyph.span.first(columns)];
+        let mut at = 0;
+        while let Some(first) = glyphs.get(at) {
+            // Neighbors mostly share their tiles.
+            let count = marked(first);
+            let alike = glyphs[at..]
+                .iter()
+                .take_while(|glyph| marked(glyph) == count);
+            let end = at + alike.count();
+            match count {
+                0 => {}
+                4 => out.extend_from_slice(&list[at..end]),
+                _ => {
+                    for (item, glyph) in list[at..end].iter().zip(&glyphs[at..end]) {
+                        self.clip(item, glyph.span, out, |_| true);
+                    }
+                }
+            }
+            at = end;
+        }
+    }
+
+    fn clip_pieces<T: Drawn + LayerSprite>(
+        &self,
+        scene: &Scene,
+        list: &[T],
+        drawn: &Pieces<T>,
+        live: &[Live],
+        out: &mut Vec<T>,
+    ) {
+        for ((piece, live), drawing) in pieces(list, live, T::KIND).zip(&drawn.0) {
+            self.clip_all(piece, drawing.spans(), out);
+            if let Some(live) = live {
+                let cells = scene.live_layers[live.index].layer.cells().borrow();
+                let list = &list[live.range.clone()];
+                if cells.has_large() {
+                    for (item, glyph) in list.iter().zip(cells.glyphs()) {
+                        self.clip(item, glyph.span, out, |_| true);
+                    }
+                } else {
+                    self.clip_small(list, cells.glyphs(), out);
+                }
+            }
         }
     }
 

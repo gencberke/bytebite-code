@@ -93,6 +93,13 @@ times a second. Any other drawing paints or replays the newest list, so both
 ways show the same picture. When the window cannot take the list, the scene
 notifies its view as before.
 
+A scene gives each glyph its cell in the layer. About four of five stay as they
+are from one step to the next, so `scene/cells.rs` finds the others and
+`Window::change_live_layer` changes only these sprites in the last frame. The
+layer records which tiles of the window each change touches and which ones its
+sprites lie in. Nothing looks at the other glyphs again. When the glyphs of a
+layer are not all in one texture, all of them are painted and compared as before.
+
 The same patch closes two gaps of `ViewElement::cached`. A view that keeps its
 last frame now also keeps its accessibility nodes, actions and focus, and its
 window control hitboxes, so a screen reader or window manager does not turn
@@ -110,8 +117,8 @@ loads and stores only the tiles it draws in.
 A window keeps its last two or three frames in `IOSurface`s of its own and shows
 them in a layer above the empty Metal layer, because a Metal layer does not
 promise what an old drawable contains. `SceneChanges` compares each scene with
-the one before and knows in which frame every tile of 32 pixels changed last.
-Only tiles that the newest surface does not show as they are now are drawn.
+the one before, takes what a live layer recorded and knows in which frame every
+tile of 32 pixels changed last. Only tiles that the newest surface does not show as they are now are drawn.
 `ScenePart` cuts them out of the scene as a few hundred rectangles at most. Each
 starts with the color that the plain panels at the bottom leave there, and what
 touches them is clipped to them, all in one pass. So a moving scene costs the GPU
@@ -147,7 +154,7 @@ The system composites most of the window for each frame it gets, however small
 the change, so the number of frames decides much of the GPU time. GPUI's almost
 clear window color also matters: with a fully clear one the system makes the
 shadow anew for each frame. In a window that is drawn steadily,
-as while a reply streams, a new step of the scene or the clock waits up to 80 ms
+as while a reply streams, a new step of the scene or the clock waits up to 100 ms
 and shares the next frame.
 
 When upgrading, start from the published crates, replay both patches, review

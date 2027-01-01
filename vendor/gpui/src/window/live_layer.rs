@@ -3,10 +3,12 @@ use crate::{
     App, Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
     RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
     SubpixelSprite, Task, TransformationMatrix, Window,
-    scene::{LiveGlyphs, SpriteAnimationId},
+    scene::{LiveCells, LiveChanges, LiveGlyphs, SpriteAnimationId},
 };
 use std::{
+    cell::RefCell,
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -23,12 +25,16 @@ struct Area {
     /// this and not from the glyphs of one moment, so it holds for all of them.
     bounds: Bounds<ScaledPixels>,
     opacity: f32,
+    /// Tells it from every other layer.
+    id: u64,
+    /// What it shows in the newest scene, if it was painted in cells.
+    cells: RefCell<LiveCells>,
 }
 
 /// The longest time between the frames of a window that is drawn steadily, as
 /// while text streams in. New glyphs of a layer wait this long for the next one.
 /// Less than the time between two steps of a scene, so each is still shown.
-const STEADY: Duration = Duration::from_millis(80);
+const STEADY: Duration = Duration::from_millis(100);
 
 /// How often the window is drawn. The system composites all of a window for
 /// each frame, however small the change, so a layer shares one that comes soon.
@@ -62,7 +68,21 @@ impl Pace {
 
 impl LiveLayer {
     pub(crate) fn new(bounds: Bounds<ScaledPixels>, opacity: f32) -> Self {
-        Self(Rc::new(Area { bounds, opacity }))
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(Rc::new(Area {
+            bounds,
+            opacity,
+            id: LAST.fetch_add(1, Ordering::Relaxed),
+            cells: RefCell::default(),
+        }))
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
+    }
+
+    pub(crate) fn cells(&self) -> &RefCell<LiveCells> {
+        &self.0.cells
     }
 
     pub(crate) fn bounds(&self) -> Bounds<ScaledPixels> {
@@ -94,14 +114,58 @@ impl Window {
     }
 
     /// Replaces the glyphs of a layer in the last frame and presents that frame
-    /// again, or the next one when it is about to come. Returns false, having changed nothing, when the last frame does
-    /// not show the layer or can't be shown again. Notify its view instead.
+    /// again, or the next one when it is about to come. Returns false, having
+    /// changed nothing, when the last frame does not show the layer or can't be
+    /// shown again. Notify its view instead.
     pub fn repaint_live_layer(
         &mut self,
         layer: &LiveLayer,
         cx: &App,
         paint: impl FnOnce(&mut GlyphPainter),
     ) -> bool {
+        if !self.can_repaint(layer) {
+            return false;
+        }
+        let Some(glyphs) = self.rendered_frame.scene.begin_replacing_live_layer(layer) else {
+            return false;
+        };
+        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
+        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
+        self.present_live_layer(cx);
+        true
+    }
+
+    /// Changes only some cells of a layer whose glyphs were all painted with
+    /// [`GlyphPainter::paint_cell`]. `paint` paints or clears these in the same
+    /// sequence. Returns false when the layer does not show all of that now. Paint
+    /// all of it again then, with [`Self::repaint_live_layer`].
+    pub fn change_live_layer(
+        &mut self,
+        layer: &LiveLayer,
+        cx: &App,
+        paint: impl FnOnce(&mut GlyphPainter),
+    ) -> bool {
+        if !self.can_repaint(layer) {
+            return false;
+        }
+        let (scene, spare) = (&mut self.rendered_frame.scene, &mut self.next_frame.scene);
+        let Some(changes) = scene.begin_changing_live_cells(layer, spare) else {
+            return false;
+        };
+        let painted = self.paint_live(layer, Painted::Changes(changes), paint);
+        let Painted::Changes(changes) = painted else {
+            unreachable!("painting does not change what is painted");
+        };
+        let (scene, spare) = (&mut self.rendered_frame.scene, &mut self.next_frame.scene);
+        if !scene.end_changing_live_cells(layer, changes, spare) {
+            return false;
+        }
+        self.present_live_layer(cx);
+        true
+    }
+
+    /// Whether the last frame can show other glyphs of the layer.
+    fn can_repaint(&mut self, layer: &LiveLayer) -> bool {
         // A pending refresh paints every view again, perhaps at another scale.
         // A window that is only dirty is fine: views that did not change replay
         // the last frame, and with it the glyphs put there now.
@@ -117,13 +181,12 @@ impl Window {
             self.refresh();
             return false;
         }
-        let Some(glyphs) = self.rendered_frame.scene.begin_replacing_live_layer(layer) else {
-            return false;
-        };
-        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
-        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
+        true
+    }
+
+    fn present_live_layer(&mut self, cx: &App) {
         if self.pace.late.is_some() {
-            return true;
+            return;
         }
         if self.pace.steady && self.pace.soon(cx.background_executor().now()) {
             self.pace.late = Some(self.spawn(cx, async move |cx| {
@@ -133,7 +196,6 @@ impl Window {
         } else {
             self.present_soon();
         }
-        true
     }
 
     fn present_soon(&mut self) {
@@ -151,6 +213,23 @@ impl Window {
         glyphs: LiveGlyphs,
         paint: impl FnOnce(&mut GlyphPainter),
     ) -> LiveGlyphs {
+        let mut cells = layer.cells().take();
+        cells.start(layer.bounds());
+        let painted = self.paint_live(layer, Painted::Glyphs(glyphs, cells), paint);
+        let Painted::Glyphs(glyphs, mut cells) = painted else {
+            unreachable!("painting does not change what is painted");
+        };
+        cells.finish();
+        layer.cells().replace(cells);
+        glyphs
+    }
+
+    fn paint_live<'a>(
+        &'a mut self,
+        layer: &LiveLayer,
+        painted: Painted,
+        paint: impl FnOnce(&mut GlyphPainter<'a>),
+    ) -> Painted {
         let mut painter = GlyphPainter {
             scale_factor: self.scale_factor(),
             window: self,
@@ -160,10 +239,10 @@ impl Window {
             opacity: layer.0.opacity.clamp(0., 1.),
             looks: [const { (None, None) }; LOOKS],
             dilation: None,
-            glyphs,
+            painted,
         };
         paint(&mut painter);
-        painter.glyphs
+        painter.painted
     }
 }
 
@@ -182,7 +261,14 @@ pub struct GlyphPainter<'a> {
     /// The dilation of the last color. It follows how light a color is and
     /// not its alpha, in which most neighboring glyphs differ.
     dilation: Option<([f32; 3], u8)>,
-    glyphs: LiveGlyphs,
+    painted: Painted,
+}
+
+/// What a painter fills.
+enum Painted {
+    /// A layer anew.
+    Glyphs(LiveGlyphs, LiveCells),
+    Changes(LiveChanges),
 }
 
 /// What decides how a glyph is rasterized in one layer.
@@ -219,6 +305,42 @@ impl GlyphPainter<'_> {
         font_size: Pixels,
         color: Hsla,
     ) -> Result<()> {
+        self.paint_in(None, origin, font_id, glyph_id, font_size, color)
+    }
+
+    /// The same for the one glyph of a cell. Paint the cells by rising numbers,
+    /// so that [`Window::change_live_layer`] can change some later.
+    #[inline]
+    pub fn paint_cell(
+        &mut self,
+        cell: u32,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
+        self.paint_in(Some(cell), origin, font_id, glyph_id, font_size, color)
+    }
+
+    /// Leaves a cell empty.
+    #[inline]
+    pub fn clear_cell(&mut self, cell: u32) {
+        if let Painted::Changes(changes) = &mut self.painted {
+            changes.clear(cell);
+        }
+    }
+
+    #[inline]
+    fn paint_in(
+        &mut self,
+        cell: Option<u32>,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
         let glyph_origin = origin.scale(self.scale_factor);
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
@@ -245,6 +367,7 @@ impl GlyphPainter<'_> {
             self.looks[slot] = (Some(glyph), self.rasterize(glyph)?);
         }
         let Some(raster) = &self.looks[slot].1 else {
+            self.leave_empty(cell);
             return Ok(());
         };
         let bounds = Bounds {
@@ -257,17 +380,39 @@ impl GlyphPainter<'_> {
             || bounds.origin.x.0 + bounds.size.width.0 <= clip.origin.x.0
             || bounds.origin.y.0 + bounds.size.height.0 <= clip.origin.y.0
         {
+            self.leave_empty(cell);
             return Ok(());
         }
         let color = Hsla {
             a: color.a * self.opacity,
             ..color
         };
-        match &raster.sprite {
-            Sprite::Monochrome(sprite) => self.glyphs.monochrome.push(sprite, bounds, color),
-            Sprite::Subpixel(sprite) => self.glyphs.subpixel.push(sprite, bounds, color),
+        match (&mut self.painted, &raster.sprite) {
+            (Painted::Glyphs(glyphs, cells), Sprite::Monochrome(sprite)) => {
+                glyphs.monochrome.push(sprite, bounds, color);
+                cells.add(cell, sprite, bounds, clip);
+            }
+            (Painted::Glyphs(glyphs, cells), Sprite::Subpixel(sprite)) => {
+                glyphs.subpixel.push(sprite, bounds, color);
+                cells.add(cell, sprite, bounds, clip);
+            }
+            (Painted::Changes(changes), sprite) => match (changes, sprite, cell) {
+                (LiveChanges::Monochrome(changes), Sprite::Monochrome(sprite), Some(cell)) => {
+                    changes.put(cell, sprite, bounds, color)
+                }
+                (LiveChanges::Subpixel(changes), Sprite::Subpixel(sprite), Some(cell)) => {
+                    changes.put(cell, sprite, bounds, color)
+                }
+                (changes, ..) => changes.give_up(),
+            },
         }
         Ok(())
+    }
+
+    fn leave_empty(&mut self, cell: Option<u32>) {
+        if let Some(cell) = cell {
+            self.clear_cell(cell);
+        }
     }
 
     #[cold]

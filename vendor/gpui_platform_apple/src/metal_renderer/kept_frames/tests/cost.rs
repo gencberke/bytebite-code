@@ -3,6 +3,14 @@ use super::*;
 
 const WIDTH: f32 = 2560.;
 const HEIGHT: f32 = 1700.;
+/// Where a scene moves.
+const PICTURE: Bounds<ScaledPixels> = Bounds {
+    origin: Point::new(ScaledPixels(560.), ScaledPixels(0.)),
+    size: Size {
+        width: ScaledPixels(2000.),
+        height: ScaledPixels(1700.),
+    },
+};
 
 fn glyph(renderer: &MetalRenderer, index: usize) -> AtlasTile {
     let dims = target(20, 30);
@@ -40,6 +48,16 @@ struct App {
 
 impl App {
     fn scene(&self, renderer: &MetalRenderer, scene: &mut Scene) {
+        self.scene_over(renderer, scene, |_| {});
+    }
+
+    /// The same over what is painted right above the window's background.
+    fn scene_over(
+        &self,
+        renderer: &MetalRenderer,
+        scene: &mut Scene,
+        behind: impl FnOnce(&mut Scene),
+    ) {
         scene.clear();
         let full = area(0., 0., WIDTH, HEIGHT);
         let mut quad = |bounds, lightness, alpha, radius: f32, border: f32| {
@@ -66,6 +84,7 @@ impl App {
         quad(area(16., 1532., 528., 72.), 0.12, 1., 16., 0.);
         quad(area(576., 8., 448., 56.), 0.18, 1., 16., 0.);
         quad(area(584., 1446., 992., 228.), 0.17, 1., 48., 2.);
+        behind(scene);
         let conversation = area(560., 68., 1040., 1370.);
         let mut line = |x: f32, y: f32, count: usize, text: usize, mask| {
             for index in (0..count).filter(|index| index % 6 != 5) {
@@ -307,7 +326,7 @@ fn cost_of_presenting() {
 
 /// The glyphs of a scene at one moment: thousands on a grid, of which those of a
 /// few figures differ from the moment before. As many as the app's scenes have.
-fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
+fn scene_glyphs(renderer: &MetalRenderer, moment: usize) -> Vec<(u32, MonochromeSprite)> {
     let glyphs: Vec<_> = (0..8).map(|index| glyph(renderer, index)).collect();
     let figures = (0..8).map(|figure| {
         let turn = moment as f32 * 0.05 + figure as f32 * 0.8;
@@ -315,6 +334,7 @@ fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
         (1560. + 800. * x, 850. + 700. * y)
     });
     let figures: Vec<_> = figures.collect();
+    let mut cells = Vec::new();
     for row in 0..113 {
         for column in 0..285 {
             let (x, y) = (563. + 7. * column as f32, 2. + 15. * row as f32);
@@ -329,19 +349,34 @@ fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
             } else {
                 continue;
             };
-            scene.insert_primitive(MonochromeSprite {
+            let sprite = MonochromeSprite {
                 order: 0,
-                animation: live_mark(),
+                animation: Default::default(),
                 tile,
                 bounds: area(x, y, 7., 12.),
-                content_mask: ContentMask {
-                    bounds: area(560., 0., 2000., 1700.),
-                },
+                content_mask: ContentMask { bounds: PICTURE },
                 color: hsla(0., 0., 0.9, 0.3),
                 transformation: TransformationMatrix::unit(),
-            });
+            };
+            cells.push(((row * 285 + column) as u32, sprite));
         }
     }
+    cells
+}
+
+/// What differs from one moment to the next.
+fn steps(
+    from: &[(u32, MonochromeSprite)],
+    to: &[(u32, MonochromeSprite)],
+) -> Vec<(u32, Option<MonochromeSprite>)> {
+    let (old, new) = (
+        from.iter().copied().collect::<BTreeMap<_, _>>(),
+        to.iter().copied().collect::<BTreeMap<_, _>>(),
+    );
+    (0..113 * 285)
+        .filter(|cell| old.get(cell).map(|at| at.tile) != new.get(cell).map(|at| at.tile))
+        .map(|cell| (cell, new.get(&cell).copied()))
+        .collect()
 }
 
 fn instructions() -> f64 {
@@ -375,18 +410,33 @@ fn cost_of_a_moving_scene() {
                     typed: 3,
                     moved: 0,
                 };
-                let (mut gpu, mut counted, mut moment) = (Vec::new(), Vec::new(), 0);
+                let [mut gpu, mut changing, mut drawing] = [const { Vec::new() }; 3];
+                let mut cells = scene_glyphs(&renderer, 0);
+                let mut scene = Scene::default();
+                let mut spare = Scene::default();
+                let mut layer = None;
+                app.scene_over(&renderer, &mut scene, |scene| {
+                    layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
+                });
+                let layer = layer.unwrap();
                 for frame in 0..40 {
-                    if moves && (!grows || frame % 2 == 0) {
-                        moment += 1;
-                    } else {
+                    if grows {
                         // Every sixth place is a space.
                         app.last_line += 1 + usize::from(app.last_line % 6 == 5);
+                        let mut next = Scene::default();
+                        app.scene_over(&renderer, &mut next, |next| {
+                            next.replay_cells(&layer, &scene)
+                        });
+                        scene = next;
                     }
-                    let mut scene = Scene::default();
-                    app.scene(&renderer, &mut scene);
-                    scene_glyphs(&renderer, moment, &mut scene);
-                    scene.finish();
+                    if moves && (!grows || frame % 2 == 0) {
+                        let next = scene_glyphs(&renderer, frame + 1);
+                        let steps = steps(&cells, &next);
+                        cells = next;
+                        let before = instructions();
+                        assert!(scene.change_cells(&layer, &mut spare, steps));
+                        changing.push(instructions() - before);
+                    }
                     if !keeps {
                         let kept = renderer.kept.as_mut().unwrap();
                         kept.forget();
@@ -398,7 +448,7 @@ fn cost_of_a_moving_scene() {
                         else {
                             return;
                         };
-                        counted.push(instructions() - before);
+                        drawing.push(instructions() - before);
                         work.commit();
                         work.waitUntilCompleted();
                         gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
@@ -406,10 +456,11 @@ fn cost_of_a_moving_scene() {
                     // The pace of a scene, so that the GPU is as slow as it is then.
                     std::thread::sleep(Duration::from_millis(60));
                 }
-                results.push((median(gpu), median(counted)));
+                changing.push(0.);
+                results.push((median(gpu), median(changing), median(drawing)));
             }
             println!(
-                "{} {what:14} GPU ms whole {:.3} kept {:.3}, which takes {:.2} M instructions",
+                "{} {what:14} GPU ms whole {:.3} kept {:.3}. M instructions to change cells {:.2}, to draw whole {:.2} kept {:.2}",
                 if alpha < 1. {
                     "translucent"
                 } else {
@@ -418,6 +469,197 @@ fn cost_of_a_moving_scene() {
                 results[0].0,
                 results[1].0,
                 results[1].1,
+                results[0].2,
+                results[1].2,
+            );
+        }
+    }
+}
+
+/// What the steps on the way to a kept frame take, for a scene that moves and for
+/// a line that grows.
+#[test]
+#[ignore = "a measurement"]
+fn cost_of_cutting() {
+    let size = target(2560, 1700);
+    let renderer = renderer(false);
+    let mut app = App {
+        alpha: 0.6,
+        scrolled: 0,
+        last_line: 6,
+        typed: 3,
+        moved: 0,
+    };
+    let (mut scene, mut spare) = (Scene::default(), Scene::default());
+    let mut cells = scene_glyphs(&renderer, 0);
+    let mut layer = None;
+    app.scene_over(&renderer, &mut scene, |scene| {
+        layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
+    });
+    let layer = layer.unwrap();
+    let (mut changes, mut part) = (SceneChanges::default(), ScenePart::default());
+    for (what, moves, grows) in [
+        ("nothing", false, false),
+        ("scene", true, false),
+        ("line", false, true),
+    ] {
+        let mut counted = [const { Vec::new() }; 5];
+        for frame in 0..40 {
+            if grows {
+                app.last_line += 1 + usize::from(app.last_line % 6 == 5);
+                spare.clear();
+                let replaying = Cell::new(0.);
+                app.scene_over(&renderer, &mut spare, |next| {
+                    let before = instructions();
+                    next.replay_cells(&layer, &scene);
+                    replaying.set(instructions() - before);
+                });
+                counted[0].push(replaying.get());
+                mem::swap(&mut scene, &mut spare);
+                spare.clear();
+            }
+            if moves {
+                let next = scene_glyphs(&renderer, frame + 1);
+                let steps = steps(&cells, &next);
+                counted[1].push(steps.len() as f64);
+                cells = next;
+                let before = instructions();
+                assert!(scene.change_cells(&layer, &mut spare, steps));
+                counted[2].push(instructions() - before);
+            }
+            let before = instructions();
+            changes.follow(&scene, size, 0, true);
+            counted[3].push(instructions() - before);
+            let last = changes.frame() - 1;
+            let before = instructions();
+            part.cut(&scene, &changes, last, [0; 4]);
+            counted[4].push(instructions() - before);
+        }
+        let [replay, steps, change, follow, cut] = counted.map(|mut counted| {
+            counted.push(0.);
+            median(counted)
+        });
+        println!(
+            "{what:8} replay {replay:.3}, change {change:.3} in {steps} cells, follow {follow:.3}, cut {cut:.3} M instructions; {} sprites in {} areas",
+            part.scene.monochrome_sprites.len(),
+            part.areas.len(),
+        );
+    }
+}
+
+/// How long a kept frame takes the GPU at the pace of a scene, by the time from
+/// its start to its end and by what the system charges the process for. `GPU_OF`
+/// names a program that prints the latter for a process.
+#[test]
+#[ignore = "a measurement"]
+fn cost_at_the_pace_of_a_scene() {
+    let charged = || -> f64 {
+        let Ok(program) = std::env::var("GPU_OF") else {
+            return 0.;
+        };
+        let id = std::process::id().to_string();
+        let output = std::process::Command::new(program).arg(id).output();
+        String::from_utf8(output.unwrap().stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let size = target(2560, 1700);
+    for pause in [5, 60, 125] {
+        for what in ["whole", "kept", "empty pass", "copies only"] {
+            let mut renderer = renderer(false);
+            let app = App {
+                alpha: 0.6,
+                scrolled: 0,
+                last_line: 6,
+                typed: 3,
+                moved: 0,
+            };
+            let (mut scene, mut spare) = (Scene::default(), Scene::default());
+            let mut cells = scene_glyphs(&renderer, 0);
+            let mut layer = None;
+            app.scene_over(&renderer, &mut scene, |scene| {
+                layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
+            });
+            let layer = layer.unwrap();
+            let (mut gpu, mut start) = (Vec::new(), 0.);
+            const WARM: usize = 8;
+            for frame in 0..WARM + 40 {
+                let next = scene_glyphs(&renderer, frame + 1);
+                let steps = steps(&cells, &next);
+                cells = next;
+                assert!(scene.change_cells(&layer, &mut spare, steps));
+                if what == "whole" {
+                    let kept = renderer.kept.as_mut().unwrap();
+                    kept.forget();
+                    kept.pace = Pace::default();
+                }
+                std::thread::sleep(Duration::from_millis(pause));
+                if frame == WARM {
+                    start = charged();
+                }
+                objc2::rc::autoreleasepool(|_| {
+                    let (_, mut work) = renderer.render_kept(&scene, size, 1.).unwrap().unwrap();
+                    if matches!(what, "empty pass" | "copies only") {
+                        let kept = renderer.kept.take().unwrap();
+                        let empty = ScenePart::default();
+                        let newest = kept.newest.unwrap();
+                        let other = (newest + 1) % kept.surfaces.len();
+                        let mut writer = InstanceBufferWriter::new(
+                            &renderer.device,
+                            &renderer.instance_buffer_pool,
+                            renderer.is_unified_memory,
+                        )
+                        .unwrap();
+                        let copied = if what == "empty pass" {
+                            &[][..]
+                        } else {
+                            &kept.copied
+                        };
+                        let areas = [
+                            writer.write(&empty.areas).unwrap(),
+                            writer.write(copied).unwrap(),
+                        ];
+                        let bindings = write_instances(
+                            &empty.scene,
+                            &[],
+                            &mut renderer.path_scratch,
+                            &mut writer,
+                        )
+                        .unwrap();
+                        let part = Part {
+                            changed: &empty,
+                            copied,
+                            newest: Some(&kept.surfaces[other].texture),
+                            pipelines: &kept.pipelines,
+                        };
+                        let texture = kept.surfaces[newest].texture.clone();
+                        work = MetalRenderer::draw_part(
+                            &renderer,
+                            part,
+                            &areas,
+                            &bindings,
+                            &texture,
+                            size,
+                            &mut Vec::new(),
+                        )
+                        .unwrap();
+                        writer.finish();
+                        renderer.kept = Some(kept);
+                    }
+                    work.commit();
+                    work.waitUntilCompleted();
+                    if frame >= WARM {
+                        gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
+                    }
+                });
+            }
+            let frames = gpu.len() as f64;
+            println!(
+                "every {pause:3} ms, {what:12} from start to end {:.3} ms, charged {:.3} ms",
+                gpu.iter().sum::<f64>() / frames,
+                (charged() - start) / frames,
             );
         }
     }

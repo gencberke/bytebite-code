@@ -1393,12 +1393,20 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/kept_frames/tests/cost.rs
 --- a/src/metal_renderer/kept_frames/tests/cost.rs
 +++ b/src/metal_renderer/kept_frames/tests/cost.rs
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,666 @@
 +//! What a frame of the app costs, whole and in parts. Run it in release.
 +use super::*;
 +
 +const WIDTH: f32 = 2560.;
 +const HEIGHT: f32 = 1700.;
++/// Where a scene moves.
++const PICTURE: Bounds<ScaledPixels> = Bounds {
++    origin: Point::new(ScaledPixels(560.), ScaledPixels(0.)),
++    size: Size {
++        width: ScaledPixels(2000.),
++        height: ScaledPixels(1700.),
++    },
++};
 +
 +fn glyph(renderer: &MetalRenderer, index: usize) -> AtlasTile {
 +    let dims = target(20, 30);
@@ -1436,6 +1444,16 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +
 +impl App {
 +    fn scene(&self, renderer: &MetalRenderer, scene: &mut Scene) {
++        self.scene_over(renderer, scene, |_| {});
++    }
++
++    /// The same over what is painted right above the window's background.
++    fn scene_over(
++        &self,
++        renderer: &MetalRenderer,
++        scene: &mut Scene,
++        behind: impl FnOnce(&mut Scene),
++    ) {
 +        scene.clear();
 +        let full = area(0., 0., WIDTH, HEIGHT);
 +        let mut quad = |bounds, lightness, alpha, radius: f32, border: f32| {
@@ -1462,6 +1480,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +        quad(area(16., 1532., 528., 72.), 0.12, 1., 16., 0.);
 +        quad(area(576., 8., 448., 56.), 0.18, 1., 16., 0.);
 +        quad(area(584., 1446., 992., 228.), 0.17, 1., 48., 2.);
++        behind(scene);
 +        let conversation = area(560., 68., 1040., 1370.);
 +        let mut line = |x: f32, y: f32, count: usize, text: usize, mask| {
 +            for index in (0..count).filter(|index| index % 6 != 5) {
@@ -1703,7 +1722,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +
 +/// The glyphs of a scene at one moment: thousands on a grid, of which those of a
 +/// few figures differ from the moment before. As many as the app's scenes have.
-+fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
++fn scene_glyphs(renderer: &MetalRenderer, moment: usize) -> Vec<(u32, MonochromeSprite)> {
 +    let glyphs: Vec<_> = (0..8).map(|index| glyph(renderer, index)).collect();
 +    let figures = (0..8).map(|figure| {
 +        let turn = moment as f32 * 0.05 + figure as f32 * 0.8;
@@ -1711,6 +1730,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +        (1560. + 800. * x, 850. + 700. * y)
 +    });
 +    let figures: Vec<_> = figures.collect();
++    let mut cells = Vec::new();
 +    for row in 0..113 {
 +        for column in 0..285 {
 +            let (x, y) = (563. + 7. * column as f32, 2. + 15. * row as f32);
@@ -1725,19 +1745,34 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +            } else {
 +                continue;
 +            };
-+            scene.insert_primitive(MonochromeSprite {
++            let sprite = MonochromeSprite {
 +                order: 0,
-+                animation: live_mark(),
++                animation: Default::default(),
 +                tile,
 +                bounds: area(x, y, 7., 12.),
-+                content_mask: ContentMask {
-+                    bounds: area(560., 0., 2000., 1700.),
-+                },
++                content_mask: ContentMask { bounds: PICTURE },
 +                color: hsla(0., 0., 0.9, 0.3),
 +                transformation: TransformationMatrix::unit(),
-+            });
++            };
++            cells.push(((row * 285 + column) as u32, sprite));
 +        }
 +    }
++    cells
++}
++
++/// What differs from one moment to the next.
++fn steps(
++    from: &[(u32, MonochromeSprite)],
++    to: &[(u32, MonochromeSprite)],
++) -> Vec<(u32, Option<MonochromeSprite>)> {
++    let (old, new) = (
++        from.iter().copied().collect::<BTreeMap<_, _>>(),
++        to.iter().copied().collect::<BTreeMap<_, _>>(),
++    );
++    (0..113 * 285)
++        .filter(|cell| old.get(cell).map(|at| at.tile) != new.get(cell).map(|at| at.tile))
++        .map(|cell| (cell, new.get(&cell).copied()))
++        .collect()
 +}
 +
 +fn instructions() -> f64 {
@@ -1771,18 +1806,33 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                    typed: 3,
 +                    moved: 0,
 +                };
-+                let (mut gpu, mut counted, mut moment) = (Vec::new(), Vec::new(), 0);
++                let [mut gpu, mut changing, mut drawing] = [const { Vec::new() }; 3];
++                let mut cells = scene_glyphs(&renderer, 0);
++                let mut scene = Scene::default();
++                let mut spare = Scene::default();
++                let mut layer = None;
++                app.scene_over(&renderer, &mut scene, |scene| {
++                    layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
++                });
++                let layer = layer.unwrap();
 +                for frame in 0..40 {
-+                    if moves && (!grows || frame % 2 == 0) {
-+                        moment += 1;
-+                    } else {
++                    if grows {
 +                        // Every sixth place is a space.
 +                        app.last_line += 1 + usize::from(app.last_line % 6 == 5);
++                        let mut next = Scene::default();
++                        app.scene_over(&renderer, &mut next, |next| {
++                            next.replay_cells(&layer, &scene)
++                        });
++                        scene = next;
 +                    }
-+                    let mut scene = Scene::default();
-+                    app.scene(&renderer, &mut scene);
-+                    scene_glyphs(&renderer, moment, &mut scene);
-+                    scene.finish();
++                    if moves && (!grows || frame % 2 == 0) {
++                        let next = scene_glyphs(&renderer, frame + 1);
++                        let steps = steps(&cells, &next);
++                        cells = next;
++                        let before = instructions();
++                        assert!(scene.change_cells(&layer, &mut spare, steps));
++                        changing.push(instructions() - before);
++                    }
 +                    if !keeps {
 +                        let kept = renderer.kept.as_mut().unwrap();
 +                        kept.forget();
@@ -1794,7 +1844,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                        else {
 +                            return;
 +                        };
-+                        counted.push(instructions() - before);
++                        drawing.push(instructions() - before);
 +                        work.commit();
 +                        work.waitUntilCompleted();
 +                        gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
@@ -1802,10 +1852,11 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                    // The pace of a scene, so that the GPU is as slow as it is then.
 +                    std::thread::sleep(Duration::from_millis(60));
 +                }
-+                results.push((median(gpu), median(counted)));
++                changing.push(0.);
++                results.push((median(gpu), median(changing), median(drawing)));
 +            }
 +            println!(
-+                "{} {what:14} GPU ms whole {:.3} kept {:.3}, which takes {:.2} M instructions",
++                "{} {what:14} GPU ms whole {:.3} kept {:.3}. M instructions to change cells {:.2}, to draw whole {:.2} kept {:.2}",
 +                if alpha < 1. {
 +                    "translucent"
 +                } else {
@@ -1814,6 +1865,197 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                results[0].0,
 +                results[1].0,
 +                results[1].1,
++                results[0].2,
++                results[1].2,
++            );
++        }
++    }
++}
++
++/// What the steps on the way to a kept frame take, for a scene that moves and for
++/// a line that grows.
++#[test]
++#[ignore = "a measurement"]
++fn cost_of_cutting() {
++    let size = target(2560, 1700);
++    let renderer = renderer(false);
++    let mut app = App {
++        alpha: 0.6,
++        scrolled: 0,
++        last_line: 6,
++        typed: 3,
++        moved: 0,
++    };
++    let (mut scene, mut spare) = (Scene::default(), Scene::default());
++    let mut cells = scene_glyphs(&renderer, 0);
++    let mut layer = None;
++    app.scene_over(&renderer, &mut scene, |scene| {
++        layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
++    });
++    let layer = layer.unwrap();
++    let (mut changes, mut part) = (SceneChanges::default(), ScenePart::default());
++    for (what, moves, grows) in [
++        ("nothing", false, false),
++        ("scene", true, false),
++        ("line", false, true),
++    ] {
++        let mut counted = [const { Vec::new() }; 5];
++        for frame in 0..40 {
++            if grows {
++                app.last_line += 1 + usize::from(app.last_line % 6 == 5);
++                spare.clear();
++                let replaying = Cell::new(0.);
++                app.scene_over(&renderer, &mut spare, |next| {
++                    let before = instructions();
++                    next.replay_cells(&layer, &scene);
++                    replaying.set(instructions() - before);
++                });
++                counted[0].push(replaying.get());
++                mem::swap(&mut scene, &mut spare);
++                spare.clear();
++            }
++            if moves {
++                let next = scene_glyphs(&renderer, frame + 1);
++                let steps = steps(&cells, &next);
++                counted[1].push(steps.len() as f64);
++                cells = next;
++                let before = instructions();
++                assert!(scene.change_cells(&layer, &mut spare, steps));
++                counted[2].push(instructions() - before);
++            }
++            let before = instructions();
++            changes.follow(&scene, size, 0, true);
++            counted[3].push(instructions() - before);
++            let last = changes.frame() - 1;
++            let before = instructions();
++            part.cut(&scene, &changes, last, [0; 4]);
++            counted[4].push(instructions() - before);
++        }
++        let [replay, steps, change, follow, cut] = counted.map(|mut counted| {
++            counted.push(0.);
++            median(counted)
++        });
++        println!(
++            "{what:8} replay {replay:.3}, change {change:.3} in {steps} cells, follow {follow:.3}, cut {cut:.3} M instructions; {} sprites in {} areas",
++            part.scene.monochrome_sprites.len(),
++            part.areas.len(),
++        );
++    }
++}
++
++/// How long a kept frame takes the GPU at the pace of a scene, by the time from
++/// its start to its end and by what the system charges the process for. `GPU_OF`
++/// names a program that prints the latter for a process.
++#[test]
++#[ignore = "a measurement"]
++fn cost_at_the_pace_of_a_scene() {
++    let charged = || -> f64 {
++        let Ok(program) = std::env::var("GPU_OF") else {
++            return 0.;
++        };
++        let id = std::process::id().to_string();
++        let output = std::process::Command::new(program).arg(id).output();
++        String::from_utf8(output.unwrap().stdout)
++            .unwrap()
++            .trim()
++            .parse()
++            .unwrap()
++    };
++    let size = target(2560, 1700);
++    for pause in [5, 60, 125] {
++        for what in ["whole", "kept", "empty pass", "copies only"] {
++            let mut renderer = renderer(false);
++            let app = App {
++                alpha: 0.6,
++                scrolled: 0,
++                last_line: 6,
++                typed: 3,
++                moved: 0,
++            };
++            let (mut scene, mut spare) = (Scene::default(), Scene::default());
++            let mut cells = scene_glyphs(&renderer, 0);
++            let mut layer = None;
++            app.scene_over(&renderer, &mut scene, |scene| {
++                layer = Some(scene.paint_cells(PICTURE, cells.iter().copied()));
++            });
++            let layer = layer.unwrap();
++            let (mut gpu, mut start) = (Vec::new(), 0.);
++            const WARM: usize = 8;
++            for frame in 0..WARM + 40 {
++                let next = scene_glyphs(&renderer, frame + 1);
++                let steps = steps(&cells, &next);
++                cells = next;
++                assert!(scene.change_cells(&layer, &mut spare, steps));
++                if what == "whole" {
++                    let kept = renderer.kept.as_mut().unwrap();
++                    kept.forget();
++                    kept.pace = Pace::default();
++                }
++                std::thread::sleep(Duration::from_millis(pause));
++                if frame == WARM {
++                    start = charged();
++                }
++                objc2::rc::autoreleasepool(|_| {
++                    let (_, mut work) = renderer.render_kept(&scene, size, 1.).unwrap().unwrap();
++                    if matches!(what, "empty pass" | "copies only") {
++                        let kept = renderer.kept.take().unwrap();
++                        let empty = ScenePart::default();
++                        let newest = kept.newest.unwrap();
++                        let other = (newest + 1) % kept.surfaces.len();
++                        let mut writer = InstanceBufferWriter::new(
++                            &renderer.device,
++                            &renderer.instance_buffer_pool,
++                            renderer.is_unified_memory,
++                        )
++                        .unwrap();
++                        let copied = if what == "empty pass" {
++                            &[][..]
++                        } else {
++                            &kept.copied
++                        };
++                        let areas = [
++                            writer.write(&empty.areas).unwrap(),
++                            writer.write(copied).unwrap(),
++                        ];
++                        let bindings = write_instances(
++                            &empty.scene,
++                            &[],
++                            &mut renderer.path_scratch,
++                            &mut writer,
++                        )
++                        .unwrap();
++                        let part = Part {
++                            changed: &empty,
++                            copied,
++                            newest: Some(&kept.surfaces[other].texture),
++                            pipelines: &kept.pipelines,
++                        };
++                        let texture = kept.surfaces[newest].texture.clone();
++                        work = MetalRenderer::draw_part(
++                            &renderer,
++                            part,
++                            &areas,
++                            &bindings,
++                            &texture,
++                            size,
++                            &mut Vec::new(),
++                        )
++                        .unwrap();
++                        writer.finish();
++                        renderer.kept = Some(kept);
++                    }
++                    work.commit();
++                    work.waitUntilCompleted();
++                    if frame >= WARM {
++                        gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
++                    }
++                });
++            }
++            let frames = gpu.len() as f64;
++            println!(
++                "every {pause:3} ms, {what:12} from start to end {:.3} ms, charged {:.3} ms",
++                gpu.iter().sum::<f64>() / frames,
++                (charged() - start) / frames,
 +            );
 +        }
 +    }
@@ -1821,15 +2063,18 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_frames/tests.rs
 --- a/src/metal_renderer/kept_frames/tests.rs
 +++ b/src/metal_renderer/kept_frames/tests.rs
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,716 @@
 +use super::*;
 +use gpui::{
-+    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, MonochromeSprite, NativeViewId,
-+    PaintNativeView, PathBuilder, Pixels, PlatformAtlas as _, Point, PolychromeSprite, Primitive,
-+    Radians, RenderImageParams, RenderSvgParams, Shadow, TransformationMatrix, Underline, hsla,
-+    linear_color_stop, linear_gradient, pattern_slash, px,
++    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, LiveLayer, MonochromeSprite,
++    NativeViewId, PaintNativeView, PathBuilder, Pixels, PlatformAtlas as _, Point,
++    PolychromeSprite, Primitive, Radians, RenderImageParams, RenderSvgParams, Shadow,
++    TransformationMatrix, Underline, hsla, linear_color_stop, linear_gradient, pattern_slash, px,
 +};
-+use std::borrow::Cow;
++use std::{
++    borrow::Cow,
++    collections::{BTreeMap, BTreeSet},
++};
 +
 +fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
 +    Bounds {
@@ -1952,6 +2197,23 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +        .unwrap()
 +}
 +
++/// Starts another texture, into which the next glyphs go.
++fn fill_texture(renderer: &MetalRenderer) {
++    let fill = |index: usize| {
++        let dims = target(200, 200);
++        let key = AtlasKey::Svg(RenderSvgParams {
++            path: format!("filling {index}").into(),
++            size: dims,
++        });
++        let tile = renderer.sprite_atlas.get_or_insert_with(key, &mut || {
++            Ok(Some((dims, Cow::Owned(vec![0; 200 * 200]))))
++        });
++        tile.unwrap().unwrap().texture_id
++    };
++    let first = fill(0);
++    assert!((1..40).any(|index| fill(index) != first));
++}
++
 +fn buffer() -> CFRetained<CVPixelBuffer> {
 +    let attributes = CFDictionary::from_slices(
 +        &[unsafe { kCVPixelBufferIOSurfacePropertiesKey }],
@@ -1989,10 +2251,10 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +    }
 +}
 +
-+/// The mark that the sprites of a live layer have.
++/// A mark as the sprites of a live layer have, which is none of the scene's.
 +fn live_mark() -> gpui::SpriteAnimationId {
 +    // SAFETY: It is an integer.
-+    unsafe { mem::transmute(1u32 << 31) }
++    unsafe { mem::transmute(1u32 << 31 | 99) }
 +}
 +
 +/// Something random of any kind a scene can hold on this platform.
@@ -2174,6 +2436,77 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +    }
 +}
 +
++const IN_ONE_TEXTURE: usize = 8;
++
++/// A moving picture of one glyph in each cell, which reach into the next ones.
++struct Picture {
++    bounds: Bounds<ScaledPixels>,
++    at: usize,
++    /// How many of the glyphs it shows. Few of them are all in one texture.
++    glyphs: usize,
++    cells: BTreeMap<u32, MonochromeSprite>,
++    layer: Option<LiveLayer>,
++}
++
++impl Picture {
++    fn new(dice: &mut Dice, width: f32, height: f32, count: usize) -> Self {
++        let side = |dice: &mut Dice, most: f32| {
++            let start = dice.between(-20., most * 0.6);
++            (start.round(), dice.between(20., most).round())
++        };
++        let ((left, wide), (top, high)) = (side(dice, width), side(dice, height));
++        let window = area(0., 0., width, height);
++        Self {
++            bounds: area(left, top, wide, high).intersect(&window),
++            at: dice.below(count + 1),
++            glyphs: if dice.one_in(4) { 12 } else { IN_ONE_TEXTURE },
++            cells: BTreeMap::new(),
++            layer: None,
++        }
++    }
++
++    /// Changes some of its cells, and returns these.
++    fn step(
++        &mut self,
++        dice: &mut Dice,
++        tiles: &[[AtlasTile; 2]],
++    ) -> Vec<(u32, Option<MonochromeSprite>)> {
++        let changed: BTreeSet<_> = (0..dice.below(60))
++            .map(|_| dice.below(400) as u32)
++            .collect();
++        let changes = changed.into_iter().map(|cell| {
++            let place = Point::new((cell % 20) as f32 * 19., (cell / 20) as f32 * 17.);
++            let tile = tiles[dice.below(self.glyphs)][0];
++            let sprite = (!dice.one_in(3)).then(|| MonochromeSprite {
++                order: 0,
++                animation: Default::default(),
++                tile,
++                bounds: Bounds {
++                    origin: self.bounds.origin + place.map(ScaledPixels),
++                    size: tile.bounds.size.map(Into::into),
++                },
++                content_mask: ContentMask {
++                    bounds: self.bounds,
++                },
++                color: dice.color(),
++                transformation: TransformationMatrix::unit(),
++            });
++            (
++                cell,
++                sprite.filter(|sprite| !sprite.bounds.intersect(&self.bounds).is_empty()),
++            )
++        });
++        let changes: Vec<_> = changes.collect();
++        for (cell, sprite) in &changes {
++            match sprite {
++                Some(sprite) => self.cells.insert(*cell, *sprite),
++                None => self.cells.remove(cell),
++            };
++        }
++        changes
++    }
++}
++
 +/// Every kept frame has the pixels of the same frame drawn whole, however the
 +/// scene, the size, the scale and the atlas change from one to the next.
 +#[test]
@@ -2196,6 +2529,9 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +        let mut filling = 0;
 +        let mut tiles: Vec<_> = (0..12)
 +            .map(|index| {
++                if index == IN_ONE_TEXTURE {
++                    fill_texture(&renderer);
++                }
 +                [
 +                    tile(&renderer, index, 0, false),
 +                    tile(&renderer, index, 0, true),
@@ -2205,6 +2541,14 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +        let (mut width, mut height, mut scale) = (600, 420, 2.);
 +        let mut painted: Vec<Primitive> = Vec::new();
 +        let backdrop = hsla(0.6, 0.2, 0.2, if opaque { 1. } else { 0.8 });
++        let mut pictures: Vec<Picture> = Vec::new();
++        assert_ne!(tiles[0][0].texture_id, tiles[11][0].texture_id);
++        assert_eq!(
++            tiles[0][0].texture_id,
++            tiles[IN_ONE_TEXTURE - 1][0].texture_id
++        );
++        let (mut last, mut spare) = (Scene::default(), Scene::default());
++        let mut has_backdrop = true;
 +        for step in 0..steps {
 +            let (right, bottom, factor) = (width as f32, height as f32, scale);
 +            let add = |dice: &mut Dice, painted: &mut Vec<Primitive>, tiles: &[[AtlasTile; 2]]| {
@@ -2215,7 +2559,15 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +            if step == 0 {
 +                (0..40).for_each(|_| add(&mut dice, &mut painted, &tiles));
 +            }
-+            for _ in 0..1 + dice.below(2) {
++            if dice.one_in(40) || pictures.is_empty() && dice.one_in(8) {
++                let count = painted.len();
++                pictures = (0..dice.below(3))
++                    .map(|_| Picture::new(&mut dice, right, bottom, count))
++                    .collect();
++            }
++            // Often only the pictures move, at times more than once in a frame.
++            let only_moves = step > 0 && !pictures.is_empty() && dice.one_in(3);
++            for _ in 0..if only_moves { 0 } else { 1 + dice.below(2) } {
 +                match dice.below(26) {
 +                    0..8 => add(&mut dice, &mut painted, &tiles),
 +                    8..16 if !painted.is_empty() => {
@@ -2231,6 +2583,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                        filling += 1;
 +                        let index = dice.below(tiles.len());
 +                        let old = tiles[index];
++                        pictures.clear();
 +                        renderer.sprite_atlas.remove_where(&mut |key| match key {
 +                            AtlasKey::Svg(svg) => svg.path.as_ref() == index.to_string(),
 +                            AtlasKey::Image(image) => image.image_id == ImageId(index),
@@ -2257,6 +2610,9 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                    }
 +                    21 if dice.one_in(4) => {
 +                        (width, height) = (300 + dice.below(400), 200 + dice.below(300));
++                        if dice.one_in(2) {
++                            pictures.clear();
++                        }
 +                    }
 +                    22 if dice.one_in(4) => {
 +                        scale = if scale == 2. { 1. } else { 2. };
@@ -2292,30 +2648,67 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                }
 +            }
 +            let _alone = COMPOSITOR.lock();
-+            let mut scene = Scene::default();
-+            if !dice.one_in(20) {
-+                scene.insert_primitive(Quad {
-+                    bounds: area(0., 0., width as f32, height as f32),
-+                    content_mask: ContentMask {
++            let mut moves = Vec::new();
++            for picture in &mut pictures {
++                let mut is_new = picture.layer.is_none();
++                for _ in 0..[1, 1, 1, 2, 0][dice.below(5)] {
++                    let changes = picture.step(&mut dice, &tiles);
++                    if let Some(layer) = picture.layer.as_ref().filter(|_| !is_new) {
++                        is_new = !last.change_cells(layer, &mut spare, changes);
++                    }
++                }
++                moves.push(is_new || dice.one_in(10));
++            }
++            if !only_moves {
++                has_backdrop = !dice.one_in(20);
++            }
++            // As the app shows it, or with everything painted afresh.
++            let mut paint = |afresh: bool| {
++                let mut scene = Scene::default();
++                if has_backdrop {
++                    scene.insert_primitive(Quad {
 +                        bounds: area(0., 0., width as f32, height as f32),
-+                    },
-+                    background: backdrop.into(),
-+                    ..Default::default()
-+                });
-+            }
-+            for (index, primitive) in painted.iter().enumerate() {
-+                // Some are painted as one layer, which draws them by kind.
-+                if index % 16 == 4 {
-+                    scene.push_layer();
++                        content_mask: ContentMask {
++                            bounds: area(0., 0., width as f32, height as f32),
++                        },
++                        background: backdrop.into(),
++                        ..Default::default()
++                    });
 +                }
-+                scene.insert_primitive(primitive.clone());
-+                if index % 16 == 9
-+                    || (index % 16 > 3 && index % 16 < 9 && index + 1 == painted.len())
-+                {
-+                    scene.pop_layer();
++                for index in 0..=painted.len() {
++                    for (picture, paints) in pictures.iter_mut().zip(&moves) {
++                        if picture.at.min(painted.len() / 16 * 16) / 16 * 16 != index {
++                            continue;
++                        }
++                        let cells = picture.cells.iter().map(|(cell, sprite)| (*cell, *sprite));
++                        match &picture.layer {
++                            Some(layer) if !afresh && !paints => scene.replay_cells(layer, &last),
++                            _ if afresh => drop(scene.paint_cells(picture.bounds, cells)),
++                            _ => picture.layer = Some(scene.paint_cells(picture.bounds, cells)),
++                        }
++                    }
++                    let Some(primitive) = painted.get(index) else {
++                        break;
++                    };
++                    // Some are painted as one layer, which draws them by kind.
++                    if index % 16 == 4 {
++                        scene.push_layer();
++                    }
++                    scene.insert_primitive(primitive.clone());
++                    if index % 16 == 9
++                        || (index % 16 > 3 && index % 16 < 9 && index + 1 == painted.len())
++                    {
++                        scene.pop_layer();
++                    }
 +                }
++                scene.finish();
++                scene
++            };
++            let afresh = paint(true);
++            if !only_moves || moves.contains(&true) {
++                last = paint(false);
 +            }
-+            scene.finish();
++            let scene = &last;
 +
 +            // Long enough for the frame before the last to come back first.
 +            if dice.one_in(6) {
@@ -2327,7 +2720,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                renderer.kept.as_mut().unwrap().pace = Pace::default();
 +            }
 +            let drawn = objc2::rc::autoreleasepool(|_| {
-+                let drawn = renderer.render_kept(&scene, size, 1.).unwrap();
++                let drawn = renderer.render_kept(scene, size, 1.).unwrap();
 +                drawn.map(|(index, command_buffer)| {
 +                    command_buffer.commit();
 +                    command_buffer.waitUntilCompleted();
@@ -2335,7 +2728,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                    index
 +                })
 +            });
-+            let whole = renderer.render_scene_to_image(&scene, size).unwrap();
++            let whole = renderer.render_scene_to_image(&afresh, size).unwrap();
 +            let kept = renderer.kept.as_mut().unwrap();
 +            frames += 1;
 +            match drawn {
@@ -2390,7 +2783,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.rs
 --- a/src/metal_renderer/kept_frames.rs
 +++ b/src/metal_renderer/kept_frames.rs
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,650 @@
 +//! Frames a window keeps, so that the next one draws only what changed.
 +//!
 +//! A `CAMetalLayer` does not promise what an old drawable contains, and copying
@@ -2694,8 +3087,7 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            is_copied,
 +            &mut self.copied,
 +        );
-+        let changed = (0..tiles).map(|tile| !changes.is_same(tile, newest));
-+        self.changed.cut(scene, changes, changed, color);
++        self.changed.cut(scene, changes, newest, color);
 +        true
 +    }
 +}

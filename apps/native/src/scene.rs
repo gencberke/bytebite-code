@@ -45,6 +45,7 @@ mod art;
 mod art_data;
 mod backdrop;
 mod cast;
+mod cells;
 mod custom;
 mod definition;
 mod estimate;
@@ -60,7 +61,7 @@ pub use art::{
     ascii_art_element, bytebite_crew, bytebite_face, bytebite_pose, bytebite_swimming, crew_sketch,
     hammerhead_turn, ink_alpha, mono_font_family,
 };
-pub use backdrop::{Place, SceneBackdrop, SceneFace, SceneFrame, SceneGlyph, Surface};
+pub use backdrop::{Place, SceneBackdrop};
 pub use definition::SceneId as BuiltInScene;
 pub use frame::FONT_SIZE;
 

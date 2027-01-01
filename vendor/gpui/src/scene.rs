@@ -11,6 +11,7 @@ use crate::{
 };
 pub use backdrop::Backdrop;
 pub use changes::{CHANGE_TILE, SceneChanges};
+pub(crate) use live_cells::{LiveCells, LiveChanges};
 pub(crate) use live_layer::LiveGlyphs;
 use live_layer::PlacedLiveLayer;
 pub use part::{PartArea, ScenePart};
@@ -31,6 +32,7 @@ use std::{
 
 mod backdrop;
 mod changes;
+mod live_cells;
 mod live_layer;
 mod part;
 
@@ -88,6 +90,8 @@ pub struct Scene {
     live_layers: Vec<PlacedLiveLayer>,
     /// What the scene draws now, or zero while it is being painted.
     version: u64,
+    /// The version in which anything but the cells of live layers changed last.
+    still_version: u64,
     /// Of the window that shows it.
     pub(crate) present_again: Arc<AtomicBool>,
 }
@@ -111,6 +115,14 @@ impl Scene {
     fn set_changed(&mut self) {
         static LAST: AtomicU64 = AtomicU64::new(0);
         self.version = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        self.still_version = self.version;
+    }
+
+    /// Only the cells of live layers changed.
+    fn set_live_changed(&mut self) {
+        let still = self.still_version;
+        self.set_changed();
+        self.still_version = still;
     }
 
     pub fn clear(&mut self) {
@@ -377,6 +389,7 @@ impl Scene {
         self.keep_first_painted_native_views();
 
         self.find_animated_sprites();
+        self.find_live_cells();
         self.set_changed();
     }
 

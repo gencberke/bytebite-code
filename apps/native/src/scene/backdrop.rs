@@ -2,12 +2,12 @@
 //! and the clock. A place owns what depends on where it stands: the character grid, the quiet zone,
 //! whether it can move there, and the drawn frame. All of that goes away when the place does.
 //!
-//! A frame is made in two steps. [`Surface::frame`] turns the scene's time into a list of placed
-//! glyphs and needs no window, only the grid that the last layout measured. Painting hands that
-//! list to GPUI as a live layer, which a tick of the clock replaces in the window's last frame: no
-//! view is drawn for it. A redraw for another reason replays the painted view with its newest
-//! glyphs. A place that only moved, as in a scrolled page, puts the characters it already has at
-//! their new position.
+//! A frame is made in two steps. [`Surface::compute`] brings the characters to the scene's time and
+//! needs no window, only the grid that the last layout measured. Painting hands them to GPUI as a
+//! live layer. A tick of the clock changes only the cells of it that differ, in the window's last
+//! frame: no view is drawn for it. A redraw for another reason replays the painted view with its
+//! newest glyphs. A place that only moved, as in a scrolled page, puts the characters it already
+//! has at their new position.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -20,6 +20,7 @@ use gpui::{
 
 use super::{
     Picture, Scene, Shown, Ticked,
+    cells::Cells,
     frame::{self, CellMetrics, FONT_SIZE, Grid, Mark, QUIET_MARGIN, QuietRect, SceneQuiet},
     shapes, worm_road,
 };
@@ -98,30 +99,22 @@ impl RenderOnce for SceneBackdrop {
     }
 }
 
-/// One character of a frame, ready to paint: its baseline origin in the window, the face it shows
-/// and its color.
+/// One character, ready to paint: its baseline origin in the window, the face it shows and its
+/// color.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SceneGlyph {
-    pub origin: Point<Pixels>,
-    pub face: u8,
-    pub color: Hsla,
+struct SceneGlyph {
+    origin: Point<Pixels>,
+    face: u8,
+    color: Hsla,
 }
 
 /// One character of the scene's alphabet in its font.
 #[derive(Clone, Copy, Debug)]
-pub struct SceneFace {
-    pub font_id: FontId,
-    pub glyph_id: GlyphId,
+struct SceneFace {
+    font_id: FontId,
+    glyph_id: GlyphId,
     advance: f32,
     baseline: f32,
-}
-
-/// A drawn frame: every visible character, row by row.
-#[derive(Clone, Debug)]
-pub struct SceneFrame {
-    pub glyphs: Vec<SceneGlyph>,
-    pub faces: Rc<[SceneFace]>,
-    pub font_size: Pixels,
 }
 
 /// What the grid of one place follows. Where the place stands in the window is not part of it.
@@ -144,12 +137,12 @@ struct Layout {
     font_size: f32,
 }
 
-/// The last frame, with the time, the look and the position it was drawn for.
-struct Drawn {
-    time: f64,
+/// Where a window shows the characters, and how it does.
+struct Painted {
+    window: AnyWindowHandle,
+    layer: LiveLayer,
     shown: Shown,
     origin: Point<Pixels>,
-    frame: Rc<SceneFrame>,
 }
 
 pub struct Surface {
@@ -167,16 +160,21 @@ pub struct Surface {
     layout: Option<Layout>,
     grid: Option<Grid>,
     land: Option<worm_road::Land>,
+    /// Worm Road lists its characters first.
     marks: Vec<Mark>,
-    /// The time `marks` were computed for in this layout.
+    cells: Cells,
+    /// The time `cells` were computed for in this layout.
     computed: Option<f64>,
-    drawn: Option<Drawn>,
-    /// Where the last frame was painted.
-    painted: Option<(AnyWindowHandle, LiveLayer)>,
+    /// The time and the look of the last frame.
+    drawn: Option<(f64, Shown)>,
+    painted: Option<Painted>,
     /// Whether the window knows that the painted view is out of date.
     told: bool,
     #[cfg(test)]
     computations: usize,
+    /// How often only the cells that changed were painted.
+    #[cfg(test)]
+    changes: usize,
     _scene_changed: Subscription,
     _ticked: Subscription,
 }
@@ -213,12 +211,15 @@ impl Surface {
             grid: None,
             land: None,
             marks: Vec::new(),
+            cells: Cells::default(),
             computed: None,
             drawn: None,
             painted: None,
             told: true,
             #[cfg(test)]
             computations: 0,
+            #[cfg(test)]
+            changes: 0,
             _scene_changed: changed,
             _ticked: ticked,
         }
@@ -232,19 +233,36 @@ impl Surface {
     /// Puts the frame for the scene's present time into the last frame of the window. Returns
     /// whether the window could take it.
     fn show_next(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((window, layer)) = self.painted.clone() else {
+        let Some(mut painted) = self.painted.take() else {
             return false;
         };
-        window
+        let is_shown = painted
+            .window
             .update(cx, |_, window, cx| {
                 #[cfg(feature = "driver")]
                 let start = std::time::Instant::now();
-                let Some(frame) = self.frame(cx) else {
+                if !self.compute(cx) {
+                    return false;
+                }
+                let (Some(layout), Some((_, look))) = (&self.layout, &self.drawn) else {
                     return false;
                 };
                 #[cfg(feature = "driver")]
                 let listed = start.elapsed();
-                let shown = window.repaint_live_layer(&layer, cx, |painter| frame.paint(painter));
+                let (layer, cells) = (&painted.layer, &self.cells);
+                let only_cells = painted.shown == *look && painted.origin == layout.origin;
+                let changed = only_cells
+                    && window.change_live_layer(layer, cx, |painter| {
+                        layout.paint(cells, cells.changed(), look, painter)
+                    });
+                #[cfg(test)]
+                {
+                    self.changes += usize::from(changed);
+                }
+                let shown = changed
+                    || window.repaint_live_layer(layer, cx, |painter| {
+                        layout.paint(cells, cells.drawn(), look, painter)
+                    });
                 #[cfg(feature = "driver")]
                 if shown {
                     self.scene.update(cx, |scene, _| {
@@ -254,9 +272,15 @@ impl Surface {
                         scene.work.paints_ns += (start.elapsed() - listed).as_nanos() as u64;
                     });
                 }
+                (painted.shown, painted.origin) = (look.clone(), layout.origin);
                 shown
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if is_shown {
+            self.cells.painted();
+            self.painted = Some(painted);
+        }
+        is_shown
     }
 
     /// Whether the last frame is still what the scene looks like here.
@@ -264,7 +288,7 @@ impl Surface {
         let scene = self.scene.read(cx);
         self.visit == scene.visit
             && match &self.drawn {
-                Some(drawn) => drawn.time == self.time(scene.time) && drawn.shown == scene.shown(),
+                Some((time, shown)) => *time == self.time(scene.time) && *shown == scene.shown(),
                 None => scene.drawable().is_none(),
             }
     }
@@ -327,6 +351,7 @@ impl Surface {
             self.grid = None;
             self.land = None;
             self.layout = None;
+            self.cells = Cells::default();
             self.computed = None;
             self.drawn = None;
             self.picture = picture;
@@ -447,49 +472,53 @@ impl Surface {
         true
     }
 
-    /// The frame for the scene's present time in the place it was last laid out, or nothing before
-    /// that. Computes the cells at most once for a time and a layout, whatever the colors and the
-    /// position.
-    pub fn frame(&mut self, cx: &App) -> Option<Rc<SceneFrame>> {
+    /// Brings the characters to the scene's present time in the place it was last laid out. Computes
+    /// them at most once for a time and a layout, whatever the colors and the position. Returns
+    /// whether there are any, as not before the first layout.
+    fn compute(&mut self, cx: &App) -> bool {
         let scene = self.scene.read(cx);
-        let layout = self.layout.as_ref()?;
+        let Some(layout) = &self.layout else {
+            return false;
+        };
         let time = self.time(scene.time);
-        let shown = scene.shown();
-        if let Some(drawn) = &self.drawn
-            && drawn.time == time
-            && drawn.shown == shown
-            && drawn.origin == layout.origin
-        {
-            return Some(drawn.frame.clone());
-        }
         if self.computed != Some(time) {
             let quiet = layout.quiet.as_ref();
-            match self.picture.as_ref()? {
-                Picture::BuiltIn(id) => frame::render_cells(
+            self.cells.resize(layout.metrics.cols, layout.metrics.rows);
+            match &self.picture {
+                Some(Picture::BuiltIn(id)) => frame::render_cells(
                     &mut self.grid,
                     super::definition::scene_definition(*id),
                     shapes::shapes_for(*id),
                     time,
                     &layout.metrics,
                     quiet,
-                    &mut self.marks,
+                    &mut self.cells,
                 ),
-                Picture::Custom(drawing) => frame::render_cells(
-                    &mut self.grid,
-                    &drawing.definition,
-                    drawing.sheet.get()?,
-                    time,
-                    &layout.metrics,
-                    quiet,
-                    &mut self.marks,
-                ),
-                Picture::WormRoad => worm_road::render(
-                    &mut self.land,
-                    time,
-                    &layout.metrics,
-                    quiet,
-                    &mut self.marks,
-                ),
+                Some(Picture::Custom(drawing)) => {
+                    let Some(sheet) = drawing.sheet.get() else {
+                        return false;
+                    };
+                    frame::render_cells(
+                        &mut self.grid,
+                        &drawing.definition,
+                        sheet,
+                        time,
+                        &layout.metrics,
+                        quiet,
+                        &mut self.cells,
+                    )
+                }
+                Some(Picture::WormRoad) => {
+                    worm_road::render(
+                        &mut self.land,
+                        time,
+                        &layout.metrics,
+                        quiet,
+                        &mut self.marks,
+                    );
+                    self.cells.put_all(&self.marks);
+                }
+                None => return false,
             }
             self.computed = Some(time);
             #[cfg(test)]
@@ -497,25 +526,8 @@ impl Surface {
                 self.computations += 1;
             }
         }
-        // Take the last list back unless a frame still being drawn holds it.
-        let mut glyphs = self
-            .drawn
-            .take()
-            .and_then(|drawn| Rc::try_unwrap(drawn.frame).ok())
-            .map_or_else(Vec::new, |frame| frame.glyphs);
-        layout.glyphs(&self.marks, &shown, &mut glyphs);
-        let frame = Rc::new(SceneFrame {
-            glyphs,
-            faces: layout.faces.clone(),
-            font_size: px(layout.font_size),
-        });
-        self.drawn = Some(Drawn {
-            time,
-            shown,
-            origin: layout.origin,
-            frame: frame.clone(),
-        });
-        Some(frame)
+        self.drawn = Some((time, scene.shown()));
+        true
     }
 
     /// Everything the characters can cover, in the window. The last column and row may reach past
@@ -576,13 +588,16 @@ impl Surface {
 }
 
 impl Layout {
-    /// Places and colors the visible cells.
-    fn glyphs(&self, marks: &[Mark], shown: &Shown, glyphs: &mut Vec<SceneGlyph>) {
+    /// Places and colors characters, or tells which cells stay empty.
+    fn glyphs(
+        &self,
+        marks: impl Iterator<Item = Mark>,
+        shown: &Shown,
+        mut show: impl FnMut(Mark, Option<SceneGlyph>),
+    ) {
         let metrics = &self.metrics;
         let left = self.origin.x.as_f32();
         let top = self.origin.y.as_f32();
-        glyphs.clear();
-        glyphs.reserve(marks.len());
         // Neighbors nearly always share a tone, and the conversion is the costly part.
         let mut tone = f32::NAN;
         let mut color = Hsla::default();
@@ -591,6 +606,7 @@ impl Layout {
                 * (shown.field_strength + mark.tone * (shown.ink_strength - shown.field_strength)))
                 .clamp(0.0, 1.0);
             if alpha < 0.5 / 255.0 {
+                show(mark, None);
                 continue;
             }
             if tone != mark.tone {
@@ -601,7 +617,7 @@ impl Layout {
                 color = Rgba { r, g, b, a: 1.0 }.into();
             }
             let face = &self.faces[mark.glyph as usize];
-            glyphs.push(SceneGlyph {
+            let glyph = SceneGlyph {
                 origin: point(
                     px(left
                         + mark.col as f32 * metrics.cell_w
@@ -610,23 +626,36 @@ impl Layout {
                 ),
                 face: mark.glyph,
                 color: Hsla { a: alpha, ..color },
-            });
+            };
+            show(mark, Some(glyph));
         }
     }
-}
 
-impl SceneFrame {
-    fn paint(&self, painter: &mut GlyphPainter) {
-        for glyph in &self.glyphs {
-            let face = &self.faces[glyph.face as usize];
-            let _ = painter.paint_glyph(
-                glyph.origin,
-                face.font_id,
-                face.glyph_id,
-                self.font_size,
-                glyph.color,
-            );
-        }
+    fn paint(
+        &self,
+        cells: &Cells,
+        marks: impl Iterator<Item = Mark>,
+        shown: &Shown,
+        painter: &mut GlyphPainter,
+    ) {
+        let font_size = px(self.font_size);
+        self.glyphs(marks, shown, |mark, glyph| {
+            let cell = cells.number(&mark);
+            let Some(SceneGlyph {
+                origin,
+                face,
+                color,
+            }) = glyph
+            else {
+                return painter.clear_cell(cell);
+            };
+            let face = &self.faces[face as usize];
+            let painted =
+                painter.paint_cell(cell, origin, face.font_id, face.glyph_id, font_size, color);
+            if painted.is_err() {
+                painter.clear_cell(cell);
+            }
+        });
     }
 }
 
@@ -643,27 +672,33 @@ impl Render for Surface {
             move |bounds, window, cx| {
                 #[cfg(feature = "driver")]
                 let start = std::time::Instant::now();
-                let frame = surface.update(cx, |surface, cx| {
-                    surface
-                        .lay_out(bounds, window, cx)
-                        .then(|| surface.frame(cx))
-                        .flatten()
+                let is_shown = surface.update(cx, |surface, cx| {
+                    surface.lay_out(bounds, window, cx) && surface.compute(cx)
                 });
                 #[cfg(feature = "driver")]
                 surface.read(cx).scene.clone().update(cx, |scene, _| {
                     scene.work.layouts_ns += start.elapsed().as_nanos() as u64;
                 });
-                frame
+                is_shown
             },
-            move |_, frame, window, cx| {
+            move |_, is_shown, window, cx| {
                 painted.update(cx, |surface, _cx| {
                     #[cfg(feature = "driver")]
                     let start = std::time::Instant::now();
-                    surface.painted = frame.map(|frame| {
-                        let extent = surface.extent();
-                        let layer = window.paint_live_layer(extent, |painter| frame.paint(painter));
-                        (window.window_handle(), layer)
+                    let frame = surface.layout.as_ref().zip(surface.drawn.as_ref());
+                    let extent = surface.extent();
+                    surface.painted = frame.filter(|_| is_shown).map(|(layout, (_, shown))| {
+                        let cells = &surface.cells;
+                        Painted {
+                            window: window.window_handle(),
+                            layer: window.paint_live_layer(extent, |painter| {
+                                layout.paint(cells, cells.drawn(), shown, painter)
+                            }),
+                            shown: shown.clone(),
+                            origin: layout.origin,
+                        }
                     });
+                    surface.cells.painted();
                     #[cfg(feature = "driver")]
                     if surface.painted.is_some() {
                         surface.scene.update(_cx, |scene, _| {
@@ -758,6 +793,21 @@ mod tests {
         time(cx) != before
     }
 
+    /// Every visible character of a place, row by row.
+    fn glyphs(surface: &Entity<Surface>, cx: &mut App) -> Vec<SceneGlyph> {
+        surface.update(cx, |surface, cx| {
+            assert!(surface.compute(cx));
+            let mut glyphs = Vec::new();
+            let (Some(layout), Some((_, shown))) = (&surface.layout, &surface.drawn) else {
+                return glyphs;
+            };
+            layout.glyphs(surface.cells.drawn(), shown, |_, glyph| {
+                glyphs.extend(glyph)
+            });
+            glyphs
+        })
+    }
+
     #[gpui::test]
     fn a_pane_without_room_does_not_hold_the_other_still(cx: &mut TestAppContext) {
         // The text column fills a pane this narrow.
@@ -837,12 +887,13 @@ mod tests {
         cx.run_until_parked();
         ticks += 1;
         assert_eq!(count(cx), (ticks, false));
-        // Text streams in, a step every 75 ms.
+        // Text streams in, a step every 75 ms, which a display
+        // of 60 Hz shows after 67 or 83.
         let before = ticks;
-        for step in 0..18 {
+        for step in 0..16 {
             split.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(75));
+            cx.executor().advance_clock(Duration::from_millis(83));
             cx.run_until_parked();
             let (now, waits) = count(cx);
             assert!(now == ticks || waits || step < 2, "a frame of its own");
@@ -850,7 +901,7 @@ mod tests {
         }
         assert!((9..=11).contains(&(ticks - before)), "{ticks}");
         // The last one does not wait for a frame that never comes.
-        cx.executor().advance_clock(Duration::from_millis(80));
+        cx.executor().advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
         assert!(!count(cx).1);
     }
@@ -987,17 +1038,20 @@ mod tests {
                     canvas(
                         |_, _, _| {},
                         move |_, _, window, cx| {
-                            let frame = surface.update(cx, |surface, cx| surface.frame(cx));
-                            let frame = frame.unwrap();
+                            let glyphs = glyphs(&surface, cx);
+                            let (faces, font_size) = {
+                                let layout = surface.read(cx).layout.as_ref().unwrap();
+                                (layout.faces.clone(), px(layout.font_size))
+                            };
                             window.paint_layer(|window| {
-                                for glyph in &frame.glyphs {
-                                    let face = &frame.faces[glyph.face as usize];
+                                for glyph in &glyphs {
+                                    let face = &faces[glyph.face as usize];
                                     window
                                         .paint_glyph(
                                             glyph.origin,
                                             face.font_id,
                                             face.glyph_id,
-                                            frame.font_size,
+                                            font_size,
                                             glyph.color,
                                         )
                                         .unwrap();
@@ -1073,13 +1127,21 @@ mod tests {
             let renders = |cx: &mut gpui::HeadlessAppContext| {
                 cx.update(|cx| window.read(cx).unwrap().renders)
             };
+            let changes = |cx: &mut gpui::HeadlessAppContext| {
+                cx.update(|cx| {
+                    let surfaces = window.read(cx).unwrap().surfaces.clone();
+                    surfaces.map(|surface| surface.read(cx).changes)
+                })
+            };
             let before = (renders(&mut cx), cx.capture_screenshot(any).unwrap());
+            let changed = changes(&mut cx).map(|count| count + 4);
             for _ in 0..4 {
                 cx.advance_clock(Duration::from_millis(125));
                 cx.run_until_parked();
             }
             let ticked = cx.capture_screenshot(any).unwrap();
             assert_eq!(renders(&mut cx), before.0);
+            assert_eq!(changes(&mut cx), changed, "all glyphs were painted");
             assert!(ticked != before.1, "the scene did not move");
             // The panes replayed around a changed view, then everything drawn afresh.
             cx.update(|cx| window.update(cx, |_, _, cx| cx.notify()))
@@ -1116,16 +1178,17 @@ mod tests {
             cx.draw(point(px(x), px(y)), size(px(width), px(700.)), |_, _| {
                 surface.clone().into_any_element()
             });
-            surface.update(cx, |surface, cx| {
-                (surface.computations, surface.frame(cx).unwrap())
+            cx.update(|_, cx| {
+                let shown = glyphs(&surface, cx);
+                (surface.read(cx).computations, shown)
             })
         };
         let (first, before) = draw(0., 0., 1300.);
         let (scrolled, after) = draw(24., 40., 1300.);
         assert_eq!(scrolled, first);
-        assert!(!before.glyphs.is_empty());
-        assert_eq!(before.glyphs.len(), after.glyphs.len());
-        for (before, after) in before.glyphs.iter().zip(&after.glyphs) {
+        assert!(!before.is_empty());
+        assert_eq!(before.len(), after.len());
+        for (before, after) in before.iter().zip(&after) {
             assert_eq!((before.face, before.color), (after.face, after.color));
             let moved = after.origin - before.origin;
             assert!((f32::from(moved.x) - 24.).abs() < 1e-3);
@@ -1149,23 +1212,21 @@ mod tests {
         cx.draw(point(px(0.), px(0.)), size(px(width), px(700.)), |_, _| {
             surface.clone().into_any_element()
         });
-        let frame = surface.update(cx, |surface, cx| surface.frame(cx).unwrap());
-        assert!(!frame.glyphs.is_empty());
+        let glyphs = cx.update(|_, cx| glyphs(&surface, cx));
+        assert!(!glyphs.is_empty());
         // The text keeps to the middle of the room beside Session details, at any height.
         let text = (room - TEXT_COLUMN) / 2.0..(room + TEXT_COLUMN) / 2.0;
-        assert!(frame.glyphs.iter().all(|glyph| {
+        assert!(glyphs.iter().all(|glyph| {
             let x = f32::from(glyph.origin.x);
             x > text.end || x + 4.0 < text.start
         }));
         assert!(
-            frame
-                .glyphs
+            glyphs
                 .iter()
                 .any(|glyph| f32::from(glyph.origin.x) < text.start)
         );
         assert!(
-            frame
-                .glyphs
+            glyphs
                 .iter()
                 .any(|glyph| f32::from(glyph.origin.x) > text.end)
         );
