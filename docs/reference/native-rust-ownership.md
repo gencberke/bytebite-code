@@ -622,6 +622,24 @@ With the default look, which has no transparency, one pair at `20f4525c`
 17.4 ms/s GPU while text streams, and 103 against 476 MiB. The window server
 is the exception there: 37 against 18 ms/s.
 
+Real turns in the deciding look, GPT-6 Luna and Claude Haiku 5.5 at medium
+effort, `20f4525c`. Each app got the same requests in its own folder. Replies
+differ in length, so compare the rates. Only phases that kept focus and had no
+build beside them are listed. Evidence in `artifacts/gen-410/cheaper/live`.
+
+| Phase | Model | CPU, beta and Rust | GPU ms/s, beta and Rust |
+| --- | --- | ---: | ---: |
+| Short reply | Haiku, two runs | 29.6%, 31.1% · 10.4%, 9.1% | 21.5, 21.9 · 12.9, 13.2 |
+| Edit two files | Haiku, two runs | 13.8%, 16.9% · 5.5%, 6.8% | 12.4, 13.7 · 10.0, 9.9 |
+| Edit two files | Luna | 13.2% · 4.6% | 11.4 · 9.0 |
+| Reply beside the panel | Haiku, two runs | 35.8%, 29.8% · 11.9%, 12.8% | 23.3, 21.1 · 14.0, 14.6 |
+| Long reply | Luna | 20.4% · 7.6% | 15.8 · 11.9 |
+| After Stop | Luna | 5.3% · 2.9% | 12.0 · 8.3 |
+
+Both apps made exactly the requested edits, stopped when asked, and left no
+process behind. A queued message ran after its Turn, and quitting mid-Turn
+recorded it as interrupted.
+
 - **Instructions of a moving scene stay above the beta.** The native app
   computes the scene on the CPU, the beta in a shader. It needs fewer cycles
   for them (0.54 to 0.61 of the beta). A shader would cut them, cost GPU time

@@ -57,9 +57,9 @@ patch or rerunning a check.
 GEN-410 tracks seven numbered steps and a separate
 [architecture audit](#architecture-audit-before-step-5). Finish all seven
 local workflows in step 4, then proceed directly to the audit and its fixes.
-**Step 5 is closed. Step 6 is in progress.** On 31 December the owner
-authorized optimization, reliability fixes and the follow-up architecture
-review. Keep step 7 and publication separate.
+**Step 5 is closed. Step 6 meets its targets on macOS and is open on Windows
+and Linux.** On 1 January the owner asked for both, and for the packages of
+step 7. Keep publication and the final transfer separate.
 Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
@@ -465,6 +465,22 @@ ByteBite controls how many run, what they share and when idle ones close.
 It cannot change a provider's own use. Report them separately and preserve
 the [lifetime rules](../specs/provider-runtime-lifetime.md). A process with
 running or pending work never closes to save memory.
+
+**Result on macOS, 1 January.** Measured at `20f4525c` and `b4be88be` with
+transparency and a scene that moves inside Sessions, which most people use:
+
+| Metric | Target | Result |
+| --- | --- | --- |
+| Memory, median and peak in use | Up to 100, or 150 MiB if stable | 105 and 106 MiB, the same in both rounds |
+| Memory, 60 s after use | Within the median range | 105 MiB |
+| CPU while text streams | 5–7% | 6.7–7.2%. 5.2% with the default look |
+| CPU, animated new session | Clearly below beta | 3.1–3.4% against 4.5–5.5% |
+| GPU | Near zero at rest | 0.1 ms/s in a still, settled Session. Below the beta in each phase |
+
+The surfaces that hold the last frames keep the memory above 100 MiB. Without
+them each frame would be painted whole. The
+[record of the round](../reference/native-rust-ownership.md#optimization-round-1-january)
+has the full comparison and what the app still loses.
 
 **Exit.** Paired runs on the candidate meet every target, and repeated use
 shows no memory growth. Recovery and control checks still pass. Repeat the
