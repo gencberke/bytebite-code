@@ -46,6 +46,16 @@ struct TrayList {
     groups: std::cell::RefCell<Vec<Group>>,
 }
 
+/// The rows up to `height`. A column measures a part that scrolls without its
+/// limit, so the tray's fill would go on below them without this frame.
+fn capped(rows: List, height: f32) -> Div {
+    div().w_full().child(
+        rows.with_sizing_behavior(ListSizingBehavior::Infer)
+            .w_full()
+            .max_h(px(height)),
+    )
+}
+
 /// A guess for the rows that were not drawn yet, so a scroll can reach them.
 const ROW_HEIGHT: Pixels = px(32.);
 
@@ -401,17 +411,13 @@ impl Sidebar {
                 })
                 .read(cx)
                 .sync(&groups, count);
-            tray = tray.child(
-                list(
-                    state,
-                    cx.processor(move |this, index, _, cx| {
-                        this.tray_row(&groups, index, p, cx).into_any_element()
-                    }),
-                )
-                .with_sizing_behavior(ListSizingBehavior::Infer)
-                .w_full()
-                .max_h(px(height)),
+            let rows = list(
+                state,
+                cx.processor(move |this, index, _, cx| {
+                    this.tray_row(&groups, index, p, cx).into_any_element()
+                }),
             );
+            tray = tray.child(capped(rows, height));
         }
         tray.children(footer.as_ref().map(|f| f.render(None, p, cx)))
     }
@@ -670,5 +676,43 @@ impl Sidebar {
             }));
         }
         menu
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::core::prelude::v1::test;
+    use gpui::TestAppContext;
+
+    struct Tray(ListState);
+
+    impl Render for Tray {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = list(self.0.clone(), |_, _, _| {
+                div().w_full().h(px(95.)).into_any_element()
+            });
+            // As the sidebar holds it: never squeezed by what is around it.
+            column().size_full().child(
+                column()
+                    .debug_selector(|| "tray".into())
+                    .flex_shrink_0()
+                    .child(div().h(px(32.)))
+                    .child(capped(rows, 300.)),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_fill_of_a_long_archive_ends_with_its_rows(cx: &mut TestAppContext) {
+        let state =
+            ListState::new(14, ListAlignment::Top, px(160.)).with_uniform_item_height(ROW_HEIGHT);
+        let (_, cx) = cx.add_window_view(|_, _| Tray(state));
+        for _ in 0..3 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let tray = cx.debug_bounds("tray").unwrap();
+        assert_eq!(tray.size.height, px(332.));
     }
 }

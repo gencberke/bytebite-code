@@ -307,6 +307,8 @@ impl Palette {
             // `--theme-quiet-glass-mix`: text over the window material needs
             // more contrast.
             palette.muted = opaque(quiet(&colors, preferences.contrast, 0.76));
+            // An opaque step of the sidebar would be a dark block on the glass.
+            palette.sidebar_accent = palette.foreground.opacity(0.08);
         }
         if cfg!(target_os = "macos")
             && matches!(

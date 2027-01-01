@@ -441,7 +441,8 @@ impl Inspector {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(body)
+            // A column measures a part that is cut without its limit.
+            .child(div().min_w_0().child(body))
             .children(toggle)
     }
 
@@ -730,16 +731,19 @@ impl Inspector {
             .min_w_0()
             .gap(px(4.))
             .child(
-                div()
-                    .id(id)
-                    .w_full()
-                    .max_h(px(256.))
-                    .overflow_y_scroll()
-                    .font_family(crate::scene::mono_font_family(cx))
-                    .text_size(px(p.code_size))
-                    .line_height(relative(4. / 3.))
-                    .text_color(color)
-                    .child(words.in_paint_order()),
+                // A column measures a part that scrolls without its limit.
+                div().w_full().child(
+                    div()
+                        .id(id)
+                        .w_full()
+                        .max_h(px(256.))
+                        .overflow_y_scroll()
+                        .font_family(crate::scene::mono_font_family(cx))
+                        .text_size(px(p.code_size))
+                        .line_height(relative(4. / 3.))
+                        .text_color(color)
+                        .child(words.in_paint_order()),
+                ),
             )
             .children(note.map(|note| {
                 div()

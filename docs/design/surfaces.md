@@ -82,7 +82,9 @@ Notification permission states were accepted on 2026-12-06 ([GEN-41](https://lin
 A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → Sessions adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
 
 [GEN-334](https://linear.app/gencberke/issue/GEN-334) sidebar revision. See [acceptance scope](ui-implementation-checkpoint.md#scope-of-december-acceptance).
-Use one rounded sidebar accent behind the Archived heading and its expanded list, inset to match the sidebar rows. Activity cards
+Use one rounded sidebar accent behind the Archived heading and its expanded list, inset to match the sidebar rows. It ends
+with the list, which takes at most half the height. In a translucent native window it is a wash, so the window shows through.
+Activity cards
 reveal Archive and the menu in place of the state and age on hover or focus.
 See [sidebar actions](../specs/session-archive.md#ui) for the two IDs.
 After the user archives a Session, the Archived heading offers Undo for a few seconds.
