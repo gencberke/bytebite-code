@@ -1,9 +1,9 @@
 //! One process owns the store, engine and both external admission paths.
 #[cfg(feature = "acceptance")]
 mod acceptance;
-#[cfg(all(
-    any(windows, target_os = "linux"),
-    any(test, not(feature = "acceptance"))
+#[cfg(any(
+    all(windows, any(test, not(feature = "acceptance"))),
+    all(target_os = "linux", not(feature = "acceptance"))
 ))]
 mod activation;
 mod agent_endpoint;

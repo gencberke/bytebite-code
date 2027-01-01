@@ -193,7 +193,7 @@ fn capture_frame(
             && reply.data.len() == usize::from(width) * usize::from(height) * 4,
         "unexpected Xvfb frame"
     );
-    for pixel in reply.data.chunks_exact_mut(4) {
+    for pixel in reply.data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }

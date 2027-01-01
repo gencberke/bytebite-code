@@ -75,6 +75,8 @@ pub(crate) fn node(file: &File) -> Result<Node> {
     })
 }
 
+// `st_dev` is a `u64` on Linux and an `i32` on macOS.
+#[allow(clippy::unnecessary_cast)]
 fn node_from_stat(stat: &libc::stat) -> Node {
     Node {
         device: stat.st_dev as u64,

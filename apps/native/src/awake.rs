@@ -191,7 +191,7 @@ impl Awake {
     /// nothing is acquired and the status stays at revision 0.
     pub fn new(settings: &SettingsSnapshot, snapshot: &Snapshot) -> Self {
         let mut awake = Self {
-            policy: Controller::new(SelectedAssertions),
+            policy: Controller::new(Default::default()),
         };
         awake.sync(settings, snapshot);
         awake

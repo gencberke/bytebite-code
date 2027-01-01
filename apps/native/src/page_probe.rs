@@ -6,6 +6,7 @@ mod preview;
 // The Windows host is standalone. The probe has no workspace or engine
 // from which to read a page.
 #[cfg(windows)]
+#[allow(dead_code)]
 mod preview {
     mod windows;
     pub(super) use windows::PageHost;
