@@ -95,8 +95,8 @@ impl MarkdownPlugin for Places {
             .tab_index(0)
             .cursor_pointer()
             .underline()
-            .text_decoration_color(p.accent.opacity(0.4))
-            .hover(move |s| s.underline().text_decoration_color(p.accent))
+            .text_decoration_color(p.chat_link().opacity(0.4))
+            .hover(move |s| s.underline().text_decoration_color(p.chat_link()))
             .focus_visible(move |s| s.shadow(ring.clone()))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();

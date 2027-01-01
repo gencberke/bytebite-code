@@ -108,6 +108,13 @@ hands it to the shader as the standard deviation, twice as soft and with
 about twice the area to draw. `Scene::backdrop` names the color that most of a frame ends
 up in and the quads that only paint it over itself.
 
+Cargo uses the published `gpui-base` 1.1.0 from `vendor/gpui_base` with
+[patch](../vendor/gpui-base-text.patch). Its text view spaces all blocks alike
+and puts the language of a code block beside Copy. `TextViewStyle::with_web_flow`
+gives each kind of block its own margins, where the larger of two neighbors
+counts, and `with_code_label` gives a code block a header row. Both are off for
+other callers.
+
 Cargo also uses the published `gpui_platform_apple` 0.3.0 from
 `vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).
 It clears a frame to its backdrop instead of painting those quads. On an Apple

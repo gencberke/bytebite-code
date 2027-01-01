@@ -12,6 +12,7 @@
 mod document;
 pub use document::{Document, STEP, Text};
 mod fences;
+mod figure;
 mod find;
 pub use find::Find;
 mod illustration;
@@ -461,7 +462,6 @@ fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextView
     let reading = tint(palette.background, palette.foreground, 0.94);
     let code_text = code_text(palette);
     let inline_code_bg = inline_code_surface(palette);
-    let link_hover = tint(palette.background, palette.accent, 0.8);
     let body_size = px(palette.chat_size);
     let code_size = px(palette.code_size);
 
@@ -479,12 +479,18 @@ fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextView
     let inline_code_style =
         StyleRefinementExt::inline_code(code_size, &mono, inline_code_bg, code_text);
 
-    let list_style = StyleRefinementExt::list(palette.muted);
-    let blockquote_style = StyleRefinementExt::blockquote(palette.muted, palette.border);
+    let list_style = StyleRefinementExt::list(reading);
+    let blockquote_style = StyleRefinementExt::blockquote(palette.chat_faint(), palette.border);
 
     let mut code_block = StyleRefinementExt::code_block(&mono, code_size, code_text, palette.code);
     code_block.overflow.x = Some(Overflow::Scroll);
     code_block.text.white_space = Some(WhiteSpace::Nowrap);
+
+    let code_label = style_base()
+        .text_size(px((palette.ui_size - 2.0).max(10.0)))
+        .line_height(relative(CODE_LINE_HEIGHT))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.chat_faint());
 
     // A table has no well (D-62), and the window can be translucent. Without
     // a fill of its own it would get the one of the library.
@@ -498,8 +504,9 @@ fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextView
     TextViewStyle::default()
         .with_foreground(reading)
         .with_muted_foreground(palette.muted)
-        .with_link(palette.accent)
-        .with_link_hover(link_hover)
+        .with_link(palette.chat_link())
+        .with_web_flow(true)
+        .with_code_label(code_label)
         .with_selection(palette.diff_selection())
         .with_code_background(palette.code)
         .with_border(palette.border)
@@ -531,8 +538,7 @@ impl StyleRefinementExt {
             .text_size(size)
             .line_height(relative(READING_LINE_HEIGHT))
             .font_weight(FontWeight::SEMIBOLD)
-            .pt(px(0.))
-            .pb(px(16.))
+            .p_0()
     }
 
     fn inline_code(
@@ -577,7 +583,7 @@ impl StyleRefinementExt {
             .border_0()
             .rounded(px(12.))
             .px(px(12.))
-            .pt(px(40.))
+            .pt(px(8.))
             .pb(px(8.))
     }
 
@@ -615,8 +621,7 @@ fn style_base() -> gpui::StyleRefinement {
     gpui::StyleRefinement::default()
 }
 
-/// Code block actions: the language sits beside Copy in the top-right corner
-/// that TextView reserves for a block's actions.
+/// Copy, at the end of a code block's header or over a block without one.
 fn code_block_actions(
     message_id: &str,
     block: &CodeBlock,
@@ -639,7 +644,7 @@ fn code_block_actions(
         // Beside a language it always shows.
         pointed: lang.is_none(),
     };
-    let copy = copy_button(
+    copy_button(
         &id,
         "code",
         move || code.to_string(),
@@ -647,19 +652,7 @@ fn code_block_actions(
         palette,
         window,
         cx,
-    );
-    let mut row = div().flex().flex_row().items_center().gap(px(8.));
-    if let Some(lang) = lang {
-        row = row.child(
-            div()
-                .text_size(px((palette.ui_size - 2.0).max(10.0)))
-                .line_height(relative(CODE_LINE_HEIGHT))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.chat_faint())
-                .child(lang),
-        );
-    }
-    row.child(copy).into_any_element()
+    )
 }
 
 #[derive(Default)]
@@ -1039,6 +1032,63 @@ mod tests {
             rebuilt + 1,
             "changed palette reused stale extensions"
         );
+    }
+
+    struct Measured {
+        text: String,
+        height: std::rc::Rc<std::cell::Cell<f32>>,
+    }
+
+    impl gpui::Render for Measured {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let palette = crate::theme::Palette::from_preferences(&Default::default(), true);
+            let height = self.height.clone();
+            let actions = Interactions::default();
+            div()
+                .w(px(600.))
+                .on_children_prepainted(move |bounds, _, _| {
+                    height.set(bounds[0].size.height.into());
+                })
+                .child(reply("measured", &self.text, palette, actions, window, cx))
+        }
+    }
+
+    /// The margins of the beta's `markdownDocumentComponents`: the larger one
+    /// of two neighbors counts, and only a code block with a language has a
+    /// header row.
+    #[gpui::test]
+    fn blocks_of_a_reply_keep_the_margins_of_the_web_chat(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut height = |text: &str| {
+            let height = std::rc::Rc::new(std::cell::Cell::new(0.));
+            let (text, seen) = (text.to_owned(), height.clone());
+            let (_, cx) = cx.add_window_view(move |_, _| Measured { text, height: seen });
+            cx.run_until_parked();
+            height.get()
+        };
+        let text = height("One line.");
+        let code = height("```\ncargo test\n```");
+        assert!(text > 0. && code > 0.);
+        assert_eq!(height("```sh\ncargo test\n```") - code, 32.);
+        for (source, blocks, gap) in [
+            ("One.\n\nTwo.", 2. * text, 16.),
+            ("One.\n\n- Two.", 2. * text, 16.),
+            ("- One.\n- Two.", 2. * text, 4.),
+            ("- One.\n  - Two.", 2. * text, 4.),
+            ("- One.\n\n1. Two.", 2. * text, 8.),
+            ("- One.\n\n  Two.", 2. * text, 16.),
+            ("- One.\n\n> Two.", 2. * text, 8.),
+            ("## One\n\n- Two.", 2. * text, 8.),
+            ("> One.\n\n```\ncargo test\n```", text + code, 12.),
+            ("One.\n\n```\ncargo test\n```", text + code, 16.),
+        ] {
+            let between = height(source) - blocks;
+            assert!((between - gap).abs() < 0.1, "{source:?} has {between}");
+        }
     }
 
     #[test]

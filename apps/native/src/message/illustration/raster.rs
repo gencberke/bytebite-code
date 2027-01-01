@@ -194,11 +194,15 @@ mod tests {
     }
     #[test]
     fn a_local_marker_and_text_render_without_an_image_resolver() {
-        let graph =
-            super::super::diagram::svg("flowchart TD\nA[Request] --> B[Answer]", false).unwrap();
+        let graph = super::super::diagram::svg(
+            "flowchart TD\nA[Request] --> B[Answer]",
+            &super::super::Ink::sample(false),
+        )
+        .unwrap();
         let pixels = rasterize(&graph).unwrap();
         assert!(pixels.width > 30 && pixels.height > 30);
-        let formula = super::super::formula::svg(r"x^2+y^2=z^2", true).unwrap();
+        let formula =
+            super::super::formula::svg(r"x^2+y^2=z^2", &super::super::Ink::sample(true)).unwrap();
         assert!(rasterize(&formula).is_some());
     }
 }

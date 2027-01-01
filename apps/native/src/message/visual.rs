@@ -6,18 +6,17 @@ mod fragment;
 #[cfg(test)]
 mod tests;
 
+use super::figure::Figure;
 use crate::theme::Palette;
 use fragment::Fragment;
 use gpui::{
     AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px,
-    relative,
 };
 use gpui_component::{
     Sizable, WindowExt,
     button::{Button, ButtonVariants},
     slider::{SliderEvent, SliderState},
 };
-use gpui_kit_assets::IconName;
 
 struct Visual {
     model: Fragment,
@@ -28,7 +27,6 @@ struct Visual {
     tab: usize,
     dirty: bool,
     showing_source: bool,
-    copied: bool,
 }
 
 struct Fence {
@@ -76,7 +74,6 @@ impl Fence {
                 tab: 0,
                 showing_source: false,
                 dirty: false,
-                copied: false,
             }
         });
         Self {
@@ -161,89 +158,28 @@ pub(super) fn render(
     }
     let state = fence.read(cx);
     let visual = state.visual.as_ref()?;
-    let (label, icon) = if visual.showing_source {
-        ("Show visual", IconName::Eye)
-    } else {
-        ("Show code", IconName::SquareCode)
+    let figure = Figure {
+        id,
+        label: "Visual".into(),
+        show: "Show visual",
+        showing_source: visual.showing_source,
+        source: state.source.clone(),
     };
     let toggle = fence.clone();
-    let copy = fence.clone();
-    let copy_label = if visual.copied { "Copied" } else { "Copy code" };
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .text_color(palette.muted)
-        .text_size(px(palette.ui_size - 2.))
-        .child(div().flex_1().child("Visual"))
-        .child(
-            Button::new("source")
-                .xsmall()
-                .ghost()
-                .icon(icon)
-                .accessibility_label(label)
-                .tooltip(label)
-                .on_click(move |_, _, cx| {
-                    change(&toggle, cx, |v, _| v.showing_source = !v.showing_source)
-                }),
-        )
-        .child(
-            Button::new("copy")
-                .xsmall()
-                .ghost()
-                .accessibility_label(copy_label)
-                .tooltip(copy_label)
-                .icon(if visual.copied {
-                    IconName::Check
-                } else {
-                    IconName::Copy
-                })
-                .on_click(move |_, _, cx| {
-                    let source = copy.read(cx).source.to_string();
-                    crate::clipboard::write(source, cx);
-                    change(&copy, cx, |v, _| v.copied = true);
-                    let weak = copy.downgrade();
-                    cx.spawn(async move |cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1200))
-                            .await;
-                        _ = weak.update(cx, |state, cx| {
-                            if let Some(v) = &mut state.visual {
-                                v.copied = false;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }),
-        );
-    let mut card = div()
-        .id(("visual-card", fence.entity_id()))
-        .w_full()
-        .min_w_0()
-        .rounded(px(10.))
-        .bg(palette.code)
-        .px(px(12.))
-        .py(px(8.))
-        .child(header);
+    let toggle =
+        move |cx: &mut App| change(&toggle, cx, |v, _| v.showing_source = !v.showing_source);
+    let mut card = figure.card(palette, toggle, window, cx);
+    let state = fence.read(cx);
+    let visual = state.visual.as_ref()?;
     if visual.showing_source {
-        card = card.child(
-            div()
-                .id("visual-source")
-                .overflow_x_scroll()
-                .whitespace_nowrap()
-                .font_family(gpui_base::Theme::global(cx).tokens.typography.mono.clone())
-                .text_size(px(palette.code_size))
-                .line_height(relative(16. / 12.))
-                .child(state.source.clone()),
-        );
+        card = card.child(figure.source(palette, cx));
     } else {
         let mut footer = div()
             .flex()
             .justify_end()
             .gap(px(4.))
             .mt(px(8.))
-            .text_color(palette.muted);
+            .text_color(palette.chat_faint());
         if visual.dirty {
             let reset = fence.clone();
             footer = footer.child(
@@ -288,15 +224,19 @@ pub(super) fn render(
                     });
                 }),
         );
-        card = card
-            .child(
-                div()
-                    .id("visual-content")
-                    .max_h(px(384.))
-                    .overflow_y_scroll()
-                    .child(visual.content(&fence, palette, cx)),
-            )
-            .child(footer);
+        card = card.child(
+            div()
+                .px(px(12.))
+                .pb(px(8.))
+                .child(
+                    div()
+                        .id("visual-content")
+                        .max_h(px(384.))
+                        .overflow_y_scroll()
+                        .child(visual.content(&fence, palette, cx)),
+                )
+                .child(footer),
+        );
     }
     Some(card.into_any_element())
 }

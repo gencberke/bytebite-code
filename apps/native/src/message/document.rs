@@ -616,7 +616,7 @@ mod tests {
     fn a_growing_code_block_keeps_its_copy_notice(cx: &mut TestAppContext) {
         let (row, cx) = row("```\nfirst line\n", cx);
         let bounds = cx.debug_bounds("row").unwrap();
-        let copy = gpui::point(bounds.right() - px(30.), bounds.top() + px(20.));
+        let copy = gpui::point(bounds.right() - px(16.), bounds.top() + px(20.));
         cx.simulate_click(copy, Default::default());
         assert!(cx.read_from_clipboard().is_some(), "no Copy at {copy:?}");
         assert_eq!(

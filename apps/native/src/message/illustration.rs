@@ -5,16 +5,13 @@ mod formula;
 mod raster;
 mod worker;
 
+use super::figure::Figure;
 use crate::theme::Palette;
 use gpui::{
-    AnyElement, App, Context, ObjectFit, RenderImage, SharedString, StyledImage, Subscription,
-    Task, Window, div, img, prelude::*, px, relative,
+    AnyElement, App, Context, Entity, ObjectFit, RenderImage, Role, StyledImage, Subscription,
+    Task, Window, div, img, prelude::*, px,
 };
-use gpui_component::{
-    Sizable, WindowExt,
-    button::{Button, ButtonVariants},
-};
-use gpui_kit_assets::IconName;
+use gpui_component::WindowExt;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
@@ -30,12 +27,39 @@ enum Kind {
     Formula,
 }
 
-impl Kind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Diagram => "Diagram",
-            Self::Formula => "Formula",
+/// What a drawing takes from the theme of the reply, as `#rrggbb`.
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
+struct Ink {
+    dark: bool,
+    /// Words in a diagram.
+    strong: String,
+    /// Lines, and a formula.
+    text: String,
+    faint: String,
+    surface: String,
+    raised: String,
+}
+
+impl Ink {
+    fn new(p: Palette) -> Self {
+        let hex = |color: gpui::Hsla| {
+            let color = gpui::Rgba::from(p.background.opacity(1.).blend(color));
+            let [r, g, b] = [color.r, color.g, color.b].map(|c| (c * 255.).round() as u8);
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        Self {
+            dark: p.dark,
+            strong: hex(p.foreground),
+            text: hex(p.foreground),
+            faint: hex(p.chat_faint()),
+            surface: hex(p.background),
+            raised: hex(p.hover),
         }
+    }
+
+    #[cfg(test)]
+    fn sample(dark: bool) -> Self {
+        Self::new(Palette::new(dark, false))
     }
 }
 
@@ -144,7 +168,6 @@ pub(super) enum Preview<T> {
 struct State {
     preview: Preview<Drawing>,
     code: bool,
-    copied: bool,
     _render: Task<()>,
     _cleanup: Subscription,
 }
@@ -153,7 +176,7 @@ impl State {
     fn load(
         kind: Kind,
         source: String,
-        dark: bool,
+        ink: Ink,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -162,7 +185,7 @@ impl State {
             cx.background_executor()
                 .timer(Duration::from_millis(80))
                 .await;
-            let draw = || worker::draw(kind, source.clone(), dark);
+            let draw = || worker::draw(kind, source.clone(), ink.clone());
             let picture = Drawing::load(&RESIDENT, draw).await;
             _ = this.update_in(cx, |state, _, cx| {
                 state.preview = picture.map_or(Preview::Unavailable, Preview::Ready);
@@ -178,7 +201,6 @@ impl State {
         Self {
             preview: Preview::Pending,
             code: false,
-            copied: false,
             _render: render,
             _cleanup: cleanup,
         }
@@ -188,6 +210,7 @@ impl State {
 pub(super) fn render(
     id: &str,
     language: super::fences::Kind,
+    name: &str,
     source: &str,
     p: Palette,
     window: &mut Window,
@@ -198,11 +221,12 @@ pub(super) fn render(
         super::fences::Kind::Formula => Kind::Formula,
         _ => return Preview::Unavailable,
     };
+    let ink = Ink::new(p);
     let mut hash = DefaultHasher::new();
-    (kind, source, p.dark).hash(&mut hash);
+    (kind, source, &ink).hash(&mut hash);
     let key = format!("drawing/{id}/{}", hash.finish());
     let view = window.use_keyed_state(key, cx, |w, cx| {
-        State::load(kind, source.into(), p.dark, w, cx)
+        State::load(kind, source.into(), ink, w, cx)
     });
     let state = view.read(cx);
     let image = match &state.preview {
@@ -210,149 +234,84 @@ pub(super) fn render(
         Preview::Unavailable => return Preview::Unavailable,
         Preview::Ready(image) => image,
     };
-    let toggle = view.clone();
-    let copy = view.clone();
-    let source = SharedString::from(source.to_owned());
-    let original = source.clone();
-    let copy_label = if state.copied { "Copied" } else { "Copy code" };
-    let toggle_label = if state.code {
-        "Show preview"
-    } else {
-        "Show code"
+    let data = image.pixels.clone();
+    let (width, height) = (image.width, image.height);
+    let figure = Figure {
+        id,
+        label: name.to_owned().into(),
+        show: match kind {
+            Kind::Diagram => "Show diagram",
+            Kind::Formula => "Show formula",
+        },
+        showing_source: state.code,
+        source: source.to_owned().into(),
     };
-    let title = kind.label();
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .text_color(p.muted)
-        .text_size(px(p.ui_size - 2.))
-        .child(div().flex_1().child(title))
-        .child(
-            Button::new("show-source")
-                .xsmall()
-                .ghost()
-                .accessibility_label(toggle_label)
-                .tooltip(toggle_label)
-                .icon(if state.code {
-                    IconName::Eye
-                } else {
-                    IconName::SquareCode
-                })
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |state, cx| {
-                        state.code = !state.code;
-                        cx.notify();
-                    })
-                }),
-        )
-        .child(
-            Button::new("copy-source")
-                .xsmall()
-                .ghost()
-                .accessibility_label(copy_label)
-                .tooltip(copy_label)
-                .icon(if state.copied {
-                    IconName::Check
-                } else {
-                    IconName::Copy
-                })
-                .on_click(move |_, _, cx| {
-                    crate::clipboard::write(original.to_string(), cx);
-                    copy.update(cx, |state, cx| {
-                        state.copied = true;
-                        cx.notify();
-                    });
-                    let weak = copy.downgrade();
-                    cx.spawn(async move |cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(1200))
-                            .await;
-                        _ = weak.update(cx, |state, cx| {
-                            state.copied = false;
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }),
-        );
-    let mut card = div()
-        .id(("illustration", view.entity_id()))
-        .w_full()
-        .min_w_0()
-        .rounded(px(10.))
-        .bg(p.code)
-        .px(px(12.))
-        .py(px(8.))
-        .child(header);
-    if state.code {
-        card = card.child(
-            div()
-                .id("source")
-                .overflow_x_scroll()
-                .whitespace_nowrap()
-                .font_family(gpui_base::Theme::global(cx).tokens.typography.mono.clone())
-                .text_size(px(p.code_size))
-                .line_height(relative(16. / 12.))
-                .child(source),
-        );
-    } else {
-        let data = image.pixels.clone();
-        let (width, height) = (image.width, image.height);
-        let keep = view.clone();
-        let expand = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            let keep = keep.clone();
-            let data = data.clone();
-            window.open_dialog(cx, move |dialog, window, _| {
-                let _mounted = &keep;
-                let available = (window.viewport_size().width - px(32.)).max(px(120.));
-                let size = available.min(px((width + 68.).max(480.)));
-                let max_height = (window.viewport_size().height - px(148.)).max(px(96.));
-                dialog.title(title).width(size).max_w(size).child(
-                    div()
-                        .id("expanded-image")
-                        .overflow_scroll()
-                        .max_h(max_height)
-                        .child(
-                            img(data.clone())
-                                .w(px(width))
-                                .h(px(height))
-                                .object_fit(ObjectFit::Contain),
-                        ),
-                )
-            });
-        };
-        card = card
-            .child(
-                div()
-                    .id("image")
-                    .w_full()
-                    .cursor_pointer()
-                    .aria_label(format!("Expand {title}"))
-                    .flex()
-                    .justify_center()
-                    .on_click(expand.clone())
-                    .child(
-                        img(image.pixels.clone())
-                            .w(px(width))
-                            .max_w_full()
-                            .h(px(height.min(384.)))
-                            .object_fit(ObjectFit::Contain),
-                    ),
-            )
-            .child(
-                div().flex().justify_end().child(
-                    Button::new("expand")
-                        .xsmall()
-                        .ghost()
-                        .tooltip("Expand")
-                        .accessibility_label("Expand")
-                        .icon(IconName::Maximize2)
-                        .on_click(expand),
-                ),
-            );
+    let toggle = view.clone();
+    let toggle = move |cx: &mut App| {
+        toggle.update(cx, |state, cx| {
+            state.code = !state.code;
+            cx.notify();
+        })
+    };
+    let card = figure.card(p, toggle, window, cx);
+    if figure.showing_source {
+        return Preview::Ready(card.child(figure.source(p, cx)).into_any_element());
     }
+    let body = div().id("image").w_full().px(px(12.)).py(px(8.)).flex();
+    let picture = img(data.clone())
+        .w(px(width))
+        .h(px(height))
+        .object_fit(ObjectFit::Contain);
+    let card = card.child(match kind {
+        // A wide formula scrolls, as its source does.
+        Kind::Formula => body
+            .overflow_x_scroll()
+            .child(picture.flex_shrink_0().mx_auto()),
+        Kind::Diagram => {
+            let keep = view.clone();
+            body.justify_center()
+                .cursor_pointer()
+                .role(Role::Button)
+                .aria_label("Expand diagram")
+                .tab_index(0)
+                .focus_visible(move |style| style.shadow(p.focus_ring()))
+                .on_click(move |_, window, cx| {
+                    expand(keep.clone(), data.clone(), (width, height), window, cx)
+                })
+                .child(picture.max_w_full().h(px(height.min(384.))))
+        }
+    });
     Preview::Ready(card.into_any_element())
+}
+
+/// The whole drawing, at least as wide as the dialog.
+fn expand(
+    keep: Entity<State>,
+    data: Arc<RenderImage>,
+    (width, height): (f32, f32),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, window, _| {
+        let _mounted = &keep;
+        let size = (window.viewport_size().width - px(32.)).clamp(px(120.), px(896.));
+        let scale = ((f32::from(size) - 68.) / width).max(1.);
+        let max_height = (window.viewport_size().height - px(148.)).max(px(96.));
+        dialog.width(size).max_w(size).child(
+            div()
+                .id("expanded-image")
+                .role(Role::Image)
+                .aria_label("Mermaid diagram")
+                .overflow_scroll()
+                .max_h(max_height)
+                .child(
+                    img(data.clone())
+                        .w(px(width * scale))
+                        .h(px(height * scale))
+                        .object_fit(ObjectFit::Contain),
+                ),
+        )
+    });
 }
 
 #[cfg(test)]

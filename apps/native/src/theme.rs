@@ -143,6 +143,20 @@ impl Palette {
         }
     }
 
+    /// `--chat-link`: the accent where it has a hue and reads as text
+    /// (`--theme-link`), otherwise the blue of a note.
+    pub fn chat_link(self) -> Hsla {
+        let channels = |color: Hsla| {
+            let color = Rgba::from(color);
+            [color.r, color.g, color.b].map(f64::from)
+        };
+        let accent = channels(self.accent);
+        let inks = contrast_ratio(accent, channels(self.background)) >= 4.5 && is_colorful(accent);
+        let note = gpui::rgb(if self.dark { 0x4493f8 } else { 0x0969da });
+        let link = if inks { self.accent } else { note.into() };
+        self.foreground.blend(link.opacity(0.7))
+    }
+
     /// `--chat-diff-added`, the count of added lines beside other text.
     pub fn diff_added(self) -> Hsla {
         self.diff_text(if self.dark { 0x81b88b } else { 0x587c0c })

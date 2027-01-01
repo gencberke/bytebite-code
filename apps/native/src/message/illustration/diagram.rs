@@ -1,5 +1,6 @@
 //! One local drawing, without renderer directives or user-controlled resources.
 //! The caller runs layout off the UI thread and checks the SVG before rasterizing.
+use super::Ink;
 use mermaid_rs_renderer::{
     DiagramKind as Kind, Direction, Graph, LayoutConfig, Theme, compute_layout,
     layout::DiagramData, parse_mermaid_strict, render_svg,
@@ -9,18 +10,24 @@ const MAX_SOURCE: usize = 12_000;
 const MAX_EDGES: usize = 160;
 const MAX_SVG: usize = 512_000;
 
-pub(super) fn svg(source: &str, dark: bool) -> Option<String> {
+pub(super) fn svg(source: &str, ink: &Ink) -> Option<String> {
     let expected = preflight(source)?;
     std::panic::catch_unwind(|| {
-        let parsed = parse_mermaid_strict(source).ok()?;
+        let mut parsed = parse_mermaid_strict(source).ok()?;
         let graph = &parsed.graph;
         if parsed.init_config.is_some() || graph.kind != expected || !drawable(graph) {
             return None;
         }
-        let mut theme = if dark { Theme::dark() } else { Theme::modern() };
-        theme.font_family = "sans-serif".into();
+        // Thin lines, as the borders around the boxes.
+        let style = parsed.graph.edge_style_default.get_or_insert_default();
+        style.stroke_width.get_or_insert(1.);
+        let graph = &parsed.graph;
+        let theme = theme(ink);
         let mut config = LayoutConfig {
             fast_text_metrics: true,
+            node_padding_x: 16.,
+            node_padding_y: 12.,
+            rank_spacing: 55.,
             ..Default::default()
         };
         // Emit concrete geometry instead of CSS max-width and percentage sizes.
@@ -45,6 +52,38 @@ pub(super) fn svg(source: &str, dark: bool) -> Option<String> {
     })
     .ok()
     .flatten()
+}
+
+/// The colors of the reply around the drawing, over the series of the library.
+fn theme(ink: &Ink) -> Theme {
+    let base = if ink.dark {
+        Theme::dark()
+    } else {
+        Theme::modern()
+    };
+    Theme {
+        font_family: "sans-serif".into(),
+        primary_color: ink.surface.clone(),
+        primary_text_color: ink.strong.clone(),
+        primary_border_color: ink.faint.clone(),
+        line_color: ink.text.clone(),
+        text_color: ink.strong.clone(),
+        secondary_color: ink.raised.clone(),
+        tertiary_color: ink.surface.clone(),
+        edge_label_background: ink.surface.clone(),
+        cluster_background: ink.raised.clone(),
+        cluster_border: ink.faint.clone(),
+        sequence_actor_fill: ink.surface.clone(),
+        sequence_actor_border: ink.faint.clone(),
+        sequence_actor_line: ink.faint.clone(),
+        sequence_note_fill: ink.raised.clone(),
+        sequence_note_border: ink.faint.clone(),
+        sequence_activation_fill: ink.raised.clone(),
+        sequence_activation_border: ink.faint.clone(),
+        pie_title_text_color: ink.strong.clone(),
+        pie_legend_text_color: ink.strong.clone(),
+        ..base
+    }
 }
 
 fn header(line: &str) -> Option<Kind> {
@@ -318,7 +357,8 @@ mod tests {
             ("mindmap\n  root((Root))\n    Branch", "Root"),
         ] {
             for dark in [false, true] {
-                let drawing = svg(input, dark).unwrap_or_else(|| panic!("failed to draw {input}"));
+                let drawing = svg(input, &Ink::sample(dark))
+                    .unwrap_or_else(|| panic!("failed to draw {input}"));
                 assert!(drawing.starts_with("<svg ") && drawing.ends_with("</svg>"));
                 assert!(drawing.contains(label), "{input}");
                 assert!(!drawing.contains("href="));
@@ -352,7 +392,7 @@ mod tests {
             "xychart-beta\nbar [1,missing,3]",
             "pie\nA: 1\nB: missing",
         ] {
-            assert!(svg(source, false).is_none(), "{source}");
+            assert!(svg(source, &Ink::sample(false)).is_none(), "{source}");
         }
     }
 
@@ -365,17 +405,17 @@ mod tests {
                 .join(" & ")
         };
         let cross = format!("flowchart TD\n{} --> {}", side('a'), side('b'));
-        assert!(svg(&cross, false).is_none());
+        assert!(svg(&cross, &Ink::sample(false)).is_none());
         let repeated = format!("sequenceDiagram\n{}", "Alice->>Bob: ping\n".repeat(161));
-        assert!(svg(&repeated, false).is_none());
+        assert!(svg(&repeated, &Ink::sample(false)).is_none());
         let mut input = "graph LR; A-->B\n".to_owned();
         while input.len() + 512 < MAX_SOURCE {
             input.push_str(&format!("%%{}\n", "x".repeat(509)));
         }
         input.push_str(&" ".repeat(MAX_SOURCE - input.len()));
-        assert!(svg(&input, false).is_some());
+        assert!(svg(&input, &Ink::sample(false)).is_some());
         input.pop();
         input.push('🚀');
-        assert!(svg(&input, false).is_none());
+        assert!(svg(&input, &Ink::sample(false)).is_none());
     }
 }

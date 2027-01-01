@@ -1,14 +1,10 @@
 use super::{Fence, Visual, change, fragment::Part};
 use crate::theme::Palette;
 use gpui::{
-    App, Div, Entity, FontStyle, FontWeight, HighlightStyle, Role, SharedString, StyledText, div,
-    prelude::*, px, relative,
+    App, Bounds, Div, Entity, FontStyle, FontWeight, HighlightStyle, Hsla, PathBuilder, Pixels,
+    Role, SharedString, StyledText, Window, canvas, div, prelude::*, px, relative,
 };
-use gpui_component::{
-    IconName, Sizable,
-    button::{Button, ButtonVariants, Toggle, ToggleGroup},
-    slider::Slider,
-};
+use gpui_component::slider::Slider;
 use std::{cell::Cell, ops::Range};
 
 pub(super) fn number(value: f64) -> String {
@@ -70,36 +66,90 @@ impl Visual {
         let mut body = div()
             .min_w_0()
             .text_size(px(palette.chat_size))
-            .text_color(palette.foreground)
+            .text_color(reading(palette))
             .line_height(relative(1.6))
             .child(content.parts(&self.model.content));
         if let Some((_, active)) = self.model.tabs.get(self.tab) {
-            let fence = fence.clone();
-            let tabs = ToggleGroup::new("views")
-                .small()
-                .single()
-                .accessibility_label("Views")
-                .children(self.model.tabs.iter().enumerate().map(|(i, (title, _))| {
-                    Toggle::new(("tab", i))
-                        .label(title.clone())
-                        .checked(i == self.tab)
-                }))
-                .on_click(move |checked, _, cx| {
-                    if let Some(i) = checked.iter().position(|checked| *checked) {
-                        change(&fence, cx, |view, _| view.tab = i);
-                    }
-                });
+            let tabs = self.model.tabs.iter().enumerate().map(|(i, (title, _))| {
+                let (active, fence, focus) = (i == self.tab, fence.clone(), palette.focus_ring());
+                div()
+                    .id(("tab", i))
+                    .h(px(20.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .cursor_pointer()
+                    .role(Role::RadioButton)
+                    .aria_label(title.clone())
+                    .aria_selected(active)
+                    .tab_index(0)
+                    .focus_visible(move |style| style.shadow(focus.clone()))
+                    .hover(move |style| style.text_color(palette.foreground))
+                    .when(active, |tab| {
+                        tab.border_color(palette.border)
+                            .text_color(palette.foreground)
+                            .bg(if palette.dark {
+                                palette.input
+                            } else {
+                                palette.background
+                            })
+                    })
+                    .child(title.clone())
+                    .on_click(move |_, _, cx| change(&fence, cx, |view, _| view.tab = i))
+            });
+            let tabs = div()
+                .id("views")
+                .role(Role::RadioGroup)
+                .aria_label("Views")
+                .flex()
+                .flex_shrink_0()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(px(8.))
+                .bg(palette.code)
+                .text_size(px(12.))
+                .line_height(relative(16. / 12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.muted)
+                .children(tabs);
             body = body
                 .child(
                     div()
                         .id("visual-tabs")
                         .my(px(12.))
+                        .flex()
                         .overflow_x_scroll()
                         .child(tabs),
                 )
                 .child(content.parts(active));
         }
         body
+    }
+}
+
+/// The text of a reply, a little quieter than the interface.
+fn reading(palette: Palette) -> Hsla {
+    super::super::tint(palette.background, palette.foreground, 0.94)
+}
+
+/// The triangle of a disclosure: right while closed, down while open.
+fn marker(bounds: Bounds<Pixels>, open: bool, ink: Hsla, window: &mut Window) {
+    let (a, b, c) = if open {
+        (bounds.origin, bounds.top_right(), bounds.bottom_center())
+    } else {
+        (bounds.origin, bounds.right_center(), bounds.bottom_left())
+    };
+    let mut path = PathBuilder::fill();
+    path.move_to(a);
+    path.line_to(b);
+    path.line_to(c);
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, ink);
     }
 }
 
@@ -214,7 +264,7 @@ impl Content<'_> {
                         match tag.as_str() {
                             "strong" | "b" => nested.font_weight = Some(FontWeight::BOLD),
                             "em" => nested.font_style = Some(FontStyle::Italic),
-                            "small" => nested.color = Some(p.muted),
+                            "small" => nested.color = Some(p.chat_faint()),
                             "code" => nested.background_color = Some(p.hover),
                             _ => (),
                         }
@@ -313,7 +363,7 @@ impl Content<'_> {
                                 .h_full()
                                 .rounded_full()
                                 .w(relative(fraction as f32))
-                                .bg(p.foreground),
+                                .bg(reading(p)),
                         );
                     body = line.flush(body, self).child(
                         div().flex().items_center().gap(px(8.)).child(meter).child(
@@ -335,16 +385,27 @@ impl Content<'_> {
                         _ => div().child("Details"),
                     };
                     let fence = self.fence.clone();
-                    let button = Button::new(("details", index))
-                        .ghost()
-                        .small()
+                    let (ink, focus) = (reading(p), p.focus_ring());
+                    let button = div()
+                        .id(("details", index))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .role(Role::Button)
                         .aria_expanded(open)
-                        .icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .child(title)
+                        .tab_index(0)
+                        .focus_visible(move |style| style.shadow(focus.clone()))
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| marker(bounds, open, ink, window),
+                            )
+                            .size(px(9.))
+                            .flex_shrink_0(),
+                        )
+                        .child(title.font_weight(FontWeight::MEDIUM))
                         .on_click(move |_, _, cx| {
                             change(&fence, cx, |v, _| v.disclosures[index] = !open)
                         });

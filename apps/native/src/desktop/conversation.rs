@@ -832,7 +832,14 @@ impl Desktop {
         let mut foot = column().w_full().px(px(12.)).gap(px(6.)).pb(px(12.));
         let tallest = window.viewport_size().height * 0.5;
         let tray = self.tabs[&key].update(cx, |tab, cx| tab.composer_tray(request, tallest, cx));
-        let mut notes = self.tabs[&key].update(cx, |tab, cx| tab.awaiting_rows(cx));
+        let mut notes = self.tabs[&key].update(cx, |tab, cx| {
+            let loaded = tab.history.as_ref().map_or(0, |h| h.turns.len());
+            if loaded > 0 && tab.awaits_in(loaded - 1) {
+                vec![]
+            } else {
+                tab.awaiting_rows(cx)
+            }
+        });
         let notices = self.tabs[&key].update(cx, |tab, cx| tab.session_notices(cx));
         notes.extend(notices.map(IntoElement::into_any_element));
         if !notes.is_empty() {
@@ -1254,6 +1261,9 @@ impl Conversation {
             }
             if h.request_count(turn) > 0 {
                 work = work.children(self.work_receipts(turn, requests, window, cx));
+            }
+            if self.awaits_in(index) {
+                work = work.children(self.awaiting_rows(cx));
             }
             if turn.status == TurnStatus::Stopping && h.control.pending_requests.is_empty() {
                 work = work.child(

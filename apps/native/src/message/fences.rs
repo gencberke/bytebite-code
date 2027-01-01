@@ -1,12 +1,12 @@
 //! Keep visual replies in the original Markdown tree so nested blocks retain
 //! their list numbering, quote styling and surrounding source positions.
 use super::{
-    Mode,
+    Mode, figure,
     illustration::{self, Preview},
     markdown, markdown_extensions, visual,
 };
 use crate::theme::Palette;
-use gpui::{Role, SharedString, div, prelude::*, px};
+use gpui::{FontWeight, Role, SharedString, div, prelude::*, px};
 use gpui_base::text::{MarkdownExtensions, MarkdownNode, markdown_ast::Node};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{ops::Range, sync::OnceLock};
@@ -74,6 +74,13 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
             let &(start, kind) = node.data::<(usize, Kind)>().expect("reply visual");
             let key = format!("{id}-visual-{start}");
             let source = node.as_text();
+            let language = node
+                .as_markdown()
+                .trim_start()
+                .lines()
+                .next()
+                .unwrap_or_default();
+            let language = language.trim_start_matches(['~', '`', ' ']).trim();
             let unavailable = match kind {
                 Kind::Visual => {
                     if let Some(element) = visual::render(&key, source, palette, window, cx) {
@@ -82,7 +89,7 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
                     false
                 }
                 Kind::Diagram | Kind::Formula => {
-                    match illustration::render(&key, kind, source, palette, window, cx) {
+                    match illustration::render(&key, kind, language, source, palette, window, cx) {
                         Preview::Ready(element) => return element,
                         Preview::Pending => false,
                         Preview::Unavailable => true,
@@ -90,13 +97,6 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
                 }
             };
             // Keep the status outside the literal so Copy always returns the source.
-            let language = node
-                .as_markdown()
-                .trim_start()
-                .lines()
-                .next()
-                .unwrap_or_default();
-            let language = language.trim_start_matches(['~', '`', ' ']).trim();
             let literal = literal_code(language, source);
             let code = markdown(
                 &key,
@@ -111,19 +111,27 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
                 return code;
             }
             let notice = "Preview unavailable";
-            div()
-                .w_full()
-                .min_w_0()
+            // It follows the language in the header of the block.
+            let header = figure::heading(palette)
+                .absolute()
+                .top_0()
+                .left_0()
+                .gap(px(8.))
+                .child(div().opacity(0.).child(language.to_owned()))
                 .child(
                     div()
                         .id(format!("{key}-unavailable"))
                         .role(Role::Status)
                         .aria_label(notice)
-                        .text_size(px((palette.ui_size - 2.).max(10.)))
-                        .text_color(palette.muted)
+                        .font_weight(FontWeight::NORMAL)
                         .child(notice),
-                )
+                );
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
                 .child(code)
+                .child(header)
                 .into_any_element()
         })
 }

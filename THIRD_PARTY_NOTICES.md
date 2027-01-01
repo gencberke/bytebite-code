@@ -39,6 +39,8 @@ SOFTWARE.
 - `vendor/gpui_platform_apple` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/metal_renderer.rs` and `src/shaders.metal` to clear a frame to its backdrop, reuse path scratch buffers and omit the depth prepass on translucent frames, and to count waits for a drawable in test builds. `vendor/gpui-platform-apple.patch` holds every change.
 - Source: [gpui_platform_windows 0.3.0](https://crates.io/crates/gpui_platform_windows/0.3.0) and [gpui_platform_linux 0.3.0](https://crates.io/crates/gpui_platform_linux/0.3.0), Copyright 2022 - 2025 Zed Industries, Inc., Apache License 2.0.
 - `vendor/gpui_platform_windows` and `vendor/gpui_platform_linux` are the published crates with their license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed them to ask for a frame only when a window wants one: `src/direct_manipulation.rs`, `src/events.rs`, `src/gpui_platform_windows.rs`, `src/platform.rs`, `src/window.rs` and the new `src/frame_clock.rs` for Windows, and `src/linux/x11.rs`, `src/linux/x11/client.rs`, `src/linux/x11/window.rs` and the new `src/linux/x11/frame_pace.rs` for Linux. `vendor/gpui-platform-windows.patch` and `vendor/gpui-platform-linux.patch` hold every change.
+- Source: [gpui-base 1.1.0](https://crates.io/crates/gpui-base/1.1.0), Apache License 2.0.
+- `vendor/gpui_base` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/text/document.rs`, `src/text/node.rs` and `src/text/style.rs` to space the blocks of a reply, draw its bullets and head its code blocks as our web chat does. `vendor/gpui-base-text.patch` holds every change.
 
 ## Orca
 
@@ -461,6 +463,37 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+
+## Keyline Icons
+
+- Source: https://github.com/keyline-icons/keyline-icons
+- License: MIT, Copyright (c) 2026 Keyline Icons
+- Used in:
+  - `apps/desktop/src/components/ui/icons.tsx` and `apps/native/assets/icons.rs`: eight filled state marks.
+
+```
+MIT License
+
+Copyright (c) 2026 Keyline Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## WebdriverIO and Tauri setup references
 

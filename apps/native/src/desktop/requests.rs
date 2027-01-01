@@ -274,6 +274,14 @@ impl Conversation {
         Some(cards.into_any_element())
     }
 
+    /// The Turn whose work ends with the lines of the waiting requests. They
+    /// stand above the composer while it is not loaded.
+    pub(super) fn awaits_in(&self, index: usize) -> bool {
+        self.history.as_ref().is_some_and(|h| {
+            index + 1 == h.turns.len() && !h.has_newer && h.turns[index].status.is_active()
+        })
+    }
+
     /// The conversation's own line for each request that waits in the tray.
     pub(super) fn awaiting_rows(&self, cx: &App) -> Vec<AnyElement> {
         let Some(control) = self.request_control(cx) else {

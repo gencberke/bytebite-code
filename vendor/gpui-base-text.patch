@@ -1,0 +1,420 @@
+Our change to gpui-base 1.1.0. `vendor/gpui_base` is the published crate with
+this patch applied. `TextViewStyle::with_web_flow` spaces blocks and hangs list
+markers as our web chat does, and `with_code_label` gives a code block a header
+row with its language and actions. To upgrade, unpack the new crate over
+`vendor/gpui_base`, run `patch -p1 < ../gpui-base-text.patch` there and write
+the result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace
+check refuses the space that marks an empty line.
+
+diff -ruN a/src/text/document.rs b/src/text/document.rs
+--- a/src/text/document.rs
++++ b/src/text/document.rs
+@@ -43,10 +43,15 @@
+     /// The previous sibling block, whose own bottom gap counts toward the
+     /// gap above a heading or a rule.
+     pub(crate) prev: PrevBlock,
++    /// The margin above this block is drawn already, see
++    /// [`TextViewStyle::with_web_flow`](super::TextViewStyle::with_web_flow).
++    pub(crate) placed: bool,
++    /// In a list item without blank lines, whose text has no margins.
++    pub(crate) tight: bool,
+ }
+
+-/// The kind of block before the one being rendered, as far as the gaps of
+-/// headings and rules care.
++/// The kind of block before the one being rendered, as far as the gaps
++/// around it care.
+ #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+ pub(crate) enum PrevBlock {
+     #[default]
+@@ -54,8 +59,38 @@
+     /// A heading of the given level.
+     Heading(u8),
+     Rule,
++    List,
++    Quote,
++    /// A code block or a custom block.
++    Card,
+ }
+
++impl PrevBlock {
++    pub(crate) fn of(block: &BlockNode) -> Self {
++        match block {
++            BlockNode::Heading { level, .. } => Self::Heading(*level),
++            BlockNode::HorizontalRule { .. } => Self::Rule,
++            BlockNode::List { .. } => Self::List,
++            BlockNode::Blockquote { .. } => Self::Quote,
++            BlockNode::CodeBlock(_) | BlockNode::Custom { .. } => Self::Card,
++            _ => Self::Other,
++        }
++    }
++
++    /// The margins above and below a block in the web flow.
++    pub(crate) fn web_margins(self, nested: bool, tight: bool) -> (f32, f32) {
++        match self {
++            Self::Other if tight => (0., 0.),
++            Self::Other => (16., 16.),
++            Self::Heading(_) => (16., 8.),
++            Self::Rule => (0., 0.),
++            Self::List if nested => (4., 4.),
++            Self::List | Self::Quote => (8., 8.),
++            Self::Card => (12., 12.),
++        }
++    }
++}
++
+ /// Where the block at `ix` stands in its flow: whether it is the first block
+ /// that shows anything, and the visible block before it. Link definitions
+ /// and other blocks that render nothing are skipped, so a document opening
+@@ -72,9 +107,7 @@
+     });
+     match prev {
+         None => (true, PrevBlock::Other),
+-        Some(BlockNode::Heading { level, .. }) => (false, PrevBlock::Heading(*level)),
+-        Some(BlockNode::HorizontalRule { .. }) => (false, PrevBlock::Rule),
+-        Some(_) => (false, PrevBlock::Other),
++        Some(block) => (false, PrevBlock::of(block)),
+     }
+ }
+
+diff -ruN a/src/text/node.rs b/src/text/node.rs
+--- a/src/text/node.rs
++++ b/src/text/node.rs
+@@ -2869,14 +2869,28 @@
+     ) -> AnyElement {
+         let style = &node_cx.style;
+         let leaf_key = self.span.map(|span| TextLeafKey::block(span.start));
++        let header = style.code_label();
+         // The language sits quietly in the top-right corner, where custom
+         // actions go instead when the caller provides them; the top padding
+         // keeps the first line clear of it. Like the actions, it stays out of
+         // the scrolled content so it holds its corner.
+         let lang_label = self
+             .lang()
+-            .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none())
++            .filter(|lang| {
++                !lang.is_empty() && (header.is_some() || node_cx.code_block_actions.is_none())
++            })
+             .map(|lang| {
++                if let Some(label) = header {
++                    return div()
++                        .absolute()
++                        .top_0()
++                        .left_3()
++                        .right(px(40.))
++                        .h(CODE_HEADER)
++                        .flex()
++                        .items_center()
++                        .child(div().min_w_0().truncate().refine_style(label).child(lang));
++                }
+                 div()
+                     .absolute()
+                     .top(px(7.))
+@@ -2931,6 +2945,9 @@
+             .line_height(relative(1.6))
+             .relative()
+             .refine_style(&style.code_block())
++            .when(header.is_some() && lang_label.is_some(), |this| {
++                this.pt(CODE_HEADER + px(8.))
++            })
+             .when(unwrapped, |this| this.flex())
+             .child(if unwrapped {
+                 div().flex_grow_1().child(code).into_any_element()
+@@ -2941,10 +2958,14 @@
+             div()
+                 .id("actions")
+                 .absolute()
+-                .top_2()
+-                .right_2()
+-                .bg(style.code_background())
+-                .rounded(cx.theme().tokens.radius.md)
++                .map(|this| match header {
++                    Some(_) => this.top_1().right_1(),
++                    None => this
++                        .top_2()
++                        .right_2()
++                        .bg(style.code_background())
++                        .rounded(cx.theme().tokens.radius.md),
++                })
+                 .child(actions(&self, window, cx))
+         });
+         // The id scopes the caller's action ids per code block, so plain ids
+@@ -3628,6 +3649,18 @@
+     body_font_size * 1.6
+ }
+
++/// The height of a code block's header, see [`TextViewStyle::with_code_label`].
++const CODE_HEADER: Pixels = px(32.);
++
++/// The column a list hangs its markers in.
++fn list_indent(node_cx: &NodeContext, window: &Window) -> Pixels {
++    if node_cx.style.web_flow() {
++        px(24.)
++    } else {
++        body_font_size(node_cx, window) * 1.4
++    }
++}
++
+ /// The gap below a block: a paragraph gap, unless nothing follows it.
+ fn block_gap(options: &NodeRenderOptions, style: &TextViewStyle) -> Rems {
+     if options.in_list || options.is_last {
+@@ -4053,20 +4086,42 @@
+                     div()
+                         .flex_none()
+                         .min_w(indent)
+-                        .pr(indent * 0.3)
++                        .pr(if !style.web_flow() {
++                            indent * 0.3
++                        } else if options.ordered {
++                            px(5.)
++                        } else {
++                            px(12.)
++                        })
+                         .text_right()
+                         .text_color(style.muted_foreground())
+                         .refine_style(style.list_style())
+-                        .child(
+-                            list_item_prefix(
+-                                ix,
+-                                options.list_start,
+-                                options.ordered,
+-                                options.depth,
++                        .map(|this| {
++                            if style.web_flow() && !options.ordered {
++                                let color = style.list_style().text.color;
++                                return this
++                                    .h(line_height)
++                                    .flex()
++                                    .items_center()
++                                    .justify_end()
++                                    .child(
++                                        div()
++                                            .size(px(5.))
++                                            .rounded_full()
++                                            .bg(color.unwrap_or(style.muted_foreground())),
++                                    );
++                            }
++                            this.child(
++                                list_item_prefix(
++                                    ix,
++                                    options.list_start,
++                                    options.ordered,
++                                    options.depth,
++                                )
++                                .trim_end()
++                                .to_string(),
+                             )
+-                            .trim_end()
+-                            .to_string(),
+-                        ),
++                        }),
+                 )
+             })
+             .when_some(checked, |this, checked| {
+@@ -4154,7 +4209,7 @@
+                 span,
+             } => {
+                 let body = body_font_size(node_cx, window);
+-                let indent = body * 1.4;
++                let indent = list_indent(node_cx, window);
+                 let task_toggle = match (&node_cx.task_toggle_handler, checked, span, task_marker) {
+                     (Some(handler), Some(checked), Some(item), Some(marker)) => Some((
+                         handler.clone(),
+@@ -4170,12 +4225,19 @@
+                     .w_full()
+                     .min_w_0()
+                     // Items breathe a little apart, less than paragraphs do.
+-                    .when(ix > 0, |this| this.pt(body * 0.25))
++                    .when(ix > 0, |this| {
++                        this.pt(if node_cx.style.web_flow() {
++                            px(4.)
++                        } else {
++                            body * 0.25
++                        })
++                    })
+                     .when(*spread, |this| this.child(div()))
+                     .children({
+                         let mut items: Vec<Div> = Vec::with_capacity(children.len());
+
+                         for (child_ix, child) in children.iter().enumerate() {
++                            let (is_first, prev) = flow_position(children, child_ix);
+                             match child {
+                                 BlockNode::Paragraph { .. } => {
+                                     let continuation = child_ix > 0;
+@@ -4190,6 +4252,10 @@
+                                             depth: options.depth + 1,
+                                             todo: checked.is_some(),
+                                             is_last: true,
++                                            is_first,
++                                            prev,
++                                            placed: false,
++                                            tight: !*spread,
+                                             ..options
+                                         },
+                                         node_cx,
+@@ -4247,6 +4313,10 @@
+                                             depth: options.depth + 1,
+                                             todo: checked.is_some(),
+                                             is_last: true,
++                                            is_first,
++                                            prev,
++                                            placed: false,
++                                            tight: !*spread,
+                                             ..options
+                                         },
+                                         node_cx,
+@@ -4267,6 +4337,10 @@
+                                             depth: options.depth + 1,
+                                             todo: checked.is_some(),
+                                             is_last: true,
++                                            is_first,
++                                            prev,
++                                            placed: false,
++                                            tight: !*spread,
+                                             ..options
+                                         },
+                                         node_cx,
+@@ -4655,6 +4729,35 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) -> AnyElement {
++        if node_cx.style.web_flow()
++            && !options.placed
++            && !self.draws_nothing()
++            && !matches!(self, BlockNode::Root { .. })
++        {
++            let nested = options.depth > 0;
++            let (above, _) = PrevBlock::of(self).web_margins(nested, options.tight);
++            let (_, below) = options.prev.web_margins(nested, options.tight);
++            let block = self.render_block(
++                NodeRenderOptions {
++                    placed: true,
++                    is_first: true,
++                    is_last: true,
++                    prev: PrevBlock::Other,
++                    ..options
++                },
++                node_cx,
++                window,
++                cx,
++            );
++            return if options.is_first {
++                block
++            } else {
++                div()
++                    .pt(px(above.max(below)))
++                    .child(block)
++                    .into_any_element()
++            };
++        }
+         let mb = block_gap(&options, &node_cx.style);
+
+         match self {
+@@ -4720,7 +4823,7 @@
+                         PrevBlock::Rule => (text_size * section_gap
+                             - rule_space(body_font_size(node_cx, window)))
+                         .max(px(0.)),
+-                        PrevBlock::Other => (text_size * section_gap
++                        _ => (text_size * section_gap
+                             - node_cx.style.paragraph_gap().to_pixels(window.rem_size()))
+                         .max(px(0.)),
+                     }
+@@ -4771,6 +4874,8 @@
+                                         NodeRenderOptions {
+                                             is_first,
+                                             prev,
++                                            placed: false,
++                                            tight: false,
+                                             ..options.is_last(is_last)
+                                         },
+                                         node_cx,
+@@ -4816,6 +4921,8 @@
+                                 NodeRenderOptions {
+                                     is_first,
+                                     prev,
++                                    placed: false,
++                                    tight: false,
+                                     ..options
+                                         .is_last(children[ix + 1..].iter().all(Self::draws_nothing))
+                                 },
+@@ -4918,9 +5025,7 @@
+                         PrevBlock::Heading(level) => {
+                             heading_size(level, node_cx, window) * HEADING_BOTTOM_GAP
+                         }
+-                        PrevBlock::Other => {
+-                            node_cx.style.paragraph_gap().to_pixels(window.rem_size())
+-                        }
++                        _ => node_cx.style.paragraph_gap().to_pixels(window.rem_size()),
+                     };
+                     (space - above).max(px(0.))
+                 };
+diff -ruN a/src/text/style.rs b/src/text/style.rs
+--- a/src/text/style.rs
++++ b/src/text/style.rs
+@@ -45,6 +45,10 @@
+     is_dark: bool,
+     /// The highlight of strong (`**bold**`) runs, layered over bold weight.
+     strong: HighlightStyle,
++    /// See [`Self::with_web_flow`].
++    web_flow: bool,
++    /// See [`Self::with_code_label`].
++    code_label: Option<StyleRefinement>,
+ }
+
+ impl PartialEq for TextViewStyle {
+@@ -72,6 +76,8 @@
+             && self.table_row_hover == other.table_row_hover
+             && self.is_dark == other.is_dark
+             && self.strong == other.strong
++            && self.web_flow == other.web_flow
++            && self.code_label == other.code_label
+     }
+ }
+
+@@ -122,9 +128,29 @@
+             table_row_hover: None,
+             is_dark,
+             strong: HighlightStyle::default(),
++            web_flow: false,
++            code_label: None,
+         }
+     }
+
++    /// Spaces blocks and indents lists as ByteBite Code's web chat does: every
++    /// kind of block has a margin of its own, the larger one of two neighbors
++    /// counts, and a bullet is a disc. Off by default, where
++    /// [`Self::with_paragraph_gap`] spaces all blocks alike.
++    pub fn with_web_flow(mut self, web_flow: bool) -> Self {
++        self.web_flow = web_flow;
++        self
++    }
++
++    /// Gives a code block with a language a header row: the language in this
++    /// style at its start and the block's actions at its end. A block without
++    /// a language has no header and keeps the top padding of
++    /// [`Self::with_code_block`].
++    pub fn with_code_label(mut self, style: StyleRefinement) -> Self {
++        self.code_label = Some(style);
++        self
++    }
++
+     /// Sets the highlight style for strong (`**bold**`) runs, applied over
+     /// the bold weight, e.g. a brighter color over a muted body.
+     ///
+@@ -418,6 +444,16 @@
+     /// Explicit inline code typography and box refinements.
+     pub fn inline_code_style(&self) -> &StyleRefinement {
+         &self.inline_code_style
++    }
++
++    /// Whether blocks are spaced with [`Self::with_web_flow`].
++    pub fn web_flow(&self) -> bool {
++        self.web_flow
++    }
++
++    /// The style of a code block's language, when it has a header row.
++    pub fn code_label(&self) -> Option<&StyleRefinement> {
++        self.code_label.as_ref()
+     }
+
+     /// Explicit list marker refinements.

@@ -1,10 +1,11 @@
 //! Display math only. Macro definitions and trusted TeX have no place in a
 //! saved reply. Reject them before the parser can expand or discard anything.
+use super::Ink;
 use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
 use ratex_svg::{SvgColorSyntax, SvgOptions, render_to_svg_with_color_syntax};
 use ratex_types::{color::Color, math_style::MathStyle};
 
-pub(super) fn svg(source: &str, dark: bool) -> Option<String> {
+pub(super) fn svg(source: &str, ink: &Ink) -> Option<String> {
     let source = source.trim();
     if !permitted(source) {
         return None;
@@ -13,7 +14,7 @@ pub(super) fn svg(source: &str, dark: bool) -> Option<String> {
     if ast.is_empty() {
         return None;
     }
-    let color = Color::from_hex(if dark { "#e5e5e5" } else { "#252525" })?;
+    let color = Color::from_hex(&ink.text)?;
     let options = LayoutOptions::default()
         .with_style(MathStyle::Display)
         .with_color(color);
@@ -103,9 +104,9 @@ mod tests {
     #[test]
     fn display_equation_is_static_and_theme_aware() {
         let expression = r"\int_0^1 x^2\,dx=\frac{1}{3}";
-        let light = svg(expression, false).unwrap();
+        let light = svg(expression, &Ink::sample(false)).unwrap();
         assert!(light.contains("<path"));
-        assert_ne!(light, svg(expression, true).unwrap());
+        assert_ne!(light, svg(expression, &Ink::sample(true)).unwrap());
     }
     #[test]
     fn rejects_definitions_links_broken_and_oversized_formulae() {
@@ -119,7 +120,7 @@ mod tests {
             r"\def\a{x}",
             r"\csname foo\endcsname",
         ] {
-            assert!(svg(text, false).is_none(), "{text}");
+            assert!(svg(text, &Ink::sample(false)).is_none(), "{text}");
         }
         assert!(!permitted(&"🦀".repeat(2049)));
     }

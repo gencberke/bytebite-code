@@ -1,7 +1,7 @@
 //! A parser panic, an excessive layout or a stale answer must not block the
 //! engine. Run one short-lived renderer at a time with only a bounded pipe.
 use super::{
-    Kind, diagram, formula,
+    Ink, Kind, diagram, formula,
     raster::{self, Picture},
 };
 use crate::render_process::{Process, Renderer, bounded};
@@ -20,7 +20,7 @@ static JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 struct Request {
     kind: Kind,
     source: String,
-    dark: bool,
+    ink: Ink,
 }
 
 pub(crate) fn serve() -> Option<()> {
@@ -34,8 +34,8 @@ pub(crate) fn serve() -> Option<()> {
     }
     let request: Request = serde_json::from_slice(&input).ok()?;
     let svg = match request.kind {
-        Kind::Diagram => diagram::svg(&request.source, request.dark)?,
-        Kind::Formula => formula::svg(&request.source, request.dark)?,
+        Kind::Diagram => diagram::svg(&request.source, &request.ink)?,
+        Kind::Formula => formula::svg(&request.source, &request.ink)?,
     };
     let picture = raster::rasterize(&svg)?;
     let mut stdout = io::stdout().lock();
@@ -45,9 +45,9 @@ pub(crate) fn serve() -> Option<()> {
     stdout.flush().ok()
 }
 
-pub(super) async fn draw(kind: Kind, source: String, dark: bool) -> Option<Picture> {
+pub(super) async fn draw(kind: Kind, source: String, ink: Ink) -> Option<Picture> {
     let _permit = JOBS.acquire().await.ok()?;
-    let payload = serde_json::to_vec(&Request { kind, source, dark }).ok()?;
+    let payload = serde_json::to_vec(&Request { kind, source, ink }).ok()?;
     if payload.len() > MAX_REQUEST {
         return None;
     }
