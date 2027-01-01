@@ -16,6 +16,7 @@ mod display_rate;
 mod draft;
 mod editor;
 mod external;
+mod fading_line;
 mod hidden_history;
 mod intake;
 mod lifetime;
@@ -129,6 +130,8 @@ struct Conversation {
     foot: Entity<Region<Desktop, conversation::Foot>>,
     /// A second field in the foot that has the caret, such as a queue edit.
     foot_field: Option<(EntityId, gpui::Subscription)>,
+    /// The message field holds the focus, so its frame comes forward.
+    in_use: bool,
     services: Services,
     workspace: bytebite_code_native_client::workspace_access::LocalWorkspace,
     #[cfg(feature = "driver")]
@@ -934,8 +937,24 @@ impl Desktop {
         self.focus_editor(window, cx);
     }
 
+    /// The draft takes a comment unless it is being sent or holds a queued message.
+    fn draft_ready(&self, cx: &App) -> bool {
+        self.tabs.get(&self.state(cx).active).is_none_or(|tab| {
+            let tab = tab.read(cx);
+            tab.sending.is_none() && !tab.editing_queue()
+        })
+    }
+
     fn make_inspector(host: &Host, window: &mut Window, cx: &mut Cx) -> Entity<Inspector> {
         let inspector = cx.new(|cx| Inspector::new(host.workspace.clone(), window, cx));
+        let desktop = cx.weak_entity();
+        inspector.update(cx, |view, _| {
+            view.set_draft_check(move |cx| {
+                desktop
+                    .upgrade()
+                    .is_none_or(|desktop| desktop.read(cx).draft_ready(cx))
+            })
+        });
         cx.observe(&inspector, |this, source, cx| {
             this.prune_file_pages(cx);
             // A native browser child can draw over an ordinary GPUI overlay.
@@ -1029,7 +1048,9 @@ impl Desktop {
                         } else {
                             Err("The review no longer belongs to the selected workspace.".into())
                         };
-                        source.update(cx, |view, cx| view.comment_result(result.is_ok(), cx));
+                        source.update(cx, |view, cx| {
+                            view.comment_result(result.is_ok(), window, cx)
+                        });
                         match result {
                             Ok(()) => this.focus_editor(window, cx),
                             Err(error) => this.notices.show(error, cx),
@@ -1154,6 +1175,7 @@ impl Desktop {
         for event in events {
             let change = self.model.read(cx).change(&event);
             self.observe_request_change(&event, window, cx);
+            self.observe_queue_run(&event, cx);
             self.sidebar
                 .update(cx, |s, _| s.sidebar_state.undo.observe(&event));
             use EngineUpdate::*;
@@ -1200,11 +1222,15 @@ impl Desktop {
                 session_id,
                 proposal,
             } = &event.update
-                && self.state(cx).library
             {
-                self.extensions.update(cx, |view, cx| {
-                    view.proposal_changed(session_id, proposal.as_deref(), cx)
+                self.attention.update(cx, |attention, cx| {
+                    attention.proposal_changed(session_id, proposal.as_deref(), cx)
                 });
+                if self.state(cx).library {
+                    self.extensions.update(cx, |view, cx| {
+                        view.proposal_changed(session_id, proposal.as_deref(), cx)
+                    });
+                }
             }
             if let Some(session) = change.active_summary {
                 if change.appeared || change.restored || change.moved {
@@ -1687,7 +1713,10 @@ impl Desktop {
                 )
             });
         } else {
-            self.inspector.update(cx, |view, cx| view.hide(cx));
+            self.inspector.update(cx, |view, cx| {
+                view.park_comment(window, cx);
+                view.hide(cx);
+            });
         }
     }
 

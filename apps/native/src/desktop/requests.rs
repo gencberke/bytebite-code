@@ -366,14 +366,12 @@ impl Conversation {
         if let Some(child) = &request.child_title {
             card = card.child(caption(child.clone(), p));
         }
-        let code_font = theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-            .code
-            .families[0];
+        let code_font = crate::scene::mono_font_family(cx);
         let code = |text: &str| {
             div()
                 .w_full()
                 .whitespace_normal()
-                .font_family(code_font)
+                .font_family(code_font.clone())
                 .bg(p.code)
                 .rounded(px(7.))
                 .p(px(8.))

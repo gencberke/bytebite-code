@@ -62,9 +62,31 @@ pub(super) const DIRECTORY: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// The address is in the directory that ByteBite reviewed.
-pub fn verified(url: &str) -> bool {
-    DIRECTORY.iter().any(|entry| entry.3 == url)
+/// A server of the directory that ByteBite reviewed.
+pub struct Listing {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub signs_in: bool,
+}
+
+fn listing(wanted: impl Fn(&str, &str) -> bool) -> Option<Listing> {
+    let found = DIRECTORY.iter().find(|entry| wanted(entry.0, entry.3));
+    found.map(|&(id, name, description, _)| Listing {
+        id,
+        name,
+        description,
+        // The only entry that is public documentation without accounts.
+        signs_in: id != "openai-docs",
+    })
+}
+
+pub fn listed_address(url: &str) -> Option<Listing> {
+    listing(|_, address| address == url)
+}
+
+pub fn listed_name(name: &str) -> Option<Listing> {
+    listing(|id, _| id.eq_ignore_ascii_case(name))
 }
 
 struct CancelOnDrop(tokio::task::AbortHandle);

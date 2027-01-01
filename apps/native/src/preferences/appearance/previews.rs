@@ -434,13 +434,7 @@ impl Preferences {
 
     fn example_reply(&self, scale: f32, cx: &App) -> Div {
         let p = Palette::current(cx);
-        let mono = if cfg!(target_os = "windows") {
-            "Consolas"
-        } else if cfg!(target_os = "macos") {
-            "Menlo"
-        } else {
-            "DejaVu Sans Mono"
-        };
+        let mono = crate::scene::mono_font_family(cx);
         // The same light and dark syntax tokens as main.css.
         let token = |light, dark| Hsla::from(rgb(if p.dark { dark } else { light }));
         let link = p.foreground.blend(token(0x0969da, 0x4493f8).opacity(0.7));
@@ -473,7 +467,7 @@ impl Preferences {
                     },
                 ),
             ])
-            .with_font_family_overrides([(inline, mono.into())]);
+            .with_font_family_overrides([(inline, mono.clone())]);
         let mut source = String::new();
         let mut highlights = Vec::new();
         for (part, color) in [

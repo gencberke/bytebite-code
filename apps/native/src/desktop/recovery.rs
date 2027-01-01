@@ -244,6 +244,7 @@ impl Desktop {
             .sync(&self.model.read(cx).settings, &self.model.read(cx).snapshot);
         self.reconcile_panels(!new_epoch, cx);
         self.submissions.update(cx, |sub, _| sub.online = true);
+        self.forget_queue_resumes(cx);
         self.reconcile_queue_edits(window, cx);
         self.sync_configuration(cx);
         // A fresh subscription can carry later settings even when the

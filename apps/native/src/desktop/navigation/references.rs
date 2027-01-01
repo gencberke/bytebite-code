@@ -20,7 +20,11 @@ pub(in crate::desktop) fn edited_text(text: &str, mut body: String) -> String {
     body
 }
 
-fn remove(text: &str, index: usize, expected: &str) -> Option<String> {
+pub(in crate::desktop) fn without_reference(
+    text: &str,
+    index: usize,
+    expected: &str,
+) -> Option<String> {
     let (body, ids) = split_session_references(text);
     if ids.get(index).copied() != Some(expected) {
         return None;
@@ -58,7 +62,7 @@ impl Conversation {
             return;
         }
         let text = if let Some(index) = remove_at {
-            remove(&self.draft.text, index, id)
+            without_reference(&self.draft.text, index, id)
         } else if !self.is_side(cx)
             && self
                 .services
@@ -171,8 +175,8 @@ mod tests {
             split_session_references(&changed),
             ("héllo\n", vec!["a", "b"])
         );
-        assert_eq!(remove(&changed, 0, "b"), None);
-        let removed = remove(&changed, 0, "a").unwrap();
+        assert_eq!(without_reference(&changed, 0, "b"), None);
+        let removed = without_reference(&changed, 0, "a").unwrap();
         assert_eq!(split_session_references(&removed), ("héllo\n", vec!["b"]));
     }
 }

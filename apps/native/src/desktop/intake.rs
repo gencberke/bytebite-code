@@ -321,21 +321,33 @@ impl Desktop {
         if self.state(cx).on_remote_tab() {
             return None;
         }
-        if self.state(cx).layout.split()
-            && !self
-                .state(cx)
-                .layout
-                .pane(self.state(cx).active)?
-                .body
-                .bounds()
-                .contains(&w.mouse_position())
-        {
+        if !self.over_active_pane(w, cx) {
             return None;
         }
         self.tabs
             .get(&self.state(cx).active)?
             .update(cx, |tab, cx| tab.intake_target(w, cx))
             .map(Destination::Local)
+    }
+
+    fn over_active_pane(&self, w: &Window, cx: &App) -> bool {
+        let layout = &self.state(cx).layout;
+        !layout.split()
+            || layout
+                .pane(self.state(cx).active)
+                .is_some_and(|pane| pane.body.bounds().contains(&w.mouse_position()))
+    }
+
+    /// The composer shows a queued message, whose files are fixed.
+    fn explain_edit_files(&self, w: &mut Window, cx: &mut Cx) {
+        if !self.state(cx).on_remote_tab()
+            && !self.state(cx).covered()
+            && !self.modal_blocks_input(w, cx)
+            && self.over_active_pane(w, cx)
+            && let Some(view) = self.tabs.get(&self.state(cx).active)
+        {
+            view.update(cx, |tab, cx| tab.refuse_edit_files(cx));
+        }
     }
 
     pub(super) fn begin_file_drag(
@@ -412,6 +424,9 @@ impl Desktop {
                         cx.stop_active_drag(w);
                         cx.stop_propagation();
                         cx.notify();
+                        if drag.target.is_none() {
+                            s.explain_edit_files(w, cx);
+                        }
                         if let Some(target) = drag.target
                             && Bounds::new(Point::default(), w.viewport_size())
                                 .contains(&e.position)

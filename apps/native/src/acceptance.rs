@@ -99,6 +99,8 @@ enum Step {
         x: u16,
         y: u16,
         delta: i16,
+        #[serde(default)]
+        across: i16,
     },
     /// Input on a fixed schedule with one journal entry at its end, so a
     /// measured phase holds the app's work and not the driver's.
@@ -772,8 +774,11 @@ impl Plan {
                     // Exercise the desktop route after OS activation without stealing focus.
                     cx.update(|window,cx| -> Result<()> {
                         desktop.update(cx, |d,cx| -> Result<()> {
-                            let [session] = d.model.read(cx).snapshot.sessions.as_slice() else {
-                                anyhow::bail!("expected one local session")
+                            let open = d.state(cx).session.clone();
+                            let session = match d.model.read(cx).snapshot.sessions.as_slice() {
+                                [session] => session,
+                                [a, b] => if open.as_ref() == Some(&a.id) { b } else { a },
+                                _ => anyhow::bail!("expected one or two local sessions"),
                             };
                             let id = if *missing { "deleted-session".to_owned() } else { session.id.clone() };
                             d.open_notification(id,window,cx);
@@ -1667,8 +1672,13 @@ impl Plan {
                         Ok(())
                     })??;
                 }
-                Step::Scroll { x, y, delta } => {
-                    cx.update(|w, cx| scroll(*x, *y, *delta, w, cx))??;
+                Step::Scroll {
+                    x,
+                    y,
+                    delta,
+                    across,
+                } => {
+                    cx.update(|w, cx| scroll(*x, *y, (*across, *delta), w, cx))??;
                 }
                 Step::Repeat {
                     count,
@@ -2391,7 +2401,7 @@ impl Paced {
     ) -> Result<()> {
         match self {
             Self::ToggleSidebar => w.dispatch_action(Box::new(crate::ToggleSidebar), cx),
-            Self::Scroll { x, y, delta } => scroll(x, y, delta, w, cx)?,
+            Self::Scroll { x, y, delta } => scroll(x, y, (0, delta), w, cx)?,
             Self::Type => {
                 require_editor(desktop, w, cx)?;
                 // Words, so the text also wraps and breaks.
@@ -2433,11 +2443,14 @@ impl Paced {
     }
 }
 
-fn scroll(x: u16, y: u16, delta: i16, w: &mut Window, cx: &mut App) -> Result<()> {
+fn scroll(x: u16, y: u16, (across, delta): (i16, i16), w: &mut Window, cx: &mut App) -> Result<()> {
     let position = gpui::point(px(x.into()), px(y.into()));
     let viewport = w.viewport_size();
     ensure!(
-        position.x < viewport.width && position.y < viewport.height && delta.unsigned_abs() <= 2048,
+        position.x < viewport.width
+            && position.y < viewport.height
+            && delta.unsigned_abs() <= 2048
+            && across.unsigned_abs() <= 2048,
         "invalid scroll"
     );
     w.dispatch_event(
@@ -2450,7 +2463,10 @@ fn scroll(x: u16, y: u16, delta: i16, w: &mut Window, cx: &mut App) -> Result<()
     w.dispatch_event(
         PlatformInput::Scroll(gpui::ScrollEvent {
             position,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(f32::from(delta)))),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                px(f32::from(across)),
+                px(f32::from(delta)),
+            )),
             ..Default::default()
         }),
         cx,
@@ -3025,6 +3041,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
             ("panel_changes".into(), panel["changes"].clone()),
+            ("panel_diffs".into(), panel["diffs"].clone()),
             (
                 "detail_changes".into(),
                 json!(d.driver_details(cx).and_then(|v| v.changes(cx))),

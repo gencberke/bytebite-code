@@ -28,7 +28,8 @@ const COLLECTIONS: [Collection; 2] = [
     },
 ];
 
-fn logo(id: &str, small: bool, p: Palette) -> Div {
+/// The mark of a directory entry. Any other server gets the common one.
+pub fn logo(id: &str, small: bool, p: Palette) -> Div {
     let size = if small { 16. } else { 24. };
     let frame = div()
         .flex()

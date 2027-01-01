@@ -558,7 +558,7 @@ function openSide(active) {
     ),
     { op: 'action', action: 'toggle_panel' },
     panel('changes'),
-    click(932, 18),
+    click(940, 18),
     panel('new'),
     click(906, 525),
     wait({ side_chat: true, side_editor: true, side_loaded: false }),
@@ -1237,7 +1237,7 @@ export function windowCommandSteps(platform) {
     wait({ panes: 1, tabs: 1, session: true, turns: 1, editor: true }),
     { op: 'action', action: 'toggle_panel' },
     panel('changes'),
-    click(932, 18),
+    click(940, 18),
     panel('new'),
     { op: 'focus_open_files' },
     press('space'),
@@ -1853,9 +1853,12 @@ export const journeys = {
       wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
       { op: 'text', text: 'keep' },
       { op: 'action', action: 'toggle_panel' },
-      wait({ panel_loaded: true, panel_changes: [['review.txt', 1, 1]] }),
-      click(969, 120),
-      wait({ panel_loaded: true, panel_changes: ['-initial', '+before'] }),
+      wait({
+        panel_loaded: true,
+        panel_changes: [['review.txt', 1, 1]],
+        panel_diffs: [['review.txt', ['-initial', '+before']]]
+      }),
+      capture,
       { op: 'focus_review_lines' },
       press('space'),
       press('shift_down'),
@@ -1865,26 +1868,31 @@ export const journeys = {
       capture,
       { op: 'mark', name: 'edit-workspace' },
       { op: 'await_signal', name: 'workspace-edited' },
-      click(1230, 18),
-      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'], panel_review: originalReview }),
-      capture,
-      // Park the open comment on its owner, with another Session in the same workspace.
-      { op: 'action', action: 'previous_tab' },
-      wait({ draft_bytes: 5, inspector: false }),
+      // A notification leads to the other Session in this workspace. The open
+      // comment stays with its owner and waits there.
+      { op: 'open_notification', missing: false },
+      wait({ draft_bytes: 5, inspector: false, dialog: false }),
       { op: 'action', action: 'toggle_panel' },
       wait({ panel_kind: 'changes', panel_loaded: true, panel_review: null }),
       { op: 'check_draft', text: 'other' },
       { op: 'action', action: 'next_tab' },
-      wait({ draft_bytes: 4, panel_kind: 'diff', panel_loaded: true, panel_review: originalReview }),
+      wait({
+        draft_bytes: 4,
+        dialog: true,
+        panel_loaded: true,
+        panel_diffs: [
+          ['review.txt', ['-initial', '+before']],
+          ['review.txt', ['-before', '+after', '+second line']],
+          ['added.txt', ['+new file']]
+        ],
+        panel_review: originalReview
+      }),
+      capture,
       { op: 'check_draft', text: 'keep' },
       { op: 'focus_add_review' },
       press('space'),
       wait({ panel_review: null, editor: true, queued: 0, sending: false }),
       { op: 'check_draft', text: 'keep', review: savedReview },
-      capture,
-      click(819, 55),
-      panel('changes'),
-      capture,
       wait({
         panel_changes: [
           ['review.txt', 1, 1],
@@ -1892,24 +1900,34 @@ export const journeys = {
           ['added.txt', 1, 0]
         ]
       }),
-      click(969, 179),
-      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'] }),
-      // The selected layer disappears. A different patch at the same path must not replace it.
+      // Fold the staged change only. The same path in another layer stays open.
+      click(969, 150),
+      wait({
+        panel_diffs: [
+          ['review.txt', ['-before', '+after', '+second line']],
+          ['added.txt', ['+new file']]
+        ]
+      }),
+      capture,
+      // The unstaged layer disappears. The staged one keeps its fold with a new patch.
       { op: 'mark', name: 'stage-workspace' },
       { op: 'await_signal', name: 'workspace-staged' },
       click(1230, 18),
-      wait({ panel_kind: 'diff', panel_error: true, panel_changes: [] }),
-      capture,
-      click(819, 55),
       wait({
         panel_loaded: true,
         panel_changes: [
           ['review.txt', 2, 1],
           ['added.txt', 1, 0]
+        ],
+        panel_diffs: [['added.txt', ['+new file']]]
+      }),
+      click(969, 150),
+      wait({
+        panel_diffs: [
+          ['review.txt', ['-initial', '+after', '+second line']],
+          ['added.txt', ['+new file']]
         ]
       }),
-      click(969, 120),
-      wait({ panel_loaded: true, panel_changes: ['-initial', '+after', '+second line'] }),
       capture,
       // The displayed patch is now staged. The saved comment still owns its original unstaged range.
       { op: 'click_edit_review' },
@@ -2587,7 +2605,7 @@ export const journeys = {
       ...completedSession(),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(932, 18),
+      click(940, 18),
       panel('new'),
       { op: 'focus_open_files' },
       press('space'),
@@ -2706,7 +2724,7 @@ export const journeys = {
       ...completedSession().slice(0, -1),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(932, 18),
+      click(940, 18),
       panel('new'),
       // The launcher only has Git and the initial directory, no parked file tab.
       { op: 'focus_panel_search' },
@@ -2754,7 +2772,7 @@ export const journeys = {
       ...completedSession(),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(932, 18),
+      click(940, 18),
       panel('new'),
       { op: 'focus_open_files' },
       press('space'),

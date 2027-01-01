@@ -167,17 +167,8 @@ impl Inspector {
                 let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));
                 this.remember_page(&changes);
                 let overview = &mut this.tabs.overview;
-                if !changes.subtitle.is_empty() {
-                    for row in changes.rows {
-                        if let Style::Change {
-                            additions,
-                            deletions,
-                        } = row.style
-                        {
-                            overview.additions += u64::from(additions);
-                            overview.deletions += u64::from(deletions);
-                        }
-                    }
+                if let Some((additions, deletions)) = changes.changes.totals() {
+                    (overview.additions, overview.deletions) = (additions, deletions);
                 }
             },
         );

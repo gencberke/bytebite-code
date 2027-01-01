@@ -124,7 +124,7 @@ impl Inspector {
             if stale
                 || !matches!(
                     self.screen.location,
-                    Location::Root(Tab::Changes) | Location::Diff(_) | Location::Detail(_)
+                    Location::Root(Tab::Changes) | Location::Detail(_)
                 )
             {
                 self.tabs.refresh = true;
@@ -139,19 +139,13 @@ impl Inspector {
             self.tabs.keep_git = recent;
         } else if matches!(self.screen.location, Location::File { .. }) {
             self.refresh_visible(window, cx);
-        } else if matches!(
-            self.screen.location,
-            Location::Root(Tab::Changes) | Location::Diff(_)
-        ) {
-            let list = if matches!(self.screen.location, Location::Diff(_)) {
-                self.back.last()
-            } else {
-                Some(&self.screen)
-            };
+        } else if matches!(self.screen.location, Location::Root(Tab::Changes)) {
             let read = stale
                 || self.error.is_some()
-                || list
-                    .and_then(|s| s.page.changes_read_at)
+                || self
+                    .screen
+                    .page
+                    .changes_read_at
                     .is_none_or(|at| at.elapsed() >= Self::CHANGES_FRESH_FOR);
             if read {
                 self.reload(window, cx);
@@ -571,30 +565,15 @@ mod tests {
 
     #[gpui::test]
     fn a_visible_return_consumes_stale_for_every_refreshable_panel(cx: &mut TestAppContext) {
-        use bytebite_code_contracts::{
-            WorkspaceChangeKind as Change, WorkspaceChangeLayer as Layer, WorkspaceFileChange,
-            WorkspacePatchAvailability as Availability,
-        };
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();
         cx.executor().allow_parking();
         let folder = tempfile::tempdir().unwrap();
-        let diff = Location::Diff(Arc::new(WorkspaceFileChange {
-            path: "src/lib.rs".into(),
-            layer: Layer::Unstaged,
-            change: Change::Modified,
-            additions: 1,
-            deletions: 0,
-            availability: Availability::Ready,
-            patch: None,
-            message: None,
-        }));
         let locations = [
             file("src/lib.rs"),
             Location::Root(Tab::New),
             Location::Root(Tab::Files),
             Location::Root(Tab::Changes),
-            diff,
         ];
         let (view, cx) = open(folder.path(), file("src/lib.rs"), cx);
         for location in locations {

@@ -19,6 +19,8 @@ const SMALL_TILE_BYTES: usize = 192 * 1024;
 // The largest thumbnail that `read` returns for each kind of tile.
 const DRAFT_SIDE: u32 = 112;
 const DETAIL_SIDE: u32 = 32;
+/// A tile in the queue is 32 points wide.
+const QUEUE_SIDE: u32 = 64;
 const MESSAGE_SIZE: (u32, u32) = (448, 288);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PIXELS: u64 = 4_000_000;
@@ -39,7 +41,8 @@ impl Request {
             Self::Viewer(_) => return None,
             Self::Message(_) => MESSAGE_SIZE,
             Self::Detail(_) => (DETAIL_SIDE, DETAIL_SIDE),
-            Self::Queued(_) | Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
+            Self::Queued(_) => (QUEUE_SIDE, QUEUE_SIDE),
+            Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
         };
         Some(width * height * 4)
     }
@@ -177,7 +180,11 @@ async fn reserve(most: u32) -> Option<SemaphorePermit<'static>> {
 
 fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let tile = !matches!(request, Request::Viewer(_));
-    let square = matches!(request, Request::Draft { .. } | Request::Queued(_));
+    let square = match request {
+        Request::Draft { .. } => Some(DRAFT_SIDE),
+        Request::Queued(_) => Some(QUEUE_SIDE),
+        _ => None,
+    };
     let compact = matches!(request, Request::Detail(_));
     let (file, saved) = match request {
         Request::Draft { session, id } => {
@@ -312,11 +319,11 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let mut reader = ImageReader::with_format(cursor, format);
     reader.limits(limits);
     let mut picture = reader.decode().ok()?;
-    if square {
+    if let Some(most) = square {
         let side = width.min(height);
         picture = picture.crop_imm((width - side) / 2, (height - side) / 2, side, side);
-        if side > DRAFT_SIDE {
-            picture = picture.thumbnail(DRAFT_SIDE, DRAFT_SIDE);
+        if side > most {
+            picture = picture.thumbnail(most, most);
         }
     } else if compact && width.max(height) > DETAIL_SIDE {
         picture = picture.thumbnail(DETAIL_SIDE, DETAIL_SIDE);

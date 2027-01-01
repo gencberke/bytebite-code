@@ -551,11 +551,8 @@ impl Scope {
             let field = reader(body, p, window, cx)
                 .max_h(px(256.))
                 .when(code, |el| {
-                    el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&conversation.services.model.read(cx).settings)
-                            .code
-                            .families[0],
-                    )
+                    el.text_color(faint(p))
+                        .font_family(crate::scene::mono_font_family(cx))
                 });
             #[cfg(feature = "driver")]
             let field = field.when(
@@ -789,7 +786,7 @@ pub(super) fn reader(
         .role(Role::Region)
         .track_focus(&focus)
         .track_scroll(&scroll)
-        .focus_visible(move |s| s.border_1().border_color(p.accent))
+        .focus_visible(move |s| s.shadow(p.focus_ring()))
         .on_key_down(cx.listener(move |_, event: &KeyDownEvent, w, cx| {
             if !focus.is_focused(w) || event.keystroke.modifiers.modified() {
                 return;

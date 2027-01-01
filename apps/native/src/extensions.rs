@@ -4,10 +4,12 @@
 mod access;
 mod catalog;
 mod discovery;
-pub use discovery::verified as verified_address;
+pub use catalog::logo as server_logo;
+pub use discovery::{Listing, listed_address, listed_name};
 mod filters;
 mod library;
 mod operations;
+pub use operations::accepts_servers;
 mod render;
 mod setup;
 use bytebite_code_desktop_platform::extension_sources as sources;

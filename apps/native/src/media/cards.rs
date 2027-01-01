@@ -86,7 +86,7 @@ impl Media {
             let thumbnail = div()
                 .id(format!("media-image-{path}"))
                 .track_focus(trigger.read(cx))
-                .focus_visible(move |style| style.border_1().border_color(p.accent))
+                .focus_visible(move |style| style.shadow(p.focus_halo()))
                 .role(Role::Button)
                 .aria_label(format!("Open image {label}"))
                 .w(px(width))

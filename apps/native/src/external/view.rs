@@ -283,7 +283,7 @@ impl Dialog {
                     .tab_index(0)
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.hover))
-                    .focus_visible(move |s| s.border_1().border_color(p.accent))
+                    .focus_visible(move |s| s.shadow(p.focus_ring()))
                     .when(checked, |v| v.bg(p.selected))
                     .child(
                         div()

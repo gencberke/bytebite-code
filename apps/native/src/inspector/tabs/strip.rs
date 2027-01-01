@@ -10,7 +10,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-fn glyph(name: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
+pub(in crate::inspector) fn glyph(name: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(size))
@@ -18,7 +18,7 @@ fn glyph(name: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-fn control(
+pub(in crate::inspector) fn control(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,
     p: Palette,
@@ -37,7 +37,7 @@ fn control(
         .cursor_pointer()
         .rounded(px(8.))
         .hover(move |style| style.bg(p.hover))
-        .focus_visible(move |style| style.border_1().border_color(p.accent))
+        .focus_visible(move |style| style.shadow(p.focus_ring()))
         .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
             cx.stop_propagation();
             handler(event, this, w, cx)
@@ -183,6 +183,19 @@ impl Inspector {
                     key.title().to_owned()
                 };
                 let label = title.rsplit('/').next().unwrap_or(&title).to_owned();
+                // A read that failed vouches for no count.
+                let changed = deck
+                    .changed
+                    .filter(|(count, _)| {
+                        key == &Key::Tool(Tab::Changes)
+                            && *count > 0
+                            && !(active && self.error.is_some())
+                    })
+                    .map(|(count, cut)| format!("{count}{}", if cut { "+" } else { "" }));
+                let spoken = match (&changed, &deck.summary) {
+                    (Some(_), Some(summary)) => format!("{title}, {summary}"),
+                    _ => title.clone(),
+                };
                 let select = key.clone();
                 let close = key.clone();
                 let middle = key.clone();
@@ -209,15 +222,23 @@ impl Inspector {
                     .pr_1()
                     .max_w(px(176.))
                     .cursor_pointer()
-                    .aria_label(title.clone())
+                    .aria_label(spoken)
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
-                    .focus_visible(move |style| style.border_1().border_color(p.accent))
+                    .focus_visible(move |style| style.shadow(p.focus_ring()))
                     .when(!active, |tab| tab.hover(move |tab| tab.bg(p.hover)))
                     .when_some(key.glyph(), |tab, name| {
                         tab.child(div().mr(px(6.)).child(glyph(name, 14., p.muted)))
                     })
                     .child(div().min_w_0().truncate().child(label.clone()))
+                    .children(changed.map(|count| {
+                        div()
+                            .flex_none()
+                            .ml(px(6.))
+                            .text_size(px((p.ui_size - 2.).max(10.)))
+                            .text_color(p.muted)
+                            .child(count)
+                    }))
                     .child(
                         control(
                             "close-inspector-tab",
@@ -408,7 +429,30 @@ impl Inspector {
             }
             header = header.child(div().flex_1().min_w_0());
             let files = deck.current == Key::Tool(Tab::Files);
-            if deck.current != NEW && !self.side_selected() && (files || !self.loading) {
+            if deck.current == Key::Tool(Tab::Changes) {
+                // A busy refresh keeps its place and ignores another press.
+                let busy = self.loading;
+                header = header.child(
+                    control(
+                        "refresh",
+                        "Refresh changes",
+                        p,
+                        cx,
+                        move |_, this, w, cx| {
+                            if this.generation == generation && !this.loading {
+                                this.reload(w, cx)
+                            }
+                        },
+                    )
+                    .size(px(28.))
+                    .child(glyph(
+                        if busy { "clock" } else { "arrow-rotate-cw" },
+                        16.,
+                        p.muted,
+                    ))
+                    .tooltip(|w, cx| Tooltip::new("Refresh changes").build(w, cx)),
+                );
+            } else if deck.current != NEW && !self.side_selected() && (files || !self.loading) {
                 header = header.child(
                     Button::new("refresh")
                         .ghost()
@@ -677,27 +721,11 @@ impl Inspector {
                     .child(summary.to_owned()),
             );
             if changes && (overview.additions > 0 || overview.deletions > 0) {
-                row = row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .text_size(px((p.ui_size - 2.).max(10.)))
-                        .when(overview.additions > 0, |el| {
-                            el.child(
-                                div()
-                                    .text_color(p.success)
-                                    .child(format!("+{}", overview.additions)),
-                            )
-                        })
-                        .when(overview.deletions > 0, |el| {
-                            el.child(
-                                div()
-                                    .text_color(p.danger)
-                                    .child(format!("−{}", overview.deletions)),
-                            )
-                        }),
-                );
+                row = row.child(changes::change_counts(
+                    overview.additions,
+                    overview.deletions,
+                    p,
+                ));
             }
             if !detail.is_empty() {
                 row = row.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx));

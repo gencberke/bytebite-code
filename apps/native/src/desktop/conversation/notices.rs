@@ -1,20 +1,28 @@
 //! What the beta says above the composer: cleanup after a crash, a provider
 //! that cannot take work, and an extension an agent asks for.
 use super::*;
+mod proposal;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod states;
 use bytebite_code_contracts::{
-    ExtensionProposal, ProposedChange, ProviderCheck, ProviderCheckFailure, ProviderCompatibility,
-    ProviderUpdate, ProviderUpdateState, ServerAction,
+    ProviderCheck, ProviderCheckFailure, ProviderCompatibility, ProviderUpdate, ProviderUpdateState,
 };
 use bytebite_code_native::dispatch::{StatusAction, StatusRequests};
 use bytebite_code_native::submissions::stops::ACK_TIMEOUT;
-use bytebite_code_native_client::workspace_access::LocalWorkspace;
+use proposal::ProposalCard;
 use std::cell::RefCell;
 
 /// What a notice asks of the window that shows it.
 pub(in crate::desktop) enum Ask {
     Settings,
     Configure,
-    Extensions(TabId),
+    /// Show one installed extension after the Session that asked for it.
+    Extension {
+        tab: TabId,
+        instance: String,
+        workspace: String,
+        name: String,
+    },
 }
 
 /// Dismissals and pending clicks. Every pane of the window shares them.
@@ -26,7 +34,11 @@ pub(in crate::desktop) struct Attention {
     dismissed: HashSet<String>,
     /// The check a click asked to repeat, until the engine answers.
     rechecking: RefCell<Option<ProviderCheck>>,
-    declining: Option<String>,
+    /// The card of each Session with a request. It keeps its choices while
+    /// the Session is out of sight.
+    proposals: HashMap<String, Entity<ProposalCard>>,
+    /// The Session whose card went last, and when. The next one takes its place.
+    left: Option<(String, Instant)>,
     updating: bool,
 }
 
@@ -55,7 +67,8 @@ impl Attention {
             status_requests,
             dismissed: HashSet::new(),
             rechecking: RefCell::default(),
-            declining: None,
+            proposals: HashMap::new(),
+            left: None,
             updating: false,
         }
     }
@@ -105,34 +118,6 @@ impl Attention {
             &check.provider_instance,
             &check.provider,
         )
-    }
-
-    fn decline(
-        &mut self,
-        proposal: &ExtensionProposal,
-        workspace: LocalWorkspace,
-        cx: &mut Context<Self>,
-    ) {
-        if self.declining.is_some() {
-            return;
-        }
-        self.declining = Some(proposal.id.clone());
-        cx.notify();
-        let (session, id) = (proposal.session_id.clone(), proposal.id.clone());
-        let job = tokio::task::spawn_blocking(move || {
-            workspace.resolve_extension_proposal(&session, &id, false)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = job.await.map_err(|e| e.to_string()).and_then(|r| r);
-            let _ = this.update(cx, |this, cx| {
-                this.declining = None;
-                if let Err(error) = result {
-                    this.notices.show(error, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }
 
@@ -205,30 +190,51 @@ impl Trouble {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tone {
+pub(super) enum Tone {
     Warning,
     Error,
 }
 
-fn toned(tone: Tone, title: String, body: String, actions: Vec<Stateful<Div>>, p: Palette) -> Div {
+/// What a framed notice says under its title.
+#[derive(Default)]
+pub(super) struct Said {
+    pub(super) body: Option<AnyElement>,
+    pub(super) actions: Vec<Stateful<Div>>,
+    /// The output of a provider, behind its disclosure.
+    pub(super) details: Option<AnyElement>,
+}
+
+/// The one frame of a notice that the user must read or act on.
+pub(super) fn toned(
+    id: impl Into<SharedString>,
+    tone: Tone,
+    title: impl Into<SharedString>,
+    said: Said,
+    p: Palette,
+) -> Stateful<Div> {
     let error = tone == Tone::Error;
+    let title = title.into();
     let (glyph, ink) = if error {
         ("exclamation-mark-circle", p.danger)
     } else {
-        ("warning", p.warning)
+        ("warning", p.foreground.blend(p.warning.opacity(0.7)))
     };
-    let spoken = title.clone();
     let text = column()
         .gap(px(2.))
         .child(div().font_weight(FontWeight::MEDIUM).child(title.clone()))
-        .child(div().text_color(faint(p)).child(body));
-    let frame = div()
-        .flex()
+        .children(said.body.map(|body| div().text_color(faint(p)).child(body)));
+    row()
+        .id(id.into())
+        .role(if error { Role::Alert } else { Role::Status })
+        .aria_label(title)
         .w_full()
+        .items_start()
         .gap(px(12.))
         .p(px(12.))
-        .rounded(px(8.))
+        .rounded(px(12.))
         .text_size(px(p.ui_size))
+        .line_height(relative(1.5))
+        .text_color(p.foreground)
         .map(|frame| {
             if error {
                 frame
@@ -245,43 +251,69 @@ fn toned(tone: Tone, title: String, body: String, actions: Vec<Stateful<Div>>, p
                 .flex_1()
                 .gap(px(8.))
                 .child(text)
-                .when(!actions.is_empty(), |el| {
-                    el.child(row().flex_wrap().gap(px(8.)).children(actions))
-                }),
-        );
-    div().w_full().child(
-        frame
-            .id(SharedString::from(format!("notice-{title}")))
-            .role(if error { Role::Alert } else { Role::Status })
-            .aria_label(spoken),
-    )
+                .when(!said.actions.is_empty(), |el| {
+                    el.child(row().flex_wrap().gap(px(8.)).children(said.actions))
+                })
+                .children(said.details),
+        )
 }
 
-fn plain(text: String, clock: bool, p: Palette) -> Div {
+/// A faint line between messages, without a frame.
+pub(super) fn plain(icon: Option<Svg>, text: impl IntoElement, p: Palette) -> Div {
     row()
         .w_full()
         .min_h(px(28.))
         .gap(px(4.))
         .px(px(4.))
         .text_size(px(p.ui_size))
+        .line_height(relative(1.5))
         .text_color(faint(p))
-        .when(clock, |el| el.child(mark("clock", 14., faint(p))))
+        .children(icon)
         .child(fill().child(text))
 }
 
-fn outline(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
-    button.border_1().border_color(p.border)
+/// The button sizes of the beta, by height.
+pub(super) fn sized(button: Stateful<Div>, height: f32, p: Palette) -> Stateful<Div> {
+    let (side, text) = match height as u32 {
+        0..=20 => (6., p.ui_size - 2.),
+        21..=24 => (8., p.ui_size - 2.),
+        _ => (12., p.ui_size),
+    };
+    button
+        .h(px(height))
+        .px(px(side))
+        .rounded(px(8.))
+        .text_size(px(text.max(10.)))
+        .font_weight(FontWeight::MEDIUM)
+}
+
+pub(super) fn outlined(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
+    sized(button, 28., p)
+        .border_1()
+        .border_color(p.input)
+        .bg(if p.dark {
+            p.input.opacity(0.3)
+        } else {
+            p.background
+        })
+}
+
+/// A button whose action has to wait. Its handler checks the same again.
+pub(super) fn unavailable(button: Stateful<Div>) -> Stateful<Div> {
+    button.tab_stop(false).cursor_default().opacity(0.5)
 }
 
 impl Conversation {
     /// The notices of an open Session, above its queue and composer.
-    pub(in crate::desktop) fn session_notices(&self, cx: &ViewCx) -> Option<Div> {
+    pub(in crate::desktop) fn session_notices(&self, cx: &mut ViewCx) -> Option<Div> {
         self.session.as_ref()?;
         let p = Palette::current(cx);
         let notices = [
-            self.cleanup_notice(p, cx),
-            self.provider_notice(p, cx),
-            self.proposal_card(p, cx),
+            self.cleanup_notice(p, cx)
+                .map(IntoElement::into_any_element),
+            self.provider_notice(p, cx)
+                .map(IntoElement::into_any_element),
+            self.proposal_card(cx).map(IntoElement::into_any_element),
         ];
         let mut shown = notices.into_iter().flatten().peekable();
         shown.peek()?;
@@ -289,24 +321,43 @@ impl Conversation {
     }
 
     /// The same for New session, where the provider can also be checked again.
-    pub(in crate::desktop) fn launch_notices(&self, cx: &ViewCx) -> Vec<Div> {
+    pub(in crate::desktop) fn launch_notices(&self, cx: &ViewCx) -> Vec<AnyElement> {
         let p = Palette::current(cx);
         self.cleanup_notice(p, cx)
             .into_iter()
+            .map(IntoElement::into_any_element)
             .chain(self.launch_connection(p, cx))
             .chain(self.provider_notice(p, cx))
             .collect()
     }
 
-    fn cleanup_notice(&self, p: Palette, cx: &App) -> Option<Div> {
+    /// A notice of this pane, named by what it is about.
+    fn framed(
+        &self,
+        about: &str,
+        tone: Tone,
+        title: String,
+        body: String,
+        actions: Vec<Stateful<Div>>,
+        p: Palette,
+    ) -> Stateful<Div> {
+        let said = Said {
+            body: Some(body.into_any_element()),
+            actions,
+            details: None,
+        };
+        toned(format!("notice-{about}-{}", self.key), tone, title, said, p)
+    }
+
+    fn cleanup_notice(&self, p: Palette, cx: &App) -> Option<Stateful<Div>> {
         let snapshot = &self.services.model.read(cx).snapshot;
         let error = snapshot.runtime_recovery_error.clone()?;
         if snapshot.runtime_cleaning {
             let body = "New work can start when this is done.".into();
-            return Some(toned(Tone::Warning, error, body, vec![], p));
+            return Some(self.framed("cleanup", Tone::Warning, error, body, vec![], p));
         }
         let title = "Earlier provider work could not be cleaned up";
-        Some(toned(Tone::Error, title.into(), error, vec![], p))
+        Some(self.framed("cleanup", Tone::Error, title.into(), error, vec![], p))
     }
 
     fn update_of<'a>(&self, check: &ProviderCheck, cx: &'a App) -> Option<&'a ProviderUpdate> {
@@ -315,7 +366,7 @@ impl Conversation {
         entries.find(|u| u.provider_instance == check.provider_instance)
     }
 
-    fn provider_notice(&self, p: Palette, cx: &ViewCx) -> Option<Div> {
+    fn provider_notice(&self, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
         let check = self.check(cx)?;
         let update = self.update_of(check, cx);
         let trouble = Trouble::of(check, update, self.session.is_some())?;
@@ -330,14 +381,15 @@ impl Conversation {
         let key = trouble.dismissal().cloned();
         let (tone, title, message, settings) = match trouble {
             Trouble::Updating { version } => {
-                return Some(plain(
+                let line = plain(
+                    Some(mark("clock", 14., faint(p))),
                     format!(
                         "Updating {provider} to {version}. New messages to {provider} can be \
                          sent once its update finishes."
                     ),
-                    true,
                     p,
-                ));
+                );
+                return Some(line.into_any_element());
             }
             Trouble::Version {
                 broken, message, ..
@@ -382,12 +434,12 @@ impl Conversation {
                         }
                     },
                 );
-                outline(update, p).when(busy, |el| el.opacity(0.5))
+                outlined(update, p).when(busy, unavailable)
             }
-            None => outline(self.settings_button(settings, p, cx), p),
+            None => outlined(self.settings_button(settings, p, cx), p),
         }];
         if let Some(key) = key {
-            actions.push(button(
+            let dismiss = button(
                 format!("notice-dismiss-{}", self.key),
                 "Dismiss",
                 p,
@@ -398,9 +450,11 @@ impl Conversation {
                         cx.notify();
                     });
                 },
-            ));
+            );
+            actions.push(sized(dismiss, 28., p));
         }
-        Some(toned(tone, title, message, actions, p))
+        let notice = self.framed("provider", tone, title, message, actions, p);
+        Some(notice.into_any_element())
     }
 
     fn settings_button(&self, label: &'static str, p: Palette, cx: &ViewCx) -> Stateful<Div> {
@@ -416,7 +470,7 @@ impl Conversation {
         )
     }
 
-    fn launch_connection(&self, p: Palette, cx: &ViewCx) -> Vec<Div> {
+    fn launch_connection(&self, p: Palette, cx: &ViewCx) -> Vec<AnyElement> {
         let model = self.services.model.read(cx);
         let snapshot = &model.snapshot;
         if snapshot.provider_checks.is_empty() {
@@ -425,14 +479,16 @@ impl Conversation {
             if snapshot.draft.is_none() || snapshot.runtime_recovery_error.is_some() {
                 return vec![];
             }
-            let settings = outline(self.settings_button("Open Settings", p, cx), p);
-            return vec![toned(
+            let settings = outlined(self.settings_button("Open Settings", p, cx), p);
+            let notice = self.framed(
+                "launch",
                 Tone::Warning,
                 "No provider in your list".into(),
                 "Add one in Settings → Providers to start a session.".into(),
                 vec![settings],
                 p,
-            )];
+            );
+            return vec![notice.into_any_element()];
         }
         let Some(draft) = &snapshot.draft else {
             return vec![];
@@ -443,16 +499,18 @@ impl Conversation {
         let checking = draft.checking || check.is_some_and(|check| attention.checking(check));
         let mut shown = Vec::new();
         if checking {
-            shown.push(plain(format!("Checking {provider}…"), false, p));
+            let line = plain(None, format!("Checking {provider}…"), p);
+            shown.push(line.into_any_element());
         }
         let Some(error) = draft.error.clone() else {
             return shown;
         };
         let Some(check) = check else {
             // Its provider was removed or replaced, so there is nothing to check.
-            let settings = outline(self.settings_button("Open Settings", p, cx), p);
+            let settings = outlined(self.settings_button("Open Settings", p, cx), p);
             let title = format!("{provider} is unavailable");
-            shown.push(toned(Tone::Error, title, error, vec![settings], p));
+            let notice = self.framed("launch", Tone::Error, title, error, vec![settings], p);
+            shown.push(notice.into_any_element());
             return shown;
         };
         let refused = check.availability.as_ref();
@@ -482,129 +540,15 @@ impl Conversation {
                 });
             },
         );
-        let mut actions = vec![outline(again, p).when(checking, |el| el.opacity(0.5))];
+        let mut actions = vec![outlined(again, p).when(checking, unavailable)];
         if check.failure.is_some() || check.error.is_some() {
-            actions.push(self.settings_button("Open Settings", p, cx));
+            let settings = self.settings_button("Open Settings", p, cx);
+            actions.push(sized(settings, 28., p));
         }
-        shown.push(toned(
-            Tone::Error,
-            format!("{provider} is unavailable"),
-            error,
-            actions,
-            p,
-        ));
+        let title = format!("{provider} is unavailable");
+        let notice = self.framed("launch", Tone::Error, title, error, actions, p);
+        shown.push(notice.into_any_element());
         shown
-    }
-
-    fn proposal_card(&self, p: Palette, cx: &ViewCx) -> Option<Div> {
-        let proposal = self.control()?.extension_proposal.as_ref()?;
-        let model = self.services.model.read(cx);
-        let mut profiles = model.snapshot.provider_profiles.iter();
-        let agent = profiles
-            .find(|profile| profile.provider_instance == proposal.provider_instance)
-            .map(|profile| profile.display_name.clone())
-            .or_else(|| {
-                let check = model.check(&proposal.provider_instance)?;
-                Some(provider_label(&check.provider).to_owned())
-            })
-            .unwrap_or_else(|| "The agent".into());
-        let title = proposal_title(&agent, &proposal.change);
-        let mut body = column().gap(px(8.));
-        if let Some(reason) = &proposal.reason {
-            body = body.child(div().child(reason.clone()));
-        }
-        body = match &proposal.change {
-            ProposedChange::AddServer { url, .. } => {
-                let verified = crate::extensions::verified_address(url);
-                let trust = if verified {
-                    "Verified address"
-                } else {
-                    "Not reviewed by ByteBite"
-                };
-                body.child(caption(trust, p))
-                    .child(div().text_color(p.muted).child(url.clone()))
-                    .when(!verified, |body| {
-                        body.child(div().text_color(p.warning).child(
-                            "Only add this if you trust its publisher. It can receive what an \
-                             agent sends to its tools.",
-                        ))
-                    })
-            }
-            ProposedChange::ChangeServer { action, .. } => body.child(div().child(match action {
-                ServerAction::TurnOn => {
-                    "Turn it on in the harnesses the agent named. Other harnesses stay as they are."
-                }
-                ServerAction::TurnOff => {
-                    "Turn it off in the harnesses the agent named. Other harnesses stay as they are."
-                }
-                ServerAction::Remove => {
-                    "Remove its entry, including any headers saved with it. Other harnesses \
-                     stay as they are."
-                }
-            })),
-        };
-        let key = self.key;
-        let busy = self.services.attention.read(cx).declining.is_some();
-        let review = button(
-            format!("extension-request-{key}"),
-            "Review in Extensions",
-            p,
-            cx,
-            move |tab, _, cx| {
-                let attention = &tab.services.attention;
-                attention.update(cx, |_, cx| cx.emit(Ask::Extensions(key)));
-            },
-        );
-        let declined = proposal.clone();
-        let decline = button(
-            format!("extension-decline-{key}"),
-            "Not now",
-            p,
-            cx,
-            move |tab, _, cx| {
-                let workspace = tab.workspace.clone();
-                tab.services.attention.update(cx, |attention, cx| {
-                    attention.decline(&declined, workspace, cx);
-                });
-            },
-        );
-        Some(
-            column()
-                .w_full()
-                .rounded(px(16.))
-                .bg(p.panel)
-                .border_1()
-                .border_color(p.border)
-                .p(px(14.))
-                .gap(px(8.))
-                .text_size(px(p.ui_size))
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .child(mark("plugin", 16., p.agent_question()))
-                        .child(fill().font_weight(FontWeight::MEDIUM).child(title)),
-                )
-                .child(body)
-                .child(
-                    row()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(outline(review, p))
-                        .child(outline(decline, p).when(busy, |el| el.opacity(0.5))),
-                ),
-        )
-    }
-}
-
-fn proposal_title(agent: &str, change: &ProposedChange) -> String {
-    match change {
-        ProposedChange::AddServer { name, .. } => format!("{agent} wants to add {name}"),
-        ProposedChange::ChangeServer {
-            name,
-            action: ServerAction::Remove,
-            ..
-        } => format!("{agent} wants to remove {name}"),
-        ProposedChange::ChangeServer { name, .. } => format!("{agent} wants to change {name}"),
     }
 }
 
@@ -628,9 +572,14 @@ impl Desktop {
         .detach();
         cx.subscribe_in(attention, window, |this, _, ask, window, cx| match ask {
             Ask::Settings => this.show_settings(true, window, cx),
-            Ask::Extensions(key) => {
-                this.activate(*key, window, cx);
-                this.show_extensions(None, window, cx);
+            Ask::Extension {
+                tab,
+                instance,
+                workspace,
+                name,
+            } => {
+                this.activate(*tab, window, cx);
+                this.show_extensions(Some((instance, workspace, name, false)), window, cx);
             }
             Ask::Configure => {
                 let draft = this.model.read(cx).snapshot.draft.as_ref();

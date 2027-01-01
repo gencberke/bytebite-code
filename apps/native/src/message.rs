@@ -594,7 +594,7 @@ fn copy_button(
     };
     let hover_bg = palette.hover;
     let hover_fg = palette.foreground;
-    let focus = palette.accent;
+    let focus = palette.focus_ring();
 
     let button = div().id(ElementId::NamedChild(
         std::sync::Arc::new(ElementId::Name(key)),
@@ -620,7 +620,7 @@ fn copy_button(
         .role(gpui::Role::Button)
         .aria_label(caption)
         .tab_index(0)
-        .focus_visible(move |style| style.border_1().border_color(focus))
+        .focus_visible(move |style| style.shadow(focus.clone()))
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {

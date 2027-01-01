@@ -71,9 +71,9 @@ impl Appearance {
             self.installed = cx.text_system().add_fonts(fonts).is_ok();
         }
         let fonts = theme::Fonts::new(&value);
-        let names = if value.conversation_font == ConversationFont::Serif
-            || value.code_font == CodeFont::Classic
-        {
+        // CoreText keeps the system's own monospaced face out of its list.
+        let listed_mono = !cfg!(target_os = "macos") || value.code_font == CodeFont::Classic;
+        let names = if value.conversation_font == ConversationFont::Serif || listed_mono {
             cx.text_system().all_font_names()
         } else {
             vec![]
@@ -99,8 +99,8 @@ impl Appearance {
             _ => self.system.clone(),
         };
         let mono = match value.code_font {
-            CodeFont::Classic => face(fonts.code, &self.mono),
-            _ => self.mono.clone(),
+            CodeFont::System if cfg!(target_os = "macos") => ".AppleSystemUIFontMonospaced".into(),
+            _ => face(fonts.code, &self.mono),
         };
         Theme::update(cx, |t| {
             // Keep the idle caret visible without repainting the window twice a second.

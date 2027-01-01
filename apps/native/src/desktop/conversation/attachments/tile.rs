@@ -10,6 +10,8 @@ struct Tile {
     request: Request,
     fallback: Div,
     number: Option<(usize, Palette)>,
+    /// A hidden overflow cuts square, so the picture rounds itself.
+    corner: Pixels,
 }
 
 impl RenderOnce for Tile {
@@ -20,6 +22,7 @@ impl RenderOnce for Tile {
             request,
             fallback,
             number,
+            corner,
         } = self;
         if w.visibility() != WindowVisibility::Visible {
             return fallback;
@@ -59,7 +62,12 @@ impl RenderOnce for Tile {
             .child(observer);
         match &sample.read(cx).content {
             Content::Picture(data, _) => frame
-                .child(img(data.clone()).size_full().object_fit(ObjectFit::Contain))
+                .child(
+                    img(data.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .rounded(corner),
+                )
                 .when_some(number, |frame, (index, p)| {
                     frame.child(
                         caption(format!("#{index}"), p)
@@ -103,7 +111,13 @@ impl Conversation {
             }
             Request::Viewer(_) => unreachable!("The viewer owns its sample"),
         };
+        let corner = px(if matches!(&request, Request::Queued(_)) {
+            4.
+        } else {
+            0.
+        });
         Tile {
+            corner,
             key: format!(
                 "thumb/{key}/{}/{:?}/{scope}",
                 self.generation,

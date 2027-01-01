@@ -243,6 +243,7 @@ use activity::state::{SessionState, session_state};
 use serde_json::{Value, json};
 
 use activity::SIDEBAR_SETTING_KEY as SIDEBAR;
+use fading_line::fading_line;
 const INITIAL: usize = 5;
 const PAGE: usize = 25;
 
@@ -1037,7 +1038,7 @@ impl Sidebar {
                             .size(px(24.))
                             .opacity(0.)
                             .group_hover("project-row", |s| s.opacity(1.))
-                            .focus_visible(|s| s.opacity(1.).border_1().border_color(p.accent)),
+                            .focus_visible(|s| s.opacity(1.).shadow(p.focus_ring())),
                         );
                     let project = project.clone();
                     header = header.child(
@@ -1161,41 +1162,50 @@ impl Sidebar {
                 next,
                 less,
             }) => {
-                let mut paging = row().pl_3();
+                // Each is a full row, as wide as the Sessions above it.
+                let below = self.sidebar_rows[..index]
+                    .iter()
+                    .rev()
+                    .find_map(|row| match row {
+                        Row::Heading { project, .. } => Some(project.is_some()),
+                        _ => None,
+                    });
+                let inset = if below == Some(true) { 32. } else { 8. };
+                let line = |line: Stateful<Div>| {
+                    line.w_full()
+                        .h(px(32.))
+                        .pl(px(inset))
+                        .text_color(p.sidebar_secondary)
+                };
+                let mut paging = column().w_full().gap(px(2.)).pb(px(2.));
                 if *more > 0 {
                     let group = key.clone();
                     let next = *next;
-                    paging = paging.child(
-                        button(
-                            format!("more-{group}"),
-                            format!("Show {more} more"),
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                this.show_counts.insert(group.clone(), next);
-                                this.rebuild_sidebar(cx);
-                                cx.notify();
-                            },
-                        )
-                        .text_color(p.muted),
-                    );
+                    paging = paging.child(line(button(
+                        format!("more-{group}"),
+                        format!("Show {more} more"),
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            this.show_counts.insert(group.clone(), next);
+                            this.rebuild_sidebar(cx);
+                            cx.notify();
+                        },
+                    )));
                 }
                 if *less {
                     let group = key.clone();
-                    paging = paging.child(
-                        button(
-                            format!("less-{group}"),
-                            "Show less",
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                this.show_counts.remove(&group);
-                                this.rebuild_sidebar(cx);
-                                cx.notify();
-                            },
-                        )
-                        .text_color(p.muted),
-                    );
+                    paging = paging.child(line(button(
+                        format!("less-{group}"),
+                        "Show less",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            this.show_counts.remove(&group);
+                            this.rebuild_sidebar(cx);
+                            cx.notify();
+                        },
+                    )));
                 }
                 paging.into_any_element()
             }
@@ -1304,9 +1314,9 @@ impl Sidebar {
         let mut title = row().w_full().gap_1().child(
             div()
                 .flex_1()
-                .truncate()
+                .min_w_0()
                 .when(s.unread, |v| v.font_weight(FontWeight::MEDIUM))
-                .child(s.title.clone()),
+                .child(fading_line(s.title.clone())),
         );
         if compact && let Some(computer) = computer {
             title = title.child(caption(computer.to_owned(), p).truncate().max_w(px(82.)));
@@ -1416,7 +1426,13 @@ impl Sidebar {
                 _ => s.latest_turn_preview.as_deref(),
             };
             if let Some(preview) = preview.filter(|s| !s.trim().is_empty()) {
-                lines = lines.child(caption(preview.to_owned(), p).truncate().w_full());
+                lines = lines.child(
+                    div()
+                        .text_size(px((p.ui_size - 2.).max(10.)))
+                        .text_color(p.muted)
+                        .w_full()
+                        .child(fading_line(preview.to_owned())),
+                );
             } else {
                 // Without its last line the two remaining lines are centered in the card.
                 menu_top += 9.;
@@ -1469,13 +1485,7 @@ impl Sidebar {
                 .top(px(menu_top))
                 .opacity(if show_actions { 1. } else { 0. })
                 .group_hover("session-row", |style| style.opacity(1.))
-                .focus_visible(|style| {
-                    style
-                        .opacity(1.)
-                        .bg(p.sidebar)
-                        .border_1()
-                        .border_color(p.accent)
-                })
+                .focus_visible(|style| style.opacity(1.).bg(p.sidebar).shadow(p.focus_ring()))
         };
         if let Some(owner) = owner {
             let archive = quick_archive.then(|| {

@@ -45,6 +45,8 @@ pub(in crate::desktop) enum Event {
     FocusEditor,
     FocusInput,
     QueueFocused,
+    // The tray alone draws again. The transcript shows none of this.
+    QueueChanged,
     CommentSaved,
     Open(String),
     Toggle(Popover),
@@ -275,6 +277,7 @@ impl Desktop {
             ResumeDelivery => self.resume_delivery(key, w, cx),
             FocusEditor => self.focus_editor(w, cx),
             FocusInput => self.focus_conversation(key, w, cx),
+            QueueChanged => self.redraw(cx),
             QueueFocused => {
                 if self.state(cx).other_tab(&self.tabs) == Some(key) {
                     self.activate(key, w, cx);

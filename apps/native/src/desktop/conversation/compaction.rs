@@ -2,6 +2,7 @@
 //! notice never change, so it is drawn from its state.
 use super::*;
 use bytebite_code_contracts::{Compaction, CompactionState, CompactionTrigger};
+use notices::{Said, Tone, toned};
 
 /// Codex reports a compaction inside a Turn as an ordinary notice.
 pub(super) fn inline(item: &HistoryItem) -> bool {
@@ -125,37 +126,16 @@ impl Conversation {
             .failure_detail
             .as_deref()
             .filter(|text| !text.is_empty());
-        let mut body = fill().flex().flex_col().gap(px(8.)).child(
-            column()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.foreground)
-                        .child(title.clone()),
-                )
-                .children(reason.map(|reason| div().text_color(faint(p)).child(reason))),
-        );
-        if let Some(details) = details {
-            body = body.child(self.raw_details(format!("details-{id}"), details, p, window, cx));
-        }
-        row()
-            .id(id)
-            .role(Role::Alert)
-            .aria_label(title)
-            .w_full()
-            .items_start()
-            .gap(px(12.))
-            .p(px(12.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(p.danger.opacity(0.3))
-            .bg(p.danger.opacity(0.05))
-            .text_size(px(p.ui_size))
-            .line_height(relative(1.5))
-            .child(mark("exclamation-mark-circle", 16., p.danger).mt(px(2.)))
-            .child(body)
-            .into_any_element()
+        let details = details.map(|details| {
+            self.raw_details(format!("details-{id}"), details, p, window, cx)
+                .into_any_element()
+        });
+        let said = Said {
+            body: reason.map(IntoElement::into_any_element),
+            actions: vec![],
+            details,
+        };
+        toned(id, Tone::Error, title, said, p).into_any_element()
     }
 }
 

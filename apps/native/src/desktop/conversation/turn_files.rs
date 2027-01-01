@@ -114,25 +114,27 @@ impl Conversation {
                 .w_full()
                 .h(px(44.))
                 .px(px(12.))
-                .bg(p.user_message)
+                .gap(px(8.))
+                .rounded(px(12.))
+                .bg(p.code)
                 .child(mark("pencil", 16., faint(p)))
                 .text_size(px(p.ui_size))
                 .max_w_full()
                 .child(div().min_w_0().truncate().child(title))
-                .when(*additions > 0, |row| {
-                    row.child(
-                        div()
-                            .text_color(p.success)
-                            .child(format!("+{}", count(*additions))),
-                    )
-                })
-                .when(*deletions > 0, |row| {
-                    row.child(
-                        div()
-                            .text_color(p.danger)
-                            .child(format!("−{}", count(*deletions))),
-                    )
-                })
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(4.))
+                        .text_size(px((p.ui_size - 2.).max(10.)))
+                        .when(*additions > 0, |row| {
+                            let added = format!("+{}", count(*additions));
+                            row.child(div().text_color(p.diff_added()).child(added))
+                        })
+                        .when(*deletions > 0, |row| {
+                            let removed = format!("−{}", count(*deletions));
+                            row.child(div().text_color(p.diff_removed()).child(removed))
+                        }),
+                )
                 .child(fill())
                 .child(mark("chevron-right", 16., faint(p))),
             );

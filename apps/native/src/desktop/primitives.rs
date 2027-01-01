@@ -69,7 +69,7 @@ pub(super) fn action<V: 'static>(
         .h(px(28.))
         .flex_shrink_0()
         .hover(move |style| style.bg(p.hover))
-        .focus_visible(move |style| style.border_1().border_color(p.accent))
+        .focus_visible(move |style| style.shadow(p.focus_ring()))
         // GPUI synthesizes one click after an unmodified Enter or Space
         // release on the same focused button. A second handler on key down
         // can submit twice or immediately close the menu it just opened.

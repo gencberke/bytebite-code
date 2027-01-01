@@ -109,7 +109,7 @@ pub(super) fn show_error() {
                 });
             }
             Err(_) => {
-                let _ = cx.update(|cx| cx.quit());
+                cx.update(|cx| cx.quit());
             }
         })
         .detach();

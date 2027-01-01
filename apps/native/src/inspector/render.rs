@@ -1,14 +1,14 @@
 use super::{Action, Inspector, InspectorEvent, Location, Row, Style, Tab, session::Detail};
 use bytebite_code_contracts::HistoryWindow;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, ListHorizontalSizingBehavior, MouseButton,
-    ObjectFit, StyledImage, Window, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, FontWeight, Hsla, ListHorizontalSizingBehavior, ObjectFit,
+    StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
 use gpui_base::FocusTrapElement;
 use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, Textarea},
+    input::Input,
     tooltip::Tooltip,
 };
 use std::ops::Range;
@@ -89,26 +89,6 @@ impl Inspector {
                 })
                 .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
         );
-        if self.can_review_diff() {
-            let generation = self.generation;
-            header = header.child(
-                icon_button(
-                    "review-lines",
-                    IconName::Plus,
-                    "Select lines with Shift + ↑ or ↓, then press Enter to comment",
-                )
-                .map(|button| {
-                    #[cfg(feature = "driver")]
-                    let button = button.key_context("DriverReviewLines");
-                    button
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.generation == generation {
-                        this.focus_diff(window, cx);
-                    }
-                })),
-            );
-        }
         let current = self.document_index();
         if let (Some(field), Some(doc)) = (&self.document_number, &page.document) {
             header = header
@@ -267,23 +247,6 @@ impl Inspector {
                 )),
             );
         }
-        if let Location::Diff(file) = &self.screen.location
-            && file.patch.is_some()
-        {
-            let generation = self.generation;
-            let (glyph, tip) = match &self.copied {
-                Some((true, _)) => (IconName::Check, "Copied"),
-                Some((false, _)) => (IconName::Copy, "Copy failed"),
-                None => (IconName::Copy, "Copy diff"),
-            };
-            header = header.child(icon_button("copy-diff", glyph, tip).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    if this.generation == generation {
-                        this.copy_diff(cx);
-                    }
-                },
-            )));
-        }
         if matches!(self.screen.location, Location::File { .. }) && self.shows_body() {
             let generation = self.generation;
             for (key, name, tip, target) in [
@@ -306,113 +269,6 @@ impl Inspector {
             }
         }
         header
-    }
-
-    fn editor(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let editor = self.editor.as_ref()?;
-        let p = crate::theme::Palette::current(cx);
-        let selection = &editor.selection;
-        let mut panel = div()
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let Some(editor) = &this.editor else { return };
-                if editor.input.read(cx).is_composing() {
-                    return;
-                }
-                let mods = event.keystroke.modifiers;
-                let submit = if cfg!(target_os = "macos") {
-                    mods.platform
-                } else {
-                    mods.control
-                };
-                match event.keystroke.key.as_str() {
-                    "escape" if !mods.modified() => {
-                        this.editor = None;
-                        cx.notify();
-                    }
-                    "enter" if submit && !mods.shift && !mods.alt => {
-                        if !event.is_held {
-                            this.submit_comment(cx);
-                        }
-                    }
-                    _ => return,
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-            }))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .border_t_1()
-            .border_color(p.border)
-            .p_3()
-            .child(div().truncate().text_color(p.muted).child(format!(
-                "{} · {} · Section {} · {}",
-                selection.path,
-                selection.layer,
-                selection.section + 1,
-                selection.label
-            )))
-            .child(
-                div()
-                    .font_family("monospace")
-                    .text_size(px(p.code_size))
-                    .bg(p.code)
-                    .px_2()
-                    .py_1()
-                    .id("review-excerpt")
-                    .max_h(px(110.))
-                    .overflow_scroll()
-                    .whitespace_nowrap()
-                    .child(selection.diff.clone()),
-            )
-            .when(
-                !self.loading && !selection.matches_page(&self.screen.page),
-                |panel| {
-                    panel.child(div().text_color(p.warning).child(
-                        "This comment quotes the original diff. The current view may differ.",
-                    ))
-                },
-            )
-            .child(
-                Textarea::new(&editor.input)
-                    .h(px(78.))
-                    .aria_label("Comment on diff"),
-            );
-        if let Some(message) = editor.error {
-            panel = panel.child(div().text_color(p.danger).child(message))
-        }
-        let read_only = self.session.as_ref().is_none_or(|s| s.archived);
-        Some(
-            panel.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel-review")
-                            .small()
-                            .ghost()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.editor = None;
-                                cx.notify();
-                            })),
-                    )
-                    .when(!read_only, |this| {
-                        let add = Button::new("add-review");
-                        #[cfg(feature = "driver")]
-                        let add = add.key_context("DriverAddReview");
-                        this.child(
-                            add.small()
-                                .primary()
-                                .label("Add to draft")
-                                .on_click(cx.listener(|this, _, _, cx| this.submit_comment(cx))),
-                        )
-                    }),
-            ),
-        )
     }
 
     fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
@@ -452,16 +308,12 @@ impl Inspector {
         if self.screen.page.tree_focus == Some(index) {
             line = line.bg(p.selected);
         }
-        let comment = matches!(row.action, Some(Action::Comment(_)));
         let selectable = is_code
             && matches!(self.screen.location, Location::File { .. })
             && matches!(row.action, Some(Action::Copy));
         let enabled = !selectable
             && self.screen.row_action(row).is_some()
-            && !(self.loading && matches!(self.screen.location, Location::Root(Tab::Files)))
-            && (!comment || self.can_review_diff())
-            && !(matches!(row.action, Some(Action::Open(Location::Diff(_))))
-                && (self.loading || self.error.is_some()));
+            && !(self.loading && matches!(self.screen.location, Location::Root(Tab::Files)));
         if enabled {
             #[cfg(feature = "driver")]
             if let Some(Action::Open(Location::Detail(Detail::Child(target, _)))) = &row.action {
@@ -472,48 +324,11 @@ impl Inspector {
             }
             let generation = self.generation;
             line = line.cursor_pointer().hover(move |this| this.bg(p.hover));
-            if comment {
-                line = line
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.generation == generation && this.editor.is_none() {
-                                this.diff_focus.focus(window, cx);
-                                this.screen
-                                    .page
-                                    .select_diff(index, event.modifiers.shift, true);
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .on_mouse_move(
-                        cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                            if this.generation == generation
-                                && event.pressed_button == Some(MouseButton::Left)
-                                && this
-                                    .screen
-                                    .page
-                                    .diff_range
-                                    .is_some_and(|r| r.dragging && r.head != index)
-                            {
-                                this.screen.page.select_diff(index, true, true);
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .tooltip(|window, cx| {
-                        Tooltip::new(
-                            "Drag or Shift-click to select lines. Use + or Enter to comment.",
-                        )
-                        .build(window, cx)
-                    });
-            } else {
-                line = line.on_click(cx.listener(move |this, _, window, cx| {
-                    if this.generation == generation {
-                        this.activate(index, window, cx)
-                    }
-                }));
-            }
+            line = line.on_click(cx.listener(move |this, _, window, cx| {
+                if this.generation == generation {
+                    this.activate(index, window, cx)
+                }
+            }));
             if matches!(row.action, Some(Action::Copy)) {
                 line = line.tooltip(|window, cx| Tooltip::new("Copy text").build(window, cx));
             } else if !is_code {
@@ -523,7 +338,9 @@ impl Inspector {
             }
         }
         if is_code {
-            line = line.font_family("monospace").text_size(px(p.code_size));
+            line = line
+                .font_family(crate::scene::mono_font_family(cx))
+                .text_size(px(p.code_size));
             if !row.note.is_empty() {
                 let gutter = div()
                     .flex_none()
@@ -548,39 +365,6 @@ impl Inspector {
                 } else {
                     line = line.child(gutter);
                 }
-            }
-            if comment && (enabled || wrap) {
-                let generation = self.generation;
-                line = line.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .h(px(height))
-                        .w(px(14.))
-                        .when(enabled, |slot| {
-                            slot.child(
-                                div()
-                                    .id(("comment-line", index))
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if this.generation == generation {
-                                            this.activate(index, window, cx);
-                                        }
-                                        cx.stop_propagation();
-                                    }))
-                                    .tooltip(|w, cx| {
-                                        Tooltip::new("Comment on selected lines").build(w, cx)
-                                    })
-                                    .child(icon(IconName::Plus, p.muted)),
-                            )
-                        }),
-                )
             }
             if self
                 .screen
@@ -670,22 +454,10 @@ impl Inspector {
                         p.muted,
                     ));
             }
-            Style::File | Style::Change { .. } => line = line.child(icon(IconName::File, p.muted)),
+            Style::File => line = line.child(icon(IconName::File, p.muted)),
             Style::Agent => line = line.child(icon(IconName::Bot, p.muted)),
             Style::Tool => line = line.child(icon(IconName::SquareTerminal, p.muted)),
-            Style::Addition => line = line.bg(p.success.opacity(0.10)).text_color(p.success),
-            Style::Deletion => line = line.bg(p.danger.opacity(0.10)).text_color(p.danger),
-            Style::Hunk => line = line.bg(p.code).text_color(p.muted),
             Style::Code | Style::Normal => (),
-        }
-        if comment
-            && self
-                .screen
-                .page
-                .diff_range
-                .is_some_and(|r| r.contains(index))
-        {
-            line = line.bg(p.selected);
         }
         if selectable {
             let id = gpui::SharedString::from(format!("source-{}-{index}", self.generation));
@@ -707,15 +479,6 @@ impl Inspector {
                 .child(row.text.clone()),
         );
         if !is_code {
-            if let Style::Change {
-                additions,
-                deletions,
-            } = row.style
-            {
-                line = line
-                    .child(div().text_color(p.success).child(format!("+{additions}")))
-                    .child(div().text_color(p.danger).child(format!("−{deletions}")));
-            }
             if !row.note.is_empty() {
                 line = line.child(
                     div()
@@ -791,6 +554,11 @@ impl Render for Inspector {
         }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             return root.child(self.open_page(cx)).into_any_element();
+        }
+        if matches!(self.screen.location, Location::Root(Tab::Changes)) {
+            return root
+                .child(self.changes_panel(window, cx))
+                .into_any_element();
         }
         self.mount_document(cx);
         self.mount_office(cx);
@@ -1029,7 +797,7 @@ impl Render for Inspector {
                 }),
             );
             let body = div().flex_1().min_h_0().w_full().child(rows.size_full());
-            root = root.child(self.diff_body(body, cx));
+            root = root.child(body);
         } else if !page.rows.is_empty() {
             let mut list = uniform_list(
                 "inspector-lines",
@@ -1069,15 +837,10 @@ impl Render for Inspector {
                 let tree = tree.key_context("DriverFileTree");
                 root = root.child(tree);
             } else {
-                root = root.child(self.diff_body(body, cx));
+                root = root.child(body);
             }
         } else {
             root = root.child(div().flex_1());
-        }
-        if self.changes_selected()
-            && let Some(editor) = self.editor(cx)
-        {
-            root = root.child(editor)
         }
         let expanded = self.expanded_file();
         if expanded || self.document_number.is_some() {

@@ -16,6 +16,7 @@ mod delivery;
 pub(super) use delivery::Deferred;
 mod delivery_check;
 pub(super) use delivery_check::receipt_hints;
+mod fold;
 mod history_page;
 mod line;
 pub(super) mod loading;
@@ -50,6 +51,8 @@ use line::{faint, timestamp};
 pub(super) struct ConversationState {
     pub(super) inherited: Option<branches::inherited::Reading>,
     details: HashMap<String, bool>,
+    /// The texts whose height differed from the guess. See `fold`.
+    folds: HashMap<String, bool>,
     shown: std::cell::RefCell<shown::Shown>,
     rows: std::rc::Rc<std::cell::RefCell<rows::Rows>>,
     /// When the composer last drew itself.
@@ -768,21 +771,26 @@ impl Desktop {
         let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
         let mut foot = column().w_full().px(px(12.)).gap(px(6.)).pb(px(12.));
         foot = foot.children(self.tabs[&key].update(cx, |tab, cx| tab.session_notices(cx)));
-        if let Some(queue) = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(cx)) {
-            foot = foot.child(queue);
-        }
         if let Some(request) = request {
             foot = foot.child(request);
         }
         let selection = self.tabs[&key].update(cx, |tab, cx| tab.selection_controls(cx));
-        let composer = self.side_composer(key, p, cx).unwrap_or_else(|| {
-            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., cx))
+        let side = self.side_composer(key, p, cx);
+        let suggesting = self.state(cx).active == key && self.suggestions.read(cx).is_open();
+        // Nothing may come between the queue and the composer it sits on.
+        let attached = side.is_none() && !suggesting;
+        let tallest = window.viewport_size().height * 0.5;
+        let mut queue = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(attached, tallest, cx));
+        let apart = if attached { None } else { queue.take() };
+        let composer = side.unwrap_or_else(|| {
+            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., queue, cx))
         });
         let tab = self.tabs[&key].read(cx);
         if let Some(reason) = self.tab(key, cx).and_then(|t| t.continuation_block(cx)) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
-        if self.state(cx).active == key && self.suggestions.read(cx).is_open() {
+        foot = foot.children(apart);
+        if suggesting {
             foot = foot.child(self.suggestions.clone());
         }
         if let Some(bar) = selection {
@@ -1181,16 +1189,11 @@ impl Conversation {
             }
         }
         let recovery = self.recovery_notice(turn, window, cx);
-        let shows_limit = turn.limit.is_some() && recovery.is_some();
+        let told = turn.limit.is_some() && recovery.is_some();
         body = body.children(recovery);
         body = body.children(outcome::unsaved_message(turn, p));
-        if !compaction::tells_outcome(turn, items)
-            && let Some(notice) = self.failure_notice(turn, shows_limit, window, cx)
-        {
-            body = body.child(notice);
-            if turn.limit.is_none() {
-                body = body.children(self.try_again(turn, cx));
-            }
+        if !told && !compaction::tells_outcome(turn, items) {
+            body = body.children(self.failure_notice(turn, true, window, cx));
         }
         if let Some(last) = final_message
             && let Some(reply) = self.render_item(last, pref, Some(turn), window, cx)
@@ -1279,6 +1282,7 @@ impl Conversation {
         let line = row()
             .max_w_full()
             .gap(px(4.))
+            .line_height(relative(4. / 3.))
             .child(caption("From", p).text_color(faint(p)));
         let Some(session) = self.services.model.read(cx).session(sender) else {
             return line.child(caption("Unavailable session", p).text_color(faint(p)));
@@ -1288,17 +1292,27 @@ impl Conversation {
             title => title.to_owned(),
         };
         let target = sender.to_owned();
-        let open = action(
-            format!("sender-{uid}"),
-            format!("Open session {title}"),
-            p,
-            cx,
-            move |_, _, cx| cx.emit(Event::Open(target.clone())),
-        );
+        // A link of the text underlines and shows no wash.
+        let quiet = Palette {
+            hover: transparent_black(),
+            ..p
+        };
+        let name = SharedString::from(format!("sender-{uid}"));
+        let open = action(name.clone(), title.clone(), quiet, cx, move |_, _, cx| {
+            cx.emit(Event::Open(target.clone()))
+        });
         line.child(
             open.flex_shrink(1.)
                 .min_w_0()
-                .child(caption(title, p).text_color(p.foreground).truncate()),
+                .h(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .group(name.clone())
+                .child(
+                    caption(title, p)
+                        .text_color(p.foreground)
+                        .truncate()
+                        .group_hover(name, |style| style.underline()),
+                ),
         )
     }
 
@@ -1310,9 +1324,10 @@ impl Conversation {
         let text = steer
             .as_ref()
             .map_or(item.text.preview.as_str(), |steer| steer.words);
-        let long = text.lines().nth(7).is_some() || text.chars().take(601).count() > 600;
+        let guess = text.lines().nth(7).is_some() || text.chars().take(601).count() > 600;
+        let long = self.overflows(&uid, guess);
         let hit = self.find_message(item, cx);
-        let collapsed = long && !self.expanded.contains(&uid);
+        let folded = !self.expanded.contains(&uid);
         let mut root = column()
             .group("user-message")
             .w_full()
@@ -1336,19 +1351,15 @@ impl Conversation {
             inner = inner.child(
                 caption(skills.clone(), p)
                     .text_size(px(p.code_size))
-                    .font_family(
-                        theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                            .code
-                            .families[0],
-                    ),
+                    .font_family(crate::scene::mono_font_family(cx)),
             );
         }
         if !item.text.complete {
             let preview = column().child(text.to_owned());
             inner = inner.child(self.more_text(item, &item.text, preview, window, cx));
         } else if !text.is_empty() {
-            let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
-            inner = inner.child(if let Some(hit) = &hit {
+            let content = div();
+            let content = if let Some(hit) = &hit {
                 content.child(message::found(&uid, item, p, hit, window, cx))
             } else if text.contains(['*', '`', '[', '\n', '_']) {
                 let document = self.document(&uid, &item.turn_id, text, cx);
@@ -1359,24 +1370,31 @@ impl Conversation {
                 content.child(message::owned(&uid, &document, text, true, p, window, cx))
             } else {
                 content.child(text.to_owned())
-            });
-        }
-        if long && item.text.complete {
-            inner = inner.child(
-                button(
-                    uid.clone(),
-                    if collapsed {
-                        "Show full message"
-                    } else {
-                        "Show less"
-                    },
-                    p,
-                    cx,
-                    move |this, _, cx| this.fold(&uid, cx),
-                )
-                .self_start()
-                .text_color(p.muted),
-            );
+            };
+            let foot = fold::Foot {
+                height: 176.,
+                shown: folded,
+                fade: Some((px(176. * 0.3), p.user_message)),
+            };
+            inner = inner.child(self.foldable(&uid, long, content, foot, cx));
+            if long {
+                let label = if folded {
+                    "Show full message"
+                } else {
+                    "Show less"
+                };
+                let toggle = button(uid.clone(), label, p, cx, move |this, _, cx| {
+                    this.fold(&uid, cx)
+                });
+                inner = inner.child(
+                    notices::sized(toggle, 24., p)
+                        .aria_expanded(!folded)
+                        .mt(px(4.))
+                        .ml(px(-8.))
+                        .self_start()
+                        .text_color(faint(p)),
+                );
+            }
         }
         let sent = item.sender_session_id.is_some();
         if sent || !skills.is_empty() || !text.is_empty() || !item.text.complete {
@@ -1635,7 +1653,7 @@ impl Conversation {
             ItemKind::Notice if steer::placed(item) => return None,
             ItemKind::Plan => return self.plan_card(item, &id, window, cx),
             ItemKind::Notice => {
-                body = body.child(caption(item.text.preview.clone(), p));
+                body = body.child(notices::plain(None, item.text.preview.clone(), p));
                 if !item.text.complete {
                     body = self.more_text(item, &item.text, body, window, cx);
                 }
@@ -1709,11 +1727,7 @@ impl Conversation {
                             .rounded(px(8.))
                             .bg(p.code)
                             .text_size(px(p.code_size))
-                            .font_family(
-                                theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                                    .code
-                                    .families[0],
-                            )
+                            .font_family(crate::scene::mono_font_family(cx))
                             .child(output.preview.clone()),
                     );
                     body = body.child(if output.complete {

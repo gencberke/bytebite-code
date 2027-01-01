@@ -1,7 +1,7 @@
 //! Keep a source line across a refresh without retaining the previous file.
 use super::{Location, Page};
 use crate::inspector::{Screen, tabs::FileLink};
-use gpui::{ScrollStrategy, px};
+use gpui::ScrollStrategy;
 
 fn source_page(page: &Page) -> bool {
     page.code && page.document.is_none() && page.rows.first().is_some_and(|row| row.cells.is_none())
@@ -24,14 +24,7 @@ impl Screen {
         {
             return;
         }
-        let scroll = self.scroll.0.borrow();
-        let index = if let Some(target) = scroll.deferred_scroll_to_item {
-            target.item_index
-        } else if let Some(size) = scroll.last_item_size.filter(|s| s.item.height > px(0.)) {
-            (-scroll.base_handle.offset().y / size.item.height).floor() as usize
-        } else {
-            return;
-        };
+        let Some(index) = self.top_row() else { return };
         // A long line may span several rows. Only its first row has a number.
         self.source_anchor = self.page.rows[..=index.min(self.page.rows.len() - 1)]
             .iter()

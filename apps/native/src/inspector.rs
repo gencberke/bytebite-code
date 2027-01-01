@@ -24,8 +24,7 @@ use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
 use bytebite_code_native_client::delivery::ReviewComment;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{Context, Entity, EventEmitter, Task, UniformListScrollHandle, Window, prelude::*};
-use gpui_component::input::TextareaState;
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 #[cfg(feature = "driver")]
 pub struct ChildProbe(pub fn(&str, &gpui::App) -> Option<gpui::AnyElement>);
@@ -88,7 +87,6 @@ impl Tab {
 #[derive(Clone)]
 enum Location {
     Root(Tab),
-    Diff(Arc<WorkspaceFileChange>),
     File {
         path: String,
         line: Option<u32>,
@@ -104,7 +102,6 @@ enum Action {
     Folder { path: String, expanded: bool },
     More(files::More),
     Session(String),
-    Comment(changes::Point),
     Copy,
     Task(session::TaskAction),
 }
@@ -119,15 +116,8 @@ enum Style {
     Folder,
     Agent,
     Tool,
-    Change {
-        additions: u32,
-        deletions: u32,
-    },
     Code,
-    Addition,
-    Deletion,
     Deleted,
-    Hunk,
 }
 
 #[derive(Default)]
@@ -183,9 +173,8 @@ struct Page {
     markdown: Option<gpui::SharedString>,
     preview_markdown: bool,
     git_marks: files::GitMarks,
+    changes: changes::Listing,
     changes_read_at: Option<Instant>,
-    patch_id: Option<[u8; 32]>,
-    diff_range: Option<changes::Range>,
     tree_focus: Option<usize>,
     tree_typeahead: files::TreeTypeAhead,
     notice: String,
@@ -239,6 +228,7 @@ struct Screen {
     document_anchor: Option<document::view::Anchor>,
     document_zoom: document::Zoom,
     office: Option<document::office::Anchor>,
+    changes: changes::Sections,
     page: Page,
     scroll: UniformListScrollHandle,
     wrap: bool,
@@ -283,7 +273,7 @@ impl Screen {
 
     fn new(location: Location) -> Self {
         Self {
-            wrap: matches!(location, Location::Root(Tab::Changes) | Location::Diff(_)),
+            wrap: matches!(location, Location::Root(Tab::Changes)),
             wrapped: None,
             location,
             file_query: String::new(),
@@ -292,6 +282,7 @@ impl Screen {
             document_anchor: None,
             document_zoom: Default::default(),
             office: None,
+            changes: Default::default(),
             page: Page::default(),
             scroll: UniformListScrollHandle::new(),
             table_source: false,
@@ -309,12 +300,6 @@ struct Selection {
     status: TurnStatus,
 }
 
-struct CommentEditor {
-    selection: changes::Selection,
-    input: Entity<TextareaState>,
-    error: Option<&'static str>,
-}
-
 pub struct Inspector {
     engine: LocalWorkspace,
     media: Entity<crate::media::Media>,
@@ -325,12 +310,13 @@ pub struct Inspector {
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
     git_read: Option<Task<()>>,
-    diff_focus: gpui::FocusHandle,
     screen: Screen,
     back: Vec<Screen>,
-    editor: Option<CommentEditor>,
+    editor: Option<Entity<changes::CommentEditor>>,
+    comment_dialog: Option<changes::Shown>,
+    draft_check: Option<changes::DraftCheck>,
     editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
-    suspended: std::collections::HashMap<(String, String), CommentEditor>,
+    suspended: std::collections::HashMap<(String, String), Entity<changes::CommentEditor>>,
     generation: u64,
     task: Option<Task<()>>,
     slide_task: Option<(usize, Task<()>)>,
@@ -344,9 +330,8 @@ pub struct Inspector {
     rereading: bool,
     file_check: Option<refresh::FileCheck>,
     hidden_document: Option<Task<()>>,
-    refreshing_diff: bool,
-    /// How the last Copy diff ended, for as long as its button says so.
-    copied: Option<(bool, Task<()>)>,
+    /// Which diff was copied and how it ended, for as long as its button says so.
+    copied: Option<(String, bool, Task<()>)>,
     error: Option<String>,
     visible: bool,
     html: Option<html::Preview>,
@@ -355,7 +340,7 @@ pub struct Inspector {
 impl Inspector {
     #[cfg(feature = "driver")]
     pub fn driver_diff_focused(&self, w: &Window) -> bool {
-        self.visible && self.diff_focus.is_focused(w)
+        self.visible && self.screen.changes.driver_focused(w)
     }
 
     #[cfg(feature = "driver")]
@@ -365,7 +350,7 @@ impl Inspector {
             && self
                 .editor
                 .as_ref()
-                .is_some_and(|editor| editor.input.focus_handle(cx).is_focused(w))
+                .is_some_and(|editor| editor.read(cx).input().focus_handle(cx).is_focused(w))
     }
 
     #[cfg(feature = "driver")]
@@ -383,7 +368,6 @@ impl Inspector {
             Location::Root(Tab::Files) => "files",
             Location::Root(Tab::Session) => "session",
             Location::File { .. } => "file",
-            Location::Diff(_) => "diff",
             Location::Detail(_) => "detail",
         };
         let page = &self.screen.page;
@@ -423,36 +407,14 @@ impl Inspector {
         } else {
             None
         };
-        let changes = match &self.screen.location {
-            Location::Root(Tab::Changes) => Some(
-                page.rows
-                    .iter()
-                    .take(32)
-                    .filter_map(|r| {
-                        if let Some(Action::Open(Location::Diff(file))) = &r.action {
-                            Some(json!([file.path, file.additions, file.deletions]))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            Location::Diff(_) => Some(
-                page.rows
-                    .iter()
-                    .take(32)
-                    .filter(|r| matches!(r.style, Style::Addition | Style::Deletion))
-                    .map(|r| json!(r.text.chars().take(96).collect::<String>()))
-                    .collect(),
-            ),
-            _ => None,
+        let (changes, diffs) = if kind == "changes" && self.error.is_none() {
+            let (changes, diffs) = self.screen.changes.driver_state(&page.changes);
+            (Some(changes), Some(diffs))
+        } else {
+            (None, None)
         };
-        json!({"kind":kind,"changes":changes,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
-            "review":self.editor.as_ref().filter(|_| self.changes_selected()).map(|editor| json!({
-                "label":editor.selection.label,
-                "diff":editor.selection.diff.chars().take(128).collect::<String>(),
-                "comment":editor.input.read(cx).value().chars().take(128).collect::<String>()
-            })),
+        json!({"kind":kind,"changes":changes,"diffs":diffs,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
+            "review":self.editor.as_ref().filter(|_| self.changes_selected()).map(|editor| editor.read(cx).driver_state(cx)),
             "checked":page.checked,
             "table_sample":page.checked.then(|| page.rows.iter().take(2).filter_map(|row|
                 row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),
@@ -480,6 +442,10 @@ impl Inspector {
             view.refresh_on_activation(window, cx);
         })
         .detach();
+        cx.observe_in(&cx.entity(), window, |view, _, window, cx| {
+            view.sync_comment_dialog(window, cx);
+        })
+        .detach();
         let media = cx.new(|cx| crate::media::Media::new(engine.clone(), cx));
         cx.observe(&media, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&media, |this, _, event: &crate::media::MediaEvent, cx| {
@@ -502,10 +468,11 @@ impl Inspector {
             tabs: Default::default(),
             file_search: None,
             git_read: None,
-            diff_focus: cx.focus_handle().tab_stop(true),
             screen: Screen::new(Location::Root(Tab::New)),
             back: Vec::new(),
             editor: None,
+            comment_dialog: None,
+            draft_check: None,
             editor_attempt: None,
             suspended: Default::default(),
             generation: 0,
@@ -520,7 +487,6 @@ impl Inspector {
             rereading: false,
             file_check: None,
             hidden_document: None,
-            refreshing_diff: false,
             copied: None,
             error: None,
             visible: false,
@@ -538,14 +504,16 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         let code_size = Palette::current(cx).code_size;
-        if self.measured_code_size != code_size
-            && let Some(list) = &self.screen.wrapped
-        {
-            list.remeasure();
+        if self.measured_code_size != code_size {
+            if let Some(list) = &self.screen.wrapped {
+                list.remeasure();
+            }
+            self.screen.changes.remeasure();
         }
         self.measured_code_size = code_size;
         let id = session;
         let Some(session) = id.and_then(|id| model.read(cx).session(id)) else {
+            self.park_comment(window, cx);
             self.save_panel(cx);
             self.visible = false;
             self.suspend_editor();
@@ -567,6 +535,7 @@ impl Inspector {
             .as_ref()
             .is_some_and(|old| old.archived != archived);
         if switching {
+            self.park_comment(window, cx);
             self.save_panel(cx);
         }
         let session = id
@@ -687,7 +656,6 @@ impl Inspector {
         self.document_expanded = false;
         self.tasks.cancel_read();
         self.loading = false;
-        self.refreshing_diff = false;
         self.copied = None;
         self.error = None;
     }
@@ -864,9 +832,6 @@ impl Inspector {
         }
         self.tasks.leave();
         let old = std::mem::replace(&mut self.screen, Screen::new(location));
-        if matches!(self.screen.location, Location::Diff(_)) {
-            self.screen.wrap = old.wrap;
-        }
         if !matches!(old.location, Location::File { .. }) {
             self.back.push(old);
         }
@@ -877,30 +842,11 @@ impl Inspector {
         if !self.visible || self.back.is_empty() {
             return;
         }
-        // A refresh of this diff is already reading its full parent list.
-        // Leave that worker in charge of the same Session on Back.
-        if self.refreshing_diff
-            && matches!(self.screen.location, Location::Diff(_))
-            && self
-                .back
-                .last()
-                .is_some_and(|s| matches!(s.location, Location::Root(Tab::Changes)))
-            && let Some(list) = self.back.pop()
-        {
-            self.screen = list;
-            self.refreshing_diff = false;
-            cx.notify();
-            return;
-        }
         self.tasks.leave();
-        // A turn can settle while an initial patch is still opening. Its
-        // queued refresh belongs to the workspace even if we leave the patch.
-        let refresh = self.tabs.refresh;
         self.invalidate(cx);
         if let Some(screen) = self.back.pop() {
             self.screen = screen;
-            if (refresh && matches!(self.screen.location, Location::Root(Tab::Changes)))
-                || self.screen.page.title.is_empty()
+            if self.screen.page.title.is_empty()
                 || matches!(
                     self.screen.location,
                     Location::Root(Tab::Session) | Location::Detail(session::Detail::Task(_))
@@ -927,9 +873,7 @@ impl Inspector {
             && !self.side_selected()
             && matches!(
                 self.screen.location,
-                Location::Root(Tab::New | Tab::Changes | Tab::Files)
-                    | Location::Diff(_)
-                    | Location::File { .. }
+                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::File { .. }
             )
             && self
                 .session
@@ -962,10 +906,6 @@ impl Inspector {
             return;
         }
         self.git_read = None;
-        if refresh && let Location::Diff(old) = &self.screen.location {
-            self.refresh_diff(old.clone(), window, cx);
-            return;
-        }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             self.read_overview(false, window, cx);
             return;
@@ -996,7 +936,6 @@ impl Inspector {
                     Location::Root(Tab::Changes) => {
                         changes::load(engine, id, workspace, deadline, changes::Read::List).await
                     }
-                    Location::Diff(file) => worker(move || changes::diff(&file)).await,
                     Location::Root(Tab::Files) => files::root(engine, id, anchor.unwrap()).await,
                     Location::File {
                         path,
@@ -1045,11 +984,12 @@ impl Inspector {
             *window = bytebite_code_contracts::HistoryWindow::Latest;
         }
         // A callback from a row painted during refresh must not act on its replacement.
-        if matches!(
-            self.screen.location,
-            Location::Root(Tab::Changes) | Location::Diff(_)
-        ) {
+        if matches!(self.screen.location, Location::Root(Tab::Changes)) {
             self.generation += 1;
+            let screen = &mut self.screen;
+            screen
+                .changes
+                .install(&screen.page.changes, &mut page.changes, screen.wrap);
         }
         self.keep_git_marks(&mut page);
         self.remember_page(&page);
@@ -1137,9 +1077,7 @@ impl Inspector {
                 std::time::Duration::from_secs(60)
             }
             // A Changes read already carries the engine's absolute deadline.
-            Location::Root(Tab::New | Tab::Changes) | Location::Diff(_) => {
-                LocalWorkspace::WORKSPACE_CHANGES_LIMIT
-            }
+            Location::Root(Tab::New | Tab::Changes) => LocalWorkspace::WORKSPACE_CHANGES_LIMIT,
             _ => std::time::Duration::from_secs(5),
         };
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -1158,18 +1096,12 @@ impl Inspector {
                     view.resume_task_page(window, cx);
                     return;
                 }
-                if view.refreshing_diff
-                    && result.is_err()
-                    && let Some(parent) = view.back.last_mut()
-                    && matches!(parent.location, Location::Root(Tab::Changes))
-                {
-                    // Back must retry rather than display the old list as current.
-                    tabs::clear_body(parent);
-                }
-                view.refreshing_diff = false;
                 match result {
                     Ok(value) => {
                         install(view, value);
+                        if matches!(view.screen.location, Location::Root(Tab::Changes)) {
+                            view.compare_comment(cx);
+                        }
                         let page = &view.screen.page;
                         if page.audio
                             && let Some(s) = view.session.as_ref()
@@ -1239,71 +1171,12 @@ impl Inspector {
         }
         match action {
             Action::Task(action) => self.task_action(action, window, cx),
-            Action::Open(Location::Diff(_)) if self.loading || self.error.is_some() => {}
             Action::Open(location) => self.open(location, window, cx),
             Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
             Action::Copy => crate::clipboard::write(row.text.clone(), cx),
             Action::Folder { path, expanded } => self.folder(index, path, expanded, window, cx),
             Action::More(more) => self.load_more(index, more, window, cx),
-            Action::Comment(_) => {
-                if !self.can_review_diff() {
-                    return;
-                }
-                let selection = match self.screen.page.excerpt(index) {
-                    Ok(selection) => selection,
-                    Err(message) => {
-                        self.screen.page.notice = message.into();
-                        cx.notify();
-                        return;
-                    }
-                };
-                self.screen.page.notice.clear();
-                self.screen.page.diff_range = None;
-                let input = cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .rows(3)
-                        .placeholder("Add a comment…")
-                });
-                input.update(cx, |input, cx| input.focus(window, cx));
-                self.editor = Some(CommentEditor {
-                    selection,
-                    input,
-                    error: None,
-                });
-                cx.notify();
-            }
         }
-    }
-
-    // Keep the input and its frozen diff until the owning draft has been saved.
-    pub fn comment_result(&mut self, saved: bool, cx: &mut Context<Self>) {
-        if saved {
-            self.editor = None;
-        } else if let Some(editor) = &mut self.editor {
-            editor.error = Some("Could not save to this draft. Check the session and try again.");
-        }
-        cx.notify();
-    }
-
-    fn submit_comment(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.archived) else {
-            return;
-        };
-        let Some(editor) = &mut self.editor else {
-            return;
-        };
-        let body = editor.input.read(cx).value();
-        if body.trim().is_empty() || body.encode_utf16().count() > 16_000 {
-            editor.error = Some("Enter a comment of up to 16,000 characters.");
-        } else {
-            let snapshot = editor.selection.comment(body.trim().into());
-            cx.emit(InspectorEvent::Comment {
-                session_id: session.id.clone(),
-                workspace: session.workspace.clone(),
-                comment: snapshot,
-            });
-        }
-        cx.notify();
     }
 }
 

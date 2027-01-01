@@ -2,6 +2,7 @@
 use super::*;
 use bytebite_code_contracts::ProviderUpdateState;
 use bytebite_code_native::submissions::restarts::{Choice, Offer, Target};
+use notices::{Said, Tone, outlined, plain, sized, toned, unavailable};
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -20,11 +21,79 @@ fn continuing(at: f64, now: i64) -> String {
     }
 }
 
+/// A reset in local time: the time alone today, the year only when it is not
+/// this one.
+fn reset_label(
+    at: chrono::DateTime<chrono::Local>,
+    now: chrono::DateTime<chrono::Local>,
+) -> String {
+    use chrono::Datelike;
+    let format = if at.date_naive() == now.date_naive() {
+        "%-I:%M %p"
+    } else if at.year() == now.year() {
+        "%b %-d, %-I:%M %p"
+    } else {
+        "%b %-d, %Y, %-I:%M %p"
+    };
+    at.format(format).to_string()
+}
+
+fn limit_words(reset: Option<f64>, armed: bool, obstacle: Option<&str>, now: i64) -> String {
+    let local = |at: i64| {
+        chrono::DateTime::from_timestamp_millis(at).map(|at| at.with_timezone(&chrono::Local))
+    };
+    let mut words = reset
+        .and_then(|at| local(at as i64).zip(local(now)))
+        .map_or_else(
+            || "Usage limit reached. Reset time unknown.".to_owned(),
+            |(at, today)| {
+                let verb = if armed {
+                    "Resumes"
+                } else if at > today {
+                    "Resets"
+                } else {
+                    "Reset"
+                };
+                format!("Usage limit reached. {verb} at {}.", reset_label(at, today))
+            },
+        );
+    if let Some(reason) = obstacle {
+        words.push_str(" Could not resume automatically: ");
+        words.push_str(reason);
+    }
+    words
+}
+
+/// The one faint line of a usage limit, with its small controls in it.
+fn limit_line(words: String, controls: Vec<Stateful<Div>>, p: Palette) -> Div {
+    plain(
+        Some(mark("clock", 14., p.warning)),
+        row()
+            .flex_wrap()
+            .gap_x(px(4.))
+            .child(div().min_w_0().child(words))
+            .children(controls),
+        p,
+    )
+}
+
+/// An earlier limit offers nothing. It only says when it reset.
+pub(super) fn past_limit(turn: &TurnOverview, p: Palette) -> Div {
+    let reset = turn.limit.as_ref().and_then(|limit| limit.resets_at_ms);
+    limit_line(limit_words(reset, false, None, now_ms()), vec![], p)
+}
+
 struct Refresh {
     _task: Task<()>,
 }
 
-fn refresh_at<V: 'static>(name: String, at: i64, window: &mut Window, cx: &mut Context<V>) {
+fn refresh_at<V: 'static>(
+    name: String,
+    at: i64,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    redraw: fn(&mut V, &mut Context<V>),
+) {
     if !window.is_visible() {
         return;
     }
@@ -36,9 +105,9 @@ fn refresh_at<V: 'static>(name: String, at: i64, window: &mut Window, cx: &mut C
         move |window, cx: &mut Context<Refresh>| Refresh {
             _task: cx.spawn_in(window, async move |_, cx| {
                 cx.background_executor().timer(delay).await;
-                let _ = desktop.update_in(cx, |_, w, cx| {
+                let _ = desktop.update_in(cx, |view, w, cx| {
                     if w.is_visible() {
-                        cx.notify();
+                        redraw(view, cx);
                     }
                 });
             }),
@@ -62,26 +131,6 @@ fn send<V: 'static>(
     if submissions.send(Purpose::Restart, command, cx) {
         submissions.update(cx, |s, _| s.restarts.begin(token, target.clone()));
     }
-}
-
-fn choice_button<V: 'static>(
-    name: String,
-    label: &'static str,
-    enabled: bool,
-    p: Palette,
-    cx: &Context<V>,
-    choose: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-) -> AnyElement {
-    if !enabled {
-        return caption(label, p)
-            .opacity(0.65)
-            .px(px(9.))
-            .into_any_element();
-    }
-    button(name, label, p, cx, choose)
-        .border_1()
-        .border_color(p.border)
-        .into_any_element()
 }
 
 impl Conversation {
@@ -179,7 +228,7 @@ impl Conversation {
         turn: &TurnOverview,
         w: &mut Window,
         cx: &mut ViewCx,
-    ) -> Option<Div> {
+    ) -> Option<AnyElement> {
         let key = self.key;
         if !(turn.status == TurnStatus::Interrupted
             || turn.status == TurnStatus::Failed && turn.limit.is_some())
@@ -187,40 +236,63 @@ impl Conversation {
             return None;
         }
         let target = self.recovery_target(cx)?;
-        let p = Palette::current(cx);
+        let p = transcript(Palette::current(cx));
         let now = now_ms();
-        let mut body = column().gap(px(5.)).w_full();
-        let mut controls = row().flex_wrap().gap(px(6.));
-        let button = |choice: Choice, label: &'static str| {
-            choice_button(
+        let control = |choice: Choice, label: &'static str| {
+            let enabled = self.recovery_enabled(&target, choice, cx) && target.permits(choice, now);
+            let shown = target.clone();
+            let button = button(
                 format!("recovery-{:?}-{}-{label}", Some(key), target.session),
                 label,
-                self.recovery_enabled(&target, choice, cx) && target.permits(choice, now_ms()),
                 p,
                 cx,
-                {
-                    let target = target.clone();
-                    move |this: &mut Self, _, cx| this.run_recovery(&target, choice, cx)
+                move |this, _, cx| {
+                    if enabled {
+                        this.run_recovery(&shown, choice, cx);
+                    }
                 },
-            )
+            );
+            (button, enabled)
         };
         match &target.offer {
             Offer::Restart(r) if r.turn_id == turn.id && turn.session_id == target.session => {
-                body = body
-                    .child(
-                        div()
-                            .text_color(p.warning)
-                            .child("This turn was interrupted when ByteBite Code closed."),
-                    )
-                    .child(caption(r.reason.clone(), p));
+                let framed = |choice, label| {
+                    let (button, enabled) = control(choice, label);
+                    let button = match choice {
+                        Choice::Cancel => sized(button, 28., p),
+                        _ => outlined(button, p),
+                    };
+                    button.when(!enabled, unavailable)
+                };
+                let mut body = r.reason.clone();
+                let mut actions = vec![];
                 if let Some(at) = r.auto_continue_at {
-                    body = body.child(continuing(at, now));
-                    controls = controls
-                        .child(button(Choice::Resume, "Continue now"))
-                        .child(button(Choice::Cancel, "Cancel"));
+                    let left = countdown(at, now).0;
+                    if r.can_continue {
+                        body = match left {
+                            0 => "Continuing…".into(),
+                            left => format!(
+                                "Continuing in {left}s. The provider picks up where it stopped."
+                            ),
+                        };
+                    } else if left > 0 {
+                        body.push_str(&format!(
+                            " Automatic continuation is scheduled in {left}s. You can cancel it."
+                        ));
+                    }
+                    actions.push(framed(Choice::Resume, "Continue now"));
+                    actions.push(framed(Choice::Cancel, "Cancel"));
                 } else if r.can_continue {
-                    controls = controls.child(button(Choice::Resume, "Continue"));
+                    actions.push(framed(Choice::Resume, "Continue"));
                 }
+                let said = Said {
+                    body: Some(body.into_any_element()),
+                    actions,
+                    details: None,
+                };
+                let title = "This turn was interrupted when ByteBite Code closed.";
+                let id = format!("interrupted-{key}-{}", turn.id);
+                Some(toned(id, Tone::Warning, title, said, p).into_any_element())
             }
             Offer::Limit(l, _) if l.turn_id == turn.id && turn.session_id == target.session => {
                 let summary = self.summary(cx)?;
@@ -236,44 +308,31 @@ impl Conversation {
                     .auto_resume_at_ms
                     .or(l.resets_at_ms)
                     .or(turn.limit.as_ref()?.resets_at_ms);
-                let line = reset
-                    .and_then(|at| chrono::DateTime::from_timestamp_millis(at as i64))
-                    .map(|at| {
-                        let verb = if armed {
-                            "Resumes"
-                        } else if at.timestamp_millis() > now {
-                            "Resets"
-                        } else {
-                            "Reset"
-                        };
-                        format!(
-                            "{verb} at {}.",
-                            at.with_timezone(&chrono::Local).format("%b %-d, %Y, %H:%M")
-                        )
-                    })
-                    .unwrap_or_else(|| "Reset time unknown.".into());
-                body = body.child(caption(format!("Usage limit reached. {line}"), p));
-                if let Some(reason) = &l.obstacle {
-                    body = body.child(caption(
-                        format!("Could not resume automatically: {reason}"),
-                        p,
-                    ));
-                }
-                controls = controls.child(button(Choice::Resume, label));
+                let small = |choice, label| {
+                    let (button, enabled) = control(choice, label);
+                    sized(button, 20., p).when(!enabled, unavailable)
+                };
+                let mut controls = vec![small(Choice::Resume, label)];
                 if armed {
-                    controls = controls.child(button(Choice::Cancel, "Cancel"));
+                    controls.push(small(Choice::Cancel, "Cancel"));
                 } else if target.permits(Choice::Schedule, now)
                     && summary.side_chat_parent_id.is_none()
                 {
-                    controls = controls.child(button(Choice::Schedule, "Resume at reset"));
+                    controls.push(small(Choice::Schedule, "Resume at reset"));
                 }
+                let line = limit_line(
+                    limit_words(reset, armed, l.obstacle.as_deref(), now),
+                    controls,
+                    p,
+                );
                 if !armed && let Some(at) = reset.filter(|at| *at > now as f64) {
-                    refresh_at(format!("limit-reset-{key}"), at.ceil() as i64, w, cx);
+                    let name = format!("limit-reset-{key}");
+                    refresh_at(name, at.ceil() as i64, w, cx, |_, cx| cx.notify());
                 }
+                Some(line.into_any_element())
             }
-            _ => return None,
+            _ => None,
         }
-        Some(body.child(controls))
     }
 }
 impl Desktop {
@@ -350,28 +409,48 @@ impl Desktop {
             } else {
                 fill().truncate().child(title).into_any_element()
             };
+            let enabled = self.submissions.read(cx).can_recover(&target)
+                && target.permits(Choice::Cancel, now_ms());
+            let session = target.session.clone();
+            let cancel = button(
+                format!("recovery-None-{session}-Cancel"),
+                "Cancel",
+                p,
+                cx,
+                move |this: &mut Self, _, cx| {
+                    if enabled {
+                        this.cancel_restart(&target, cx);
+                    }
+                },
+            );
             rows = rows.child(
                 row()
                     .flex_shrink_0()
                     .gap(px(6.))
                     .child(open)
                     .child(caption(continuing(at, now), p))
-                    .child(choice_button(
-                        format!("recovery-None-{}-Cancel", target.session),
-                        "Cancel",
-                        self.submissions.read(cx).can_recover(&target)
-                            && target.permits(Choice::Cancel, now_ms()),
-                        p,
-                        cx,
-                        move |this: &mut Self, _, cx| this.cancel_restart(&target, cx),
-                    )),
+                    .child(outlined(cancel, p).when(!enabled, unavailable)),
             );
         }
         if count == 0 {
             return None;
         }
         if let Some(at) = next {
-            refresh_at("restart-countdown".into(), at, w, cx);
+            refresh_at("restart-countdown".into(), at, w, cx, |this, cx| {
+                cx.notify();
+                // The notice in an open Session counts down with the same timer.
+                for key in this.shown_tabs(cx) {
+                    let view = this.tabs[&key].read(cx);
+                    let offers = &this.model.read(cx).snapshot.restart_continuations;
+                    if offers
+                        .iter()
+                        .any(|o| view.session.as_ref() == Some(&o.session_id))
+                    {
+                        let body = view.body.entity_id();
+                        App::notify(cx, body);
+                    }
+                }
+            });
         }
         Some(
             panel(p)
@@ -391,7 +470,8 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::countdown;
+    use super::{countdown, limit_words, reset_label};
+    use chrono::TimeZone;
 
     #[test]
     fn countdown_only_requests_redraws_at_second_boundaries_and_stops_at_zero() {
@@ -400,5 +480,18 @@ mod tests {
         assert_eq!(countdown(10_450., 1450), (9, Some(2450)));
         assert_eq!(countdown(10_450., 10450), (0, None));
         assert_eq!(countdown(10_450., 11450), (0, None));
+    }
+    #[test]
+    fn a_reset_names_only_the_part_of_its_date_that_is_not_known() {
+        let at = |y, m, d| chrono::Local.with_ymd_and_hms(y, m, d, 15, 40, 0).unwrap();
+        let now = at(2026, 5, 4);
+        assert_eq!(reset_label(at(2026, 5, 4), now), "3:40 PM");
+        assert_eq!(reset_label(at(2026, 5, 5), now), "May 5, 3:40 PM");
+        assert_eq!(reset_label(at(2027, 5, 4), now), "May 4, 2027, 3:40 PM");
+        assert_eq!(
+            limit_words(None, false, Some("The provider is updating."), 0),
+            "Usage limit reached. Reset time unknown. Could not resume automatically: The \
+             provider is updating."
+        );
     }
 }

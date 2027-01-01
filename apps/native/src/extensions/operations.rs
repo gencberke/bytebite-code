@@ -184,7 +184,7 @@ async fn resolve(
     .map_err(|_| "Could not close the proposal.")?
 }
 
-pub(super) fn accepts_servers(file: &ExtensionFile) -> bool {
+pub fn accepts_servers(file: &ExtensionFile) -> bool {
     matches!(
         file.writer,
         Some(

@@ -385,7 +385,7 @@ impl Preferences {
             commands,
             cx,
         ));
-        let accent = Palette::current(cx).accent;
+        let focus = Palette::current(cx).focus_ring();
         let reader = div()
             .id("local-error-log")
             .role(Role::Region)
@@ -398,7 +398,7 @@ impl Preferences {
             .mb_2()
             .p_3()
             .rounded_md()
-            .focus_visible(move |style| style.border_1().border_color(accent))
+            .focus_visible(move |style| style.shadow(focus.clone()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let state = &this.general_state;
                 if !state.log_reader.is_focused(window) || event.keystroke.modifiers.modified() {

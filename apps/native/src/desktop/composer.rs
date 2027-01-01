@@ -115,6 +115,60 @@ pub(super) fn composer_frame(cx: &App) -> Div {
         .p(px(8.))
 }
 
+/// The room a message field takes in the composer. The small editor supplies
+/// 8px horizontal and 2px vertical padding. Center the first line on the 36px
+/// track and reserve a second line.
+pub(super) fn field_frame(p: Palette) -> Div {
+    let reading = p.chat_size + 1.;
+    let line = reading * 1.4;
+    let inset = ((36. - line) / 2. - 2.).max(0.);
+    div()
+        .w_full()
+        .pt(px(4. + inset))
+        .pb(px(inset))
+        .min_h(px(40. + line))
+        .text_size(px(reading))
+}
+
+pub(super) fn field_text(input: &Entity<TextareaState>, p: Palette, cx: &App) -> Textarea {
+    let reading = p.chat_size + 1.;
+    Textarea::new(input)
+        .small()
+        .appearance(false)
+        .bordered(false)
+        .text_size(px(reading))
+        .font_family(cx.global::<Appearance>().conversation.clone())
+        .line_height(px(reading * 1.4))
+}
+
+/// The one filled control at the end of the composer.
+pub(super) fn round_button(
+    name: String,
+    label: &'static str,
+    glyph: &'static str,
+    ready: bool,
+    p: Palette,
+    cx: &ViewCx,
+    act: impl Fn(&mut Conversation, &mut Window, &mut ViewCx) + 'static,
+) -> Stateful<Div> {
+    let ink = if ready {
+        p.accent_text
+    } else {
+        disabled_ink(p, cx)
+    };
+    action(name, label, primary(p, ready), cx, act)
+        .size(px(36.))
+        .rounded_full()
+        .bg(p.accent)
+        .justify_center()
+        .child(mark(glyph, if glyph == "clock" { 16. } else { 20. }, ink))
+        .when(!ready, |el| {
+            el.bg(p.accent.opacity(0.5))
+                .cursor_default()
+                .tab_stop(false)
+        })
+}
+
 impl Conversation {
     pub(super) fn suggestion_key(&self, key: &str, window: &mut Window, cx: &mut ViewCx) -> bool {
         if self.key == self.state(cx).active
@@ -155,7 +209,8 @@ impl Conversation {
         })
     }
 
-    pub(super) fn composer(&self, narrow: bool, cx: &ViewCx) -> Div {
+    /// `queue` is the tray that the message frame partly covers.
+    pub(super) fn composer(&self, narrow: bool, queue: Option<AnyElement>, cx: &ViewCx) -> Div {
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
@@ -163,30 +218,37 @@ impl Conversation {
         let read_only = self.composer_read_only(cx);
         let keys = self.delivery_keys(cx);
         let mut body = composer_frame(cx)
-            .children(self.editor_notice(cx))
-            .children(self.draft_tray(p, cx))
-            .child(self.message_field(read_only, p, cx));
-        // Keep Stop mounted, but leave the Session draft and all its controls
-        // out of the edit. The queue field owns Enter until the edit ends.
-        let mut tools = if self.editing_queue() {
-            row()
-                .w_full()
-                .gap(px(6.))
-                .child(caption("Finish editing to add files or send your draft.", p).flex_1())
-        } else {
-            self.message_settings(narrow, read_only, p, cx)
+            .when(self.in_use, |frame| {
+                let frame = frame.border_color(p.ring.opacity(0.7));
+                // A shadow also lies below its card, and glass would show it.
+                let solid = cx.global::<Appearance>().composer_opacity >= 1.;
+                frame.when(solid, |frame| frame.shadow(p.lifted_shadow()))
+            })
+            .children(self.editor_notice(cx));
+        // A queued message takes the frame. The Session's draft waits out of
+        // it with its files, and the edit's own field owns Enter.
+        let editing = self.queue_edit_fields(cx);
+        let edits = editing.is_some();
+        body = match editing {
+            Some(fields) => body.child(fields),
+            None => body
+                .children(self.draft_tray(p, cx))
+                .child(self.message_field(read_only, p, cx)),
         };
+        let mut tools = self.message_settings(narrow, read_only, p, cx);
         if let Some(turn) = self.active_turn() {
             if self.controls.armed.as_ref() == Some(&turn.id) {
                 tools = tools.child(caption("Esc again to stop", p));
             }
             tools = tools.child(self.stop_button(turn, &keys, read_only, p, cx));
-        } else if !self.editing_queue() {
+        } else if edits {
+            tools = tools.children(self.save_edit_button(cx));
+        } else {
             tools = tools.child(self.send_button(&keys, read_only, p, cx));
         }
-        let outer = self.delivery_status(&keys, p, cx);
-        if self.editing_queue() {
-            return outer.child(tools);
+        let outer = self.delivery_status(&keys, p, cx).children(queue);
+        if edits {
+            return outer.child(body.child(tools));
         }
         if self.controls.dropping {
             body = body.border_color(p.accent).child(
@@ -302,16 +364,7 @@ impl Conversation {
 
     fn message_field(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Div {
         let weak = cx.weak_entity();
-        let reading = p.chat_size + 1.;
-        let line = reading * 1.4;
-        // The small editor supplies 8px horizontal and 2px vertical padding.
-        // Center the first line on the 36px track and reserve a second line.
-        let inset = ((36. - line) / 2. - 2.).max(0.);
-        div()
-            .w_full()
-            .pt(px(4. + inset))
-            .pb(px(inset))
-            .min_h(px(40. + line))
+        field_frame(p)
             .map(|body| {
                 #[cfg(feature = "driver")]
                 let body = body
@@ -323,7 +376,12 @@ impl Conversation {
                     .children(acceptance::render::editor(self, cx));
                 body
             })
-            .text_size(px(reading))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.accept_enter()))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    this.enter_released();
+                }
+            }))
             // Bound input actions run before the raw keyboard listener.
             .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
                 if this.suggestions.read(cx).is_open() {
@@ -346,19 +404,13 @@ impl Conversation {
             // The input already emitted PressEnter. Don't insert a second newline.
             .on_action(|_: &Enter, _, cx| cx.stop_propagation())
             .child(
-                Textarea::new(&self.input)
+                field_text(&self.input, p, cx)
                     .readonly(read_only)
                     .on_paste(move |item, w, cx| {
                         weak.update(cx, |this, cx| this.paste_attachments(item, w, cx))
                             .unwrap_or(true)
                     })
-                    .small()
                     .aria_label("Message")
-                    .appearance(false)
-                    .bordered(false)
-                    .text_size(px(reading))
-                    .font_family(cx.global::<Appearance>().conversation.clone())
-                    .line_height(px(line))
                     .when(p.dark && self.draft.text.is_empty(), |input| {
                         input.opacity(0.83)
                     }),
@@ -411,22 +463,25 @@ impl Conversation {
             .font_family(Theme::global(cx).font_family.clone())
             .text_size(px(p.ui_size))
             .text_color(p.foreground)
-            .child(
-                action(
-                    format!("attach-{key}"),
-                    "Attach file",
-                    p,
-                    cx,
-                    move |this, w, cx| this.pick_attachments(w, cx),
+            // An edit keeps its message's files and takes no new ones.
+            .when(!self.editing_queue(), |tools| {
+                tools.child(
+                    action(
+                        format!("attach-{key}"),
+                        "Attach file",
+                        p,
+                        cx,
+                        move |this, w, cx| this.pick_attachments(w, cx),
+                    )
+                    .size(px(36.))
+                    .rounded_full()
+                    .justify_center()
+                    .child(mark("plus", 18., p.foreground))
+                    .when(read_only, |v| {
+                        v.tab_stop(false).cursor_default().opacity(0.5)
+                    }),
                 )
-                .size(px(36.))
-                .rounded_full()
-                .justify_center()
-                .child(mark("plus", 18., p.foreground))
-                .when(read_only, |v| {
-                    v.tab_stop(false).cursor_default().opacity(0.5)
-                }),
-            )
+            })
             .when_some(permission, |tools, (permission, glyph, ink, note)| {
                 let open = self.state(cx).popover == Some(Popover::Permissions(key));
                 let hint = if narrow { permission.to_owned() } else { note };
@@ -582,15 +637,17 @@ impl Conversation {
                 Mode::Queue => "Queue",
             }
         };
-        let ink = if ready {
-            p.accent_text
+        let glyph = if self.sending.is_some() || primary_check {
+            "clock"
         } else {
-            disabled_ink(p, cx)
+            "arrow-up"
         };
-        action(
+        round_button(
             format!("send-{key}"),
             label,
-            primary(p, ready),
+            glyph,
+            ready,
+            p,
             cx,
             move |_, _, cx| {
                 if ready {
@@ -598,20 +655,6 @@ impl Conversation {
                 }
             },
         )
-        .size(px(36.))
-        .rounded_full()
-        .bg(p.accent)
-        .justify_center()
-        .child(if self.sending.is_some() {
-            mark("clock", 16., ink)
-        } else {
-            mark(if primary_check { "clock" } else { "arrow-up" }, 20., ink)
-        })
-        .when(!ready, |el| {
-            el.bg(p.accent.opacity(0.5))
-                .cursor_default()
-                .tab_stop(false)
-        })
     }
 
     /// What keeps this draft from being sent, and the last delivery's state.
@@ -869,7 +912,7 @@ impl Conversation {
         if let Some(bar) = selection {
             input = input.child(bar);
         }
-        input = input.child(self.composer(narrow, cx)).child(
+        input = input.child(self.composer(narrow, None, cx)).child(
             row()
                 .justify_center()
                 .children(self.import_trigger(cx))

@@ -986,11 +986,7 @@ impl Conversation {
                 .max_h(px(256.))
                 .text_size(px(p.code_size))
                 .text_color(color)
-                .font_family(
-                    theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                        .code
-                        .families[0],
-                )
+                .font_family(crate::scene::mono_font_family(cx))
                 .child(slice),
         )
     }
@@ -1363,11 +1359,7 @@ impl Conversation {
                         .rounded(px(8.))
                         .bg(p.code)
                         .text_size(px(p.code_size))
-                        .font_family(
-                            theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                                .code
-                                .families[0],
-                        )
+                        .font_family(crate::scene::mono_font_family(cx))
                         .children(lines),
                 );
                 let rows = patch.read(cx).rows;

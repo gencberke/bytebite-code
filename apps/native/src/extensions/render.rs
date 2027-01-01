@@ -279,7 +279,7 @@ impl Extensions {
             .items_center()
             .flex_shrink_0()
             .cursor_pointer()
-            .focus_visible(move |style| style.border_1().border_color(p.accent))
+            .focus_visible(move |style| style.shadow(p.focus_ring()))
             .on_click(cx.listener(move |view, _, window, cx| {
                 if view.visible {
                     cx.stop_propagation();
@@ -652,7 +652,7 @@ impl Extensions {
         let mut body = column()
             .child(title(format!("Set up {}", setup.name)).text_lg())
             .child(self.note(setup.url.clone(), cx))
-            .child(self.note(if discovery::verified(&setup.url) {
+            .child(self.note(if discovery::listed_address(&setup.url).is_some() {
                 "Operator-documented address"
             } else {
                 "Not reviewed by ByteBite. Only add this server if you trust its publisher."

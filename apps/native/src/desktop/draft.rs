@@ -74,6 +74,14 @@ impl Conversation {
         self.changed(cx);
     }
 
+    // Another app in front also reports a blur. The composer keeps its field then.
+    pub(super) fn note_field_use(&mut self, window: &Window, cx: &mut ViewCx) {
+        let in_use = self.writing_field().focus_handle(cx).is_focused(window);
+        if std::mem::replace(&mut self.in_use, in_use) != in_use {
+            App::notify(cx, self.foot.entity_id());
+        }
+    }
+
     pub(super) fn input_event(
         &mut self,
         input: &Entity<TextareaState>,
@@ -81,6 +89,7 @@ impl Conversation {
         window: &mut Window,
         cx: &mut ViewCx,
     ) {
+        self.note_field_use(window, cx);
         if self.archive.is_some() || !self.editor.loaded() {
             return;
         }
@@ -94,6 +103,7 @@ impl Conversation {
                 if editor_text(&self.draft.text) == value {
                     return;
                 }
+                self.accept_enter();
                 self.draft.text = edited_text(&self.draft.text, value.clone());
                 let visible = editor_text(&self.draft.text);
                 if visible != value {
@@ -104,11 +114,17 @@ impl Conversation {
                 }
                 cx.emit(Event::Typed);
             }
+            InputEvent::PressEnter { shift: false, .. } if self.ignores_enter() => {}
             InputEvent::PressEnter {
                 secondary,
                 shift: false,
             } => cx.emit(Event::Enter(*secondary && !self.is_side(cx))),
-            InputEvent::Blur => cx.emit(Event::Blurred),
+            InputEvent::Blur => {
+                if !input.focus_handle(cx).is_focused(window) {
+                    self.accept_enter();
+                }
+                cx.emit(Event::Blurred)
+            }
             InputEvent::Focus => cx.emit(Event::Focused),
             _ => {}
         }

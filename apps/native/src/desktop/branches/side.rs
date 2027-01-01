@@ -440,7 +440,7 @@ impl Desktop {
             && !self.pages.read(cx).is_expanded()
             && let Some(tab) = self.tab(key, cx)
         {
-            tab.input
+            tab.writing_field()
                 .clone()
                 .update(cx, |editor, cx| editor.focus(w, cx));
         }

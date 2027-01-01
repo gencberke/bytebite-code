@@ -2,7 +2,7 @@
 //! viewport and presentation choices, never the text, bitmap or player.
 mod overview;
 pub(crate) mod saved;
-mod strip;
+pub(super) mod strip;
 use super::*;
 use gpui::FocusHandle;
 use gpui_component::input::InputState;
@@ -104,6 +104,8 @@ struct Deck {
     limited: bool,
     changed_paths: Vec<(String, bool)>,
     summary: Option<String>,
+    /// Changed files for the tab, and whether the list was cut.
+    changed: Option<(usize, bool)>,
     tree: files::TreeAnchor,
 }
 
@@ -118,6 +120,7 @@ impl Default for Deck {
             limited: false,
             changed_paths: Vec::new(),
             summary: None,
+            changed: None,
             tree: Default::default(),
         }
     }
@@ -125,10 +128,9 @@ impl Default for Deck {
 
 impl Deck {
     fn deletion_hint(&self, path: &str) -> Option<bool> {
-        self.binding.as_ref()?;
         // The launcher merges Changes after tree entries. Later layers
         // describe the working tree, including a recreated untracked file.
-        if self.current == NEW
+        if matches!(self.current, NEW | Key::Tool(Tab::Changes))
             && let Some((_, deleted)) = self
                 .changed_paths
                 .iter()
@@ -137,6 +139,7 @@ impl Deck {
         {
             return Some(*deleted);
         }
+        self.binding.as_ref()?;
         self.tree
             .files
             .iter()
@@ -216,6 +219,7 @@ impl Deck {
         self.binding = None;
         self.tree = Default::default();
         self.summary = None;
+        self.changed = None;
         self.changed_paths.clear();
         self.limited = false;
         if !self.order.contains(&self.current) {
@@ -293,6 +297,10 @@ impl Inspector {
 }
 
 impl Tabs {
+    #[cfg(test)]
+    pub(super) fn show_changes(&mut self) {
+        self.deck.show(Key::Tool(Tab::Changes));
+    }
     fn sync_focus(&mut self, cx: &Context<Inspector>) {
         let order = &self.deck.order;
         self.focus.retain(|key, _| order.contains(key));
@@ -319,6 +327,7 @@ impl Tabs {
 }
 
 pub(super) fn clear_body(screen: &mut Screen) {
+    screen.changes.release();
     screen.release_wrapped();
     screen.remember_source_anchor();
     screen.release_document();
@@ -328,14 +337,6 @@ pub(super) fn clear_body(screen: &mut Screen) {
         zoom: page.zoom,
         ..Default::default()
     };
-}
-fn trim(screen: &mut Screen) {
-    clear_body(screen);
-    if let Location::Diff(file) = &mut screen.location {
-        let file = Arc::make_mut(file);
-        file.patch = None;
-        file.message = None;
-    }
 }
 
 impl Inspector {
@@ -419,9 +420,9 @@ impl Inspector {
         if matches!(screen.location, Location::Root(Tab::Files)) && screen.page.binding.is_some() {
             self.tabs.deck.tree = files::TreeAnchor::capture(&screen.page);
         }
-        trim(&mut screen);
+        clear_body(&mut screen);
         for prior in &mut back {
-            trim(prior);
+            clear_body(prior);
         }
         self.tabs
             .deck
@@ -553,7 +554,7 @@ impl Inspector {
             return;
         }
         let listed = !positioned
-            && (self.tabs.deck.current == NEW
+            && (matches!(self.tabs.deck.current, NEW | Key::Tool(Tab::Changes))
                 || (self.tabs.deck.current == Key::Tool(Tab::Files)
                     && self.screen.page.binding.is_some()));
         self.park(cx);
@@ -650,18 +651,17 @@ impl Inspector {
 
     pub(super) fn remember_changes(&mut self, page: &Page) {
         let deck = &mut self.tabs.deck;
+        let listing = &page.changes;
         deck.summary = Some(page.title.clone());
-        deck.changed_paths = page
-            .rows
+        deck.changed = Some((listing.count(), listing.truncated));
+        deck.changed_paths = listing
+            .files
             .iter()
-            .filter_map(|r| match &r.action {
-                Some(Action::Open(Location::Diff(change))) => Some((
-                    change.path.clone(),
-                    change.change == bytebite_code_contracts::WorkspaceChangeKind::Deleted,
-                )),
-                _ => None,
+            .map(|change| {
+                let deleted =
+                    change.change == bytebite_code_contracts::WorkspaceChangeKind::Deleted;
+                (change.path.clone(), deleted)
             })
-            .take(10_000)
             .collect();
     }
 }
@@ -682,6 +682,12 @@ mod tests {
         assert_eq!(deck.deletion_hint("gone"), Some(true));
         assert_eq!(deck.deletion_hint("replacement"), Some(false));
         assert_eq!(deck.deletion_hint("nested/gone"), None);
+        // Changes alone knows its files, before Files was ever read.
+        deck.binding = None;
+        deck.current = Key::Tool(Tab::Changes);
+        assert_eq!(deck.deletion_hint("replacement"), Some(false));
+        assert_eq!(deck.deletion_hint("gone"), None);
+        deck.binding = Some("first".into());
         deck.forget_files();
         assert_eq!(deck.deletion_hint("gone"), None);
     }
@@ -773,7 +779,7 @@ mod tests {
         screen.page.source_line("source", "42".into());
         screen.page.markdown = Some("body".into());
         screen.page.preview_markdown = true;
-        trim(&mut screen);
+        clear_body(&mut screen);
         assert!(screen.page.rows.is_empty() && screen.page.markdown.is_none());
         assert!(screen.page.preview_markdown);
         assert!(matches!(

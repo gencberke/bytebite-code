@@ -2,6 +2,9 @@
 use super::*;
 use bytebite_code_contracts::HistoryWindow;
 
+/// At most this many Turns have a mark.
+const MARKS: f32 = 9.;
+
 fn positions(current: u32, last: u32) -> std::ops::RangeInclusive<u32> {
     let first = current.saturating_sub(4).min(last.saturating_sub(8));
     first..=first.saturating_add(8).min(last)
@@ -408,6 +411,17 @@ impl Conversation {
         let generation = self.generation;
         let reading = current(self, h, last);
         let left = ((width - COLUMN) / 2. - 48.).max(0.);
+        // Centered on the whole conversation with its composer, which both end
+        // at the window's foot. So a composer that grows does not move the marks,
+        // until it would cover them.
+        let list = self.list.viewport_bounds();
+        let top = if list.size.height > px(0.) {
+            list.top()
+        } else {
+            px(chrome::BAR)
+        };
+        let room = px(MARKS * 16.);
+        let above = ((window.viewport_size().height - top - room) / 2.).max(px(0.));
         let p = Palette {
             hover: transparent_black(),
             ..Palette::current(cx)
@@ -533,10 +547,17 @@ impl Conversation {
                 .left(px(left))
                 .top_0()
                 .bottom_0()
-                .justify_center()
                 .w(px(40.))
-                .child(marks)
-                .children(tip),
+                .child(div().h(above).min_h_0().flex_shrink_1())
+                .child(
+                    column()
+                        .relative()
+                        .h(room)
+                        .flex_shrink_0()
+                        .justify_center()
+                        .child(marks)
+                        .children(tip),
+                ),
         )
     }
 }

@@ -138,7 +138,8 @@ impl Conversation {
             return None;
         }
         if self.is_side(cx) {
-            return self.side_try_again(turn, transcript(Palette::current(cx)), cx);
+            let p = transcript(Palette::current(cx));
+            return Some(notices::outlined(self.side_try_again(turn, p, cx)?, p));
         }
         let target = self.retry_target(cx)?;
         if target.message.turn_id != turn.id
@@ -155,14 +156,15 @@ impl Conversation {
             return None;
         }
         let generation = self.generation;
+        let p = transcript(Palette::current(cx));
         let button = button(
             format!("retry-turn-{key}-{}", turn.id),
             "Try again",
-            transcript(Palette::current(cx)),
+            p,
             cx,
             move |this, w, cx| this.retry_message(generation, &target, w, cx),
-        )
-        .self_start();
+        );
+        let button = notices::outlined(button, p);
         #[cfg(feature = "driver")]
         let button = button
             .relative()

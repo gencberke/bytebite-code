@@ -254,8 +254,7 @@ impl Sidebar {
             })
             .focus_visible(move |s| {
                 s.opacity(if restoring { 0.5 } else { 1. })
-                    .border_1()
-                    .border_color(p.accent)
+                    .shadow(p.focus_ring())
             })
         });
 

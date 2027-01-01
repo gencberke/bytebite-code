@@ -8,6 +8,7 @@ use crate::{
     Split, TogglePanel, ToggleSidebar, Waiting,
 };
 
+use fading_line::fading_line;
 use gpui_component::WindowExt;
 use navigation::{Pane, Placement, TabDrag};
 use sidebar::StatusPosition;
@@ -285,8 +286,24 @@ impl Desktop {
             .into_any_element()
     }
 
-    pub(super) fn draw_strip(&mut self, strip: &Strip, _: &mut Window, cx: &mut Cx) -> AnyElement {
+    pub(super) fn draw_strip(
+        &mut self,
+        strip: &Strip,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
         let &Strip { slot, width, split } = strip;
+        let keys = self
+            .state(cx)
+            .layout
+            .panes
+            .iter()
+            .find(|pane| pane.slot == slot)
+            .map_or_else(Vec::new, |pane| pane.tabs.clone());
+        let hovered: Vec<_> = keys
+            .iter()
+            .map(|key| window.use_keyed_state(format!("tab-hover-{key}"), cx, |_, _| false))
+            .collect();
         // A reused strip keeps the deadline of its marks.
         let refresh = &self.strips[slot].refresh;
         refresh.set(i64::MAX);
@@ -341,7 +358,7 @@ impl Desktop {
             .gap(px(4.))
             .max_w(px(limit));
         let now = chrono::Utc::now().timestamp_millis();
-        for &key in &pane.tabs {
+        for (&key, hover) in keys.iter().zip(hovered) {
             let selected = key == current && !self.state(cx).library && !self.state(cx).settings;
             let session = self.summary(key, cx);
             let title = self
@@ -409,7 +426,29 @@ impl Desktop {
                     if selected { p.foreground } else { p.muted },
                 ));
             }
-            tab = tab.child(div().min_w_0().flex_1().truncate().child(title.clone()));
+            // The title makes room for the buttons only while they show.
+            let actions = *hover.read(cx) || menu_open;
+            let room = if actions {
+                44.
+            } else if status.is_some() {
+                28.
+            } else {
+                4.
+            };
+            tab = tab
+                .on_hover(move |hovered, _, cx| {
+                    hover.update(cx, |state, cx| {
+                        *state = *hovered;
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .pr(px(room))
+                        .child(fading_line(title.clone())),
+                );
             if let Some(indicator) = status.filter(|_| !menu_open) {
                 tab = tab.child(
                     div()
@@ -428,8 +467,10 @@ impl Desktop {
                     menu_icon(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
                         this.session_actions(Popover::Session(target.clone()), w, cx);
                     })
+                    .absolute()
+                    .right(px(28.))
+                    .top(px(4.))
                     .size(px(20.))
-                    .mr(px(-4.))
                     .when(menu_open, |button| button.bg(p.hover))
                     .opacity(if menu_open { 1. } else { 0. })
                     .group_hover("session-tab", |s| s.opacity(1.))
@@ -464,15 +505,13 @@ impl Desktop {
                             });
                             button
                         })
+                        .absolute()
+                        .right(px(4.))
+                        .top(px(4.))
                         .size(px(20.))
                         .opacity(if menu_open { 1. } else { 0. })
                         .group_hover("session-tab", |s| s.opacity(1.))
-                        .focus_visible(|s| {
-                            s.opacity(1.)
-                                .bg(p.background)
-                                .border_1()
-                                .border_color(p.accent)
-                        }),
+                        .focus_visible(|s| s.opacity(1.).bg(p.background).shadow(p.focus_ring())),
                     );
             }
             tabs = tabs.child(tab);
@@ -596,7 +635,9 @@ impl Desktop {
                         |el| el.bg(p.hover),
                     ),
                 )
-                .child(
+                .child({
+                    let panel_open =
+                        self.panel_for(current, cx).is_some() || self.side_shown(current, cx);
                     icon(
                         format!("side-panel-{slot}"),
                         if self.side_needs_answer(current, cx) {
@@ -609,7 +650,10 @@ impl Desktop {
                         } else {
                             "panel-right"
                         },
-                        p,
+                        Palette {
+                            muted: if panel_open { p.foreground } else { p.muted },
+                            ..p
+                        },
                         cx,
                         move |s, w, cx| {
                             if s.state(cx).focused_tab() != current {
@@ -622,11 +666,8 @@ impl Desktop {
                             }
                         },
                     )
-                    .when(
-                        self.panel_for(current, cx).is_some() || self.side_shown(current, cx),
-                        |el| el.bg(p.selected),
-                    ),
-                );
+                    .when(panel_open, |el| el.bg(p.selected))
+                });
         }
         if split {
             controls = controls.child(

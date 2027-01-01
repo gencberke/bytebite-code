@@ -325,11 +325,8 @@ impl Conversation {
                 .w_full()
                 .flex_none()
                 .when(code, |el| {
-                    el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                            .code
-                            .families[0],
-                    )
+                    el.text_color(faint(p))
+                        .font_family(crate::scene::mono_font_family(cx))
                 })
                 .child(text)
                 .when(code && value.complete, |el| {

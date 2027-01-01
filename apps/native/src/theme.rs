@@ -103,12 +103,111 @@ impl Palette {
             .collect()
     }
 
+    /// Keyboard focus, as `focus-ring-inset`. A shadow takes no room, so the
+    /// content of a focused control does not move as it did with a border.
+    pub fn focus_ring(self) -> Vec<BoxShadow> {
+        vec![
+            BoxShadow::new(px(0.), px(0.), self.ring)
+                .spread_radius(px(2.))
+                .inset(),
+        ]
+    }
+
+    /// The same mark around a picture, which would cover one inside its edge.
+    pub fn focus_halo(self) -> Vec<BoxShadow> {
+        vec![BoxShadow::new(px(0.), px(0.), self.ring).spread_radius(px(2.))]
+    }
+
+    /// `--elevation-lifted`, a card that comes forward while it is in use.
+    pub fn lifted_shadow(self) -> Vec<BoxShadow> {
+        let (edge, blur, cast) = if self.dark {
+            (0.4, 32., 0.7)
+        } else {
+            (0.04, 28., 0.16)
+        };
+        let drop = if self.dark { 12. } else { 10. };
+        vec![
+            BoxShadow::new(px(0.), px(1.), black().opacity(edge)).blur_radius(px(2.)),
+            BoxShadow::new(px(0.), px(drop), black().opacity(cast))
+                .blur_radius(px(blur))
+                .spread_radius(px(-10.)),
+        ]
+    }
+
     pub fn chat_faint(self) -> Hsla {
         if self.dark {
             self.background.blend(self.muted.opacity(0.83))
         } else {
             self.muted
         }
+    }
+
+    /// `--chat-diff-added`, the count of added lines beside other text.
+    pub fn diff_added(self) -> Hsla {
+        self.diff_text(if self.dark { 0x81b88b } else { 0x587c0c })
+    }
+
+    /// `--chat-diff-removed`.
+    pub fn diff_removed(self) -> Hsla {
+        self.diff_text(if self.dark { 0xc74e39 } else { 0xad0707 })
+    }
+
+    fn diff_text(self, decoration: u32) -> Hsla {
+        self.foreground.blend(hsla(rgb(decoration), 0.7))
+    }
+
+    /// `--git-decoration-added`, and `--diff-added` behind added lines.
+    pub fn git_added(self) -> Hsla {
+        opaque(rgb(if self.dark { 0x81b88b } else { 0x587c0c }))
+    }
+
+    /// `--git-decoration-modified`.
+    pub fn git_modified(self) -> Hsla {
+        opaque(rgb(if self.dark { 0xe2c08d } else { 0x895503 }))
+    }
+
+    /// `--git-decoration-deleted`, and `--diff-removed` behind removed lines.
+    pub fn git_deleted(self) -> Hsla {
+        opaque(rgb(if self.dark { 0xc74e39 } else { 0xad0707 }))
+    }
+
+    /// The line and gutter washes `--diff-added-background` and `--diff-added-gutter`.
+    pub fn diff_added_wash(self) -> (Hsla, Hsla) {
+        let (line, gutter) = if self.dark {
+            (0.16, 0.30)
+        } else {
+            (0.13, 0.26)
+        };
+        (
+            self.git_added().opacity(line),
+            self.git_added().opacity(gutter),
+        )
+    }
+
+    /// The line and gutter washes `--diff-removed-background` and `--diff-removed-gutter`.
+    pub fn diff_removed_wash(self) -> (Hsla, Hsla) {
+        let (line, gutter) = if self.dark {
+            (0.18, 0.32)
+        } else {
+            (0.11, 0.22)
+        };
+        (
+            self.git_deleted().opacity(line),
+            self.git_deleted().opacity(gutter),
+        )
+    }
+
+    /// `--selection` over diff lines.
+    pub fn diff_selection(self) -> Hsla {
+        hsla(
+            rgb(if self.dark { 0x4493f8 } else { 0x0969da }),
+            if self.dark { 0.34 } else { 0.24 },
+        )
+    }
+
+    /// `--chat-code-foreground`.
+    pub fn code_text(self) -> Hsla {
+        self.background.blend(self.foreground.opacity(0.85))
     }
 
     /// The agent-question token is independent of the theme accent.

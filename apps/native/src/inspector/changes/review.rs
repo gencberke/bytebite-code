@@ -1,248 +1,173 @@
-use super::{Action, Page, Point, Row, Selection, Style};
-use crate::inspector::{Inspector, Location};
-use gpui::{Context, KeyDownEvent, Window, prelude::*};
+//! Selecting lines of a diff with the pointer or the keyboard.
+use super::{patch::Excerpt, sections::Body};
+use crate::inspector::Inspector;
+use gpui::{Context, KeyDownEvent, Window};
 
 #[derive(Clone, Copy)]
-pub(in crate::inspector) struct Range {
+pub(super) struct Range {
     anchor: usize,
-    pub head: usize,
-    pub dragging: bool,
+    head: usize,
+    dragging: bool,
 }
 
 impl Range {
-    pub(in crate::inspector) fn contains(self, index: usize) -> bool {
+    pub fn contains(self, index: usize) -> bool {
         (self.anchor.min(self.head)..=self.anchor.max(self.head)).contains(&index)
     }
 }
 
-impl Row {
-    fn point(&self) -> Option<Point> {
-        match self.action {
-            Some(Action::Comment(point)) => Some(point),
-            _ => None,
-        }
-    }
-}
-
-impl Point {
-    fn label(self) -> String {
-        match (self.old, self.next) {
-            (Some(old), None) => format!("−{old}"),
-            (None, Some(next)) => format!("+{next}"),
-            (_, Some(next)) => next.to_string(),
-            _ => unreachable!(),
-        }
-    }
-}
-
-impl Page {
-    pub(in crate::inspector) fn select_diff(&mut self, head: usize, extend: bool, dragging: bool) {
-        let anchor = self
-            .diff_range
-            .filter(|_| extend)
-            .map_or(head, |r| r.anchor);
-        self.diff_range = Some(Range {
+impl Body {
+    pub fn select(&mut self, head: usize, extend: bool, dragging: bool) {
+        let anchor = self.range.filter(|_| extend).map_or(head, |r| r.anchor);
+        self.range = Some(Range {
             anchor,
             head,
             dragging,
         });
-        self.notice.clear();
     }
 
-    // Resolve only displayed rows of this page. A refresh replaces the entire
-    // page, while an open editor owns its excerpt independently.
-    pub(in crate::inspector) fn excerpt(&self, index: usize) -> Result<Selection, &'static str> {
-        const INVALID: &str = "Select lines in one patch section.";
-        let range = self.diff_range.filter(|r| r.contains(index));
-        let (start, end) = range.map_or((index, index), |r| {
+    /// The selected lines around `line`, or only that one when the selection is
+    /// somewhere else.
+    fn quote(&self, line: usize) -> Result<Excerpt, &'static str> {
+        let range = self.range.filter(|range| range.contains(line));
+        let (from, to) = range.map_or((line, line), |r| {
             (r.anchor.min(r.head), r.anchor.max(r.head))
         });
-        let rows = self.rows.get(start..=end).ok_or(INVALID)?;
-        let first = rows[0].point().ok_or(INVALID)?;
-        let last = rows[rows.len() - 1].point().ok_or(INVALID)?;
-        if first.section != last.section
-            || self.title.encode_utf16().count() > 2048
-            || self.title.contains(['\n', '\r', '\0'])
-        {
-            return Err(INVALID);
-        }
-        let mut diff = String::new();
-        for part in rows.split(|r| matches!(r.style, Style::Hunk)) {
-            let Some(point) = part.iter().find_map(Row::point) else {
-                continue;
-            };
-            let mut old = None;
-            let mut next = None;
-            let mut old_count = 0;
-            let mut next_count = 0;
-            for p in part.iter().filter_map(Row::point) {
-                if let Some(n) = p.old {
-                    old.get_or_insert(n);
-                    old_count += 1;
-                }
-                if let Some(n) = p.next {
-                    next.get_or_insert(n);
-                    next_count += 1;
-                }
-            }
-            if !diff.is_empty() {
-                diff.push('\n');
-            }
-            diff.push_str(&format!(
-                "@@ -{},{old_count} +{},{next_count} @@",
-                old.unwrap_or(point.anchors.0),
-                next.unwrap_or(point.anchors.1)
-            ));
-            for row in part.iter().filter(|r| r.point().is_some()) {
-                diff.push('\n');
-                diff.push_str(&row.text);
-            }
-        }
-        if diff.encode_utf16().count() > 32_000 {
-            return Err("Select a shorter excerpt (up to 32,000 characters).");
-        }
-        Ok(Selection {
-            path: self.title.clone(),
-            layer: self.subtitle.clone(),
-            section: first.section,
-            label: if start == end {
-                first.label()
-            } else {
-                format!("{}–{}", first.label(), last.label())
-            },
-            diff,
-            patch_id: self.patch_id.ok_or(INVALID)?,
-        })
-    }
-}
-
-impl Selection {
-    pub(in crate::inspector) fn matches_page(&self, page: &Page) -> bool {
-        page.title == self.path
-            && page.subtitle == self.layer
-            && page.patch_id == Some(self.patch_id)
+        self.diff.excerpt(from..=to)
     }
 }
 
 impl Inspector {
-    pub(in crate::inspector) fn can_review_diff(&self) -> bool {
-        !self.loading
-            && self.error.is_none()
-            && self.screen.page.patch_id.is_some()
-            && self.editor.is_none()
+    /// Lines stay readable in an archived session, but nothing can take a comment.
+    pub(super) fn can_comment(&self) -> bool {
+        self.error.is_none()
             && self
                 .session
                 .as_ref()
                 .is_some_and(|session| !session.archived)
     }
 
-    pub(in crate::inspector) fn focus_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = &mut self.screen.page;
-        if page.diff_range.is_none()
-            && let Some(first) = page.rows.iter().position(|r| r.point().is_some())
-        {
-            page.select_diff(first, false, false);
-            self.reveal_diff(first);
-        }
-        self.diff_focus.focus(window, cx);
+    pub(super) fn press_line(
+        &mut self,
+        file: usize,
+        line: usize,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(body) = self.screen.changes.bodies.get_mut(&file) else {
+            return;
+        };
+        let Some(line) = body.diff.owner(line) else {
+            return;
+        };
+        body.select(line, extend, true);
+        body.focus.focus(window, cx);
+        self.screen.page.notice.clear();
         cx.notify();
     }
 
-    fn reveal_diff(&self, index: usize) {
-        if let Some(list) = &self.screen.wrapped {
-            list.scroll_to_reveal_item(index);
-        } else {
-            self.screen
-                .scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+    pub(super) fn drag_line(&mut self, file: usize, line: usize, cx: &mut Context<Self>) {
+        let Some(body) = self.screen.changes.bodies.get_mut(&file) else {
+            return;
+        };
+        if let Some(line) = body.diff.owner(line)
+            && body.range.is_some_and(|r| r.dragging && r.head != line)
+        {
+            body.select(line, true, true);
+            cx.notify();
         }
     }
 
-    pub(in crate::inspector) fn diff_body(
-        &self,
-        body: gpui::Div,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        if !self.can_review_diff() {
-            return body.into_any_element();
+    pub(super) fn release_lines(&mut self, file: usize) {
+        if let Some(body) = self.screen.changes.bodies.get_mut(&file)
+            && let Some(range) = &mut body.range
+        {
+            range.dragging = false;
         }
-        let stop =
-            |this: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>| {
-                if let Some(range) = &mut this.screen.page.diff_range {
-                    range.dragging = false;
-                }
-            };
-        body.id("review-diff")
-            .track_focus(&self.diff_focus)
-            .aria_label("Diff lines. Shift and arrow keys select a range. Enter to comment.")
-            .on_key_down(cx.listener(Self::diff_key_down))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(stop))
-            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(stop))
-            .into_any_element()
     }
 
-    pub(in crate::inspector) fn diff_key_down(
+    pub(super) fn comment_on_line(
         &mut self,
+        file: usize,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor.is_some() || !self.can_comment() {
+            // The one being written shows again.
+            cx.notify();
+            return;
+        }
+        let Some(body) = self.screen.changes.bodies.get_mut(&file) else {
+            return;
+        };
+        let Some(line) = body.diff.owner(line) else {
+            return;
+        };
+        match body.quote(line) {
+            Ok(excerpt) => {
+                body.range = None;
+                let (file, focus) = (body.diff.file.clone(), body.focus.clone());
+                self.screen.page.notice.clear();
+                self.write_comment(file, Some(excerpt), focus, window, cx);
+            }
+            Err(message) => {
+                self.screen.page.notice = message.into();
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn diff_key_down(
+        &mut self,
+        file: usize,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mods = event.keystroke.modifiers;
-        if mods.platform
-            || mods.control
-            || mods.alt
-            || !self.can_review_diff()
-            || !matches!(self.screen.location, Location::Diff(_))
-        {
+        if mods.platform || mods.control || mods.alt || !self.can_comment() {
             return;
         }
-        let page = &mut self.screen.page;
-        let rows = &page.rows;
-        let Some(first) = rows.iter().position(|row| row.point().is_some()) else {
+        let Some(body) = self.screen.changes.bodies.get_mut(&file) else {
             return;
         };
-        let current = page.diff_range.map_or(first, |r| r.head);
-        let key = event.keystroke.key.as_str();
-        let target = match key {
-            "home" => first,
-            "end" => rows
-                .iter()
-                .rposition(|row| row.point().is_some())
-                .unwrap_or(current),
-            "up" => rows[..current]
-                .iter()
-                .rposition(|row| row.point().is_some())
-                .unwrap_or(current),
-            "down" => rows
-                .iter()
-                .enumerate()
-                .skip(current + 1)
-                .find(|(_, row)| row.point().is_some())
-                .map_or(current, |(i, _)| i),
-            "escape" | "enter" => current,
+        let diff = &body.diff;
+        // A patch with lines always starts with a numbered one.
+        let Some(first) = diff.owner(0) else {
+            return;
+        };
+        let head = body.range.map(|r| r.head);
+        let target = match (event.keystroke.key.as_str(), head) {
+            ("escape", None) => return,
+            ("escape", Some(_)) => None,
+            ("enter", Some(head)) => {
+                window.prevent_default();
+                cx.stop_propagation();
+                if !event.is_held {
+                    self.comment_on_line(file, head, window, cx);
+                }
+                return;
+            }
+            ("space", Some(head)) => Some(head),
+            ("home" | "enter" | "space", _) | ("up" | "down", None) => Some(first),
+            ("end", _) => diff.before(diff.lines.len()),
+            ("up", Some(head)) => Some(diff.before(head).unwrap_or(head)),
+            ("down", Some(head)) => Some(diff.after(head).unwrap_or(head)),
             _ => return,
         };
-        cx.stop_propagation();
         window.prevent_default();
-        match key {
-            "escape" => {
-                page.diff_range = None;
-                page.notice.clear();
+        cx.stop_propagation();
+        match target {
+            Some(line) => {
+                body.select(line, mods.shift, false);
+                body.reveal(line);
+                self.screen.changes.reveal(file);
             }
-            "enter" if page.diff_range.is_none() => self.focus_diff(window, cx),
-            "enter" => {
-                if !event.is_held {
-                    self.activate(current, window, cx);
-                }
-            }
-            _ => {
-                if mods.shift && page.diff_range.is_none() {
-                    page.select_diff(first, false, false);
-                }
-                page.select_diff(target, mods.shift, false);
-                self.reveal_diff(target);
-            }
+            None => body.range = None,
         }
+        self.screen.page.notice.clear();
         cx.notify();
     }
 }

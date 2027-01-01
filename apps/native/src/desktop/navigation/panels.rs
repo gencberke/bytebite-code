@@ -78,7 +78,10 @@ impl Desktop {
             other.side = saved.is_some_and(|p| p.open && p.side());
         }
         if covered || (!other.shown && !other.side) {
-            other.view.update(cx, |panel, cx| panel.hide(cx));
+            other.view.update(cx, |panel, cx| {
+                panel.park_comment(window, cx);
+                panel.hide(cx)
+            });
             return;
         }
         let view = other.view.clone();

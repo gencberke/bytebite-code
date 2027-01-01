@@ -10,7 +10,7 @@ mod references;
 mod search_host;
 pub(super) use layout::{Layout, Pane, Placement};
 pub(super) use panels::OtherPanel;
-pub(super) use references::{edited_text, editor_text};
+pub(super) use references::{edited_text, editor_text, without_reference};
 
 #[derive(Clone)]
 pub(super) enum TabDrag {
@@ -193,6 +193,7 @@ impl Desktop {
             body: Region::new(cx, Conversation::draw_body),
             foot,
             foot_field: None,
+            in_use: false,
             services: Services {
                 model: self.model.clone(),
                 submissions: self.submissions.clone(),
@@ -291,9 +292,9 @@ impl Desktop {
             tab.archive.is_none()
                 && self
                     .tab(self.state(cx).active, cx)
-                    .is_some_and(|t| !t.composer_read_only(cx))
+                    .is_some_and(|t| t.editing_queue() || !t.composer_read_only(cx))
         }) {
-            tab.input
+            tab.writing_field()
                 .clone()
                 .update(cx, |editor, cx| editor.focus(window, cx));
         } else {
@@ -907,6 +908,10 @@ impl Desktop {
             self.model_picker = None;
         }
         tab.update(cx, |tab, cx| tab.set_archive(None, &self.submissions, cx));
+        if let Some(session) = tab.read(cx).session.clone() {
+            self.attention
+                .update(cx, |attention, cx| attention.drop_proposal(&session, cx));
+        }
         Some(tab)
     }
 
