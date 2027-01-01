@@ -125,6 +125,7 @@ fn snapshot(sessions: Vec<SessionSummary>, projects: Vec<Project>) -> Snapshot {
         command_catalogs: Vec::<CommandCatalog>::new(),
         projects,
         runtime_recovery_error: None,
+        runtime_cleaning: false,
         storage: None,
         sequence: 1,
         sessions,

@@ -414,6 +414,7 @@ export class ScriptedEngine implements EngineTransport {
       sessions: [],
       storage: null,
       runtimeRecoveryError: null,
+      runtimeCleaning: false,
       providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },
       providerProfiles: [],
       removedProviders: [],

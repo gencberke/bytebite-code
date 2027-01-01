@@ -72,7 +72,7 @@ struct CachedPromptReports {
     path: PathBuf,
     since_ms: i64,
     until_ms: i64,
-    store_changes: u64,
+    store_changes: (u64, i64),
     covered: HashSet<(String, String)>,
     sources: Vec<ScannedSource>,
 }
@@ -377,13 +377,18 @@ impl ScannedSource {
 }
 
 impl Engine {
-    /// A conservative stamp of any write to the engine's history store.
-    fn store_changes(&self) -> Result<u64, String> {
+    /// A conservative stamp of any write to the history store: by this engine
+    /// and, in the second part, through any other connection.
+    fn store_changes(&self) -> Result<(u64, i64), String> {
         let state = self.0.lock_state()?;
-        Ok(state
-            .store
-            .as_ref()
-            .map_or(0, |store| store.connection.total_changes()))
+        let Some(store) = &state.store else {
+            return Ok((0, 0));
+        };
+        let others = store
+            .connection
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        Ok((store.connection.total_changes(), others))
     }
 }
 

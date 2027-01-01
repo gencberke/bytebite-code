@@ -162,9 +162,9 @@ impl<'a> PathSpellings<'a> {
         &mut self,
         relative: &Path,
         name: &CStr,
-    ) -> Result<Option<(u64, u64)>> {
+    ) -> Result<Option<(libc::dev_t, libc::ino_t)>> {
         self.enter(relative)?;
-        Ok(stat(self.folder(), name, relative)?.map(|found| (found.st_dev as u64, found.st_ino)))
+        Ok(stat(self.folder(), name, relative)?.map(|found| (found.st_dev, found.st_ino)))
     }
 
     /// The innermost open folder.

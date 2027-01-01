@@ -317,6 +317,27 @@ async fn a_send_at_the_idle_boundary_reuses_the_attachment_and_restarts_its_dead
 }
 
 #[tokio::test(start_paused = true)]
+async fn time_the_computer_slept_counts_toward_a_quiet_attachments_deadline() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (engine, script) = fixture(workspace.path());
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let first = script.generation("first");
+    tokio::task::yield_now().await;
+    assert!(!script.saw(Wire::Closing(first)));
+    {
+        // The wall clock went on for the whole period, the monotonic one did not.
+        let mut state = engine.0.lock_state().unwrap();
+        let attachment = state.runtime_mut(&session).unwrap().attachment.as_mut();
+        let attachment = attachment.unwrap();
+        attachment.quiet_since.as_mut().unwrap().0.wall -= QUIET_LIMIT;
+        attachment.wake.notify_one();
+    }
+    until(|| script.saw(Wire::Closed(first))).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_send_at_the_idle_boundary_waits_if_close_won() {
     let workspace = tempfile::tempdir().unwrap();
     let (engine, script) = fixture(workspace.path());

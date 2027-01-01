@@ -95,6 +95,20 @@ async fn restoration_and_removal_preserve_archive_and_membership_facts() {
     }
 }
 
+#[tokio::test]
+async fn a_changed_project_reaches_the_pages_that_read_its_files() {
+    let model = model();
+    let event = EngineEvent {
+        sequence: 1,
+        update: EngineUpdate::ProjectRemoved {
+            project_id: "app".into(),
+        },
+    };
+    let mut batch = Changes::default();
+    batch.record(model.change(&event));
+    assert!(batch.summaries && batch.configuration);
+}
+
 /// What one event would draw again, and whether the lists are grouped again.
 fn drawn(model: &mut Model, update: EngineUpdate) -> (Drawn, bool) {
     let event = EngineEvent {
@@ -119,6 +133,11 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
     session.last_activity_at_ms = now - 600_000.;
     assert!(drawn(&mut model, changed(session.clone())).0.window);
 
+    // Only the first activity of a day can pass a date filter.
+    let days_ago = now - 3. * 86_400_000.;
+    model.snapshot.sessions[0].last_activity_at_ms = days_ago;
+    assert!(drawn(&mut model, changed(session.clone())).0.days);
+
     session.last_activity_at_ms = now;
     let (moved, grouped) = drawn(&mut model, changed(session.clone()));
     assert!(!moved.window && !grouped && moved.lines && moved.ages && !moved.previews);
@@ -131,9 +150,20 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
         EngineUpdate::SessionPreviewChanged {
             session_id: "one".into(),
             preview: Some("One more".into()),
+            last_activity_at_ms: None,
         },
     );
-    assert!(!moved.window && !grouped && moved.previews);
+    assert!(!moved.window && !grouped && moved.previews && !moved.ages && !moved.days);
+    // Live work says it goes on without repeating the summary.
+    model.snapshot.sessions[0].last_activity_at_ms = now - 600_000.;
+    let progress = |at| EngineUpdate::SessionPreviewChanged {
+        session_id: "one".into(),
+        preview: Some("One more".into()),
+        last_activity_at_ms: Some(at),
+    };
+    let (moved, grouped) = drawn(&mut model, progress(now + 1.));
+    assert!(!moved.window && !grouped && moved.ages && moved.places && !moved.previews);
+    assert_eq!(model.session("one").unwrap().last_activity_at_ms, now + 1.);
 
     // Each of these moves a mark, a row or a control somewhere.
     session.latest_turn_preview = Some("One more".into());
@@ -146,6 +176,8 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
     // The activity of a settled Session decides when its mark fades.
     session.last_activity_at_ms = now + 2.;
     assert!(drawn(&mut model, changed(session)).0.window);
+    let (moved, grouped) = drawn(&mut model, progress(now + 3.));
+    assert!(moved.window && grouped);
 }
 
 #[tokio::test]

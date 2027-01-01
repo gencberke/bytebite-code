@@ -2,7 +2,7 @@
 //! The history writer publishes changed ids and never waits for tokenization.
 use super::{Engine, IndexChanges, SearchState, displays_text, matching, proceed, readable};
 use crate::history_store::MESSAGE_ITEMS;
-use bytebite_code_contracts::{HistoryItem, HistoryTextWindow};
+use bytebite_code_contracts::{HistoryItem, HistoryTextRef, HistoryTextWindow};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, sync::Mutex};
 
@@ -411,20 +411,24 @@ impl Engine {
         if item.text.complete {
             return Ok(matching::visible(&item.text.preview));
         }
-        // Each read releases the engine lock before the next part. A revision
-        // change during paging fails this read rather than splicing versions.
+        self.saved_text(&item.session_id, &item.text.text_ref)
+            .map(|body| matching::visible(&body))
+    }
+
+    /// Each read releases the engine lock before the next part. A revision
+    /// change during paging fails this read rather than splicing versions.
+    pub(super) fn saved_text(
+        &self,
+        session: &str,
+        reference: &HistoryTextRef,
+    ) -> Result<String, String> {
         let mut body = String::new();
         let mut window = HistoryTextWindow::Head;
         loop {
             let chunk = {
                 let state = self.0.lock_state()?;
                 readable(&state)?
-                    .read_text(
-                        &item.session_id,
-                        state.sequence,
-                        item.text.text_ref.clone(),
-                        window,
-                    )
+                    .read_text(session, state.sequence, reference.clone(), window)
                     .map_err(|e| e.message)?
             };
             body.push_str(&chunk.text);
@@ -435,7 +439,7 @@ impl Engine {
                 cursor: chunk.after_cursor.ok_or(HISTORY_ERROR)?,
             };
         }
-        Ok(matching::visible(&body))
+        Ok(body)
     }
 }
 
@@ -455,6 +459,55 @@ mod tests {
             )),
             dir.path().into(),
         )
+    }
+
+    #[test]
+    fn a_match_deep_in_a_long_message_names_the_page_that_shows_it() {
+        use bytebite_code_contracts::SessionFindQuery;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let body = format!(
+            "{}the **hidden** needle",
+            "Some words é here.\n\n".repeat(30_000)
+        );
+        let long = item(&session, "turn-4", 200, ItemKind::UserMessage, body.clone());
+        let update = EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: long,
+        };
+        store.commit(2, &[update], None).unwrap();
+        drop(store);
+        let engine = open(&dir);
+        let query = "hidden needle";
+        let target = engine
+            .find_in_session(SessionFindQuery {
+                session_id: session.clone(),
+                query: query.into(),
+                start: None,
+                expected_text: None,
+                offset: 0,
+            })
+            .unwrap()
+            .target
+            .unwrap();
+        let size = 16 * 1024;
+        let at = target.position;
+        let (page, range) = engine
+            .find_page(
+                &session,
+                &at.item_id,
+                &target.text_ref,
+                query,
+                at.occurrence,
+                size,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(page > 30);
+        let shown = &body
+            [body.floor_char_boundary(page * size)..body.floor_char_boundary((page + 1) * size)];
+        assert!("hidden** needle".starts_with(&shown[range]));
     }
 
     #[test]

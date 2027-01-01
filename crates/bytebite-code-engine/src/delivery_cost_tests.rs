@@ -1,6 +1,6 @@
 //! How much history work one delivered provider event costs.
 use super::commit_meter::{CommitMeter, Work};
-use super::history_paging_tests::live_engine_fixture;
+use super::history_paging_tests::{live_engine_fixture, start_live_turn};
 use super::history_store::HistoryStore;
 use super::provider_ingest::UsageReport;
 use bytebite_code_contracts::{
@@ -76,10 +76,14 @@ fn a_running_tools_growing_output_commits_nothing_until_it_ends() {
     assert_eq!(meter.take(), Work::default(), "live output saves nothing");
     let mut shown = updates(&mut events);
     // The first one also moves the Session's activity, the others not yet.
-    let EngineUpdate::SessionChanged { session: active } = shown.remove(1) else {
+    let EngineUpdate::SessionPreviewChanged {
+        last_activity_at_ms: Some(active),
+        ..
+    } = shown.remove(1)
+    else {
         panic!("{shown:?}");
     };
-    assert!(active.last_activity_at_ms > long_ago);
+    assert!(active > long_ago);
     assert_eq!(shown.len(), 10);
     let EngineUpdate::ItemChanged { item, .. } = &shown[9] else {
         panic!("{shown:?}");
@@ -117,6 +121,53 @@ fn a_running_tools_growing_output_commits_nothing_until_it_ends() {
         .unwrap();
     assert!(item.completed);
     assert_eq!(item.work.unwrap().output, "line\n".repeat(10));
+}
+
+#[test]
+fn a_send_writes_few_pages_into_a_long_history() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    {
+        // Enough saved texts that one page of an index holds few of them.
+        let state = engine.0.state.lock().unwrap();
+        let store = state.store.as_ref().unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TABLE filler AS WITH n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+                   SELECT lower(hex(randomblob(18))) id FROM n;
+                 INSERT INTO paging_texts SELECT id,'other',id,'text',id,1,'x' FROM filler;
+                 INSERT INTO paging_text_parts SELECT id,0,0,'x' FROM filler;",
+            )
+            .unwrap();
+    }
+    let meter = CommitMeter::start(&engine);
+    // Any one change can also split a page, so the cheapest of several counts.
+    let ended = (0..8)
+        .map(|n| {
+            engine.ingest(&session, &turn, tool(&format!("sent-tool-{n}"), "", false));
+            meter.take();
+            engine.ingest(
+                &session,
+                &turn,
+                tool(&format!("sent-tool-{n}"), "done", true),
+            );
+            meter.take().pages
+        })
+        .min()
+        .unwrap();
+    let sent = (0..8)
+        .map(|n| {
+            start_live_turn(&engine, &session, &format!("turn-sent-{n}"));
+            let work = meter.take();
+            assert_eq!(work.commits, 1, "{work:?}");
+            work.pages
+        })
+        .min()
+        .unwrap();
+    // 31 and 12 when every text had a random identity and an ending Item wrote
+    // the indexes it did not change.
+    assert!(sent <= 28, "{sent}");
+    assert!(ended <= 11, "{ended}");
 }
 
 #[test]

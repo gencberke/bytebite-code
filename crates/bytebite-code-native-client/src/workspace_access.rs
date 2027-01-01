@@ -237,6 +237,19 @@ impl LocalWorkspace {
             .find_in_session_until_cancelled(input, cancelled)
     }
 
+    pub(crate) fn find_page(
+        &self,
+        session: &str,
+        item: &str,
+        text: &HistoryTextRef,
+        query: &str,
+        occurrence: u32,
+        size: usize,
+    ) -> Result<Option<(usize, std::ops::Range<usize>)>, String> {
+        self.engine
+            .find_page(session, item, text, query, occurrence, size)
+    }
+
     pub fn read_archived_sessions(
         &self,
         query: ArchivedSessionQuery,
@@ -369,6 +382,16 @@ impl LocalWorkspace {
     ) -> Result<MessageAttachmentContent, String> {
         self.engine
             .read_message_attachment(session_id, item_id, attachment_id)
+    }
+
+    pub fn read_queued_attachment(
+        &self,
+        session_id: &str,
+        queued_message_id: &str,
+        attachment_id: &str,
+    ) -> Result<MessageAttachmentContent, String> {
+        self.engine
+            .read_queued_attachment(session_id, queued_message_id, attachment_id)
     }
 }
 

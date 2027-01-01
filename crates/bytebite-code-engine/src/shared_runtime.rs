@@ -1,6 +1,7 @@
 //! Process ownership for providers that share one launch across Sessions.
 
-use super::provider_runtime::LaunchIdentity;
+use super::provider_runtime::{LaunchIdentity, QUIET_LIMIT};
+use super::session_wake::Moment;
 use super::{Engine, Inner, State};
 use bytebite_code_contracts::EntityUpdate;
 use bytebite_code_provider::{
@@ -11,7 +12,6 @@ use std::sync::{Arc, Weak};
 use tokio::{
     sync::{Notify, oneshot, watch},
     task::JoinHandle,
-    time::{Instant, sleep_until},
 };
 
 #[derive(Clone)]
@@ -30,7 +30,7 @@ pub(super) struct SharedRuntime {
     shutdown: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<()>>,
     attachments: usize,
-    empty_since: Option<Instant>,
+    empty_since: Option<Moment>,
     stale: bool,
 }
 
@@ -122,7 +122,7 @@ impl SharedLease {
         if runtime.attachments != 0 {
             return None;
         }
-        runtime.empty_since = Some(Instant::now());
+        runtime.empty_since = Some(Moment::now());
         if deleting || runtime.stale {
             runtime.request_close();
             return Some(runtime.finished.clone());
@@ -334,7 +334,7 @@ async fn idle_expiry(
     changed: &Notify,
 ) {
     loop {
-        let deadline = {
+        let empty_since = {
             let Some(inner) = engine.upgrade() else {
                 return;
             };
@@ -348,19 +348,19 @@ async fn idle_expiry(
             else {
                 return;
             };
-            let deadline = runtime
+            if runtime
                 .empty_since
-                .map(|at| at + super::provider_runtime::QUIET_LIMIT);
-            if deadline.is_some_and(|at| at <= Instant::now()) {
+                .is_some_and(|since| since.age() >= QUIET_LIMIT)
+            {
                 runtime.request_close();
                 return;
             }
-            deadline
+            runtime.empty_since
         };
-        if let Some(deadline) = deadline {
+        if let Some(since) = empty_since {
             tokio::select! {
                 _ = changed.notified() => {},
-                _ = sleep_until(deadline) => {},
+                _ = since.until_aged(QUIET_LIMIT) => {},
             }
         } else {
             changed.notified().await;

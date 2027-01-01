@@ -69,33 +69,38 @@ impl RuntimeTasks {
     }
 
     fn set_output_suffix(&mut self, provider_id: &str, tail: &str) {
-        let suffix = suffix_of_tail(tail);
+        let suffix = end_of(tail);
         if suffix.is_empty() {
             self.output_suffixes.remove(provider_id);
         } else {
-            self.output_suffixes.insert(provider_id.into(), suffix);
+            self.output_suffixes
+                .insert(provider_id.into(), suffix.into());
         }
     }
 
     fn append_output_suffix(&mut self, provider_id: &str, text: &str) {
-        let suffix = self.output_suffixes.entry(provider_id.into()).or_default();
-        suffix.push_str(text);
-        let mut start = suffix.len().saturating_sub(CREDENTIAL_SPAN);
-        while !suffix.is_char_boundary(start) {
-            start -= 1;
-        }
-        if start > 0 {
-            suffix.drain(..start);
+        // A chunk can be large, so only its own end is ever copied.
+        let end = end_of(text);
+        match self.output_suffixes.get_mut(provider_id) {
+            Some(suffix) if end.len() < CREDENTIAL_SPAN => {
+                suffix.push_str(end);
+                let start = suffix.len() - end_of(suffix).len();
+                suffix.drain(..start);
+            }
+            Some(suffix) => {
+                suffix.clear();
+                suffix.push_str(end);
+            }
+            None => {
+                self.output_suffixes.insert(provider_id.into(), end.into());
+            }
         }
     }
 }
 
-fn suffix_of_tail(tail: &str) -> String {
-    let mut start = tail.len().saturating_sub(CREDENTIAL_SPAN);
-    while !tail.is_char_boundary(start) {
-        start -= 1;
-    }
-    tail[start..].to_owned()
+/// The end of `text` that a credential completed later can start in.
+fn end_of(text: &str) -> &str {
+    &text[text.floor_char_boundary(text.len().saturating_sub(CREDENTIAL_SPAN))..]
 }
 
 pub(super) fn ended(reason: BackgroundTaskEnd, exit_code: Option<i32>) -> BackgroundTaskState {
@@ -1117,14 +1122,15 @@ pub(super) fn update_output(
     update_output_tail(record, text, replace, provider_dropped, None, true);
 }
 
-/// Complete a record with parts that were already redacted when saved,
-/// adopting the stored part revision without generating a throwaway id.
+/// Complete a record with the parts saved after it, adopting the stored part
+/// revision. Parts are redacted one by one when saved, but an earlier build
+/// could still split a credential across two, or across the record and a part.
 pub(super) fn update_stored_output(
     record: &mut BackgroundTaskRecord,
     text: String,
     revision: &str,
 ) {
-    update_output_tail(record, text, false, 0, Some(revision), false);
+    update_output_tail(record, text, false, 0, Some(revision), true);
 }
 
 fn update_output_tail(
@@ -1415,6 +1421,54 @@ mod tests {
             assert!(!persisted.contains(&secret), "{persisted}");
             engine.shutdown().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_credential_an_earlier_build_saved_is_never_shown_or_written_back() {
+        use bytebite_code_provider::AGENT_TOKEN_PREFIX;
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, session, generation) = jobs(dir.path()).await;
+        let task = observe(&engine, &session, generation);
+        engine.ingest_background_task(
+            &session,
+            None,
+            generation,
+            BackgroundEvent::Output {
+                id: "server".into(),
+                text: "part".into(),
+                replace: false,
+                provider_dropped: 0,
+            },
+        );
+        let secret = format!("{AGENT_TOKEN_PREFIX}{}", "k".repeat(AGENT_TOKEN_BODY_LEN));
+        {
+            // One whole, and one split between the record and its first part.
+            let state = engine.0.lock_state().unwrap();
+            let db = &state.store.as_ref().unwrap().connection;
+            db.execute(
+                "UPDATE background_tasks SET output=json_set(output,'$.tail',?1)",
+                [format!("{secret} and {}", &secret[..12])],
+            )
+            .unwrap();
+            let changed = db
+                .execute(
+                    "UPDATE background_task_output_parts SET content=?1",
+                    [format!("{} end", &secret[12..])],
+                )
+                .unwrap();
+            assert_eq!(changed, 1);
+        }
+        let clean = "bbc_[redacted] and bbc_[redacted] end";
+        let shown = engine.read_background_task_output(&session, &task).unwrap();
+        assert_eq!(shown.tail, clean);
+        // Quit ends the live task and writes its whole record again.
+        engine.shutdown().await;
+        drop(engine);
+        let db = rusqlite::Connection::open(dir.path().join("store/history.sqlite3")).unwrap();
+        let saved: String = db
+            .query_row("SELECT output FROM background_tasks", [], |row| row.get(0))
+            .unwrap();
+        assert!(saved.contains(clean), "{saved}");
     }
 
     #[tokio::test]

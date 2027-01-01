@@ -147,6 +147,19 @@ impl History {
         (!value.complete && bytes > 64 * 1024).then(|| bytes.div_ceil(TOOL_PAGE))
     }
 
+    /// The page that shows one Find occurrence, and its bytes in that page.
+    pub fn find_page(
+        workspace: &LocalWorkspace,
+        session: &str,
+        item: &str,
+        value: &HistoryTextValue,
+        query: &str,
+        occurrence: u32,
+    ) -> Result<Option<(usize, std::ops::Range<usize>)>, String> {
+        let text = &value.text_ref;
+        workspace.find_page(session, item, text, query, occurrence, TOOL_PAGE)
+    }
+
     /// A page ending exactly at the current byte length is already stable.
     pub fn full_tool_page(value: &HistoryTextValue, index: usize) -> bool {
         value

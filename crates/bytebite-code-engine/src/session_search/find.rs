@@ -10,6 +10,7 @@ use bytebite_code_contracts::{
 use rusqlite::{OptionalExtension, params};
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::Mutex,
 };
 
@@ -57,6 +58,69 @@ fn literal(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// How often Find counts `query` in this Markdown.
+pub fn find_count(markdown: &str, query: &str) -> usize {
+    let needle = literal(query);
+    if needle.is_empty() {
+        return 0;
+    }
+    literal(&matching::visible(markdown))
+        .matches(&needle)
+        .count()
+}
+
+/// Where the source spells one visible occurrence.
+fn source_range(markdown: &str, query: &str, occurrence: u32) -> Option<Range<usize>> {
+    let needle = literal(query);
+    if needle.is_empty() {
+        return None;
+    }
+    let mut marks = Vec::new();
+    let raw = matching::raw(markdown, |at, text, span| {
+        // Inline code has its backticks in the span.
+        let inside = markdown[span.clone()].find(text).unwrap_or(0);
+        marks.push((at, span.start + inside, span.end));
+    });
+    let mut folded = String::with_capacity(raw.len());
+    matching::collapsed(&raw, |_, piece| folded.push_str(&literal(piece)));
+    let (at, _) = folded.match_indices(&needle).nth(occurrence as usize)?;
+    // Folding keeps one character for each, so characters can be counted back.
+    let first = folded[..at].chars().count();
+    let last = first + needle.chars().count() - 1;
+    let (mut seen, mut start, mut end) = (0, None, None);
+    matching::collapsed(&raw, |at, piece| {
+        let count = piece.chars().count();
+        let place = |wanted: usize| {
+            let (index, c) = piece.char_indices().nth(wanted.checked_sub(seen)?)?;
+            Some((at + index, c.len_utf8()))
+        };
+        start = start.or_else(|| place(first));
+        end = end.or_else(|| place(last));
+        seen += count;
+    });
+    let source = |raw: usize| {
+        let index = marks
+            .partition_point(|(at, ..)| *at <= raw)
+            .checked_sub(1)?;
+        let (at, start, end) = marks[index];
+        Some((start + raw - at).min(end))
+    };
+    let (end, width) = end?;
+    let start = markdown.floor_char_boundary(source(start?.0)?);
+    let end = markdown.ceil_char_boundary(source(end)?.saturating_add(width).min(markdown.len()));
+    (start < end).then_some(start..end)
+}
+
+/// The page of `text` that starts this range, and the part of it there. Pages
+/// start at multiples of `size`, rounded down to a character.
+fn page_range(text: &str, range: Range<usize>, size: usize) -> Option<(usize, Range<usize>)> {
+    let first = text.get(range.start..)?.chars().next()?;
+    let page = (range.start + first.len_utf8() - 1) / size;
+    let start = text.floor_char_boundary(page * size);
+    let end = text.floor_char_boundary((page + 1) * size);
+    Some((page, range.start - start..range.end.min(end) - start))
 }
 
 impl Engine {
@@ -218,6 +282,34 @@ impl Engine {
         })
     }
 
+    /// A long message opens by page. Name the page of one occurrence, and its
+    /// place in the source that page shows.
+    pub fn find_page(
+        &self,
+        session: &str,
+        item: &str,
+        text: &HistoryTextRef,
+        query: &str,
+        occurrence: u32,
+        size: usize,
+    ) -> Result<Option<(usize, Range<usize>)>, String> {
+        let live = {
+            let state = self.0.lock_state()?;
+            let current = state.sessions.get(session).ok_or(MISSING)?;
+            current
+                .items
+                .get(item)
+                .and_then(|index| current.detail.items.get(*index))
+                .filter(|item| !item.completed)
+                .map(|item| item.text.clone())
+        };
+        let body = match live {
+            Some(body) => body,
+            None => self.saved_text(session, text)?,
+        };
+        Ok(source_range(&body, query, occurrence).and_then(|range| page_range(&body, range, size)))
+    }
+
     /// Capture just ordered identities, text revisions and any unsaved live
     /// reply under one fence. Read saved text by revision after releasing it.
     fn find_snapshot(&self, input: &SessionFindQuery, empty: bool) -> Result<Snapshot, String> {
@@ -350,4 +442,31 @@ fn check_palette_target(state: &State, input: &SessionFindQuery) -> Result<(), S
         return Err(MISSING.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_count, page_range, source_range};
+
+    #[test]
+    fn an_occurrence_maps_back_to_the_source_that_spells_it() {
+        let source = "Ünder 🎉 the **big\nred**  `barn`.\n\n- The BIG red one\n";
+        let at = |query, nth| source_range(source, query, nth).map(|range| &source[range]);
+        assert_eq!(find_count(source, "big red"), 2);
+        assert_eq!(at("big red", 0), Some("big\nred"));
+        assert_eq!(at("big red", 1), Some("BIG red"));
+        assert_eq!(at("barn", 0), Some("barn"));
+        assert_eq!(at("the big", 0), Some("the **big"));
+        assert_eq!(at("ünder", 0), Some("Ünder"));
+        assert_eq!(at("big red", 2), None);
+    }
+
+    #[test]
+    fn a_page_starts_with_the_character_its_boundary_cuts() {
+        // The page boundary at 4 falls inside the emoji.
+        let text = "abc🎉needle";
+        assert_eq!(page_range(text, 3..7, 4), Some((1, 0..4)));
+        assert_eq!(page_range(text, 7..13, 4), Some((1, 4..5)));
+        assert_eq!(page_range(text, 0..1, 4), Some((0, 0..1)));
+    }
 }

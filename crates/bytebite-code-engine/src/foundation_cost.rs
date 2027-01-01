@@ -183,7 +183,6 @@ fn proportional_cost_with_real_store_and_large_history() {
     let mut expected = vec![
         ("metadata", "UPDATE", "1"),
         ("paging_items", "UPDATE", "measured-item"),
-        ("paging_positions", "UPDATE", session_id.as_str()),
         ("paging_text_parts", "INSERT", text_id.as_str()),
         ("paging_texts", "UPDATE", text_id.as_str()),
         ("paging_turns", "UPDATE", turn_id.as_str()),

@@ -1135,6 +1135,65 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
 }
 
 #[test]
+fn an_item_that_was_not_loaded_takes_text_once_it_is() {
+    let mut history = view();
+    let append = |sequence: u32, previous: &str, text: &str, fragment: &str| EngineEvent {
+        sequence,
+        update: EngineUpdate::ContentAppended {
+            session_id: "s".into(),
+            item_id: "late".into(),
+            field: ContentField::Text,
+            previous_revision: previous.into(),
+            value: value(text, &sequence.to_string()),
+            fragment: fragment.into(),
+            trim_start_bytes: 0,
+            output_dropped_bytes: None,
+        },
+    };
+    // A subagent's text looks the same until its Item is known.
+    history.apply(&append(20, "1", "On", "On"));
+    assert!(history.item("late").is_none());
+    let mut late = history.items["turn-1"][0].clone();
+    late.id = "late".into();
+    late.position = 2;
+    late.text = value("One", "21");
+    history.apply(&EngineEvent {
+        sequence: 21,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(late),
+        },
+    });
+    history.apply(&append(22, "21", "One two", " two"));
+    assert_eq!(history.item("late").unwrap().text.preview, "One two");
+}
+
+#[test]
+fn a_found_message_is_ready_only_when_its_whole_text_is() {
+    let mut history = view();
+    assert!(history.message("turn-1", "missing").is_none());
+    assert!(history.message("turn-2", "reply").is_none());
+    assert!(History::opened(history.message("turn-1", "reply").unwrap()));
+
+    // A preview can end before the match, so it has to be read.
+    let long = value(&"a".repeat(2000), "2");
+    history.items.get_mut("turn-1").unwrap()[0].text = long;
+    assert!(!History::opened(
+        history.message("turn-1", "reply").unwrap()
+    ));
+    // The row of a huge message pages its text and never holds it whole.
+    let huge = value(&"a".repeat(text::OPEN_BUDGET + 1), "3");
+    history.items.get_mut("turn-1").unwrap()[0].text = huge;
+    assert!(History::opened(history.message("turn-1", "reply").unwrap()));
+
+    // The first message of a long Turn is only in its header.
+    let mut first = history.items["turn-1"][0].clone();
+    first.id = "question".into();
+    history.turns[0].user_message = Some(first);
+    assert!(history.message("turn-1", "question").is_some());
+}
+
+#[test]
 fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
     let mut origin = call();
     origin.position = 42;

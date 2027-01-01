@@ -71,6 +71,30 @@ impl Repository {
             .unwrap()
     }
 
+    /// Whether the record of read files is kept here. A container's overlay
+    /// file system, for one, has no change time to trust: there every capture
+    /// must read every file and leave no record.
+    fn keeps_record(&self, repository: &GitRepository) -> bool {
+        let folder = fs::File::open(&self.root).unwrap();
+        if crate::verified_files::keeps_change_time(&folder) {
+            return true;
+        }
+        settle();
+        let first = self.capture(repository);
+        let (second, cost, _) = measured(|| self.capture(repository));
+        assert_eq!(second.tree_oid(), first.tree_oid());
+        let index = fs::metadata(self.root.join(".git/index")).unwrap().len() as usize;
+        assert!(cost.content_bytes > index, "{cost:?}");
+        assert!(!self.records().exists());
+        false
+    }
+
+    fn records(&self) -> PathBuf {
+        self.temp
+            .path()
+            .join("state/turn-checkpoints/verified-files")
+    }
+
     fn changed(
         &self,
         repository: &GitRepository,
@@ -99,6 +123,9 @@ fn settle() {
 fn an_unchanged_worktree_is_read_once_and_every_kind_of_edit_is_still_seen() {
     let fixture = Repository::new(400, 3000);
     let repository = fixture.discover();
+    if !fixture.keeps_record(&repository) {
+        return;
+    }
     let path = "a/b0/c0/d/file-1.txt";
     let file = fixture.root.join(path);
     settle();
@@ -182,13 +209,12 @@ fn files_changed_just_before_a_capture_are_read_again() {
 fn a_damaged_record_costs_a_read_and_changes_nothing() {
     let fixture = Repository::new(40, 1000);
     let repository = fixture.discover();
+    if !fixture.keeps_record(&repository) {
+        return;
+    }
     settle();
     let first = fixture.capture(&repository);
-    let records = fixture
-        .temp
-        .path()
-        .join("state/turn-checkpoints/verified-files");
-    let record = fs::read_dir(records)
+    let record = fs::read_dir(fixture.records())
         .unwrap()
         .next()
         .unwrap()
@@ -208,13 +234,12 @@ fn one_edited_file_extends_the_record_and_does_not_rewrite_it() {
     use std::os::unix::fs::MetadataExt;
     let fixture = Repository::new(400, 100);
     let repository = fixture.discover();
+    if !fixture.keeps_record(&repository) {
+        return;
+    }
     settle();
     let _first = fixture.capture(&repository);
-    let records = fixture
-        .temp
-        .path()
-        .join("state/turn-checkpoints/verified-files");
-    let record = fs::read_dir(records)
+    let record = fs::read_dir(fixture.records())
         .unwrap()
         .next()
         .unwrap()
@@ -240,6 +265,9 @@ fn one_edited_file_extends_the_record_and_does_not_rewrite_it() {
 #[test]
 fn a_worktree_beyond_one_captures_limits_is_finished_by_the_next() {
     let fixture = Repository::new(8, 100);
+    if !fixture.keeps_record(&fixture.discover()) {
+        return;
+    }
     for index in 0..75 {
         fs::File::create(fixture.root.join(format!("large-{index}")))
             .unwrap()

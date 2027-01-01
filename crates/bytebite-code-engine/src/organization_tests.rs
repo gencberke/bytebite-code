@@ -168,7 +168,15 @@ async fn all_organization_commands_are_idempotent_and_delete_receipt_survives_re
         },
     );
     engine.dispatch(select);
-    assert_eq!(engine.0.state.lock().unwrap().selected_session, None);
+    {
+        // Clearing the unread mark is saved. A selection that changes nothing
+        // saved writes nothing, not even a receipt no Session removes.
+        let state = engine.0.state.lock().unwrap();
+        assert_eq!(state.selected_session, None);
+        let receipt = |id| state.store.as_ref().unwrap().receipt(id).unwrap();
+        assert!(receipt("select").is_some());
+        assert!(receipt("select-none").is_none());
+    }
     repeated(
         &engine,
         Command::RemoveProject {

@@ -1,5 +1,11 @@
 use super::OUTPUT_LIMIT;
-use std::collections::VecDeque;
+use bytebite_code_provider::{
+    AGENT_TOKEN_PREFIX, agent_endpoint::AGENT_TOKEN_BODY_LEN, redact_agent_credential_bytes,
+};
+use std::{borrow::Cow, collections::VecDeque};
+
+/// The most of a credential that can stand on one side of a cut through it.
+const CREDENTIAL_PART: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
 
 /// Retains the latest UTF-8-aligned command bytes between Codex notifications.
 #[derive(Default)]
@@ -28,6 +34,7 @@ impl<const LIMIT: usize> CommandOutputTail<LIMIT> {
             from_tail += 1;
         }
         let from_delta = delta.ceil_char_boundary(cut.saturating_sub(previous));
+        self.blank_cut_credential(from_tail);
         drop(self.bytes.drain(..from_tail));
 
         let retained = &delta.as_bytes()[from_delta..];
@@ -42,6 +49,26 @@ impl<const LIMIT: usize> CommandOutputTail<LIMIT> {
         let trimmed = (from_tail + from_delta) as u32;
         self.dropped_bytes = self.dropped_bytes.saturating_add(trimmed);
         trimmed
+    }
+
+    /// Blank what a cut at `at` keeps of a credential. Without its prefix the
+    /// rest could no longer be recognized and removed.
+    fn blank_cut_credential(&mut self, at: usize) {
+        if at == 0 || at == self.bytes.len() {
+            return;
+        }
+        let end = (at + CREDENTIAL_PART).min(self.bytes.len());
+        let around: Vec<u8> = self
+            .bytes
+            .range(at.saturating_sub(CREDENTIAL_PART)..end)
+            .copied()
+            .collect();
+        if matches!(redact_agent_credential_bytes(&around), Cow::Owned(_)) {
+            self.bytes
+                .range_mut(at..end)
+                .take_while(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(*byte))
+                .for_each(|byte| *byte = b' ');
+        }
     }
 
     pub(super) fn dropped_bytes(&self) -> u32 {
@@ -101,5 +128,19 @@ mod tests {
         assert_eq!(tail.append("🙂"), 0);
         assert!(tail.bytes.capacity() <= OUTPUT_LIMIT);
         assert_eq!(tail.materialize(), (format!("{initial}🙂"), 0));
+    }
+
+    #[test]
+    fn a_cut_through_a_credential_keeps_nothing_of_it() {
+        let secret = format!("{AGENT_TOKEN_PREFIX}{}", "k".repeat(AGENT_TOKEN_BODY_LEN));
+        for cut in 1..secret.len() {
+            let mut tail = CommandOutputTail::<64>::default();
+            tail.append(&secret[..30]);
+            tail.append(&secret[30..]);
+            let more = format!(" {}", "x".repeat(64 - secret.len() + cut - 1));
+            assert_eq!(tail.append(&more), cut as u32);
+            let kept = " ".repeat(secret.len() - cut);
+            assert_eq!(tail.materialize(), (format!("{kept}{more}"), cut as u32));
+        }
     }
 }

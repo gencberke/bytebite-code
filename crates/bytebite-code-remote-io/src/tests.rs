@@ -704,6 +704,29 @@ async fn partition_detaches_without_losing_a_reserved_upload_or_renewing_its_lif
     assert!(!host.root.join("bytes").exists());
 }
 
+/// The monotonic clock may not count sleep, so only the wall clock shows that
+/// the window passed. Nothing may be resumed then, even before an upkeep pass.
+#[tokio::test]
+async fn a_detached_transfer_expires_across_a_sleep() {
+    let host = Host::new();
+    let id = host.begin(b"abc", None).await;
+    host.io.disconnect("a");
+    let slept = |time: Duration| {
+        let mut state = lock(&host.io.state);
+        let touched = &mut state.active.get_mut(&id).unwrap().touched;
+        touched.wall = SystemTime::now() - time;
+    };
+    slept(EXPIRE - Duration::from_secs(60));
+    host.run(status(&id, true)).await.unwrap();
+    host.io.disconnect("a");
+    // A sleeping computer may not count this wait either, so it stays short.
+    assert!(host.io.next_expiry().unwrap() <= CLOCK_CHECK);
+    slept(EXPIRE);
+    assert_eq!(host.io.next_expiry(), Some(Duration::ZERO));
+    assert_eq!(host.run(status(&id, true)).await.unwrap_err(), MISSING);
+    assert!(!host.io.has_live_work());
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn extended_acls_never_turn_a_mask_into_group_access() {
@@ -899,7 +922,8 @@ mod terminal_wait {
             _ => panic!(),
         };
         assert!(!finished());
-        assert!(host.io.next_expiry().unwrap() <= DETACH);
+        let left = || lock(&host.io.state).active[&id].left();
+        assert!(left() <= DETACH);
         host.run(input(&id, b"\x04")).await.unwrap();
         timeout(Duration::from_secs(5), async {
             while !finished() {
@@ -908,7 +932,7 @@ mod terminal_wait {
         })
         .await
         .expect("the exit released nothing");
-        assert!(host.io.next_expiry().unwrap() > DETACH);
+        assert!(left() > DETACH);
     }
 
     #[tokio::test]

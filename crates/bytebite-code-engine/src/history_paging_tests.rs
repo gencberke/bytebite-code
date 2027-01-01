@@ -7780,3 +7780,29 @@ fn saved_search_cold_and_warm_measurement() {
         assert_eq!(result.total_matches, 1000);
     }
 }
+
+#[test]
+fn a_long_history_is_not_scanned_to_remove_a_session_or_to_find_live_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = HistoryStore::open(dir.path()).unwrap();
+    let plan = |sql: &str, arguments: &[&str]| -> String {
+        let mut statement = store
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        statement
+            .query_map(rusqlite::params_from_iter(arguments), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    for sql in super::history_index::REMOVE_OWNED {
+        let plan = plan(sql, &["session"]);
+        assert!(!plan.contains("SCAN"), "{sql}: {plan}");
+    }
+    let live = plan(super::background_task_store::ALL_LIVE, &[]);
+    assert!(live.contains("background_tasks_live"), "{live}");
+}

@@ -68,12 +68,25 @@ impl LiveRevisions {
     pub(super) fn new(item: &Item) -> Self {
         Self {
             text: LiveFieldRevision::new(
-                (item.kind == ItemKind::AssistantMessage).then_some(item.text.len()),
+                matches!(item.kind, ItemKind::AssistantMessage | ItemKind::Plan)
+                    .then_some(item.text.len()),
             ),
             output: LiveFieldRevision::new(item.work.as_ref().map(|work| work.output.len())),
             files: uuid::Uuid::new_v4().to_string(),
         }
     }
+}
+
+/// Append `fragment`, then drop `trim_start_bytes` from the front. Trimming all
+/// that was there replaces the text in one step, which clients follow too.
+pub(super) fn append_text(text: &mut String, fragment: &str, trim_start_bytes: u32) -> bool {
+    let trim = trim_start_bytes as usize;
+    text.push_str(fragment);
+    if !text.is_char_boundary(trim) {
+        return false;
+    }
+    text.drain(..trim);
+    true
 }
 
 /// A field's token identifies the immutable prefix preceding any later appends.

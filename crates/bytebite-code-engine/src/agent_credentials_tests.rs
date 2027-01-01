@@ -681,6 +681,7 @@ fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
     use bytebite_code_contracts::{ItemKind, WorkItem, WorkStatus};
     use bytebite_code_provider::protocol::{Outcome, ProviderEvent};
     let (_dir, engine, session, turn_id) = super::history_paging_tests::live_engine_fixture();
+    let mut events = engine.subscribe().events;
     let credential = format!("bbc_{}", &"Ab9-_".repeat(9)[..43]);
     let text = format!("Connected with Bearer {credential}. Done.");
     // Split inside the prefix, twice inside the body, and right after it.
@@ -733,9 +734,41 @@ fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
     };
     let contents = live_contents();
     assert_eq!(contents.len(), 4, "{contents:?}");
-    for content in contents {
-        assert_eq!(content, expected);
+    // Running output keeps its length, which the adapter's trims count on.
+    let running = expected.replace(
+        "bbc_[redacted]",
+        &format!("{:<1$}", "bbc_[redacted]", credential.len()),
+    );
+    assert_eq!(running.len(), text.len());
+    assert_eq!(contents.iter().filter(|c| **c == expected).count(), 3);
+    assert!(contents.contains(&running), "{contents:?}");
+    // A client that grows the open reply ends with the whole clean body, not
+    // with the short preview an Item update would leave it.
+    let mut bodies = HashMap::<String, String>::new();
+    while let Ok(event) = events.try_recv() {
+        match event.update {
+            EngineUpdate::ItemChanged { item, .. } if item.work.is_none() => {
+                assert!(bodies.insert(item.id.clone(), String::new()).is_none());
+            }
+            EngineUpdate::ContentAppended {
+                item_id,
+                field: bytebite_code_contracts::ContentField::Text,
+                fragment,
+                trim_start_bytes,
+                value,
+                ..
+            } => {
+                let body = bodies.get_mut(&item_id).unwrap();
+                body.push_str(&fragment);
+                body.drain(..trim_start_bytes as usize);
+                assert_eq!(value.byte_length, body.len().to_string());
+                assert!(!body.contains(&credential));
+            }
+            _ => {}
+        }
     }
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies.values().all(|body| body == expected), "{bodies:?}");
     // Each Item completes with the raw text its adapter accumulated.
     for kind in [ItemKind::AssistantMessage, ItemKind::Reasoning] {
         engine.ingest(
@@ -800,4 +833,65 @@ fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
     let saved = serde_json::to_string(&engine.detail(&session).unwrap().session).unwrap();
     assert!(!saved.contains(&credential), "{saved}");
     assert!(saved.contains(expected), "{saved}");
+}
+
+/// An adapter trims its capped output by the bytes it sent. Removing a
+/// credential must not move what those trims cut, or a valid one lands inside
+/// a character and stops all live work.
+#[test]
+fn a_trim_after_a_removed_credential_cuts_what_the_adapter_cut() {
+    use bytebite_code_contracts::{ItemKind, WorkItem, WorkStatus};
+    use bytebite_code_provider::protocol::ProviderEvent;
+    let (_dir, engine, session, turn_id) = super::history_paging_tests::live_engine_fixture();
+    let credential = format!("bbc_{}", &"Ab9-_".repeat(9)[..43]);
+    let marker = format!("{:<1$}", "bbc_[redacted]", credential.len());
+    let live = || {
+        let state = engine.0.state.lock().unwrap();
+        assert!(!Engine::storage_failed(&state));
+        let outputs = &state.sessions[&session].live_outputs;
+        assert_eq!(outputs.len(), 1);
+        outputs.values().next().unwrap().materialize()
+    };
+    let delta = |text: &str, trim_start_bytes: u32| {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::OutputDelta {
+                reference: "command".into(),
+                text: text.into(),
+                trim_start_bytes,
+            },
+        );
+    };
+    delta(&credential[..20], 0);
+    delta(&format!("{}\u{1f642}", &credential[20..]), 0);
+    assert_eq!(live(), format!("{marker}\u{1f642}"));
+    delta("fifteen letters", 15);
+    assert_eq!(live(), format!("{}\u{1f642}fifteen letters", &marker[15..]));
+    // The delta that completes a credential can also cut into it.
+    delta(&credential[..20], 0);
+    let cut = (marker.len() - 15 + "\u{1f642}fifteen letters".len() + 30) as u32;
+    delta(&format!("{}\u{1f642}", &credential[20..]), cut);
+    assert_eq!(live(), format!("{}\u{1f642}", &marker[30..]));
+    // An update of the running command repeats the adapter's own raw text.
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "command".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: String::new(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Running,
+                output: format!("{credential}\u{1f642}"),
+                output_dropped_bytes: 0,
+                action: None,
+                changes: vec![],
+            }),
+        },
+    );
+    delta("end", credential.len() as u32);
+    assert_eq!(live(), "\u{1f642}end");
 }

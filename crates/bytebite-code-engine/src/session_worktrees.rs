@@ -537,6 +537,7 @@ impl Engine {
         if let Err(error) = spawned {
             let launch = state.worktree_launches.remove(&plan.session_id);
             drop(launch);
+            super::wake_launch_waiters(&self.0);
             self.worktree_not_created(
                 state,
                 &plan.session_id,
@@ -574,6 +575,7 @@ impl Engine {
         else {
             return;
         };
+        super::wake_launch_waiters(&self.0);
         // Quit only waits for Git to stop; what it left is startup recovery's
         // to clean up, so no removal runs while the app closes.
         if state.closing {

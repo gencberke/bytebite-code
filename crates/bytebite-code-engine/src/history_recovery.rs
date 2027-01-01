@@ -10,6 +10,7 @@ use bytebite_code_contracts::{
 };
 use rusqlite::{Transaction, params};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 fn ids(
     tx: &Transaction<'_>,
@@ -431,6 +432,9 @@ pub(super) fn startup_with_registry(
         }
     }
     let mut summary_updates = Vec::new();
+    // Each answer walks the file system, and a configured home may be relative
+    // to the folder, so Sessions of one provider in one folder share it.
+    let mut homes: HashMap<(&str, &str), Option<PathBuf>> = HashMap::new();
     for (index, original) in summaries.iter().enumerate() {
         let changed = interrupted.contains(&original.id);
         let mut summary = original.clone();
@@ -442,11 +446,14 @@ pub(super) fn startup_with_registry(
             history_index::index_update(&tx, &update)?;
             bump(&mut changes)?;
         }
-        let current_home = registry
-            .and_then(|registry| registry.adapter(&original.provider_instance))
-            .and_then(|provider| {
-                provider.configuration_directory(std::path::Path::new(&original.workspace))
-            });
+        let current_home = homes
+            .entry((&original.provider_instance, &original.workspace))
+            .or_insert_with(|| {
+                registry?
+                    .adapter(&original.provider_instance)?
+                    .configuration_directory(std::path::Path::new(&original.workspace))
+            })
+            .clone();
         let bound_legacy = original.provider_config_home.is_none() && current_home.is_some();
         if bound_legacy {
             summary.provider_config_home = current_home.clone();

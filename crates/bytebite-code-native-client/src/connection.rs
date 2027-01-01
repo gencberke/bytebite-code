@@ -441,9 +441,13 @@ impl Model {
             SessionPreviewChanged {
                 session_id,
                 preview,
+                last_activity_at_ms,
             } => {
                 if let Some(row) = s.sessions.iter_mut().find(|row| row.id == session_id) {
                     row.latest_turn_preview = preview;
+                    if let Some(at) = last_activity_at_ms {
+                        row.last_activity_at_ms = at;
+                    }
                 }
             }
             SessionRemoved { session_id } | SessionArchived { session_id } => {
@@ -535,7 +539,10 @@ impl Model {
             }
             DraftChanged { draft } => s.draft = draft,
             StorageChanged { storage } => s.storage = Some(storage),
-            RuntimeRecoveryChanged { error } => s.runtime_recovery_error = error,
+            RuntimeRecoveryChanged { error } => {
+                s.runtime_recovery_error = error;
+                s.runtime_cleaning = false;
+            }
             ResourceUsageChanged { sample } => self.resources = Some(sample),
             _ => {}
         }

@@ -2114,11 +2114,18 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert!(!handle.is_finished());
-        {
-            let mut state = engine.0.lock_state().unwrap();
-            state.runtime_turn_mut("session").unwrap().started = true;
-        }
-        crate::wake_launch_waiters(&engine.0);
+        // The first event of this Turn publishes nothing.
+        engine.ingest_turn_event(
+            "session",
+            "turn",
+            None,
+            bytebite_code_provider::protocol::ProviderEvent::NativeBoundary {
+                reference: "boundary".into(),
+            },
+            false,
+            None,
+            &mut None,
+        );
         let result = tokio::time::timeout(Duration::from_millis(10), handle)
             .await
             .expect("timeout_launches woke on the turn start instead of polling")

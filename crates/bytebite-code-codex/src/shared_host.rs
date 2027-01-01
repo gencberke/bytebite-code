@@ -458,13 +458,15 @@ async fn serve(
     tokio::pin!(exit);
     let mut exited = false;
     let result = loop {
-        if router.can_stop_for_release() {
+        // One instant decides both, so no deadline can pass between them unseen.
+        let now = Instant::now();
+        if router.can_stop_for_release(now) {
             // All remaining routes are already closing. The owned
             // process can confirm cleanup without disrupting another
             // Session if native thread shutdown has stalled.
             break Ok(());
         }
-        let deadline = router.next_deadline();
+        let deadline = router.next_deadline(now);
         let result = tokio::select! {
             biased;
             _ = async { let _ = closing.wait_for(|closing| *closing).await; } => break Ok(()),
@@ -1197,8 +1199,7 @@ impl Router {
     /// When something falls due with no command or frame: a request's expiry,
     /// or the release deadline that may end the host. A deadline that passed
     /// while another route was live waits for that route to change.
-    fn next_deadline(&self) -> Option<Instant> {
-        let now = Instant::now();
+    fn next_deadline(&self, now: Instant) -> Option<Instant> {
         let requests = self
             .client
             .values()
@@ -1213,13 +1214,13 @@ impl Router {
         requests.chain(releases).min()
     }
 
-    fn can_stop_for_release(&self) -> bool {
+    fn can_stop_for_release(&self, now: Instant) -> bool {
         !self.routes.is_empty()
             && self.routes.values().all(|route| {
                 route
                     .release
                     .as_ref()
-                    .is_some_and(|release| release.deadline <= Instant::now())
+                    .is_some_and(|release| release.deadline <= now)
             })
     }
 }

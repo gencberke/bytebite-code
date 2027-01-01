@@ -267,17 +267,17 @@ impl History {
                     .entries
                     .len()
                     .saturating_sub(previous.map_or(0, |p| p.entries.len()));
-                let bytes = encoded(&page).saturating_sub(previous.map_or(0, encoded))
-                    + if previous.is_none() {
-                        encoded(&read.item) + 2
-                    } else {
-                        0
-                    };
-                if !self.admit(rows, bytes) {
+                let size = encoded(&page);
+                // A first page also adds its key and separators.
+                let replaced = previous.map_or_else(|| encoded(&read.item) + 2, |_| 0);
+                let old = previous.map_or(0, encoded);
+                if !self.admit(rows, (size + replaced).saturating_sub(old)) {
                     return Err(FULL.into());
                 }
+                // A smaller page gives back what the larger one held. Counting
+                // the whole history again would grow with everything loaded.
+                self.bytes = self.bytes.saturating_sub(old.saturating_sub(size));
                 self.files.insert(read.item.clone(), page);
-                self.recount();
             }
             _ => return Err(STALE.into()),
         }
@@ -329,5 +329,97 @@ fn valid_page(
                     .is_some_and(|(a, b)| a.position < b.position)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Older;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn paging_through_changes_keeps_the_size_exact_without_counting_it_all_again() {
+        let value = |id: &str, text: &str| {
+            json!({"preview":text,"complete":true,"byteLength":text.len().to_string(),
+                "textRef":{"id":id,"revision":"1"}})
+        };
+        let page = |parent: Option<&str>, sequence: u32, entries: serde_json::Value| {
+            json!({"epoch":"engine","sequence":sequence,"sessionId":"s","parentId":parent,
+                "collectionRevision":null,"entries":entries,"beforeCursor":"previous",
+                "afterCursor":"next","hasOlder":false,"hasNewer":false})
+        };
+        let turn = json!({
+            "id":"turn","sessionId":"s","position":1,"origin":"user","status":"working",
+            "startedAtMs":1,"modelProvider":value("provider", "test"),
+            "modelId":value("model", "test"),"runtimeMode":value("mode", "test"),
+            "itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":true,"hasUnfinishedMessageContent":true
+        });
+        let control = json!({
+            "epoch":"engine","sequence":15,"sessionId":"s","summary":{
+                "id":"s","title":"Current","workspace":"/test","provider":"test",
+                "providerInstance":"test","createdAtMs":0,"lastActivityAtMs":0,
+                "latestTurnStatus":"working","pendingRequests":0,
+                "latestModelSelection":{"provider":"test","model":"test"}
+            },
+            "latestTurn":turn,"runtimePresent":true,"pendingRequests":[]
+        });
+        let call = json!({
+            "id":"call","sessionId":"s","turnId":"turn","position":0,"kind":"tool",
+            "completed":true,"createdAtMs":1,"text":value("input", "edit"),"work":{
+                "title":value("title", "Edit"),"status":"succeeded",
+                "output":value("output", ""),"outputDroppedBytes":0,"changeCount":2
+            }
+        });
+        let item: HistoryItem = serde_json::from_value(call.clone()).unwrap();
+        let read = |value| serde_json::from_value(value).unwrap();
+        let mut h = History::from_page(
+            serde_json::from_value(control).unwrap(),
+            Older {
+                cursor: None,
+                turns: serde_json::from_value(page(None, 10, json!([turn]))).unwrap(),
+                children: vec![(
+                    serde_json::from_value(page(Some("turn"), 12, json!([call]))).unwrap(),
+                    serde_json::from_value(page(Some("turn"), 14, json!([]))).unwrap(),
+                )],
+            },
+        );
+        h.recount();
+        let files = |position: u32, diff: &str| {
+            let mut files: HistoryPage<HistoryFileChange> = read(page(
+                Some("call"),
+                20,
+                json!([{"id":format!("file-{position}"),"position":position,
+                    "path":value("path", "src/main.rs"),"change":value("change", "add"),
+                    "diff":value("diff", diff)}]),
+            ));
+            files.has_older = position != 0;
+            files.has_newer = position == 0;
+            files
+        };
+        let long = "+line\n".repeat(80);
+        for (window, page) in [
+            (HistoryWindow::First, files(0, &long)),
+            (
+                HistoryWindow::After {
+                    cursor: "next".into(),
+                },
+                files(1, "+x"),
+            ),
+            (
+                HistoryWindow::Before {
+                    cursor: "previous".into(),
+                },
+                files(0, &long),
+            ),
+        ] {
+            let request = h.tool_request(&item, Target::Files(window)).unwrap();
+            h.install_tool(&request, Loaded::Files(page)).unwrap();
+            let kept = h.bytes;
+            h.recount();
+            // The first key of a map has no separator before it.
+            assert!(kept.abs_diff(h.bytes) <= 1, "{kept} {}", h.bytes);
+        }
     }
 }

@@ -313,6 +313,9 @@ impl Engine {
             Some(id) => self.change_session(state, id.clone(), SessionChange::Unread(false))?,
             None => Decision::default(),
         };
+        // The selection itself lives in memory. Only clearing the unread mark
+        // is saved, with a receipt.
+        decision.unsaved = decision.changes.is_empty();
         decision.after.selection = Some(session_id);
         Ok(decision)
     }

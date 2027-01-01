@@ -60,6 +60,7 @@ export async function remoteSnapshot(
     usageLimits: [],
     commandCatalogs: [],
     runtimeRecoveryError: null,
+    runtimeCleaning: false,
     storage: null,
     draft: null
   }

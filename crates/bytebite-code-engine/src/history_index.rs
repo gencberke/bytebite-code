@@ -7,6 +7,7 @@ use bytebite_code_contracts::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const PREVIEW_BYTES: usize = 512;
@@ -247,8 +248,20 @@ impl TurnHeader {
 fn json<T: Serialize>(value: &T) -> Result<String, String> {
     serde_json::to_string(value).map_err(|e| e.to_string())
 }
+/// One change saves several short texts at once. Their identities start with the
+/// time, so their rows go into the same few index pages. Random identities
+/// would rewrite a page of every index for each text.
 fn identity() -> String {
-    Uuid::new_v4().to_string()
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let random = Uuid::new_v4().into_bytes();
+    let mut tail = [0; 10];
+    tail[..6].copy_from_slice(&random[..6]);
+    tail[6..].copy_from_slice(&random[12..]);
+    uuid::Builder::from_unix_timestamp_millis(since_epoch.as_millis() as u64, &tail)
+        .into_uuid()
+        .to_string()
 }
 fn count(value: usize) -> Result<u32, String> {
     value
@@ -612,6 +625,18 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// The parts of a removed Session's Items and Requests, inner ones first.
+/// An index of their own would be written again for every file and question.
+pub(super) const REMOVE_OWNED: [&str; 3] = [
+    "DELETE FROM paging_selections WHERE session_id=?1 AND question_id IN
+       (SELECT id FROM paging_questions WHERE request_id IN
+         (SELECT id FROM paging_requests WHERE session_id=?1))",
+    "DELETE FROM paging_questions WHERE session_id=?1 AND request_id IN
+       (SELECT id FROM paging_requests WHERE session_id=?1)",
+    "DELETE FROM paging_files WHERE session_id=?1 AND item_id IN
+       (SELECT id FROM paging_items WHERE session_id=?1)",
+];
+
 pub(super) fn index_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     match update {
         EntityUpdate::SessionChanged { session } => {
@@ -622,10 +647,12 @@ pub(super) fn index_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Resul
             .map_err(|e| e.to_string())?;
         }
         EntityUpdate::SessionRemoved { session_id } => {
+            // These rows name their owner first in every index, so reach them
+            // through the owners while those still exist.
+            for sql in REMOVE_OWNED {
+                tx.execute(sql, [session_id]).map_err(|e| e.to_string())?;
+            }
             for table in [
-                "paging_selections",
-                "paging_questions",
-                "paging_files",
                 "paging_requests",
                 "paging_items",
                 "paging_turns",
@@ -704,60 +731,88 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .transpose()?,
     };
     let status = json(&turn.status)?;
+    let header = json(&header)?;
+    // Naming an unchanged status would write its index page again.
+    let same_status = tx
+        .execute_prepared(
+            "UPDATE paging_turns SET header=?4 WHERE id=?1 AND session_id=?2 AND position=?3 AND status=?5",
+            params![owner, session, turn.position, header, status],
+        )
+        .map_err(|e| e.to_string())?;
+    if same_status != 0 {
+        return Ok(());
+    }
     let written = tx.execute_prepared(
         "INSERT INTO paging_turns(id,session_id,position,status,header) VALUES (?1,?2,?3,?4,?5) \
          ON CONFLICT(id) DO UPDATE SET status=excluded.status,header=excluded.header \
          WHERE paging_turns.session_id=excluded.session_id AND paging_turns.position=excluded.position",
-        params![owner, session, turn.position, status, json(&header)?],
+        params![owner, session, turn.position, status, header],
     ).map_err(|e| e.to_string())?;
     if written == 0 {
         return Err("Saved Turn identity or position changed".into());
     }
     let changed = tx
         .execute_prepared(
-            "UPDATE paging_positions SET next_turn=MAX(next_turn,?2) WHERE session_id=?1",
+            "UPDATE paging_positions SET next_turn=?2 WHERE session_id=?1 AND next_turn<?2",
             params![session, i64::from(turn.position) + 1],
         )
         .map_err(|e| e.to_string())?;
-    if changed == 0 {
+    let known = changed != 0
+        || tx
+            .query_row_prepared(
+                "SELECT EXISTS(SELECT 1 FROM paging_positions WHERE session_id=?1)",
+                [session],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+    if !known {
         return Err("Turn belongs to a missing Session".into());
     }
     Ok(())
 }
 
-/// A saved Item's kind, completion, Turn, position, Session, changes revision and child.
-type SavedItemRow = (
-    String,
-    bool,
-    String,
-    u32,
-    String,
-    Option<String>,
-    Option<String>,
-);
+/// What an Item's saved row holds beside its header.
+struct SavedItemRow {
+    kind: String,
+    completed: bool,
+    turn: String,
+    position: u32,
+    session: String,
+    changes_revision: Option<String>,
+    child: Option<String>,
+    reference: Option<String>,
+}
 
 fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let session = &item.session_id;
     let owner = &item.id;
     let existing: Option<SavedItemRow> = tx
         .query_row_prepared(
-            "SELECT kind,completed,turn_id,position,session_id,changes_revision,child_item_id FROM paging_items WHERE id=?1",
+            "SELECT kind,completed,turn_id,position,session_id,changes_revision,child_item_id,provider_reference FROM paging_items WHERE id=?1",
             [owner],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            |r| {
+                Ok(SavedItemRow {
+                    kind: r.get(0)?,
+                    completed: r.get(1)?,
+                    turn: r.get(2)?,
+                    position: r.get(3)?,
+                    session: r.get(4)?,
+                    changes_revision: r.get(5)?,
+                    child: r.get(6)?,
+                    reference: r.get(7)?,
+                })
+            },
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if existing
-        .as_ref()
-        .is_some_and(|(_, _, turn, position, previous_session, _, _)| {
-            turn != &item.turn_id || *position != item.position || previous_session != session
-        })
-    {
+    if existing.as_ref().is_some_and(|saved| {
+        saved.turn != item.turn_id || saved.position != item.position || &saved.session != session
+    }) {
         return Err("Saved Item identity or position changed".into());
     }
     let previous_revision = existing
         .as_ref()
-        .and_then(|(_, _, _, _, _, revision, _)| revision.clone());
+        .and_then(|saved| saved.changes_revision.clone());
     let (work, changes_revision) = if let Some(work) = &item.work {
         let change_count = count(work.changes.len())?;
         let previous_count: i64 = if existing.is_some() {
@@ -858,11 +913,30 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         delegated_task_ids: item.delegated_task_ids.as_deref().map(<[String]>::to_vec),
     };
     let kind = json(&item.kind)?;
-    tx.execute_prepared(
-        "INSERT INTO paging_items (id,session_id,turn_id,position,kind,completed,provider_reference,header,changes_revision,child_item_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
-         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision,child_item_id=excluded.child_item_id",
-        params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,json(&header)?,changes_revision,item.child_item_id],
-    ).map_err(|e| e.to_string())?;
+    let header = json(&header)?;
+    // SQLite writes an index page again for every column a statement names,
+    // even when the value stays the same. Name only what changed.
+    let unmoved = existing.as_ref().filter(|saved| {
+        saved.kind == kind
+            && saved.reference == item.provider_reference
+            && saved.child == item.child_item_id
+    });
+    match unmoved {
+        Some(saved) if saved.completed == item.completed => tx.execute_prepared(
+            "UPDATE paging_items SET header=?2,changes_revision=?3 WHERE id=?1",
+            params![owner, header, changes_revision],
+        ),
+        Some(_) => tx.execute_prepared(
+            "UPDATE paging_items SET completed=?2,header=?3,changes_revision=?4 WHERE id=?1",
+            params![owner, item.completed, header, changes_revision],
+        ),
+        None => tx.execute_prepared(
+            "INSERT INTO paging_items (id,session_id,turn_id,position,kind,completed,provider_reference,header,changes_revision,child_item_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
+             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision,child_item_id=excluded.child_item_id",
+            params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,header,changes_revision,item.child_item_id],
+        ),
+    }
+    .map_err(|e| e.to_string())?;
     // A Turn's counts describe its own collections, which hold no child's work (GEN-68).
     let own = i64::from(item.child_item_id.is_none());
     // A child's work moves none of its Turn's counts and is neither its prompt
@@ -871,15 +945,15 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let unlinked = apart(&kind, item.child_item_id.is_some())
         && existing
             .as_ref()
-            .is_none_or(|(kind, _, _, _, _, _, child)| apart(kind, child.is_some()));
+            .is_none_or(|saved| apart(&saved.kind, saved.child.is_some()));
     // The saved row is uncounted by what it was, not by what replaces it.
     let (old_items, old_notices, old_unfinished) = existing
-        .map(|(kind, completed, _, _, _, _, child)| {
-            let was_own = i64::from(child.is_none());
+        .map(|saved| {
+            let was_own = i64::from(saved.child.is_none());
             (
                 was_own,
-                was_own * i64::from(kind == "\"notice\""),
-                was_own * i64::from(!completed),
+                was_own * i64::from(saved.kind == "\"notice\""),
+                was_own * i64::from(!saved.completed),
             )
         })
         .unwrap_or((0, 0, 0));
@@ -903,7 +977,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         return Err("Item belongs to a missing Turn".into());
     }
     tx.execute_prepared(
-        "UPDATE paging_positions SET next_item=MAX(next_item,?2) WHERE session_id=?1",
+        "UPDATE paging_positions SET next_item=?2 WHERE session_id=?1 AND next_item<?2",
         params![session, i64::from(item.position) + 1],
     )
     .map_err(|e| e.to_string())?;

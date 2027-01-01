@@ -426,8 +426,8 @@ export function analyze(record) {
       else metrics[name + '.' + key] = footprint(nearest, accept)
     }
   }
+  if (!history) sceneMetrics(metrics, 'idle', idle, start, metrics['app.idle.cpuPercent'])
   if (!history && !panes) {
-    sceneMetrics(metrics, 'idle', idle, start, metrics['app.idle.cpuPercent'])
     // Any active phase on a moving screen reports its drawn motion too.
     const onScene = new Set(active.filter(({ screen }) => screen === 'newSession').map(({ name }) => name))
     for (const phase of onScene) {
@@ -500,8 +500,9 @@ export function summarize(pairs) {
     compare(rows, oneSided, pair.number, tauri.metrics, gpui.metrics)
     compare(diagnosticRows, oneSided, pair.number, tauri.diagnostics ?? {}, gpui.diagnostics ?? {})
   }
-  // These routes rest on a conversation, where no scene moves.
-  const stillIdle = pairs.some(({ gpui }) => ['history', 'panes'].includes(gpui?.route?.name))
+  // This route rests on a conversation, where no scene moves. The panes route
+  // still shows New session when it rests.
+  const stillIdle = pairs.some(({ gpui }) => gpui?.route?.name === 'history')
   return {
     matched,
     counts: { attempted: pairs.length, matched: matched.length },

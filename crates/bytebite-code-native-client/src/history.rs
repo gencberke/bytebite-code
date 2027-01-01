@@ -19,7 +19,9 @@ use bytebite_code_contracts::{
     HistoryItem, HistoryItemCollection, HistoryPage, HistoryRequest, HistoryTextRef, HistoryWindow,
     SessionControl, TurnOverview,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+pub use bytebite_code_engine::find_count;
 
 const ENTRY_LIMIT: usize = 1_000;
 const BYTE_LIMIT: usize = 16 * 1024 * 1024;
@@ -58,6 +60,9 @@ pub struct History {
     // sequence per ID so a live stream cannot starve unrelated older reads.
     unseen: u32,
     unseen_ids: HashMap<String, u32>,
+    /// Items that were looked for and are not loaded. A subagent streams many
+    /// fragments into one, and each would search every row again.
+    absent: HashSet<String>,
     growing: Option<Growing>,
     bytes: usize,
 }
@@ -229,7 +234,7 @@ impl History {
             )
             .map_err(|e| e.message)?;
         if around.epoch != epoch || around.session_id != session_id {
-            return Err("The Session changed while locating this task.".into());
+            return Err("The Session changed while locating this activity.".into());
         }
         // Around starts at most one Turn before the anchor. The byte cap
         // can leave only that predecessor, so one After read suffices.
@@ -250,9 +255,53 @@ impl History {
         };
         let history = Self::open(workspace, session_id, window, Some(item_id))?;
         if !history.contains_item(session_id, epoch, turn_id, item_id) {
-            return Err("The original task activity is unavailable.".into());
+            return Err("The original activity is unavailable.".into());
         }
         Ok(history)
+    }
+
+    /// Opens the page around a message that search found. The page shows the
+    /// end of each Turn, so a message from earlier in a long Turn opens with
+    /// the Items around it instead.
+    pub fn jump_message(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        epoch: &str,
+        turn_id: &str,
+        item_id: &str,
+    ) -> Result<Self, String> {
+        let page = Self::open(
+            workspace,
+            session_id,
+            HistoryWindow::Around {
+                anchor_id: turn_id.into(),
+            },
+            None,
+        )?;
+        if page.control.epoch != epoch {
+            return Err("The Session changed while locating this message.".into());
+        }
+        if page.message(turn_id, item_id).is_some_and(Self::opened) {
+            return Ok(page);
+        }
+        Self::jump_item(workspace, session_id, epoch, turn_id, item_id)
+    }
+
+    /// A loaded Item of this Turn, or the message its header carries.
+    pub fn message(&self, turn_id: &str, item_id: &str) -> Option<&HistoryItem> {
+        let turn = self.turns.iter().find(|turn| turn.id == turn_id)?;
+        self.items
+            .get(turn_id)
+            .into_iter()
+            .flatten()
+            .chain(&turn.user_message)
+            .chain(&turn.final_assistant_message)
+            .find(|item| item.id == item_id)
+    }
+
+    /// Whether another read could not show more of this message.
+    pub fn opened(item: &HistoryItem) -> bool {
+        item.text.complete || Self::needs_message_pages(&item.text)
     }
 
     /// Recheck the target after replay, before replacing the resident view.
@@ -367,6 +416,7 @@ impl History {
             through: 0,
             unseen: 0,
             unseen_ids: HashMap::new(),
+            absent: HashSet::new(),
             growing: None,
             bytes: 0,
         };
@@ -377,6 +427,9 @@ impl History {
     /// A loaded Item. New text belongs to the last Turn, so that one is
     /// searched first.
     pub fn item(&self, id: &str) -> Option<&HistoryItem> {
+        if self.absent.contains(id) {
+            return None;
+        }
         let (turn, index) = place(&self.turns, &self.items, id)?;
         Some(&self.items[turn][index])
     }
@@ -562,6 +615,7 @@ impl History {
         }
         self.origin -= count as i64;
         self.turns.splice(0..0, page.turns.entries);
+        self.absent.clear();
         count
     }
 
@@ -668,6 +722,7 @@ impl History {
             .entry(turn.to_owned())
             .or_default()
             .splice(0..0, page.entries);
+        self.absent.clear();
         Ok(count)
     }
 

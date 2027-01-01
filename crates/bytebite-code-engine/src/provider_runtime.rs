@@ -3,6 +3,7 @@
 use super::background_tasks::RuntimeTasks;
 use super::provider_event_batch;
 use super::provider_ingest::UsageReport;
+use super::session_wake::Moment;
 use super::{
     AdmissionResult, Engine, Inner, PreparedVersion, Runtime, RuntimeTurn, State, close_requests,
     revoke,
@@ -22,10 +23,7 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::{
-    sync::{Notify, mpsc, oneshot, watch},
-    time::{Instant, sleep_until},
-};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 pub(super) const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// Why an admitted Turn that had not started yet fails after a profile change.
@@ -95,7 +93,7 @@ pub(super) struct Attachment {
     // Only work observed after the previous driven Turn can lead the next one.
     pub(super) continuation_since: Option<std::time::Instant>,
     // Sequence breaks ties when several Turns settle at the same clock instant.
-    pub(super) quiet_since: Option<(Instant, u32)>,
+    pub(super) quiet_since: Option<(Moment, u32)>,
     wake: Arc<Notify>,
     next: Option<AdmittedTurn>,
     pub(super) finished: watch::Receiver<bool>,
@@ -122,7 +120,7 @@ impl State {
         })
     }
 
-    fn quiet_since(&self, session_id: &str) -> Option<(Instant, u32)> {
+    fn quiet_since(&self, session_id: &str) -> Option<(Moment, u32)> {
         let runtime = self.runtime(session_id)?;
         let attachment = runtime.attachment.as_ref()?;
         if runtime.turn.is_some()
@@ -973,6 +971,7 @@ impl Engine {
             return;
         }
         runtime.turn = None;
+        super::wake_launch_waiters(&self.0);
         let Some(attachment) = &mut runtime.attachment else {
             return;
         };
@@ -985,7 +984,7 @@ impl Engine {
         }
         let reusable = runtime.shutdown.is_some();
         if reusable {
-            attachment.quiet_since = Some((Instant::now(), sequence));
+            attachment.quiet_since = Some((Moment::now(), sequence));
         }
         Self::prune_turn_changes(state);
         if !reusable {
@@ -1029,13 +1028,13 @@ impl Engine {
         &self,
         id: &str,
         generation: RuntimeGeneration,
-        quiet: Option<(Instant, u32)>,
+        quiet: Option<(Moment, u32)>,
     ) {
         if let Ok(mut state) = self.0.lock_state()
             && state
                 .runtime(id)
                 .is_some_and(|runtime| runtime.generation == generation)
-            && quiet.is_some_and(|(since, _)| since + QUIET_LIMIT <= Instant::now())
+            && quiet.is_some_and(|(since, _)| since.age() >= QUIET_LIMIT)
             && state.quiet_since(id) == quiet
         {
             self.close_attachment(&mut state, id);
@@ -1104,7 +1103,7 @@ impl Engine {
             if !pinned {
                 attachment.queue_waits_for_tasks = false;
                 if idle {
-                    attachment.quiet_since = Some((Instant::now(), sequence));
+                    attachment.quiet_since = Some((Moment::now(), sequence));
                     attachment.wake.notify_one();
                 }
             }
@@ -1312,9 +1311,9 @@ impl Engine {
     }
 }
 
-async fn quiet_deadline(quiet: Option<(Instant, u32)>) {
+async fn quiet_deadline(quiet: Option<(Moment, u32)>) {
     match quiet {
-        Some((since, _)) => sleep_until(since + QUIET_LIMIT).await,
+        Some((since, _)) => since.until_aged(QUIET_LIMIT).await,
         None => pending().await,
     }
 }

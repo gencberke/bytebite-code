@@ -4,6 +4,7 @@ use super::{
     background_tasks::{ended, update_stored_output, updated},
     history_store::HistoryStore,
     prepared_statements::PreparedStatements,
+    provider_ingest::without_credentials,
 };
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskEnd, BackgroundTaskOutput, BackgroundTaskRecord,
@@ -46,6 +47,12 @@ CREATE TABLE IF NOT EXISTS background_task_output_parts (
     PRIMARY KEY(session_id, task_id, base_revision, position),
     FOREIGN KEY(session_id, task_id) REFERENCES background_tasks(session_id, id) ON DELETE CASCADE
 );";
+
+/// Launch and Quit look for live tasks across all Sessions, and a long history
+/// has hardly any. An older build keeps this index up to date by itself.
+pub(super) const LIVE_INDEX: &str = "
+CREATE INDEX IF NOT EXISTS background_tasks_live ON background_tasks(session_id)
+  WHERE ended_at IS NULL;";
 
 /// The record is written again, and its parts dropped, past either limit.
 const MAX_ADDED_BYTES: usize = 64 * 1024;
@@ -132,8 +139,7 @@ fn with_added_output(
         added.push_str(row.get_ref(2)?.as_str()?);
     }
     if let Some(revision) = revision {
-        // Parts are saved already redacted; only trim and adopt the stored
-        // part revision without allocating a throwaway one.
+        // Adopt the stored part revision without allocating a throwaway one.
         update_stored_output(&mut record, added, &revision);
     }
     Ok(record)
@@ -174,13 +180,16 @@ pub(super) fn write_task(
 
 fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<BackgroundTaskRecord> {
     let task: BackgroundTask = decode_json(row, 2)?;
-    let output: BackgroundTaskOutput = decode_json(row, 3)?;
+    let mut output: BackgroundTaskOutput = decode_json(row, 3)?;
     if output.dropped_bytes.parse::<u64>().is_err()
         || output.revision != task.output_revision
         || output.tail.len() > bytebite_code_provider::background_task::OUTPUT_TAIL_BYTES
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    // An earlier build could save a credential here. Reading and recovery both
+    // pass through this, so none is shown or written back.
+    output.tail = without_credentials(output.tail);
     Ok(BackgroundTaskRecord {
         generation: row.get(0)?,
         provider_id: row.get(1)?,
@@ -198,6 +207,8 @@ fn decode_json<T: serde::de::DeserializeOwned>(
     })
 }
 
+pub(super) const ALL_LIVE: &str = "SELECT generation,provider_id,header,output,session_id FROM background_tasks WHERE ended_at IS NULL";
+
 pub(super) fn live_records(
     db: &Connection,
     session: Option<&str>,
@@ -207,10 +218,7 @@ pub(super) fn live_records(
             "SELECT generation,provider_id,header,output,session_id FROM background_tasks WHERE session_id=?1 AND ended_at IS NULL",
             [Some(session)],
         ),
-        None => (
-            "SELECT generation,provider_id,header,output,session_id FROM background_tasks WHERE ended_at IS NULL",
-            [None],
-        ),
+        None => (ALL_LIVE, [None]),
     };
     let mut statement = db.prepare(sql).map_err(|e| e.to_string())?;
     statement

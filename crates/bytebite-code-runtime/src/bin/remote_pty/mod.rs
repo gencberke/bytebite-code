@@ -18,17 +18,14 @@ fn wait_for_host_or_child(child: &mut std::process::Child, input: libc::c_int) -
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    {
-        wait_with_kqueue(child.id(), input)
-    }
+    let notified = wait_with_kqueue(child.id(), input);
     #[cfg(target_os = "linux")]
-    {
-        wait_with_pidfd(child, input)
-    }
+    let notified = wait_with_pidfd(child.id(), input);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        wait_polling(child, input)
-    }
+    let notified = Err(io::ErrorKind::Unsupported.into());
+    // The shell already has its terminal. With no descriptor left, or on a
+    // kernel or in a sandbox without process descriptors, look at it on a timer.
+    notified.or_else(|_: io::Error| wait_polling(child, input))
 }
 
 /// Event-driven wait on both descriptors: the kqueue reports host input/EOF
@@ -110,22 +107,14 @@ fn wait_with_kqueue(pid: u32, input: libc::c_int) -> io::Result<()> {
     }
 }
 
-/// Event-driven wait on the host descriptor and a pidfd for the shell. Older
-/// kernels or sandboxes without pidfds fall back to bounded polling.
+/// Event-driven wait on the host descriptor and a pidfd for the shell.
 #[cfg(target_os = "linux")]
-fn wait_with_pidfd(child: &mut std::process::Child, input: libc::c_int) -> io::Result<()> {
+fn wait_with_pidfd(pid: u32, input: libc::c_int) -> io::Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     // SAFETY: pidfd_open returns a fresh descriptor or -1.
-    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     if raw < 0 {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(());
-        }
-        if matches!(error.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EPERM)) {
-            return wait_polling(child, input);
-        }
-        return Err(error);
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: `raw` is a fresh pidfd owned by this value.
     let pidfd = unsafe { OwnedFd::from_raw_fd(raw as libc::c_int) };
@@ -156,8 +145,7 @@ fn wait_with_pidfd(child: &mut std::process::Child, input: libc::c_int) -> io::R
     }
 }
 
-/// Bounded polling for platforms without process event descriptors.
-#[cfg(not(target_os = "macos"))]
+/// Bounded polling where the system cannot report the shell's exit.
 fn wait_polling(child: &mut std::process::Child, input: libc::c_int) -> io::Result<()> {
     loop {
         if child.try_wait()?.is_some() {
@@ -337,6 +325,37 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// Runs in a process of its own: the limit would also reach other tests.
+    #[test]
+    fn a_shell_outlives_a_missing_exit_notification() {
+        const LIMITED: &str = "BYTEBITE_CODE_TEST_NO_DESCRIPTORS";
+        if std::env::var_os(LIMITED).is_none() {
+            let name = std::thread::current().name().unwrap().to_owned();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env(LIMITED, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        }
+        let (input, _peer) = UnixStream::pair().unwrap();
+        let mut child = child("sleep 1");
+        // The lowest free descriptor becomes the first one out of reach.
+        let free = File::open("/dev/null").unwrap().as_raw_fd();
+        let limit = libc::rlimit {
+            rlim_cur: free as libc::rlim_t,
+            rlim_max: free as libc::rlim_t,
+        };
+        // SAFETY: an initialized limit for this process alone.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        assert!(File::open("/dev/null").is_err());
+        let started = Instant::now();
+        wait_for_host_or_child(&mut child, input.as_raw_fd()).unwrap();
+        assert!(started.elapsed() > Duration::from_millis(500));
+        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[test]

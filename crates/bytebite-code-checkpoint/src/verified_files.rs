@@ -193,7 +193,7 @@ pub(crate) fn sweep(store: &Path) {
 /// time it happens. Network and FAT file systems may not, so there every
 /// capture reads every file.
 #[cfg(target_os = "macos")]
-fn keeps_change_time(folder: &impl AsFd) -> bool {
+pub(crate) fn keeps_change_time(folder: &impl AsFd) -> bool {
     rustix::fs::fstatfs(folder).is_ok_and(|system| {
         let name: Vec<u8> = system
             .f_fstypename
@@ -206,7 +206,7 @@ fn keeps_change_time(folder: &impl AsFd) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn keeps_change_time(folder: &impl AsFd) -> bool {
+pub(crate) fn keeps_change_time(folder: &impl AsFd) -> bool {
     const EXT: u64 = 0xef53;
     const XFS: u64 = 0x5846_5342;
     const BTRFS: u64 = 0x9123_683e;
@@ -224,7 +224,7 @@ fn keeps_change_time(folder: &impl AsFd) -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn keeps_change_time(_folder: &impl AsFd) -> bool {
+pub(crate) fn keeps_change_time(_folder: &impl AsFd) -> bool {
     false
 }
 

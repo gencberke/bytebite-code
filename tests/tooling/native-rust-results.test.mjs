@@ -163,6 +163,10 @@ test('a scored moving phase without motion evidence withholds its cost verdict',
   history.gpui.route = { name: 'history' }
   assert.equal(summarize([history]).metrics['app.idle.cpuPercent'].verdict, 'loss')
 
+  const panes = pair(1, { 'app.idle.cpuPercent': 3 }, { 'app.idle.cpuPercent': 2 })
+  panes.gpui.route = { name: 'panes' }
+  assert.equal(summarize([panes]).metrics['app.idle.cpuPercent'].verdict, 'missing motion')
+
   const noNewSession = summarize([pair(1, { 'app.newSession.cpuPercent': 4 }, { 'app.newSession.cpuPercent': 3 })])
   assert.equal(noNewSession.metrics['app.newSession.cpuPercent'].verdict, 'missing motion')
 })

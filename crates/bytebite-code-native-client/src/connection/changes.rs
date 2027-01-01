@@ -1,8 +1,8 @@
 //! Compare each event with the projection immediately preceding it. The
 //! borrowed facts expire before apply; only batch facts survive the event.
 use super::*;
-use crate::activity::age_with_deadline;
 use crate::activity::state::{is_working_state, session_state};
+use crate::activity::{age_with_deadline, local_day_start_ms};
 use std::collections::HashSet;
 
 /// What a view may have to draw again after an event. A kind that is not told
@@ -15,10 +15,12 @@ enum Reach<'a> {
     Text,
     /// The history or control of one Session.
     Session(&'a str),
-    /// The list line of a Session at work: its preview, its age, or its place.
+    /// The list line of a Session at work: its preview, its age, the day of
+    /// its activity, or its place.
     Line {
         preview: bool,
         age: bool,
+        day: bool,
         place: bool,
     },
     /// The resource sample that open readouts show.
@@ -121,6 +123,17 @@ fn placed_by_activity(session: &SessionSummary) -> bool {
     session.latest_turn_started_at_ms.is_none() || !is_working_state(session_state(session, false))
 }
 
+/// Whether the age a line shows now reads differently.
+fn age_moved(old_ms: f64, next_ms: f64) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    age_with_deadline(old_ms, now).0 != age_with_deadline(next_ms, now).0
+}
+
+/// Whether the activity is on another local day, which date filters compare.
+fn day_moved(old_ms: f64, next_ms: f64) -> bool {
+    old_ms != next_ms && local_day_start_ms(old_ms as i64) != local_day_start_ms(next_ms as i64)
+}
+
 #[derive(Default)]
 pub struct Change<'a> {
     pub session: Option<&'a str>,
@@ -152,11 +165,10 @@ impl Model {
                 // Every durable event of a Turn repeats the summary with a
                 // later activity time.
                 if let Some(old) = previous.filter(|old| only_line_moved(old, session)) {
-                    let now = chrono::Utc::now().timestamp_millis();
-                    let age = |s: &SessionSummary| age_with_deadline(s.last_activity_at_ms, now).0;
                     change.reach = Reach::Line {
                         preview: old.latest_turn_preview != session.latest_turn_preview,
-                        age: age(old) != age(session),
+                        age: age_moved(old.last_activity_at_ms, session.last_activity_at_ms),
+                        day: day_moved(old.last_activity_at_ms, session.last_activity_at_ms),
                         place: old.last_activity_at_ms != session.last_activity_at_ms
                             && placed_by_activity(session),
                     };
@@ -181,12 +193,24 @@ impl Model {
                 }
                 Some(&session.id)
             }
-            SessionPreviewChanged { session_id, .. } => {
-                change.reach = Reach::Line {
-                    preview: true,
-                    age: false,
-                    place: false,
-                };
+            SessionPreviewChanged {
+                session_id,
+                preview,
+                last_activity_at_ms,
+            } => {
+                let old = self.session(session_id);
+                let moved = old.zip(last_activity_at_ms.as_ref());
+                if moved.is_some_and(|(old, _)| !old.latest_turn_status.is_active()) {
+                    // Background work of a settled Session keeps its mark fresh.
+                    change.summaries = true;
+                } else {
+                    change.reach = Reach::Line {
+                        preview: old.is_none_or(|old| old.latest_turn_preview != *preview),
+                        age: moved.is_some_and(|(old, at)| age_moved(old.last_activity_at_ms, *at)),
+                        day: moved.is_some_and(|(old, at)| day_moved(old.last_activity_at_ms, *at)),
+                        place: moved.is_some_and(|(old, _)| placed_by_activity(old)),
+                    };
+                }
                 Some(session_id)
             }
             SessionArchived { session_id } => {
@@ -266,6 +290,8 @@ impl Model {
             }
             ProjectChanged { .. } | ProjectRemoved { .. } => {
                 change.summaries = true;
+                // Extensions reads the files of every Project.
+                change.configuration = true;
                 None
             }
             DraftChanged { .. }
@@ -295,6 +321,8 @@ pub struct Drawn {
     /// List lines of Sessions at work.
     pub previews: bool,
     pub ages: bool,
+    /// Its activity is on another day, so a date filter can list it now.
+    pub days: bool,
     /// Such a line can have another place in Activity.
     pub places: bool,
     /// Some line fact moved, even one no list shows.
@@ -326,12 +354,14 @@ impl Changes {
             Reach::Line {
                 preview,
                 age,
+                day,
                 place,
             } => {
                 self.drawn.lines = true;
                 self.drawn.places |= place;
                 self.drawn.previews |= preview;
                 self.drawn.ages |= age;
+                self.drawn.days |= day;
             }
             Reach::Readout => self.drawn.readout = true,
         }

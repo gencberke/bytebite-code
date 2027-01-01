@@ -15,6 +15,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// end must not go unnoticed for long.
 const MAX_POLL_INTERVAL: Duration = Duration::from_secs(8);
 const MAX_POLL_STEP: u8 = 2;
+/// A roster Codex does not answer, or refuses, is asked for ever less often.
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ROSTER_PAGES: usize = 64;
 // With no tracked terminal, a requested scan gives up after this many
@@ -42,6 +44,8 @@ pub(crate) struct TaskFrames {
     poll_step: u8,
     /// The next scan keeps the base interval even when its roster is unchanged.
     reset_poll: bool,
+    /// Scans in a row that Codex refused or answered with nothing readable.
+    failed_scans: u32,
     outbound: VecDeque<Value>,
     next_request: u64,
     membership_revision: u64,
@@ -108,6 +112,7 @@ impl TaskFrames {
     fn reset_backoff(&mut self) {
         self.poll_step = 0;
         self.reset_poll = true;
+        self.failed_scans = 0;
         if self.poll_at.is_some() {
             let soon = Instant::now() + POLL_INTERVAL;
             if self.poll_at.is_some_and(|at| at > soon) {
@@ -234,7 +239,7 @@ impl TaskFrames {
             // Keep delayed replies eligible without storing each retry ID.
             roster.retries += 1;
             let id = format!("{}:retry:{}", roster.first_request, roster.retries);
-            roster.retry_delay = (roster.retry_delay * 2).min(Duration::from_secs(60));
+            roster.retry_delay = (roster.retry_delay * 2).min(MAX_RETRY_DELAY);
             self.poll_at = Some(Instant::now() + roster.retry_delay);
             return Some(
                 json!({"id":id,"method":"thread/backgroundTerminals/list","params":roster.params}),
@@ -473,12 +478,12 @@ impl TaskFrames {
         // An error reply or an invalid payload ends the scan; asking again
         // would only repeat it.
         let Some(items) = response["data"].as_array() else {
-            return self.end_scan();
+            return self.fail_scan();
         };
         for item in items {
             let (Some(id), Some(process)) = (item["itemId"].as_str(), item["processId"].as_str())
             else {
-                return self.end_scan();
+                return self.fail_scan();
             };
             roster
                 .received
@@ -496,13 +501,13 @@ impl TaskFrames {
                 self.outbound.push_back(request);
                 return;
             }
-            return self.end_scan();
+            return self.fail_scan();
         }
         if response
             .get("nextCursor")
             .is_some_and(|cursor| !cursor.is_null())
         {
-            return self.end_scan();
+            return self.fail_scan();
         }
         let now = Instant::now();
         let mut present = std::collections::HashSet::new();
@@ -545,16 +550,25 @@ impl TaskFrames {
         if !unchanged {
             self.emit(BackgroundEvent::Roster(tasks));
         }
-        self.end_scan_with(unchanged);
+        self.end_scan(unchanged);
+    }
+
+    /// Settles a scan that told nothing. The same refusal would likely repeat,
+    /// so the wait grows until a roster is read or the tracked work changes.
+    fn fail_scan(&mut self) {
+        let failed = self.failed_scans;
+        self.end_scan(false);
+        if self.poll_at.is_some() {
+            self.failed_scans = failed.saturating_add(1);
+            let wait = POLL_INTERVAL.saturating_mul(2u32.saturating_pow(failed));
+            self.poll_at = Some(Instant::now() + wait.min(MAX_RETRY_DELAY));
+        }
     }
 
     /// Settles the requested scan; only tracked terminals keep polling.
-    fn end_scan(&mut self) {
-        self.end_scan_with(false);
-    }
-
-    fn end_scan_with(&mut self, unchanged: bool) {
+    fn end_scan(&mut self, unchanged: bool) {
         self.scan_requested = false;
+        self.failed_scans = 0;
         let reset = std::mem::take(&mut self.reset_poll);
         if self.commands.is_empty() {
             self.poll_step = 0;
@@ -636,6 +650,33 @@ mod tests {
         // The end of a Turn is reported even when nothing changed.
         frames.set_in_turn(false);
         assert_eq!(scan(&mut frames, &["server"]), 1);
+    }
+
+    /// A Codex that refuses the roster is asked less and less, and at the base
+    /// interval again once it answers or the tracked work changes.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_roster_backs_off_until_it_is_read_again() {
+        let reply = |frames: &mut TaskFrames, body: Value| {
+            let request = frames.poll().expect("a tracked terminal keeps its poll");
+            let mut frame = body;
+            frame["id"] = request["id"].clone();
+            assert!(frames.observe(&frame));
+            (frames.poll_at().expect("a poll is scheduled") - Instant::now()).as_secs()
+        };
+        let listed = json!({"result":{"data":[
+            {"itemId":"server","processId":"1","command":"pnpm dev"}]}});
+        let refused = json!({"error":{"code":-32600,"message":"unknown method"}});
+        let mut frames = frames();
+        frames.schedule_scan();
+        assert_eq!(reply(&mut frames, listed.clone()), 2);
+        for seconds in [2, 4, 8, 16, 32, 60, 60] {
+            assert_eq!(reply(&mut frames, refused.clone()), seconds);
+        }
+        frames.set_in_turn(false);
+        assert_eq!(reply(&mut frames, refused.clone()), 2);
+        assert_eq!(reply(&mut frames, json!({"result":{}})), 4);
+        reply(&mut frames, listed);
+        assert_eq!(reply(&mut frames, refused), 2);
     }
 
     #[tokio::test]

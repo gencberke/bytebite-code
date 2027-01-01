@@ -289,7 +289,7 @@ impl RemoteIo {
                 return Err(LEASE.into());
             }
             if entry.connection.as_deref() == Some(&r.connection) {
-                entry.touched = Instant::now();
+                entry.touched = Moment::now();
             }
             let output = lock(&t.output);
             entry.activity.offset = output.end;
@@ -384,7 +384,7 @@ impl RemoteIo {
         if !owner || lease.strong_count() == 0 {
             return Err(LEASE.into());
         }
-        entry.touched = Instant::now();
+        entry.touched = Moment::now();
         let Resource::Terminal(t) = &mut entry.resource else {
             return Err(MISSING.into());
         };

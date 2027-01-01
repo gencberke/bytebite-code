@@ -92,12 +92,13 @@ struct FlightGuard {
 }
 
 impl FlightGuard {
-    /// A failure belongs to this caller's folder and launch. The others wake
-    /// without an answer and read for themselves.
-    fn finish(mut self, result: &Result<String, String>) {
+    /// A failure belongs to this caller's folder and launch, and a program
+    /// replaced during the read is not the one the others will start. Without
+    /// a kept version they wake without an answer and read for themselves.
+    fn finish(mut self, kept: Option<String>) {
         let completion = self.completion.take();
-        if let (Some(completion), Ok(version)) = (&completion, result) {
-            completion.send_replace(Some(version.clone()));
+        if let (Some(completion), Some(version)) = (&completion, kept) {
+            completion.send_replace(Some(version));
         }
         versions().flights.retain(|flight| flight.id != self.id);
     }
@@ -198,6 +199,7 @@ impl ProviderExecutable {
                     let result = (&mut probe).await;
                     // The file read is the file kept only if it stayed the
                     // same meanwhile.
+                    let mut kept = None;
                     if let Ok(version) = &result
                         && self.program(path, home).await.as_ref() == Some(&current)
                     {
@@ -211,9 +213,10 @@ impl ProviderExecutable {
                                 program: current,
                                 version: version.clone(),
                             });
+                            kept = Some(version.clone());
                         }
                     }
-                    guard.finish(&result);
+                    guard.finish(kept);
                     return result;
                 }
             }
@@ -669,6 +672,34 @@ mod tests {
         ] {
             assert_eq!(is_product(binary, Path::new(path)), own, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_program_replaced_during_a_shared_read_is_read_again_by_the_waiting_send() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture-replaced");
+        let cli = cli("fixture-replaced");
+        write_program(&path, "1.0");
+        let started = tokio::sync::Notify::new();
+        let answer = tokio::sync::Notify::new();
+        let first = cli.known_version(&path, None, async {
+            started.notify_one();
+            answer.notified().await;
+            Ok("1.0".to_owned())
+        });
+        let second = async {
+            started.notified().await;
+            let read = cli.known_version(&path, None, async { Ok("2.0".to_owned()) });
+            let replace = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                write_program(&path, "2.0");
+                answer.notify_one();
+            };
+            tokio::join!(read, replace).0
+        };
+        let (first, second) = tokio::join!(first, second);
+        assert_eq!(first.unwrap(), "1.0");
+        assert_eq!(second.unwrap(), "2.0");
     }
 
     #[tokio::test]

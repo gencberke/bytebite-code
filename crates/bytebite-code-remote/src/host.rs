@@ -952,11 +952,13 @@ impl RemoteHost {
             // also bounds a suspended or changed clock and idle terminals.
             // Without a lease nobody is connected: only a renewal, or the end
             // of something left open, needs another pass. Windows terminals
-            // are also asked there whether their shell exited.
+            // are also asked there whether their shell exited; a file left
+            // open has nothing to ask.
             let wait = match leased {
                 Some(left) => Some(left.min(UPKEEP)),
                 None => live.hub.io.next_expiry().map(|left| {
-                    if cfg!(windows) {
+                    let open = || live.hub.io.activity();
+                    if cfg!(windows) && open().iter().any(|item| item.kind == "terminal") {
                         left.min(UPKEEP)
                     } else {
                         left

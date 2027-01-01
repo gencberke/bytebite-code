@@ -1,7 +1,7 @@
 //! Prepare the exact event batch while its candidate rows are still transactional.
 use super::history_store::HistoryStore;
 use super::live_output::LiveOutputTail;
-use super::session_state::LiveRevisions;
+use super::session_state::{LiveRevisions, append_text};
 use super::{Engine, State, history_live, live_fragments};
 use bytebite_code_contracts::{
     ContentField, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
@@ -166,7 +166,9 @@ fn append_piece(
     };
     match field {
         ContentField::Text => {
-            live.item.text.push_str(&fragment);
+            if !append_text(&mut live.item.text, &fragment, trim_start_bytes) {
+                return Err("Live text trim is outside the text".into());
+            }
             live.revisions.text.advance(
                 live.item.text.len(),
                 !fragment.is_empty() && trim_start_bytes == 0,

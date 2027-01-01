@@ -33,13 +33,24 @@ fn workspace_image(url: &str) -> bool {
 }
 
 pub(super) fn visible(markdown: &str) -> String {
+    let text = raw(markdown, |_, _, _| {});
+    let mut visible = String::with_capacity(text.len());
+    collapsed(&text, |_, piece| visible.push_str(piece));
+    visible
+}
+
+/// The text before whitespace collapses. `mark` learns where each piece of it
+/// starts here, its text and the source it came from.
+pub(super) fn raw(markdown: &str, mut mark: impl FnMut(usize, &str, Range<usize>)) -> String {
     let mut text = String::new();
     let mut linked = false;
     let mut hidden_images = 0;
-    for event in Parser::new_ext(
+    for (event, span) in Parser::new_ext(
         markdown,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    ) {
+    )
+    .into_offset_iter()
+    {
         match event {
             Event::Start(Tag::Image { dest_url, .. })
                 if hidden_images > 0 || (!linked && workspace_image(&dest_url)) =>
@@ -52,7 +63,10 @@ pub(super) fn visible(markdown: &str) -> String {
             Event::Start(Tag::Link { .. }) => linked = true,
             Event::End(TagEnd::Link) => linked = false,
             Event::Start(Tag::Item) => text.push('\n'),
-            Event::Text(s) | Event::Code(s) => text.push_str(&s),
+            Event::Text(s) | Event::Code(s) => {
+                mark(text.len(), &s, span);
+                text.push_str(&s);
+            }
             Event::SoftBreak => text.push(' '),
             Event::HardBreak | Event::Rule => text.push('\n'),
             Event::End(
@@ -65,21 +79,22 @@ pub(super) fn visible(markdown: &str) -> String {
             _ => {}
         }
     }
-    let mut collapsed = String::with_capacity(text.len());
+    text
+}
+
+/// The pieces of the visible text, each with its place in the raw one.
+pub(super) fn collapsed<'a>(text: &'a str, mut emit: impl FnMut(usize, &'a str)) {
+    let mut started = false;
     for line in text.lines() {
-        let mut words = line.split_whitespace();
-        if let Some(first) = words.next() {
-            if !collapsed.is_empty() {
-                collapsed.push('\n');
+        for (index, word) in line.split_whitespace().enumerate() {
+            let at = word.as_ptr() as usize - text.as_ptr() as usize;
+            if started {
+                emit(at, if index == 0 { "\n" } else { " " });
             }
-            collapsed.push_str(first);
-            for word in words {
-                collapsed.push(' ');
-                collapsed.push_str(word);
-            }
+            emit(at, word);
+            started = true;
         }
     }
-    collapsed
 }
 
 fn fold_char(c: char, mut emit: impl FnMut(char)) {

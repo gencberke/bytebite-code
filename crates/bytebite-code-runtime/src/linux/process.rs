@@ -25,6 +25,12 @@ impl AsRawFd for Process {
     }
 }
 
+/// Whether a process could not be opened because it is gone. Another failure,
+/// such as no descriptor left, tells nothing about the process.
+pub(crate) fn gone(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
 impl Process {
     pub fn open(pid: u32) -> io::Result<Self> {
         // SAFETY: pidfd_open returns a new descriptor or -1.
@@ -135,9 +141,7 @@ pub(crate) fn descendants(owner: &Identity) -> io::Result<Vec<Process>> {
     let mut root = match Process::open(owner.pid) {
         Ok(p) if p.id.unique_id == owner.unique_id => p,
         Ok(_) => return Ok(Vec::new()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => {
-            return Ok(Vec::new());
-        }
+        Err(e) if gone(&e) => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
     root.id.coalition = owner.coalition;

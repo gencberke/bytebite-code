@@ -7,6 +7,7 @@
 use super::command_decision::{AfterCommit, Decision, Refused};
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState};
 use super::history_store::AgentRecords;
+use super::session_wake::Moment;
 use super::{Engine, State, now};
 use bytebite_code_contracts::{
     ARCHIVE_RETENTION_SETTING_KEY, ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason,
@@ -832,10 +833,12 @@ impl Engine {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
+        // The due times are wall times, so time asleep has to count as well.
         let wait = Duration::from_millis(wait_ms.max(1.0) as u64);
+        let since = Moment::now();
         let engine = Arc::downgrade(&self.0);
         state.archive_sweep = Some(SweepTimer(runtime.spawn(async move {
-            tokio::time::sleep(wait).await;
+            since.until_aged(wait).await;
             let _ = tokio::task::spawn_blocking(move || {
                 if let Some(inner) = engine.upgrade() {
                     let engine = Self(inner);

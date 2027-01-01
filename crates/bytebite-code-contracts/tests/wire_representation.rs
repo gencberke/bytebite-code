@@ -85,12 +85,13 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             projects: vec![],
             storage: None,
             runtime_recovery_error: None,
+            runtime_cleaning: false,
             sequence: u32::MAX,
             sessions: vec![],
             draft: None
         })
         .unwrap(),
-        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"removedProviders":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"commandCatalogs":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
+        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"removedProviders":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"commandCatalogs":[],"projects":[],"runtimeRecoveryError":null,"runtimeCleaning":false,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
     );
 }
 

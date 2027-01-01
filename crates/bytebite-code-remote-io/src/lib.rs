@@ -16,7 +16,7 @@ use std::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use uuid::Uuid;
 
@@ -24,6 +24,9 @@ type Result<T> = std::result::Result<T, String>;
 const EXPIRE: Duration = Duration::from_secs(15 * 60);
 /// How long an attached terminal may go unused before it is detached.
 const DETACH: Duration = Duration::from_secs(90);
+/// The monotonic clock can stop while the computer sleeps, so a wait for an
+/// expiry looks at the wall clock at least this often.
+const CLOCK_CHECK: Duration = Duration::from_secs(30);
 const STALE: &str = "Remote operation ended";
 const MISSING: &str = "Resource unavailable";
 
@@ -41,6 +44,27 @@ fn decode(data: &str, limit: usize) -> Result<Vec<u8>> {
         .ok()
         .filter(|v| v.len() <= limit)
         .ok_or_else(|| error.into())
+}
+
+/// A moment whose age also counts the time the computer slept since. The
+/// monotonic clock still ages it when the wall clock was set back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Moment {
+    awake: Instant,
+    wall: SystemTime,
+}
+impl Moment {
+    fn now() -> Self {
+        Self {
+            awake: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+    fn age(self) -> Duration {
+        self.awake
+            .elapsed()
+            .max(self.wall.elapsed().unwrap_or_default())
+    }
 }
 
 #[derive(Clone)]
@@ -92,7 +116,7 @@ struct Entry {
     activity: Activity,
     workspace: PathBuf,
     connection: Option<String>,
-    touched: Instant,
+    touched: Moment,
     resource: Resource,
 }
 enum Resource {
@@ -106,7 +130,7 @@ impl Entry {
             && self.workspace == r.workspace
     }
     fn attach(&mut self, r: &Request) {
-        self.touched = Instant::now();
+        self.touched = Moment::now();
         self.connection = Some(r.connection.clone());
         self.activity.attached = true;
     }
@@ -114,12 +138,29 @@ impl Entry {
         if let Resource::Terminal(t) = &mut self.resource {
             t.detach()
         }
-        self.touched = Instant::now();
+        self.touched = Moment::now();
         self.connection = None;
         self.activity.attached = false;
     }
+    /// An attached terminal is detached when unused, never ended at once.
+    fn detaches(&self) -> bool {
+        self.connection.is_some()
+            && matches!(&self.resource, Resource::Terminal(t) if !t.finished())
+    }
+    /// How long it may still go unused before it is detached or ended.
+    fn left(&self) -> Duration {
+        let unused = if self.detaches() { DETACH } else { EXPIRE };
+        unused.saturating_sub(self.touched.age())
+    }
 }
 impl State {
+    /// Takes out what went unused too long, to be dropped without the lock.
+    #[must_use]
+    fn take_expired(&mut self) -> Vec<(String, Entry)> {
+        self.active
+            .extract_if(|_, e| !e.detaches() && e.left().is_zero())
+            .collect()
+    }
     fn insert(
         &mut self,
         r: &Request,
@@ -146,7 +187,7 @@ impl State {
                 },
                 workspace: r.workspace.clone(),
                 connection: Some(r.connection.clone()),
-                touched: Instant::now(),
+                touched: Moment::now(),
                 resource,
             },
         );
@@ -224,6 +265,9 @@ impl RemoteIo {
             workspace: workspace.into(),
             cancelled: AtomicBool::new(false),
         });
+        // The upkeep pass may not have run since the computer woke.
+        let expired = lock(&self.state).take_expired();
+        drop(expired);
         let lease = {
             let mut state = lock(&self.state);
             if state.closed {
@@ -352,31 +396,24 @@ impl RemoteIo {
         !state.active.is_empty() || state.pending.iter().any(|p| p.strong_count() > 0)
     }
     pub fn expire(&self) {
-        lock(&self.state).active.retain(|_, e| {
-            if let Resource::Terminal(t) = &e.resource {
-                if t.finished() {
-                    return e.touched.elapsed() < EXPIRE;
-                }
-                if e.connection.is_some() && e.touched.elapsed() >= DETACH {
-                    e.detach()
-                }
+        let mut state = lock(&self.state);
+        for entry in state.active.values_mut() {
+            if entry.detaches() && entry.left().is_zero() {
+                entry.detach();
             }
-            e.touched.elapsed() < EXPIRE
-        });
+        }
+        let expired = state.take_expired();
+        drop(state);
+        drop(expired);
     }
-    /// The time until [`Self::expire`] next has something to end, or None
-    /// while nothing is open.
+    /// The time until [`Self::expire`] should look again, or None while
+    /// nothing is open.
     pub fn next_expiry(&self) -> Option<Duration> {
         lock(&self.state)
             .active
             .values()
-            .map(|e| {
-                let unused = match &e.resource {
-                    Resource::Terminal(t) if e.connection.is_some() && !t.finished() => DETACH,
-                    _ => EXPIRE,
-                };
-                unused.saturating_sub(e.touched.elapsed())
-            })
+            .map(Entry::left)
             .min()
+            .map(|left| left.min(CLOCK_CHECK))
     }
 }

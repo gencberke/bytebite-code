@@ -170,9 +170,17 @@ impl History {
                 trim_start_bytes,
                 output_dropped_bytes,
             } if session_id == id => {
-                let item = place(&self.turns, &self.items, item_id)
-                    .and_then(|(turn, index)| self.items.get_mut(turn)?.get_mut(index));
+                let found = if self.absent.contains(item_id) {
+                    None
+                } else {
+                    place(&self.turns, &self.items, item_id)
+                };
+                let item = found.and_then(|(turn, index)| self.items.get_mut(turn)?.get_mut(index));
                 let Some(item) = item else {
+                    if self.absent.len() == 128 {
+                        self.absent.clear();
+                    }
+                    self.absent.insert(item_id.clone());
                     self.mark_unseen(item_id, seq);
                     return;
                 };
@@ -213,7 +221,7 @@ impl History {
                 // engine's append chain is intact. Fence gaps like replacements,
                 // even when the field id and page count have not changed.
                 if *field == ContentField::Text
-                    && item.kind == ItemKind::AssistantMessage
+                    && matches!(item.kind, ItemKind::AssistantMessage | ItemKind::Plan)
                     && !item.completed
                     && !old.complete
                     && (*trim_start_bytes != 0
@@ -382,6 +390,7 @@ impl History {
                     },
                 );
             }
+            self.absent.remove(&next.id);
             rows.insert(index, next);
         }
         // File descriptors have their own collection revision. Even an

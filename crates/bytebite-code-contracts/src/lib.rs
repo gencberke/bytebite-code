@@ -1029,6 +1029,10 @@ pub struct Snapshot {
     pub command_catalogs: Vec<CommandCatalog>,
     pub projects: Vec<Project>,
     pub runtime_recovery_error: Option<String>,
+    /// The error above only says that cleanup still runs. Its end is always
+    /// published, as a failure or as no error.
+    #[serde(default)]
+    pub runtime_cleaning: bool,
     pub storage: Option<StorageState>,
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
     pub sequence: u32,
@@ -1178,10 +1182,14 @@ pub enum EngineUpdate {
     SessionChanged {
         session: SessionSummary,
     },
-    /// A streaming reply moved only the summary's `latest_turn_preview`.
+    /// Live work moved only the summary's `latest_turn_preview`, its
+    /// `last_activity_at_ms`, or both. The time is there only when it moved.
     SessionPreviewChanged {
         session_id: String,
         preview: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        last_activity_at_ms: Option<f64>,
     },
     /// The Session left the active lists because its archive was committed.
     /// Its history stays readable; Restore returns it with `SessionChanged`.

@@ -11,7 +11,7 @@ use crate::{
     stderr_tail::StderrCapture,
     unix::{JobMode, check_launch_values},
 };
-use process::{Process, descendants};
+use process::{Process, descendants, gone};
 use std::{
     collections::HashMap,
     fs::File,
@@ -75,7 +75,15 @@ fn boot() -> Result<String, String> {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(error)
 }
 fn exited(root: &Identity) -> bool {
-    !Process::open(root.pid).is_ok_and(|p| p.id.unique_id == root.unique_id)
+    ended(Process::open(root.pid), root)
+}
+/// Only a missing process or another one under the PID is an exit. After any
+/// other failure the root may well be running, so it is asked about again.
+fn ended(found: io::Result<Process>, root: &Identity) -> bool {
+    match found {
+        Ok(process) => process.id.unique_id != root.unique_id,
+        Err(error) => gone(&error),
+    }
 }
 fn error(e: io::Error) -> String {
     format!("Provider runtime: {e}")
@@ -238,7 +246,7 @@ impl Job {
         .await
         .map_err(|_| "Provider launcher did not respond")?
         .map_err(error)?;
-        let (mut job, gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
+        let (job, gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
             let mut owner = Process::open(job.supervisor.as_ref().unwrap().id())
                 .map_err(error)?
                 .id;
@@ -274,8 +282,7 @@ impl Job {
         })
         .await??;
         gate.writable().await.map_err(error)?;
-        let (mut job, gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
-            let mut gate = gate;
+        let (mut job, mut gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
             {
                 let mut start = || match gate.try_write(b"A").map_err(error)? {
                     1 => Ok(()),
@@ -325,7 +332,15 @@ impl Job {
     /// Told when the root exits. Taken once per runtime and kept.
     pub fn root_exit(&self) -> RootExit {
         let root = self.root.clone();
-        RootExit::new(|| Notice::new(Process::open(root.pid)?), {
+        let register = || {
+            let process = Process::open(root.pid)?;
+            // Never watch a process that took over the PID.
+            if process.id.unique_id != root.unique_id {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            Notice::new(process)
+        };
+        RootExit::new(register, {
             let root = root.clone();
             move || exited(&root)
         })
@@ -434,21 +449,13 @@ impl Job {
                 Err("Provider work survived its supervisor".to_string())
             }
             Ok(_) => Ok(()),
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) =>
-            {
-                Ok(())
-            }
+            Err(e) if gone(&e) => Ok(()),
             Err(e) => Err(error(e)),
         };
         let process = match Process::open(owner.pid) {
             Ok(p) if p.id.unique_id == owner.unique_id => p,
             Ok(_) => return check_root(),
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) =>
-            {
-                return check_root();
-            }
+            Err(e) if gone(&e) => return check_root(),
             Err(e) => return Err(error(e)),
         };
         let members = descendants(owner).map_err(error)?;
@@ -479,4 +486,27 @@ impl Job {
 
 pub fn launcher() -> Result<(), String> {
     supervisor::run().map_err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_look_at_a_running_root_is_not_its_exit() {
+        let pid = std::process::id();
+        let root = Process::open(pid).unwrap().id;
+        let failed = |code| Err(io::Error::from_raw_os_error(code));
+        for code in [libc::EMFILE, libc::ENFILE, libc::EACCES] {
+            assert!(!ended(failed(code), &root), "{code}");
+        }
+        assert!(!ended(Process::open(pid), &root));
+        assert!(ended(failed(libc::ESRCH), &root));
+        assert!(ended(failed(libc::ENOENT), &root));
+        let earlier = Identity {
+            unique_id: root.unique_id ^ 1,
+            ..root
+        };
+        assert!(ended(Process::open(pid), &earlier));
+    }
 }

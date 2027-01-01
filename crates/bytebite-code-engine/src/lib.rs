@@ -57,6 +57,7 @@ mod message_input;
 mod model_memory;
 mod organization;
 mod prepared_statements;
+pub mod profile_copy;
 mod provider_checks;
 mod provider_continuation;
 mod provider_event_batch;
@@ -80,6 +81,7 @@ mod session_fork;
 mod session_live;
 mod session_preview;
 mod session_search;
+pub use session_search::find_count;
 mod session_start;
 mod session_state;
 mod session_title;
@@ -386,6 +388,10 @@ impl State {
                 .runtime_recovery_error
                 .as_ref()
                 .map(ToString::to_string),
+            runtime_cleaning: matches!(
+                self.runtime_recovery_error,
+                Some(RuntimeRecovery::Cleaning)
+            ),
             sequence: self.sequence,
             sessions: self
                 .order
@@ -551,7 +557,10 @@ impl State {
                     .ok_or("Live Item revision is missing")?;
                 match field {
                     ContentField::Text => {
-                        item.text.push_str(fragment);
+                        if !session_state::append_text(&mut item.text, fragment, *trim_start_bytes)
+                        {
+                            return Err("Live text trim is outside the text".into());
+                        }
                         revisions.text.advance(
                             item.text.len(),
                             !fragment.is_empty() && *trim_start_bytes == 0,
@@ -645,8 +654,8 @@ struct Inner {
     waited: broadcast::Sender<EngineEvent>,
     /// Wakes an update that waits for a provider Turn to finish launching.
     maintenance_launch: tokio::sync::Notify,
-    /// Waiters registered on `maintenance_launch`, so the broadcast hot path
-    /// does no work when no update is waiting.
+    /// Waiters registered on `maintenance_launch`, so a Turn that starts does
+    /// no work when no update is waiting.
     maintenance_launch_waiters: AtomicUsize,
     /// Wakes update verification on provider-check, closing or storage changes.
     maintenance_checks: tokio::sync::Notify,
@@ -1177,8 +1186,9 @@ fn wait_history_request() -> HistoryRequest {
     }
 }
 
-/// Wake an update waiting for a provider Turn to finish launching without
-/// doing any work on the common path where none is waiting.
+/// Wake an update waiting for a provider Turn to finish launching. Called for
+/// what that wait reads: a Turn that starts, a runtime, Turn or parked launch
+/// that comes or goes, storage and closing. Streamed updates are none of these.
 pub(crate) fn wake_launch_waiters(inner: &Inner) {
     if inner.maintenance_launch_waiters.load(Ordering::Acquire) > 0 {
         inner.maintenance_launch.notify_waiters();
@@ -1856,7 +1866,9 @@ impl Engine {
         ) {
             self.0.maintenance_checks.notify_waiters();
         }
-        wake_launch_waiters(&self.0);
+        if matches!(event.update, EngineUpdate::StorageChanged { .. }) {
+            wake_launch_waiters(&self.0);
+        }
         let _ = self.0.updates.send(event);
     }
     /// Publish an unsaved engine-wide projection: no entity row, no receipt.
@@ -3917,8 +3929,7 @@ mod tests {
         let message = "a".repeat(AGENT_MESSAGE_CHARACTERS + 1);
         let failure = engine
             .agent_start_session(&scope, &hash, start_session_call(message, None))
-            .err()
-            .expect("oversized message is refused");
+            .expect_err("oversized message is refused");
         match failure {
             AgentCallFailure::Refused(error) => {
                 assert_eq!(error.code, AgentErrorCode::InvalidRequest)
@@ -3932,8 +3943,7 @@ mod tests {
                 &hash,
                 start_session_call("hello".into(), Some(title)),
             )
-            .err()
-            .expect("oversized title is refused");
+            .expect_err("oversized title is refused");
         match failure {
             AgentCallFailure::Refused(error) => {
                 assert_eq!(error.code, AgentErrorCode::InvalidRequest)

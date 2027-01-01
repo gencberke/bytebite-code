@@ -465,9 +465,13 @@ async fn storage_failure_cancels_and_reaps_inflight_admission() {
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER reject_receipt BEFORE INSERT ON receipts WHEN NEW.command_id='storage-failure' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
     drop(db);
-    let failed = engine.dispatch(Command::SelectSession {
+    // A selection that saves nothing would not touch the store.
+    let failed = engine.dispatch(Command::SaveSetting {
         command_id: "storage-failure".into(),
-        session_id: None,
+        setting: bytebite_code_contracts::Setting {
+            key: "test".into(),
+            value: true.into(),
+        },
     });
     assert!(!failed.accepted);
     assert!(failed.error.unwrap().contains("write failed"));

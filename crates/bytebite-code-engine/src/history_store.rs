@@ -634,6 +634,9 @@ impl HistoryStore {
         connection
             .execute_batch(super::background_task_store::OUTPUT_PARTS)
             .map_err(|error| error.to_string())?;
+        connection
+            .execute_batch(super::background_task_store::LIVE_INDEX)
+            .map_err(|error| error.to_string())?;
         super::attachments::removal::initialize(&connection)?;
         // Switching journal modes changes the file header. Only do this after
         // migration succeeds so a rejected legacy store remains byte-for-byte intact.
@@ -1423,7 +1426,7 @@ fn read_legacy(connection: &Connection) -> Result<SavedHistory, String> {
 #[cfg(target_os = "macos")]
 const O_CLOFORK: i32 = 0x0800_0000;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn lock_owner(file: &File) -> Result<(), String> {
+pub(super) fn lock_owner(file: &File) -> Result<(), String> {
     use std::os::fd::AsRawFd;
     // SAFETY: flock is a plain C record. All fields are initialized before the
     // nonblocking fcntl call; the borrowed file remains open for the store lifetime.
@@ -1451,7 +1454,7 @@ fn lock_owner(file: &File) -> Result<(), String> {
 // or death. A provider being spawned cannot keep it: std opens files with
 // handles that child processes do not inherit.
 #[cfg(windows)]
-fn lock_owner(file: &File) -> Result<(), String> {
+pub(super) fn lock_owner(file: &File) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::{
         Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
@@ -1484,7 +1487,7 @@ fn lock_owner(file: &File) -> Result<(), String> {
     }
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn lock_owner(_file: &File) -> Result<(), String> {
+pub(super) fn lock_owner(_file: &File) -> Result<(), String> {
     Err("History ownership locking is not supported on this platform".into())
 }
 

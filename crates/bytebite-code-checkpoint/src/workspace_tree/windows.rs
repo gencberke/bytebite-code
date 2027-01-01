@@ -283,7 +283,7 @@ mod tests {
         workspace
             .git_marks(
                 path,
-                names.into_iter(),
+                names.into_iter().map(|(name, _)| name),
                 Instant::now() + Duration::from_secs(10),
             )
             .unwrap()
@@ -403,7 +403,7 @@ mod tests {
             workspace
                 .git_marks(
                     "",
-                    names.into_iter(),
+                    names.into_iter().map(|(name, _)| name),
                     Instant::now() + Duration::from_secs(10)
                 )
                 .is_err()

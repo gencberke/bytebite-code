@@ -59,24 +59,6 @@ pub(super) fn saturated(text: &str) -> bool {
     length == 160
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{line, saturated};
-
-    #[test]
-    fn saturated_tracks_line_cap_without_allocation() {
-        let exact = "a".repeat(160);
-        assert_eq!(line(&exact).unwrap().len(), 160);
-        assert!(saturated(&exact));
-        assert!(!saturated(&"a".repeat(159)));
-        // The line breaks before a multibyte scalar that would pass 160 bytes.
-        let over = format!("{}🙂", "a".repeat(159));
-        assert_eq!(line(&over).unwrap(), "a".repeat(159));
-        assert!(saturated(&over));
-        assert!(!saturated("short reply"));
-    }
-}
-
 pub(super) fn request(request: &ApprovalRequest) -> String {
     if let Some(question) = request
         .question
@@ -122,4 +104,22 @@ pub(super) fn saved(db: &Connection, session_id: &str) -> Result<Option<String>,
         .optional()
         .map_err(|error| error.to_string())?;
     Ok(previews.and_then(|previews| previews.into_iter().flatten().find_map(|text| line(&text))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{line, saturated};
+
+    #[test]
+    fn saturated_tracks_line_cap_without_allocation() {
+        let exact = "a".repeat(160);
+        assert_eq!(line(&exact).unwrap().len(), 160);
+        assert!(saturated(&exact));
+        assert!(!saturated(&"a".repeat(159)));
+        // The line breaks before a multibyte scalar that would pass 160 bytes.
+        let over = format!("{}🙂", "a".repeat(159));
+        assert_eq!(line(&over).unwrap(), "a".repeat(159));
+        assert!(saturated(&over));
+        assert!(!saturated("short reply"));
+    }
 }

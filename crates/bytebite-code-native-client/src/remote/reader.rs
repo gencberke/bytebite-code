@@ -734,6 +734,7 @@ fn overview_snapshot(
         usage_limits: vec![],
         command_catalogs: vec![],
         runtime_recovery_error: None,
+        runtime_cleaning: false,
         storage: None,
         draft: None,
     }

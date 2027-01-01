@@ -9,6 +9,7 @@ use bytebite_code_contracts::{
     SessionSearchResults, SessionSummary, SessionTitleMatch,
 };
 pub(super) use find::FindCounts;
+pub use find::find_count;
 pub(super) use index::MessageIndex;
 use matching::{Terms, fold};
 use std::collections::{HashMap, HashSet};

@@ -143,7 +143,7 @@ impl From<io::Error> for OpenError {
 
 /// The no-follow metadata of an open entry. A write, a rename over it or a
 /// replacement changes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     pub identity: FileIdentity,
     pub size: u64,

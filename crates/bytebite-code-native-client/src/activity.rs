@@ -24,6 +24,7 @@ pub use settings::{ActivityGrouping, SIDEBAR_SETTING_KEY, grouping_for, sidebar_
 #[cfg(test)]
 use time::age;
 pub use time::age_with_deadline;
+pub(crate) use time::local_day_start_ms;
 
 /// One sidebar group: a section in Activity or a Pinned, Project or Recents
 /// group in Projects. `sessions` holds IDs or borrowed rows in display order.
