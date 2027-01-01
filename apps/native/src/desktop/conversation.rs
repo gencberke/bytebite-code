@@ -1205,7 +1205,9 @@ impl Conversation {
             body = body.children(self.failure_notice(turn, true, window, cx));
         }
         if let Some(last) = final_message
-            && let Some(reply) = self.render_item(last, pref, Some(turn), window, cx)
+            && let Some(reply) = self.in_place(last, window, cx, |window, cx| {
+                self.render_item(last, pref, Some(turn), window, cx)
+            })
         {
             let actions = self.reply_footer(last, window, cx);
             let actions =
@@ -1231,7 +1233,7 @@ impl Conversation {
             body = self.append_turn_changes(body, turn, width, cx);
         }
         column()
-            .id(format!("turn-{key}-{}", turn.id))
+            .id(self.turn_name(&turn.id))
             .w_full()
             .items_center()
             .px(px(12.))
@@ -1463,6 +1465,8 @@ impl Conversation {
             ItemKind::UserMessage => return Some(self.user_bubble(item, window, cx)),
             ItemKind::AssistantMessage => {
                 let text = &item.text.preview;
+                #[cfg(test)]
+                self.note_state(&id, window, cx);
                 #[cfg(feature = "driver")]
                 if let Some(probe) = acceptance::visible::reply(
                     key,

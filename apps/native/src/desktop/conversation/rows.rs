@@ -108,17 +108,34 @@ pub(super) struct Parts {
     /// know of that frame is true.
     drawn: bool,
     regions: HashMap<String, (u64, PartRegion)>,
+    /// The rows that were parts when their Turn settled, by that Turn. They
+    /// keep their names in it, and so what is open in them.
+    settled: HashMap<String, (u64, HashMap<String, PartRegion>)>,
     watch: Option<gpui::Subscription>,
+    #[cfg(test)]
+    states: HashMap<String, EntityId>,
 }
 
 impl Parts {
     pub(super) fn begin(&mut self, width: f32) {
         let last = self.frame;
         self.regions.retain(|_, (frame, _)| *frame == last);
+        self.settled.retain(|_, (frame, _)| *frame == last);
         self.frame += 1;
         self.width = width;
         self.still = 0;
         self.drawn = true;
+    }
+
+    /// The view that a row of a settled Turn was while the Turn was at work.
+    fn settled_row(&mut self, turn: &str, row: &str) -> Option<EntityId> {
+        if let Some((_, region)) = self.regions.remove(row) {
+            let (frame, rows) = self.settled.entry(turn.to_owned()).or_default();
+            *frame = self.frame;
+            rows.insert(row.to_owned(), region);
+        }
+        let (_, rows) = self.settled.get(turn)?;
+        rows.get(row).map(|region| region.entity_id())
     }
 }
 
@@ -309,7 +326,7 @@ impl Conversation {
         if !std::mem::take(&mut parts.drawn) {
             parts.changes += 1;
         }
-        drew && parts.still > 1
+        drew && parts.still > 0
     }
 
     /// Assistive tools and Find read every row, also out of sight. A selection
@@ -348,7 +365,11 @@ impl Conversation {
         }
         let view = region.entity_id();
         drop(parts);
-        let element = self.draw_part(&part, window, cx);
+        // A row keeps state by the names around it when it is built, which is
+        // before it is in them.
+        let element = window.with_id(ElementId::View(view), |window| {
+            self.draw_part(&part, window, cx)
+        });
         Placed { view, element }.into_any_element()
     }
 
@@ -386,6 +407,14 @@ impl Conversation {
             && self.only_seen(window, cx)
             && self.conversation.shown.borrow_mut().keep_turn(&turn.id, cx);
         let id = format!("turn-{}-{}", self.key, turn.id);
+        {
+            // Also while the Turn stays as it is and draws no row.
+            let mut parts = self.conversation.parts.borrow_mut();
+            let now = parts.frame;
+            if let Some((frame, _)) = parts.settled.get_mut(&turn.id) {
+                *frame = now;
+            }
+        }
         self.part(id, self.new_part(index, None), still, window, cx)
     }
 
@@ -402,7 +431,12 @@ impl Conversation {
         cx: &mut ViewCx,
     ) -> Option<AnyElement> {
         let hold = match seen {
-            Seen::Settled => return self.built_row(turn, items, pref, window, cx),
+            Seen::Settled => {
+                let first = h.items.get(&h.turns.get(turn)?.id)?.get(items.start)?;
+                return self.in_place(first, window, cx, |window, cx| {
+                    self.built_row(turn, items, pref, window, cx)
+                });
+            }
             Seen::All => None,
             Seen::Near { hold } => Some(hold),
         };
@@ -411,10 +445,48 @@ impl Conversation {
         {
             return Some(row.into_any_element());
         }
-        let first = h.items.get(&h.turns.get(turn)?.id)?.get(items.start)?;
+        let row = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
+        let first = row.first()?;
+        // An open call keeps its place in the window and needs no height.
+        let call = work::tool(first) || first.kind == ItemKind::FileChange;
+        let still = hold.is_some() && call && row.iter().all(|item| item.completed);
         let id = self.row_id(first);
         let part = self.new_part(turn, Some((items, pref)));
-        Some(self.part(id, part, false, window, cx))
+        Some(window.with_id(self.turn_name(&first.turn_id), |window| {
+            self.part(id, part, still, window, cx)
+        }))
+    }
+
+    /// A row of a settled Turn under the name that it had while the Turn was at
+    /// work, or an open page in it would close as the Turn ends.
+    pub(super) fn in_place(
+        &self,
+        first: &HistoryItem,
+        window: &mut Window,
+        cx: &mut ViewCx,
+        build: impl FnOnce(&mut Window, &mut ViewCx) -> Option<AnyElement>,
+    ) -> Option<AnyElement> {
+        let (turn, row) = (&first.turn_id, self.row_id(first));
+        let kept = self.conversation.parts.borrow_mut().settled_row(turn, &row);
+        let Some(view) = kept else {
+            return build(window, cx);
+        };
+        let element = window.with_id(self.turn_name(turn), |window| {
+            window.with_id(ElementId::View(view), |window| build(window, cx))
+        })?;
+        Some(Placed { view, element }.into_any_element())
+    }
+
+    /// What the rows of a Turn are in.
+    pub(super) fn turn_name(&self, turn: &str) -> ElementId {
+        format!("turn-{}-{turn}", self.key).into()
+    }
+
+    #[cfg(test)]
+    pub(super) fn note_state(&self, id: &str, window: &mut Window, cx: &mut ViewCx) {
+        let state = window.use_keyed_state(format!("state-{id}"), cx, |_, _| ());
+        let mut parts = self.conversation.parts.borrow_mut();
+        parts.states.insert(id.to_owned(), state.entity_id());
     }
 
     fn row_id(&self, first: &HistoryItem) -> String {
@@ -928,6 +1000,44 @@ mod parts {
     }
 
     #[test]
+    fn what_is_open_in_a_row_outlives_the_end_of_its_turn() {
+        let name = "desktop::conversation::rows::parts::what_is_open_in_a_row_outlives_the_end_of_its_turn";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            let last = item("turn", 5, "The reply.", 1, true);
+            change(shown, item("turn", 3, "A step.", 1, true));
+            change(shown, last.clone());
+            // The state that each row finds in the next frames that draw it.
+            let states = |shown: &mut Shown| {
+                shown.act(|this, _, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    tab.conversation.parts.borrow_mut().states.clear();
+                    let body = tab.body.entity_id();
+                    App::notify(cx, body);
+                });
+                shown.settle();
+                shown.read(|this, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    let parts = tab.conversation.parts.borrow();
+                    [3, 5].map(|at| parts.states[&format!("item-{}-turn-{at}", tab.key)])
+                })
+            };
+            shown.act(|this, _, cx| {
+                let active = this.state(cx).active;
+                this.tabs[&active].update(cx, |tab, _| {
+                    let fold = super::super::disclosure(tab.key, "turn");
+                    tab.expanded.insert(fold);
+                });
+            });
+            let before = states(shown);
+            turn(shown, "turn", 1, Some(last));
+            for _ in 0..4 {
+                assert_eq!(states(shown), before);
+            }
+        });
+    }
+
+    #[test]
     fn a_growing_reply_leaves_the_finished_parts_as_they_are() {
         let name = "desktop::conversation::rows::parts::a_growing_reply_leaves_the_finished_parts_as_they_are";
         on_a_window(name, |shown| {
@@ -949,6 +1059,29 @@ mod parts {
                 let words = format!("Step {position} with `code`.\n\n- one\n- two");
                 change(shown, item("next", position, &words, 1, true));
             }
+            // A finished call that the reader left open.
+            change(
+                shown,
+                json!({
+                    "id":"call","sessionId":"one","turnId":"next","position":6,
+                    "kind":"commandExecution","completed":true,"createdAtMs":1,
+                    "text":text("", "words", 1),
+                    "work":{
+                        "title":text("cargo test", "title", 1),"output":text("one\ntwo\n", "output", 1),
+                        "status":"succeeded","outputDroppedBytes":0,"changeCount":0
+                    }
+                }),
+            );
+            shown.act(|this, _, cx| {
+                let active = this.state(cx).active;
+                this.tabs[&active].update(cx, |tab, cx| {
+                    for row in ["run", "item"] {
+                        let id = format!("{row}-{}-call", tab.key);
+                        tab.conversation.details.insert(id, true);
+                    }
+                    cx.notify();
+                });
+            });
             change(shown, item("next", 9, "A reply", 1, false));
             let (words, revision) = ("A reply".to_owned(), 1);
             let mut reply = Reply { words, revision };
@@ -962,9 +1095,14 @@ mod parts {
             reply.steps(shown, 20);
             let after = drawn(shown);
             assert_eq!(after.0 - before.0, 20);
-            // Four parts move when the reply takes a new line, and only then.
+            // Five parts move when the reply takes a new line, and only then.
             let parts = after.1 - before.1;
-            assert!(parts <= 12, "{parts} drawings of finished parts");
+            assert!(parts <= 15, "{parts} drawings of finished parts");
+            let still = shown.read(|this, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                tab.conversation.parts.borrow().still
+            });
+            assert_eq!(still, 5);
             matches_a_full_frame(shown, "steps");
 
             // The window draws other things and replays the transcript, whose
