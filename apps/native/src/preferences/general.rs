@@ -217,6 +217,7 @@ impl Preferences {
             return true;
         }
         let (_, action) = self.general_state.pending.remove(index);
+        self.settle_draft(cx);
         if matches!(
             action.key.as_str(),
             retention::OUTPUT | bytebite_code_contracts::ARCHIVE_RETENTION_SETTING_KEY

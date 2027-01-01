@@ -1,3 +1,4 @@
+use super::access::Access;
 use super::library::kind_name;
 use super::operations::accepts_servers;
 use super::*;
@@ -10,6 +11,11 @@ use gpui_component::{
 };
 
 const PAGE: usize = 24;
+
+enum OpenList {
+    Products(Vec<usize>),
+    Access(Vec<Access>),
+}
 
 pub(super) fn button(
     id: impl Into<ElementId>,
@@ -95,11 +101,7 @@ impl Extensions {
         }
         Some(match self.tab {
             Tab::Discover => 0,
-            Tab::Installed => {
-                let search = self.installed_search.read(cx).value();
-                let query = search.trim().to_lowercase();
-                self.listed(&query).len()
-            }
+            Tab::Installed => self.listed(&self.installed_query(cx)).len(),
             Tab::Updates => {
                 let query = self.query(cx);
                 self.inventory
@@ -130,8 +132,31 @@ impl Extensions {
     /// the current list made unreachable.
     pub(super) fn clamp_page(&mut self, cx: &Context<Self>) {
         if let Some(count) = self.current_count(cx) {
-            self.page = self.page.min(count.saturating_sub(1) / PAGE);
+            self.page = self.shown_page(count);
         }
+    }
+
+    fn installed_query(&self, cx: &Context<Self>) -> String {
+        let search = self.installed_search.read(cx).value();
+        search.trim().to_lowercase()
+    }
+
+    /// The long lists of this page. One frame builds its list once, for the
+    /// number of pages and for the rows.
+    fn open_list(&self, cx: &Context<Self>) -> Option<OpenList> {
+        if self.writing
+            || self.loading
+            || self.review.is_some()
+            || self.setup.is_some()
+            || matches!(self.results, Some(Results::Servers(_)))
+        {
+            return None;
+        }
+        if let Some(product) = self.detail.and_then(|index| self.products.get(index)) {
+            return Some(OpenList::Access(self.access(product)));
+        }
+        (self.tab == Tab::Installed)
+            .then(|| OpenList::Products(self.listed(&self.installed_query(cx))))
     }
 
     pub(super) fn on_page<I: Iterator>(
@@ -440,11 +465,10 @@ impl Extensions {
             .collect()
     }
 
-    fn installed(&self, cx: &Context<Self>) -> Div {
+    fn installed(&self, listed: Vec<usize>, cx: &Context<Self>) -> Div {
         let search = self.installed_search.read(cx).value();
         let query = search.trim().to_lowercase();
         let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection.", cx));
-        let listed = self.listed(&query);
         let count = listed.len();
         let mut totals = [0usize; 3];
         for &index in &listed {
@@ -546,7 +570,7 @@ impl Extensions {
         body.child(self.pager(count, cx)).child(self.ask(cx))
     }
 
-    fn details(&self, product: &Product, cx: &Context<Self>) -> Div {
+    fn details(&self, product: &Product, rows: Vec<Access>, cx: &Context<Self>) -> Div {
         let mut body = column()
             .child(
                 row()
@@ -560,7 +584,6 @@ impl Extensions {
                     .child(self.note(kind_name(product.kind), cx)),
             )
             .child(self.note("Review each change before it affects native settings. Project rules apply to all profiles reading the Project file.", cx));
-        let rows = self.access(product);
         let count = rows.len();
         for (index, entry) in self.on_page(count, rows.into_iter().enumerate()) {
             let mut actions = row();
@@ -629,7 +652,7 @@ impl Extensions {
         let mut body = column()
             .child(title(format!("Set up {}", setup.name)).text_lg())
             .child(self.note(setup.url.clone(), cx))
-            .child(self.note(if discovery::DIRECTORY.iter().any(|v| v.3 == setup.url) {
+            .child(self.note(if discovery::verified(&setup.url) {
                 "Operator-documented address"
             } else {
                 "Not reviewed by ByteBite. Only add this server if you trust its publisher."
@@ -781,7 +804,18 @@ impl Extensions {
 
 impl Render for Extensions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.clamp_page(cx);
+        let (mut listed, mut access) = (Vec::new(), Vec::new());
+        match self.open_list(cx) {
+            Some(OpenList::Products(rows)) => {
+                self.page = self.shown_page(rows.len());
+                listed = rows;
+            }
+            Some(OpenList::Access(rows)) => {
+                self.page = self.shown_page(rows.len());
+                access = rows;
+            }
+            None => self.clamp_page(cx),
+        }
         let p = Palette::current(cx);
         let browsing = !self.writing
             && !self.loading
@@ -838,11 +872,11 @@ impl Render for Extensions {
                     body = body.child(self.request_card(proposal, cx));
                 }
                 if let Some(product) = self.detail.and_then(|i| self.products.get(i)) {
-                    body = body.child(self.details(product, cx));
+                    body = body.child(self.details(product, access, cx));
                 } else {
                     body = body.child(match self.tab {
                         Tab::Discover => self.discover(cx),
-                        Tab::Installed => self.installed(cx),
+                        Tab::Installed => self.installed(listed, cx),
                         Tab::Updates => self.updates(cx),
                         Tab::Market => self.market(cx),
                         Tab::Add => self.add(cx),

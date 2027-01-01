@@ -12,7 +12,7 @@ static READS: Semaphore = Semaphore::const_new(1);
 
 struct Tail {
     output: BackgroundTaskOutput,
-    shown: String,
+    shown: SharedString,
     dropped: u32,
 }
 
@@ -22,7 +22,7 @@ impl Tail {
         let shown = tools::output_prefix(dropped) + &display::terminal(&output.tail, command);
         Self {
             output,
-            shown,
+            shown: shown.into(),
             dropped,
         }
     }
@@ -244,7 +244,7 @@ pub(super) fn details(
     if command && task.short_label.is_some() {
         well = well.child(d.tool_text(
             format!("command-{id}"),
-            &task.label,
+            &task.label.clone().into(),
             p.foreground,
             window,
             cx,

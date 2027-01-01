@@ -321,6 +321,7 @@ mod tests {
             command_catalogs: vec![],
             projects: vec![],
             runtime_recovery_error: None,
+            runtime_cleaning: false,
             storage: None,
             sequence: 1,
             sessions: vec![],

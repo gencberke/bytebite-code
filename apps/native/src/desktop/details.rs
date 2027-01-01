@@ -96,6 +96,10 @@ pub(super) struct Details {
     counts: Option<Task<()>>,
     counts_changed: bool,
     counts_read: Option<Instant>,
+    /// What changed during a read, or for the agents at all, while the
+    /// window was hidden.
+    counts_unseen: bool,
+    agents_unseen: bool,
     status: Option<Task<()>>,
     agent_read: Option<Task<()>>,
     agents_changed: bool,
@@ -316,6 +320,8 @@ impl Details {
             counts: None,
             counts_changed: false,
             counts_read: None,
+            counts_unseen: false,
+            agents_unseen: false,
             status: None,
             _attachments: None,
         };
@@ -443,6 +449,9 @@ impl Details {
     }
 
     pub(super) fn refresh_changes(&mut self, focus: bool, cx: &mut ViewCx) {
+        if focus && std::mem::take(&mut self.agents_unseen) && self.valid(cx) {
+            self.read_agents(cx);
+        }
         let Some(summary) = self.summary(cx) else {
             return;
         };
@@ -451,7 +460,7 @@ impl Details {
             return;
         }
         if self.counts.is_some() {
-            self.counts_changed |= !focus;
+            self.counts_changed |= !focus || std::mem::take(&mut self.counts_unseen);
             return;
         }
         if focus
@@ -462,6 +471,7 @@ impl Details {
             return;
         }
         self.counts_changed = false;
+        self.counts_unseen = false;
         let read = Inspector::workspace_summary(
             self.engine.clone(),
             self.session.clone(),
@@ -475,14 +485,16 @@ impl Details {
                     this.refresh_changes(false, cx);
                     return;
                 }
-                this.counts_read = result.is_ok().then(Instant::now);
+                // The return reads what changed unseen during this read.
+                let current = result.is_ok() && !std::mem::take(&mut this.counts_unseen);
+                this.counts_read = current.then(Instant::now);
                 this.changes = Some(result.unwrap_or_else(|_| "Changes unavailable".into()));
                 cx.notify();
             });
         }));
     }
 
-    /// A hidden window only forgets when it read, so its return reads once.
+    /// A hidden window only notes the change, so its return reads once.
     pub(super) fn refresh_changes_if(
         &mut self,
         affected: impl FnOnce(&str) -> bool,
@@ -496,13 +508,18 @@ impl Details {
             self.refresh_changes(false, cx);
         } else {
             self.counts_read = None;
-            self.counts_changed |= self.counts.is_some();
+            self.counts_unseen |= self.counts.is_some();
         }
     }
 
-    pub(super) fn update_agents(&mut self, events: &[EngineEvent], cx: &mut ViewCx) {
-        if self.valid(cx) && self.agent_changes.changed(&self.session, events) {
+    pub(super) fn update_agents(&mut self, events: &[EngineEvent], visible: bool, cx: &mut ViewCx) {
+        if !self.valid(cx) || !self.agent_changes.changed(&self.session, events) {
+            return;
+        }
+        if visible {
             self.read_agents(cx);
+        } else {
+            self.agents_unseen = true;
         }
     }
 
@@ -837,6 +854,28 @@ mod window_tests {
                 this.refresh_workspace_views(|_| true, window, cx);
             });
             assert!(!shown.read(read), "a hidden window read its changes");
+            // A change during a read waits for the return as well.
+            shown.act(|this, window, cx| {
+                this.details.clone().unwrap().update(cx, |view, cx| {
+                    view.refresh_changes(false, cx);
+                    assert!(view.counts.is_some());
+                });
+                this.refresh_workspace_views(|_| true, window, cx);
+                let details = this.details.as_ref().unwrap().read(cx);
+                assert!(!details.counts_changed && details.counts_unseen);
+            });
+            for _ in 0..400 {
+                if shown.read(|this, cx| this.details.as_ref().unwrap().read(cx).counts.is_none()) {
+                    break;
+                }
+                shown.settle();
+            }
+            shown.act(|this, _, cx| {
+                this.details.clone().unwrap().update(cx, |view, _| {
+                    assert!(view.counts.is_none() && view.counts_read.is_none());
+                    view.changes = None;
+                });
+            });
             shown.act(|this, _, cx| this.sync_window_reads(true, cx));
             assert!(shown.read(read), "the change is not read after a return");
         });

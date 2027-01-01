@@ -1586,6 +1586,8 @@ pub struct Window {
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
+    /// The display has one refresh rate, so it can't slow down after input.
+    fixed_display_rate: Rc<Cell<bool>>,
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
@@ -2035,6 +2037,7 @@ impl Window {
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
+        let fixed_display_rate = Rc::new(Cell::new(false));
 
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
@@ -2201,6 +2204,7 @@ impl Window {
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
+            let fixed_display_rate = fixed_display_rate.clone();
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
@@ -2257,13 +2261,14 @@ impl Window {
                 // Keep presenting briefly after high-rate input to prevent display
                 // underclocking, but subject to the same power limits as redraws.
                 let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
+                let keep_display_fast = high_rate_input && !fixed_display_rate.get();
                 let has_next_frame_callbacks = !next_frame_callbacks.borrow().is_empty();
                 let has_demand_besides_animation = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
                     || request_frame_options.require_presentation
                     || needs_present.get()
-                    || high_rate_input;
+                    || keep_display_fast;
                 let has_frame_demand =
                     has_demand_besides_animation || scene_animation_interval.get().is_some();
 
@@ -2359,7 +2364,7 @@ impl Window {
                 let needs_present = request_frame_options.require_presentation
                     || needs_present.get()
                     || scene_animation_interval.get().is_some()
-                    || high_rate_input;
+                    || keep_display_fast;
                 if should_draw {
                     measure("frame duration", || {
                         handle
@@ -2785,6 +2790,7 @@ impl Window {
             needs_present,
             scene_animation_interval,
             input_rate_tracker,
+            fixed_display_rate,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
@@ -4172,6 +4178,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Tells the window that its display has a single refresh rate. Frames are
+    /// then not shown again after fast input, as the display can't slow down.
+    pub fn set_fixed_display_rate(&self, fixed: bool) {
+        self.fixed_display_rate.set(fixed);
     }
 
     /// Returns whether the last input event came from a touch screen.

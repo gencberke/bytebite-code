@@ -5,7 +5,7 @@ use bytebite_code_contracts::HistoryTextRef;
 
 pub(super) fn skill_line(item: &HistoryItem) -> String {
     let mut line = String::new();
-    if item.kind == ItemKind::UserMessage {
+    if item.kind == ItemKind::UserMessage || steer::read(item).is_some() {
         for skill in item.skills.iter().flatten() {
             if !line.is_empty() {
                 line.push(' ');
@@ -39,6 +39,8 @@ struct Source {
     revision: HistoryTextRef,
     bytes: String,
     skills: String,
+    /// The status line above the words of a steer is not part of them.
+    steer: bool,
 }
 
 impl Source {
@@ -94,6 +96,13 @@ fn check_size(prefix: &str, bytes: usize) -> Result<(), String> {
     History::check_clipboard_bytes(bytes.saturating_add(extra))
 }
 
+fn words(steer: bool, text: String) -> String {
+    match steer.then(|| steer::split(&text)).flatten() {
+        Some(steer) => steer.words.to_owned(),
+        None => text,
+    }
+}
+
 fn with_skills(prefix: &str, text: String) -> Result<String, String> {
     check_size(prefix, text.len())?;
     Ok(if prefix.is_empty() {
@@ -145,6 +154,7 @@ impl Conversation {
             revision: item.text.text_ref.clone(),
             bytes: item.text.byte_length.clone(),
             skills,
+            steer: steer::read(item).is_some(),
         };
         let name = format!(
             "copy-{key}-{}-{}-{}",
@@ -197,7 +207,7 @@ impl Conversation {
                 this.finish_message_copy(
                     name,
                     intent,
-                    with_skills(&source.skills, value.preview),
+                    with_skills(&source.skills, words(source.steer, value.preview)),
                     cx,
                 );
                 return;
@@ -221,6 +231,7 @@ impl Conversation {
             let current = source.clone();
             let mounted = visible.clone();
             let prefix = source.skills.clone();
+            let steer = source.steer;
             let job = sent::CopyJob::start_with(
                 &work::READS,
                 w,
@@ -229,7 +240,7 @@ impl Conversation {
                     History::read_tool_text(&engine, &epoch, &session, &value, None, || {
                         cancelled() || mounted.upgrade().is_none() || !ticket.is_current()
                     })
-                    .and_then(|text| with_skills(&prefix, text))
+                    .and_then(|text| with_skills(&prefix, words(steer, text)))
                 },
                 move |this, result, w, cx| {
                     this.conversation.copying = None;

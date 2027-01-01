@@ -12,6 +12,8 @@ pub(in crate::desktop) struct Launch {
     saved: WorkspacePreferences,
     picker: Option<Picker>,
     target_generation: u64,
+    /// The place chosen while cleanup after a crash refuses every change.
+    held: Option<(String, Option<String>)>,
 }
 
 /// A place was chosen. Only the window can close the popover first.
@@ -27,6 +29,7 @@ impl Launch {
             saved,
             picker: None,
             target_generation: 0,
+            held: None,
         }
     }
 
@@ -200,6 +203,8 @@ impl Desktop {
             }
             Some(Step::Branch { .. }) | None => {}
         }
+        self.launch
+            .update(cx, |launch, cx| launch.resume_workspace(cx));
         self.sync_initial_provider(cx);
     }
 
@@ -236,7 +241,7 @@ impl Launch {
             .read(cx)
             .configuration
             .blocked(None)
-            .is_some()
+            .is_some_and(|_| self.held.is_none())
             || (initial && !draft.workspace.is_empty())
             || (edited && !initial)
         {
@@ -268,6 +273,13 @@ impl Launch {
         cx: &mut Context<Self>,
     ) {
         self.target_generation += 1;
+        // A refusal would block New session until someone picks the place again.
+        if self.recovering(cx) {
+            self.saved.remember_draft(project_id.as_deref());
+            self.hold(Some((workspace, project_id)), cx);
+            return;
+        }
+        self.hold(None, cx);
         let draft = self.services.model.read(cx).snapshot.draft.as_ref();
         let same = draft.is_some_and(|d| d.workspace == workspace && d.project_id == project_id);
         // A no-model Configure on the same target would force another CLI check.
@@ -339,6 +351,46 @@ impl Launch {
             );
         } else {
             self.apply_workspace(target, cx);
+        }
+    }
+
+    /// Cleanup after a crash still runs. One that failed needs a restart, and
+    /// the refusal of the engine says so.
+    pub(super) fn recovering(&self, cx: &App) -> bool {
+        self.services.model.read(cx).snapshot.runtime_cleaning
+    }
+
+    /// The engine can be ready a moment before the window learns of it. Nothing
+    /// may start in the old place then.
+    fn hold(&mut self, place: Option<(String, Option<String>)>, cx: &mut Context<Self>) {
+        let holding = place.is_some();
+        self.held = place;
+        let submissions = &self.services.submissions;
+        if submissions.read(cx).configuration.holding != holding {
+            submissions.update(cx, |sub, cx| {
+                sub.configuration.holding = holding;
+                cx.notify();
+            });
+        }
+    }
+
+    fn resume_workspace(&mut self, cx: &mut Context<Self>) {
+        let submissions = self.services.submissions.read(cx);
+        if self.held.is_none()
+            || self.recovering(cx)
+            || !submissions.online
+            || submissions.closing()
+        {
+            return;
+        }
+        let held = self.held.clone();
+        self.hold(None, cx);
+        let projects = &self.services.model.read(cx).snapshot.projects;
+        let known = |id: &String| projects.iter().any(|project| &project.id == id);
+        if let Some((workspace, project)) =
+            held.filter(|(_, project)| project.as_ref().is_none_or(known))
+        {
+            self.configure_workspace(workspace, project, cx);
         }
     }
 
@@ -730,6 +782,77 @@ impl Launch {
             list = list.child(entry.child(item));
         }
         menu.child(search).child(list)
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod recovery_tests {
+    use super::*;
+    use crate::desktop::test_window::on_a_window;
+    use ::core::prelude::v1::test;
+    use serde_json::json;
+
+    #[test]
+    fn cleanup_after_a_crash_only_delays_the_saved_project() {
+        on_a_window(
+            "desktop::choices::workspace::recovery_tests::cleanup_after_a_crash_only_delays_the_saved_project",
+            |shown| {
+                shown.event(json!({"kind":"projectChanged","project":{
+                    "id":"saved","name":"Saved","root":"/saved","position":0,"pinned":false
+                }}));
+                let clean = |shown: &mut crate::desktop::test_window::Shown, running| {
+                    shown.act(|this, _, cx| {
+                        this.model.update(cx, |model, cx| {
+                            model.snapshot.runtime_cleaning = running;
+                            cx.notify();
+                        });
+                    });
+                };
+                clean(shown, true);
+                let configured = |this: &Desktop| {
+                    this.receipt_log
+                        .iter()
+                        .any(|(purpose, _)| *purpose == Purpose::WorkSettings)
+                };
+                shown.act(|this, _, cx| {
+                    this.launch.update(cx, |launch, _| {
+                        launch.saved.remember_session("saved");
+                    });
+                    this.restore_project(false, cx);
+                });
+                shown.read(|this, cx| {
+                    let changes = &this.submissions.read(cx).configuration;
+                    // Waiting, not failed: nobody has to choose again.
+                    assert!(changes.blocked(None).is_some());
+                    assert!(changes.changing_draft());
+                    assert!(!configured(this));
+                    assert!(this.launch.read(cx).held.is_some());
+                });
+                shown.event(json!({"kind":"runtimeRecoveryChanged","error":null}));
+                shown.read(|this, cx| {
+                    assert!(this.launch.read(cx).held.is_none());
+                    assert!(!this.submissions.read(cx).configuration.holding);
+                    assert!(
+                        configured(this)
+                            || this.submissions.read(cx).configuration.changing_draft()
+                    );
+                });
+                // Nothing ends a failed cleanup but a restart, so its reason
+                // must come back at once instead of a wait without end.
+                clean(shown, true);
+                shown.act(|this, _, cx| {
+                    this.launch.update(cx, |launch, cx| {
+                        launch.configure_workspace("/other".into(), None, cx);
+                        assert!(launch.held.is_some());
+                    });
+                });
+                shown.event(json!({"kind":"runtimeRecoveryChanged","error":"Restart"}));
+                shown.read(|this, cx| {
+                    assert!(this.launch.read(cx).held.is_none());
+                    assert!(!this.submissions.read(cx).configuration.holding);
+                });
+            },
+        );
     }
 }
 

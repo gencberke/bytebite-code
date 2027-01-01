@@ -140,7 +140,13 @@ impl workspace::Launch {
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first().and_then(|p| p.to_str()) {
-                            if project {
+                            let recovery = this.services.model.read(cx);
+                            let recovery = recovery.snapshot.runtime_recovery_error.clone();
+                            if let Some(reason) = recovery.filter(|_| project) {
+                                // Sending it would only be refused, and would
+                                // leave New session waiting for another choice.
+                                this.services.notices.show(reason, cx);
+                            } else if project {
                                 this.services.submissions.send(
                                     Purpose::WorkSettings,
                                     Command::AddProject {

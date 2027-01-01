@@ -91,34 +91,73 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
     (label, Some(parts.join("\n")))
 }
 
-/// The words and seconds of the Turn at work, painted as a layer of their own.
+/// The space a line has for a second that is wider than the one laid out.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Room {
+    /// The whole row, for any text.
+    Row,
+    /// The gap after the line, whose words stand still.
+    Right,
+    /// The gap before the line, which ends where it ended.
+    Left,
+}
+
+/// Two digits of another width fit in the gaps around a line.
+const SLACK: Pixels = px(4.);
+
+/// Words and the seconds of something at work, painted as a layer of their own.
 struct Elapsed {
     words: String,
     started_at_ms: f64,
     second: u64,
     line_height: Pixels,
+    room: Room,
+    /// The width of the line as it was laid out.
+    width: Pixels,
     /// Where the last frame that drew the line has it, and in which style.
-    painted: Option<(gpui::LiveLayer, Point<Pixels>, gpui::TextStyle)>,
+    painted: Option<(gpui::LiveLayer, Bounds<Pixels>, gpui::TextStyle)>,
+    /// The last frame showed a part of the line. One that is scrolled away is
+    /// drawn again before it comes back.
+    in_sight: bool,
 }
 
 impl Elapsed {
-    fn new(words: String, started_at_ms: f64, line_height: Pixels) -> Self {
+    fn new(words: String, started_at_ms: f64, line_height: Pixels, room: Room) -> Self {
         Self {
             words,
             started_at_ms,
             second: elapsed(started_at_ms),
             line_height,
+            room,
+            width: px(0.),
             painted: None,
+            in_sight: false,
         }
     }
 
-    fn shape(&self, style: &gpui::TextStyle, window: &Window) -> gpui::ShapedLine {
-        let text = self.words.clone() + &duration(self.second);
+    fn text(&self) -> String {
+        self.words.clone() + &duration(self.second)
+    }
+
+    fn origin(&self, line: &gpui::ShapedLine, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        match self.room {
+            Room::Left => point(bounds.left() + self.width - line.width, bounds.top()),
+            _ => bounds.origin,
+        }
+    }
+
+    /// The text system of a window keeps every line until the next drawing,
+    /// which may be an hour away. This one goes with its only line.
+    fn shape(&self, style: &gpui::TextStyle, window: &Window, cx: &App) -> gpui::ShapedLine {
+        let text = self.text();
         let run = style.to_run(text.len());
         let size = style.font_size.to_pixels(window.rem_size());
-        window
-            .text_system()
-            .shape_line(text.into(), size, &[run], None)
+        gpui::WindowTextSystem::new(cx.text_system().clone()).shape_line(
+            text.into(),
+            size,
+            &[run],
+            None,
+        )
     }
 
     /// Places the glyphs as a text element does.
@@ -138,33 +177,52 @@ impl Elapsed {
         }
     }
 
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
+        self.in_sight = bounds.intersects(&window.content_mask().bounds);
+        if !self.in_sight {
+            return;
+        }
         let style = window.text_style();
-        let line = self.shape(&style, window);
-        let layer = window.paint_live_layer(bounds, |painter| {
-            self.glyphs(&line, bounds.origin, style.color, painter)
+        let line = self.shape(&style, window, cx);
+        self.width = line.width;
+        let area = if self.room == Room::Row {
+            bounds
+        } else {
+            self.line_height = bounds.size.height;
+            bounds.dilate(SLACK)
+        };
+        let origin = self.origin(&line, bounds);
+        let layer = window.paint_live_layer(area, |painter| {
+            self.glyphs(&line, origin, style.color, painter)
         });
-        self.painted = Some((layer, bounds.origin, style));
+        self.painted = Some((layer, bounds, style));
     }
 
     /// Puts the present second into the last frame of the window. Returns
     /// false when only a drawing can show it.
-    fn show(&mut self, window: &mut Window) -> bool {
+    fn show(&mut self, window: &mut Window, cx: &App) -> bool {
         let second = elapsed(self.started_at_ms);
-        if second == self.second {
-            // A frame that something else asked for already shows it.
+        let (last, next) = (duration(self.second), duration(second));
+        if next == last || !self.in_sight {
+            // Nothing that is seen changes, or a frame that something else
+            // asked for already shows it.
+            self.second = second;
             return true;
         }
-        let Some((layer, origin, style)) = self.painted.take() else {
+        if self.room != Room::Row && next.len() != last.len() {
+            return false;
+        }
+        let Some((layer, bounds, style)) = self.painted.take() else {
             return false;
         };
         self.second = second;
-        let line = self.shape(&style, window);
+        let line = self.shape(&style, window, cx);
+        let origin = self.origin(&line, bounds);
         let shown = window.repaint_live_layer(&layer, |painter| {
             self.glyphs(&line, origin, style.color, painter)
         });
         if shown {
-            self.painted = Some((layer, origin, style));
+            self.painted = Some((layer, bounds, style));
         }
         shown
     }
@@ -175,8 +233,26 @@ fn elapsed(started_at_ms: f64) -> u64 {
     ((now - started_at_ms) / 1000.).max(0.) as u64
 }
 
+/// The wait for the next change of an elapsed time. Every clock changes with a
+/// second of the wall clock, so several live rows and panes share one frame and
+/// none drifts. After an hour a duration shows only minutes.
+fn next_change(started_at_ms: Option<f64>, now_ms: i64) -> Duration {
+    let mut next = now_ms + 1;
+    if let Some(start) = started_at_ms {
+        let minutes = ((now_ms as f64 - start) / 60_000.).floor();
+        if minutes >= 60. {
+            next = next.max((start + (minutes + 1.) * 60_000.).ceil() as i64);
+        }
+    }
+    let past = next.rem_euclid(1000);
+    let second = if past == 0 { next } else { next - past + 1000 };
+    Duration::from_millis((second - now_ms) as u64)
+}
+
 struct Clock {
     timer: Option<Task<()>>,
+    /// Since when the one duration counts that it draws.
+    started_at_ms: Option<f64>,
     line: Option<Elapsed>,
     _visibility: gpui::Subscription,
 }
@@ -184,6 +260,15 @@ struct Clock {
 /// Draws the view around it again each second.
 pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut App) {
     window.use_keyed_state(name, cx, Clock::new);
+}
+
+/// The same for a view that shows one duration.
+fn redrawn(name: String, started_at_ms: f64, window: &mut Window, cx: &mut App) {
+    let clock = window.use_keyed_state(name, cx, Clock::new);
+    clock.update(cx, |clock, _| {
+        clock.started_at_ms = Some(started_at_ms);
+        clock.line = None;
+    });
 }
 
 /// A line that counts seconds without drawing the transcript around it.
@@ -197,20 +282,66 @@ fn elapsed_line(
 ) -> impl IntoElement + use<> {
     let clock = window.use_keyed_state(name, cx, Clock::new);
     clock.update(cx, |clock, _| {
-        clock.line = Some(Elapsed::new(words, started_at_ms, line_height))
+        clock.show_line(Elapsed::new(words, started_at_ms, line_height, Room::Row))
     });
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, cx| {
-            clock.update(cx, |clock, _| {
-                if let Some(line) = &mut clock.line {
-                    line.paint(bounds, window);
-                }
-            })
-        },
+        move |bounds, _, window, cx| Clock::paint(&clock, bounds, window, cx),
     )
     .w_full()
     .h(line_height)
+}
+
+/// The same for a line as wide as its text, beside something else.
+pub(super) fn counted(
+    name: String,
+    words: String,
+    started_at_ms: f64,
+    room: Room,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    // A line that is painted by itself has no accessible text.
+    if window.is_a11y_active() {
+        redrawn(name, started_at_ms, window, cx);
+        let text = words + &duration(elapsed(started_at_ms));
+        return div().text_color(color).child(text);
+    }
+    let clock = window.use_keyed_state(name, cx, Clock::new);
+    let line = Elapsed::new(words, started_at_ms, px(0.), room);
+    let text = line.text();
+    clock.update(cx, |clock, _| clock.show_line(line));
+    let wrapped = text.clone();
+    let line = canvas(
+        move |bounds, window, cx| {
+            // A layer holds one line. A narrow pane breaks the text into more.
+            (bounds.size.height > window.line_height() * 1.5).then(|| {
+                let mut text = div().w(bounds.size.width).child(wrapped).into_any_element();
+                text.layout_as_root(bounds.size.into(), window, cx);
+                text.prepaint_at(bounds.origin, window, cx);
+                text
+            })
+        },
+        move |bounds, wrapped, window, cx| match wrapped {
+            Some(mut text) => {
+                clock.update(cx, |clock, _| clock.line = None);
+                text.paint(window, cx)
+            }
+            None => Clock::paint(&clock, bounds, window, cx),
+        },
+    );
+    div()
+        .relative()
+        // Gives the line its place.
+        .child(div().text_color(transparent_black()).child(text))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .text_color(color)
+                .child(line.size_full()),
+        )
 }
 
 impl Clock {
@@ -220,11 +351,25 @@ impl Clock {
         });
         let mut clock = Self {
             timer: None,
+            started_at_ms: None,
             line: None,
             _visibility: visibility,
         };
         clock.sync(window.is_visible(), window, cx);
         clock
+    }
+
+    fn show_line(&mut self, line: Elapsed) {
+        self.started_at_ms = Some(line.started_at_ms);
+        self.line = Some(line);
+    }
+
+    fn paint(this: &Entity<Self>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        this.update(cx, |clock, cx| {
+            if let Some(line) = &mut clock.line {
+                line.paint(bounds, window, cx);
+            }
+        })
     }
 
     fn sync(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,13 +379,15 @@ impl Clock {
         } else if self.timer.is_none() {
             self.timer = Some(cx.spawn_in(window, async move |clock, cx| {
                 loop {
-                    // Every clock ticks on the same second, so several live
-                    // rows and panes share one frame and none drifts.
-                    let past = chrono::Utc::now().timestamp_subsec_millis().min(999);
-                    let next = Duration::from_millis(u64::from(1000 - past));
+                    let now = chrono::Utc::now().timestamp_millis();
+                    let next = clock.update(cx, |clock, _| next_change(clock.started_at_ms, now));
+                    let Ok(next) = next else {
+                        break;
+                    };
                     cx.background_executor().timer(next).await;
                     let ticked = clock.update_in(cx, |clock, window, cx| {
-                        if !clock.line.as_mut().is_some_and(|line| line.show(window)) {
+                        let line = clock.line.as_mut();
+                        if !line.is_some_and(|line| line.show(window, cx)) {
                             cx.notify();
                         }
                     });
@@ -297,7 +444,7 @@ impl Conversation {
                 let clock = format!("clock-{key}-{}", turn.id);
                 // A line that is painted by itself has no accessible text.
                 if window.is_a11y_active() {
-                    live_clock(clock, window, cx);
+                    redrawn(clock, turn.started_at_ms, window, cx);
                 } else {
                     let height = window.pixel_snap(px(p.ui_size * 1.5));
                     let words = text.clone();
@@ -349,6 +496,10 @@ impl Conversation {
         ));
         if live {
             return row()
+                .id(format!("turn-status-{key}-{}", turn.id))
+                // No live region, or a screen reader would read every second.
+                .role(Role::Label)
+                .aria_label(text)
                 .w_full()
                 .h(px(32.))
                 .text_size(px(p.ui_size))
@@ -426,7 +577,21 @@ impl Conversation {
 }
 #[cfg(test)]
 mod tests {
-    use super::{TokenCounts, count, duration, usage};
+    use super::{TokenCounts, count, duration, next_change, usage};
+
+    #[test]
+    fn a_clock_waits_for_the_next_duration_that_looks_different() {
+        let wait = |start, now| next_change(start, now).as_millis();
+        // Whole seconds of the wall clock, whenever the work began.
+        assert_eq!(wait(None, 5_000), 1_000);
+        assert_eq!(wait(Some(300.), 5_999), 1);
+        assert_eq!(wait(Some(300.), 3_600_000), 1_000);
+        // An hour at work began at 300 ms, so a minute ends at 300 ms too.
+        assert_eq!(wait(Some(300.), 3_601_000), 60_000);
+        assert_eq!(wait(Some(300.), 3_660_000), 1_000);
+        assert_eq!(wait(Some(0.), 3_600_000), 60_000);
+    }
+
     #[test]
     fn durations_and_reported_counts_keep_their_units() {
         assert_eq!(duration(59), "59s");
@@ -450,7 +615,7 @@ mod tests {
 mod pictures {
     // A glob would also import GPUI's own test attribute.
     use super::super::super::test_window::on_a_window;
-    use super::{duration, elapsed_line, row};
+    use super::{Room, counted, duration, elapsed_line, row};
     use gpui::{
         AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
         Styled as _, Window, black, div, prelude::FluentBuilder as _, px, relative, size, white,
@@ -459,7 +624,8 @@ mod pictures {
 
     struct Line {
         text_size: f32,
-        layered: bool,
+        room: Option<Room>,
+        narrow: bool,
     }
 
     impl Render for Line {
@@ -468,43 +634,83 @@ mod pictures {
             let words = "Working for ".to_owned();
             let text = words.clone() + &duration(0);
             let height = window.pixel_snap(px(self.text_size * 1.5));
-            let line = self
-                .layered
-                .then(|| elapsed_line("line".into(), words, 4e12, height, window, cx));
+            let color = black().opacity(0.6);
+            let line = self.room.map(|room| {
+                let name = "line".into();
+                if room == Room::Row {
+                    elapsed_line(name, words, 4e12, height, window, cx).into_any_element()
+                } else {
+                    let line = counted(name, words, 4e12, room, color, window, cx);
+                    // Beside other things it is as wide as its text.
+                    if self.narrow {
+                        line.into_any_element()
+                    } else {
+                        row().child(line).into_any_element()
+                    }
+                }
+            });
+            let narrow = self.narrow;
             div().size_full().bg(white()).p(px(7.3)).child(
                 row()
-                    .w_full()
-                    .h(px(32.))
+                    .map(|el| {
+                        if narrow {
+                            el.w(px(70.)).text_center()
+                        } else {
+                            el.w_full().h(px(32.))
+                        }
+                    })
                     .text_size(px(self.text_size))
                     .line_height(relative(1.5))
-                    .text_color(black().opacity(0.6))
-                    .child(div().min_w_0().truncate().map(|el| match line {
-                        Some(line) => el.w_full().child(line),
-                        None => el.child(text),
-                    })),
+                    .text_color(color)
+                    .child(div().min_w_0().when(!narrow, |el| el.truncate()).map(
+                        |el| match line {
+                            Some(line) if narrow => el.child(line),
+                            Some(line) => el.w_full().child(line),
+                            None => el.child(text),
+                        },
+                    )),
             )
         }
     }
 
     #[test]
     fn a_line_painted_by_itself_looks_like_text() {
+        let wide = [None, Some(Room::Row), Some(Room::Left), Some(Room::Right)];
         for text_size in [12., 13., 14.5, 18.] {
-            let [plain, layered] = [false, true].map(|layered| {
+            looks_like_text(text_size, false, &wide);
+            looks_like_text(text_size, true, &[None, Some(Room::Right)]);
+        }
+    }
+
+    fn looks_like_text(text_size: f32, narrow: bool, rooms: &[Option<Room>]) {
+        let pictures: Vec<_> = rooms
+            .iter()
+            .map(|&room| {
                 let mut cx = HeadlessAppContext::with_platform(
                     Arc::new(gpui_platform_apple::AppleTextSystem::new()),
                     Arc::new(()),
                     gpui_platform::current_headless_renderer,
                 );
                 let window = cx
-                    .open_window(size(px(300.), px(60.)), |_, cx| {
-                        cx.new(|_| Line { text_size, layered })
+                    .open_window(size(px(300.), px(90.)), |_, cx| {
+                        cx.new(|_| Line {
+                            text_size,
+                            room,
+                            narrow,
+                        })
                     })
                     .unwrap();
                 cx.run_until_parked();
                 cx.capture_screenshot(window.into()).unwrap()
-            });
-            assert!(plain.pixels().any(|pixel| pixel[0] < 200));
-            assert!(plain == layered, "another picture at {text_size}");
+            })
+            .collect();
+        let (plain, layered) = pictures.split_first().unwrap();
+        assert!(plain.pixels().any(|pixel| pixel[0] < 200));
+        for (index, layered) in layered.iter().enumerate() {
+            assert!(
+                plain == layered,
+                "another picture at {text_size}, narrow: {narrow}, room {index}"
+            );
         }
     }
 

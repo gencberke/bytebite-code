@@ -345,6 +345,8 @@ pub struct Inspector {
     file_check: Option<refresh::FileCheck>,
     hidden_document: Option<Task<()>>,
     refreshing_diff: bool,
+    /// How the last Copy diff ended, for as long as its button says so.
+    copied: Option<(bool, Task<()>)>,
     error: Option<String>,
     visible: bool,
     html: Option<html::Preview>,
@@ -519,6 +521,7 @@ impl Inspector {
             file_check: None,
             hidden_document: None,
             refreshing_diff: false,
+            copied: None,
             error: None,
             visible: false,
             html: None,
@@ -592,6 +595,7 @@ impl Inspector {
             self.tasks.leave();
             self.reload(window, cx);
         } else if settled
+            && window.is_visible()
             && !self.side_selected()
             && matches!(self.screen.location, Location::Root(Tab::Session))
         {
@@ -684,6 +688,7 @@ impl Inspector {
         self.tasks.cancel_read();
         self.loading = false;
         self.refreshing_diff = false;
+        self.copied = None;
         self.error = None;
     }
 
@@ -699,12 +704,18 @@ impl Inspector {
         if !self.visible || self.side_selected() {
             return;
         }
+        // Nobody sees a hidden panel. These two read everything on a return,
+        // and a child report reads once if something changed.
+        let shown = window.is_visible();
         if matches!(self.screen.location, Location::Root(Tab::New)) {
-            self.update_overview_agents(events, cx);
+            if shown {
+                self.update_overview_agents(events, cx);
+            }
             return;
         }
         if matches!(self.screen.location, Location::Root(Tab::Session)) {
-            if let Some(parent) = &self.session
+            if shown
+                && let Some(parent) = &self.session
                 && self.error.is_none()
                 && self.screen.page.agent_changes.changed(&parent.id, events)
             {
@@ -759,9 +770,17 @@ impl Inspector {
                 next,
                 bytebite_code_contracts::HistoryWindow::Latest,
             ));
-            self.reload(window, cx);
-        } else if refresh {
+            if shown {
+                self.reload(window, cx);
+            } else {
+                self.invalidate(cx);
+                tabs::clear_body(&mut self.screen);
+                self.tabs.stale = true;
+            }
+        } else if refresh && shown {
             self.refresh_visible(window, cx);
+        } else if refresh {
+            self.tabs.stale = true;
         }
     }
 
@@ -1191,10 +1210,15 @@ impl Inspector {
                 }
                 if matches!(view.screen.location, Location::Root(Tab::Files))
                     && view.git_read.is_none()
-                    && !std::mem::take(&mut view.tabs.keep_git)
                     && view.screen.page.binding.is_some()
                 {
-                    view.read_git_marks(cx);
+                    if std::mem::take(&mut view.tabs.keep_git) {
+                        // Kept marks answer for the folders and pages that
+                        // open later, as marks that were read do.
+                        view.git_read = Some(Task::ready(()));
+                    } else {
+                        view.read_git_marks(cx);
+                    }
                 }
                 view.after_task_read(window, cx);
                 cx.notify();

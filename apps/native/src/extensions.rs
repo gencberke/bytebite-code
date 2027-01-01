@@ -4,6 +4,7 @@
 mod access;
 mod catalog;
 mod discovery;
+pub use discovery::verified as verified_address;
 mod filters;
 mod library;
 mod operations;

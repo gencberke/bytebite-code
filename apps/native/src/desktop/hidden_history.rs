@@ -38,9 +38,17 @@ impl Conversation {
         self.history.as_ref().map(History::weight)
     }
 
+    /// How many of its oldest Turns can go. A page of one Turn, or one whose
+    /// reader is at its top, keeps them all.
+    fn spare(&self) -> Option<usize> {
+        let history = self.history.as_ref()?;
+        let last = history.turns.len().checked_sub(1)?;
+        let spare = needed(&self.list, !history.has_newer)?.min(last);
+        (spare > 0).then_some(spare)
+    }
+
     fn release_older(&mut self, excess: Weight) -> Weight {
-        let latest = self.history.as_ref().is_some_and(|h| !h.has_newer);
-        let Some(keep) = needed(&self.list, latest) else {
+        let Some(keep) = self.spare() else {
             return excess;
         };
         let mut left = excess;
@@ -72,6 +80,8 @@ impl Desktop {
         if excess.is_zero() {
             return;
         }
+        // Live updates ask again with every batch.
+        hidden.retain(|(_, view)| view.read(cx).spare().is_some());
         hidden.sort_by_key(|(weight, _)| std::cmp::Reverse(weight.bytes()));
         for (_, view) in hidden {
             // Nothing in view changes, so no frame is asked for.

@@ -2,12 +2,13 @@
 //! shown. New text is parsed when it is revealed, not when the message is
 //! drawn, so one step of a stream costs one parse and one frame.
 
+use bytebite_code_contracts::{HistoryTextRef, HistoryTextValue};
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
 use gpui_base::text::TextViewState;
 use std::time::{Duration, Instant};
 
 /// A reveal advances at most this often (D-61).
-const STEP: Duration = Duration::from_millis(48);
+pub const STEP: Duration = Duration::from_millis(48);
 /// Each step reveals this share of the backlog, so a burst drains quickly.
 const CATCH_UP_STEPS: usize = 3;
 /// A shorter arrival is not worth splitting over several steps.
@@ -18,13 +19,27 @@ const SHORT_ARRIVAL: usize = 32;
 pub struct Text<'a> {
     text: &'a str,
     run: Option<u64>,
+    revision: Option<&'a HistoryTextRef>,
 }
 
 impl<'a> Text<'a> {
+    /// The loaded part of a saved text. Its revision and its length name its
+    /// content. `run` is as in `growing`.
+    pub fn of(value: &'a HistoryTextValue, run: Option<u64>) -> Self {
+        Self {
+            revision: Some(&value.text_ref),
+            ..Self::growing(&value.preview, run)
+        }
+    }
+
     /// `run` names a series of appends, see `History::text_run`. In one run a
     /// text begins with every earlier one, so the lengths tell what is new.
     pub fn growing(text: &'a str, run: Option<u64>) -> Self {
-        Self { text, run }
+        Self {
+            text,
+            run,
+            revision: None,
+        }
     }
 
     pub(super) fn as_str(&self) -> &'a str {
@@ -79,6 +94,8 @@ pub struct Document {
     pub(super) view: Entity<TextViewState>,
     text: Source,
     run: Option<u64>,
+    /// What the text is, once it was shown whole.
+    revision: Option<HistoryTextRef>,
     /// The view holds exactly this much of the text.
     shown: usize,
     stepped: Option<Instant>,
@@ -97,6 +114,7 @@ impl Document {
             view: cx.new(|cx| TextViewState::markdown(text, cx)),
             text: Source::whole(text),
             run: None,
+            revision: None,
             shown: text.len(),
             stepped: None,
             next: None,
@@ -146,10 +164,16 @@ impl Document {
         self.view.update(cx, |view, cx| view.clear_selection(cx));
     }
 
-    /// Whether `new` begins with the known text. Reads it only when the run of
-    /// appends does not tell.
+    /// Whether `new` begins with the known text. Reads it only when neither
+    /// its revision nor the run of appends tells.
     fn continues(&self, new: Text<'_>) -> bool {
         let known = self.text();
+        if new.revision.is_some()
+            && new.revision == self.revision.as_ref()
+            && new.text.len() == known.len()
+        {
+            return true;
+        }
         let told = new.run.is_some() && new.run == self.run;
         (told && new.text.is_char_boundary(known.len())) || new.text.starts_with(known)
     }
@@ -168,6 +192,9 @@ impl Document {
         } else {
             self.text = Source::whole(new.text);
         }
+        if self.revision.as_ref() != new.revision {
+            self.revision = new.revision.cloned();
+        }
         if continues && self.shown == new.text.len() {
             return;
         }
@@ -178,6 +205,15 @@ impl Document {
         } else {
             self.shown = new.text.len();
             self.view.update(cx, |view, cx| view.set_text(new.text, cx));
+        }
+    }
+
+    /// Show what is known but not revealed yet, and wait for no step.
+    pub fn show_rest(&mut self, cx: &mut Context<Self>) {
+        self.next = None;
+        self.held = false;
+        if self.shown < self.text().len() {
+            self.reveal_to(self.text().len(), cx);
         }
     }
 
@@ -207,6 +243,7 @@ impl Document {
             return self.show(new, cx);
         }
         self.run = new.run;
+        self.revision = None;
         self.text.extend(new.text);
         if self.next.is_some() {
             return;
@@ -492,6 +529,32 @@ mod tests {
         assert_eq!(reveal("Ten six", Some(2)), "Ten six");
         assert_eq!(reveal("Ten six!", Some(2)), "Ten six!");
         assert_eq!(reveal("New six!", None), "New six!");
+    }
+
+    #[gpui::test]
+    fn a_saved_text_is_known_by_its_revision_and_length(cx: &mut TestAppContext) {
+        let document = cx.update(|cx| cx.new(|cx| Document::new("", cx)));
+        let mut show = |text: &str, revision: &str| {
+            let value = HistoryTextValue {
+                preview: text.into(),
+                complete: true,
+                byte_length: text.len().to_string(),
+                text_ref: HistoryTextRef {
+                    id: "text".into(),
+                    revision: revision.into(),
+                },
+            };
+            document.update(cx, |document, cx| {
+                document.show(Text::of(&value, None), cx);
+                document.shown().to_owned()
+            })
+        };
+        assert_eq!(show("One", "1"), "One");
+        // The bytes are not read again. A revision never changes its text.
+        assert_eq!(show("Two", "1"), "One");
+        assert_eq!(show("Two", "2"), "Two");
+        assert_eq!(show("Two and more", "2"), "Two and more");
+        assert_eq!(show("Six", "3"), "Six");
     }
 
     #[gpui::test]

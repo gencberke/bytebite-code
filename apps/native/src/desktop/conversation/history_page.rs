@@ -41,6 +41,7 @@ struct Read<T> {
     result: Option<Result<Arc<T>, String>>,
     previous: Option<Arc<T>>,
     partial: Option<String>,
+    read_at: Option<Instant>,
 }
 
 impl Revision {
@@ -60,6 +61,7 @@ impl<T: 'static> Read<T> {
             result: None,
             previous: None,
             partial: None,
+            read_at: None,
         })
     }
 
@@ -78,6 +80,14 @@ impl<T: 'static> Read<T> {
             None
         };
         self.result = Some(result.map(Arc::new));
+    }
+
+    /// The end of a growing page is read once per step of a stream, not per
+    /// fragment.
+    fn wait(&self, revision: &Revision, cx: &App) -> Option<Duration> {
+        revision.partial()?;
+        self.snapshot()?;
+        shown::step_left(self.read_at, cx)
     }
 
     fn snapshot(&self) -> Option<Arc<T>> {
@@ -166,7 +176,10 @@ impl Scope {
                                 row.id == *item
                                     && row.turn_id == self.turn
                                     && row.session_id == self.session
-                                    && row.kind == ItemKind::AssistantMessage
+                                    && matches!(
+                                        row.kind,
+                                        ItemKind::AssistantMessage | ItemKind::Plan
+                                    )
                                     && !row.completed
                                     && row.text.text_ref.id == *field
                                     && !row.text.complete
@@ -252,7 +265,20 @@ impl Scope {
             if conversation.opening.is_none() {
                 return Err(column().child(caption("Session changed. Reload to view details.", p)));
             }
-        } else if state.read(cx).job.is_none() {
+        } else if state.read(cx).job.is_some() {
+            // Its end draws the row again.
+        } else if let Some(wait) = state.read(cx).wait(&self.revision, cx) {
+            // The pause ends with a drawing, which reads the newest text.
+            let weak = state.downgrade();
+            let job = cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = weak.update(cx, |state, cx| {
+                    state.job = None;
+                    cx.notify();
+                });
+            });
+            state.update(cx, |s, _| s.job = Some(job));
+        } else {
             let weak = state.downgrade();
             let lease = Arc::downgrade(&state.read(cx).lease);
             let scope = self.clone();
@@ -289,15 +315,22 @@ impl Scope {
                     }
                 });
             });
-            state.update(cx, |s, _| s.job = Some(job));
+            let now = cx.background_executor().now();
+            state.update(cx, |s, _| {
+                s.read_at = Some(now);
+                s.job = Some(job);
+            });
         }
         // A page read can finish behind the stream. Its result stays
         // visible while a single follow-up catches up to the newest revision.
         if let Some(snapshot) = state.read(cx).snapshot() {
-            return Ok((
-                snapshot,
-                Some(column().child(caption("Updating message…", p))),
-            ));
+            // What a growing page shows is right, and a status would flicker.
+            let status = self
+                .revision
+                .partial()
+                .is_none()
+                .then(|| column().child(caption("Updating message…", p)));
+            return Ok((snapshot, status));
         }
         Err(column().child(caption("Loading…", p)))
     }
@@ -359,10 +392,7 @@ impl Scope {
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
-        let highlighted = !History::needs_message_pages(value)
-            && conversation.find_hit(cx).is_some_and(|hit| {
-                self.ready(conversation, cx) && hit.references(&self.turn, item, field)
-            });
+        let highlighted = self.find_hit(conversation, cx).is_some();
         if highlighted && *expanded.read(cx) == MessageView::Preview {
             // Manual scrolling releases the highlight, not the reader.
             expanded.update(cx, |state, _| *state = MessageView::Expand);
@@ -442,6 +472,52 @@ impl Scope {
             .child(toggle)
     }
 
+    fn find_hit(
+        &self,
+        conversation: &Conversation,
+        cx: &App,
+    ) -> Option<std::rc::Rc<message::Find>> {
+        let Revision::Message(item, ..) = &self.revision else {
+            return None;
+        };
+        conversation
+            .find_hit(cx)
+            .filter(|hit| self.ready(conversation, cx) && hit.references(&self.turn, item))
+    }
+
+    /// The page that shows the Find match, and the match in that page.
+    fn found_page(
+        &self,
+        conversation: &Conversation,
+        value: &HistoryTextValue,
+        id: &str,
+        hit: &message::Find,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<(usize, std::ops::Range<usize>)> {
+        let Revision::Message(item, ..) = &self.revision else {
+            return None;
+        };
+        // Appended text leaves the place alone, so a growing message is not
+        // searched again for each fragment.
+        let live = self.live_page(conversation, value, 0);
+        let scope = live.as_ref().unwrap_or(self);
+        let occurrence = hit.target.position.occurrence;
+        let job = scope.page_job(&format!("find-{id}-{occurrence}-{}", hit.query), 0);
+        let (item, field, query) = (item.clone(), value.clone(), hit.query.clone());
+        let place = scope.read(
+            conversation,
+            &job,
+            window,
+            cx,
+            move |engine, scope, _| {
+                History::find_page(engine, &scope.session, &item, &field, &query, occurrence)
+            },
+            |_, place, _| place,
+        );
+        place.ok()?.0.as_ref().clone()
+    }
+
     pub(super) fn text(
         &self,
         conversation: &Conversation,
@@ -464,9 +540,15 @@ impl Scope {
             ),
         };
         let mut body = column().w_full().gap(px(4.));
+        let hit = self.find_hit(conversation, cx).filter(|_| !value.complete);
+        let found = hit
+            .as_ref()
+            .and_then(|hit| self.found_page(conversation, value, &id, hit, window, cx));
         let content = |index: usize, text: &str, window: &mut Window, cx: &mut ViewCx| {
             let rendered = format!("{prefix}{text}");
-            let field = reader(format!("body-{id}-{index}"), p, window, cx)
+            let body = format!("body-{id}-{index}");
+            let scroll = reader_scroll(&body, window, cx).read(cx).1.clone();
+            let field = reader(body, p, window, cx)
                 .max_h(px(256.))
                 .when(code, |el| {
                     el.text_color(faint(p)).font_family(
@@ -489,13 +571,40 @@ impl Scope {
                 },
             );
             if matches!(self.revision, Revision::Message(..)) {
-                field.child(
-                    gpui_base::SelectableText::new(
-                        SharedString::from(format!("selection-{id}-{index}")),
-                        rendered,
-                    )
-                    .in_paint_order(),
-                )
+                let mark = hit
+                    .as_ref()
+                    .zip(found.as_ref())
+                    .filter(|(_, (page, range))| {
+                        *page == index && rendered.get(range.clone()).is_some()
+                    })
+                    .map(|(hit, (_, range))| (std::rc::Rc::as_ptr(hit), range.clone()));
+                let mut name = format!("selection-{id}-{index}");
+                if let Some((hit, _)) = &mark {
+                    // Each jump scrolls once, also back to the same match.
+                    name.push_str(&format!("-{hit:p}"));
+                }
+                let mut text = gpui_base::SelectableText::new(SharedString::from(name), rendered)
+                    .in_paint_order();
+                if let Some((_, range)) = mark {
+                    let style = HighlightStyle {
+                        background_color: Some(p.accent.opacity(0.35)),
+                        ..Default::default()
+                    };
+                    text = text
+                        .highlights([(range.clone(), style)])
+                        .reveal_range(range)
+                        .on_reveal(move |line, window, _| {
+                            // The page scrolls inside the transcript, so both move.
+                            let view = scroll.bounds();
+                            let room = (view.size.height - line.size.height) / 2.;
+                            let y = scroll.offset().y - (line.top() - view.top() - room);
+                            let y = y.clamp(-scroll.max_offset().y, px(0.));
+                            scroll.set_offset(point(scroll.offset().x, y));
+                            window.request_autoscroll(view);
+                            window.on_next_frame(|window, _| window.refresh());
+                        });
+                }
+                field.child(text)
             } else {
                 field.child(rendered)
             }
@@ -509,6 +618,17 @@ impl Scope {
                 .child(caption("History text is unavailable.", p));
         };
         let page = window.use_keyed_state(format!("page-{id}"), cx, |_, _| 0usize);
+        if let Some((hit, (target, _))) = hit.as_ref().zip(found.as_ref()) {
+            // The reader can leave the page again until the next jump.
+            let opened = window.use_keyed_state(format!("found-{id}"), cx, |_, _| {
+                std::rc::Weak::<message::Find>::new()
+            });
+            let hit = std::rc::Rc::downgrade(hit);
+            if !std::rc::Weak::ptr_eq(opened.read(cx), &hit) {
+                opened.update(cx, |opened, _| *opened = hit);
+                page.update(cx, |page, _| *page = *target);
+            }
+        }
         let current = *page.read(cx);
         let index = current.min(count - 1);
         if current != index {
@@ -645,16 +765,23 @@ impl Scope {
     }
 }
 
+fn reader_scroll(
+    id: &str,
+    window: &mut Window,
+    cx: &mut ViewCx,
+) -> Entity<(FocusHandle, ScrollHandle)> {
+    window.use_keyed_state(format!("scroll-{id}"), cx, |_, cx| {
+        (cx.focus_handle().tab_stop(true), ScrollHandle::new())
+    })
+}
+
 pub(super) fn reader(
     id: String,
     p: Palette,
     window: &mut Window,
     cx: &mut ViewCx,
 ) -> Stateful<Div> {
-    let state = window.use_keyed_state(format!("scroll-{id}"), cx, |_, cx| {
-        (cx.focus_handle().tab_stop(true), ScrollHandle::new())
-    });
-    let (focus, scroll) = state.read(cx).clone();
+    let (focus, scroll) = reader_scroll(&id, window, cx).read(cx).clone();
     div()
         .id(id)
         .w_full()

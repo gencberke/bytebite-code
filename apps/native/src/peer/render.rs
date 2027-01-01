@@ -104,6 +104,7 @@ impl PeerView {
                 })),
         );
 
+        tools = tools.children(self.details_button(cx));
         if self.project_start.is_none()
             && self.session.is_some()
             && self.files.is_none()
@@ -376,6 +377,7 @@ impl Render for PeerView {
         if let Some(panel) = self.local_work_panel(cx) {
             main = main.child(panel);
         }
+        main = main.children(self.details_panel());
         if let Some(message) = self.stop_notice {
             main = main.child(self.note(message).px_4().py_2().text_color(p.warning));
         } else if self.stopping.is_some() && self.session.is_none() {

@@ -91,6 +91,8 @@ impl Desktop {
     // asking. A pending account operation can deliver a one-time code while
     // waiting for a panel receipt, even with all editors off screen.
     pub(super) fn can_finish_close(&mut self, hide: bool, cx: &mut Cx) -> bool {
+        self.preferences
+            .update(cx, |preferences, cx| preferences.finish_color_drag(cx));
         if !hide && self.preferences.read(cx).signing_out() {
             self.notices
                 .show("Wait for sign-out to finish before quitting.".into(), cx);

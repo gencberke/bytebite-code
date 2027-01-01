@@ -16,7 +16,7 @@ pub(in crate::preferences) struct Incoming {
     dialog: Option<(DialogId, EntityId)>,
     interrupted_until: Option<u64>,
     wake: Arc<Notify>,
-    _activation: Subscription,
+    _returns: [Subscription; 2],
     _watch: Task<()>,
 }
 
@@ -32,6 +32,11 @@ impl Incoming {
         let activation = wake.clone();
         let activation = cx.observe_window_activation(window, move |_, _, _| {
             activation.notify_one();
+        });
+        // A display can wake behind an app that stayed active.
+        let shown = wake.clone();
+        let shown = cx.observe_window_visibility(window, move |_, _, _, _| {
+            shown.notify_one();
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -54,7 +59,7 @@ impl Incoming {
             interrupted_until: None,
             postponed: Vec::new(),
             wake,
-            _activation: activation,
+            _returns: [activation, shown],
             _watch: task,
         }
     }
@@ -127,15 +132,15 @@ impl Preferences {
     }
 
     fn sync_incoming(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let watched = window.is_window_active() && window.is_visible();
         let incoming = &mut self.incoming;
         incoming.postponed.retain(|r| remaining(r) > 0);
         if let Some(review) = &incoming.review {
             if review.current(&incoming.requests.borrow()) {
-                if window.is_window_active() {
+                if watched {
                     cx.notify();
-                    return true;
                 }
-                return false;
+                return watched;
             }
             incoming.interrupted_until = incoming
                 .review
@@ -152,9 +157,9 @@ impl Preferences {
         if incoming.failure.is_none() && next.is_none() {
             return false;
         }
-        // Preserve an unrelated prompt and its focus. Window activation wakes
-        // the watcher without polling a hidden window.
-        if !window.is_window_active() || window.visibility() != WindowVisibility::Visible {
+        // Preserve an unrelated prompt and its focus. A return to the window
+        // wakes the watcher without polling a hidden window.
+        if !watched {
             return false;
         }
         if window.has_active_prompt() || window.has_active_dialog(cx) || !self.can_review_request()

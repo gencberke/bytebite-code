@@ -147,12 +147,17 @@ impl Preferences {
             ),
         };
         let p = Palette::current(cx);
+        // The pickers that replace these never see the end of a drag.
+        if self.look.fields.as_ref().is_some_and(|f| f.dark != dark) {
+            self.finish_color_drag(cx);
+        }
         if let Some(fields) = &self.look.fields
             && fields.dark == dark
         {
             for field in &fields.colors {
                 let color = field.kind.value(p);
-                if field.picker.read(cx).value() != Some(color) {
+                // A held slider is ahead of the rounded color on show.
+                if !self.look.dragging && field.picker.read(cx).value() != Some(color) {
                     field
                         .picker
                         .update(cx, |picker, cx| picker.set_value(color, window, cx));
@@ -183,7 +188,26 @@ impl Preferences {
                     && this.page == Page::Appearance
                     && this.visible
                 {
-                    this.appearance_change(cx, |a| recolor(a, dark, kind, hex(*next)));
+                    this.pick_color(dark, kind, hex(*next), cx);
+                }
+            })
+            .detach();
+            let sliders = picker.read(cx).sliders().clone();
+            for slider in [
+                sliders.hue(),
+                sliders.saturation(),
+                sliders.lightness(),
+                sliders.alpha(),
+            ] {
+                // This runs before the picker reports the color of the event.
+                cx.subscribe(slider, |this, _, event: &SliderEvent, _| {
+                    this.look.dragging = matches!(event, SliderEvent::Change(_));
+                })
+                .detach();
+            }
+            cx.observe(&picker, |this, picker, cx| {
+                if !picker.read(cx).is_open() {
+                    this.finish_color_drag(cx);
                 }
             })
             .detach();
@@ -256,6 +280,23 @@ impl Preferences {
             colors,
             contrast,
         });
+    }
+
+    /// A held slider shows its color at once and saves where it is let go.
+    fn pick_color(&mut self, dark: bool, kind: Color, value: String, cx: &mut Context<Self>) {
+        if !self.look.dragging {
+            self.appearance_change(cx, |a| recolor(a, dark, kind, value));
+            return;
+        }
+        let mut next =
+            AppearancePreferences::from_setting(self.editing_value(APPEARANCE_SETTING_KEY));
+        recolor(&mut next, dark, kind, value);
+        self.show_draft(next, cx);
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_accent_picker(&self) -> Option<Entity<ColorPickerState>> {
+        Some(self.look.fields.as_ref()?.colors.first()?.picker.clone())
     }
 
     pub(super) fn color_panel(&self, cx: &Context<Self>) -> Div {

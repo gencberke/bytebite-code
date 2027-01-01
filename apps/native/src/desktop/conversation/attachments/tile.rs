@@ -90,11 +90,11 @@ impl Conversation {
 
         let scope = match &request {
             Request::Draft { session, id } => format!("draft/{session:?}/{id:?}"),
-            Request::Message(target) | Request::Detail(target) => {
-                let surface = if matches!(request, Request::Detail(_)) {
-                    "detail"
-                } else {
-                    "message"
+            Request::Message(target) | Request::Detail(target) | Request::Queued(target) => {
+                let surface = match &request {
+                    Request::Detail(_) => "detail",
+                    Request::Queued(_) => "queued",
+                    _ => "message",
                 };
                 format!(
                     "{surface}/{:?}/{:?}/{:?}",
@@ -185,6 +185,42 @@ impl Conversation {
             Request::Detail(Target {
                 session: session.into(),
                 item: item.into(),
+                queued: false,
+                file: file.clone(),
+            }),
+            fallback,
+            None,
+            cx,
+        ))
+    }
+
+    /// The small picture of an image that waits in the queue.
+    pub(in crate::desktop) fn queued_tile(
+        &self,
+        session: &str,
+        message: &str,
+        file: &MessageAttachment,
+        p: Palette,
+        cx: &App,
+    ) -> Div {
+        let frame = row()
+            .size(px(32.))
+            .justify_center()
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(p.hover);
+        let fallback = div().child(mark("image-square", 16., p.chat_faint()));
+        if !self.local_attachment_session(session, cx)
+            || self.state(cx).attachment
+            || file.id.is_empty()
+        {
+            return frame.child(fallback);
+        }
+        frame.child(self.image_tile(
+            Request::Queued(Target {
+                session: session.into(),
+                item: message.into(),
+                queued: true,
                 file: file.clone(),
             }),
             fallback,

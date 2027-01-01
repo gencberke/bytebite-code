@@ -1,6 +1,7 @@
 //! One physical read per tab. Replacing a destination invalidates its result,
 //! but the running blocking task still owns the slot until it returns.
 use super::*;
+use bytebite_code_contracts::SessionFindTarget;
 use std::collections::VecDeque;
 
 const REPLAY_LIMIT: usize = 256;
@@ -14,13 +15,17 @@ pub(in crate::desktop) enum Destination {
 pub(in crate::desktop) struct Reveal {
     search: WeakEntity<SearchView>,
     find: std::rc::Weak<message::Find>,
+    target: SessionFindTarget,
 }
 
 impl Reveal {
     pub(in crate::desktop) fn of(search: &Entity<SearchView>, cx: &App) -> Option<Self> {
+        let view = search.read(cx);
+        let find = view.reveal()?;
         Some(Self {
             search: search.downgrade(),
-            find: std::rc::Rc::downgrade(search.read(cx).reveal()?),
+            find: std::rc::Rc::downgrade(find),
+            target: view.target()?.clone(),
         })
     }
 
@@ -193,15 +198,64 @@ impl Conversation {
         self.read_history(None, None, None, window, cx);
     }
 
-    /// Reads the page around a search result.
+    /// Shows a search result, from the loaded page when that holds it.
     pub(in crate::desktop) fn load_found(
         &mut self,
-        position: u32,
-        reveal: Option<Reveal>,
+        reveal: Reveal,
         window: &Window,
         cx: &mut ViewCx,
     ) {
-        self.read_history(Some(position), None, reveal, window, cx);
+        if !self.reveal_loaded(&reveal, cx) {
+            self.read_history(None, None, Some(reveal), window, cx);
+        }
+    }
+
+    fn reveal_loaded(&mut self, reveal: &Reveal, cx: &mut ViewCx) -> bool {
+        let target = &reveal.target;
+        let epoch = &self.services.model.read(cx).snapshot.epoch;
+        let Some(hit) = reveal.find.upgrade() else {
+            return false;
+        };
+        let Some(index) = self
+            .history
+            .as_ref()
+            .filter(|history| {
+                !self.loading.behind
+                    && Some(&history.control.session_id) == self.session.as_ref()
+                    && &history.control.epoch == epoch
+                    && history
+                        .message(&target.turn_id, &target.position.item_id)
+                        .is_some_and(|item| hit.read(item) && History::opened(item))
+            })
+            .and_then(|history| history.turns.iter().position(|t| t.id == target.turn_id))
+        else {
+            return false;
+        };
+        // A new generation drops what the page has decoded. Only a read that
+        // still runs has to be superseded.
+        if self.opening.is_some() {
+            self.cancel_loading();
+        }
+        self.conversation.navigator.begin(false);
+        if let Some(history) = self.history.take() {
+            self.disclose_find(&history, &history.turns[index], &hit);
+            self.history = Some(history);
+        }
+        self.list.set_follow_mode(FollowMode::Normal);
+        // The message itself scrolls to its match once its Turn is laid out.
+        let viewport = self.list.viewport_bounds();
+        if !self
+            .list
+            .bounds_for_item(index)
+            .is_some_and(|turn| turn.intersects(&viewport))
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+        self.changed(cx);
+        true
     }
 
     pub(in crate::desktop) fn load_destination(
@@ -255,6 +309,8 @@ impl Conversation {
             Some(Destination::Task(target)) => Some(target.address.clone()),
             _ => None,
         };
+        let found = intent.reveal.as_ref().map(|r| r.target.clone());
+        let epoch = intent.epoch.clone();
         #[cfg(feature = "driver")]
         let fail_history = if self.is_side(cx) {
             acceptance::side_history_fault()
@@ -273,6 +329,15 @@ impl Conversation {
                     &origin.epoch,
                     &origin.turn,
                     &origin.item,
+                );
+            }
+            if let Some(found) = found {
+                return History::jump_message(
+                    &engine,
+                    &session,
+                    &epoch,
+                    &found.turn_id,
+                    &found.position.item_id,
                 );
             }
             match position {
@@ -473,7 +538,9 @@ impl Conversation {
             for event in events {
                 history.apply_visible(
                     event,
-                    intent.position.is_none() && intent.destination.is_none(),
+                    intent.position.is_none()
+                        && intent.destination.is_none()
+                        && intent.reveal.is_none(),
                 );
             }
         } else {
@@ -509,7 +576,17 @@ impl Conversation {
                 Some((position, px(0.)))
             }
             None if intent.refresh => self.reader_anchor(),
-            None => intent.position.map(|p| (p, px(0.))),
+            None => match &intent.reveal {
+                Some(reveal) => {
+                    let turn = history
+                        .turns
+                        .iter()
+                        .find(|turn| turn.id == reveal.target.turn_id)
+                        .ok_or("Could not open this message. Search again.")?;
+                    Some((turn.position, px(0.)))
+                }
+                None => intent.position.map(|p| (p, px(0.))),
+            },
         };
         if intent.refresh && (self.paging || anchor.is_none() != intent.position.is_none()) {
             return Ok(());
@@ -680,5 +757,69 @@ mod tests {
         loading.finish().unwrap();
         assert!(loading.start().is_none());
         assert_eq!(loading.events(0).unwrap().count(), 0);
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod find_tests {
+    use super::*;
+    use crate::desktop::test_window::on_a_window;
+    use ::core::prelude::v1::test;
+    use bytebite_code_contracts::SessionFindPosition;
+
+    #[test]
+    fn a_hit_on_the_loaded_page_is_shown_without_reading_history_again() {
+        on_a_window(
+            "desktop::conversation::loading::find_tests::a_hit_on_the_loaded_page_is_shown_without_reading_history_again",
+            |shown| {
+                shown.work(1);
+                shown.act(|this, window, cx| {
+                    let active = this.state(cx).active;
+                    this.tabs[&active].update(cx, |tab, cx| {
+                        let mut target = SessionFindTarget {
+                            turn_id: "turn".into(),
+                            position: SessionFindPosition {
+                                item_id: "reply".into(),
+                                occurrence: 0,
+                            },
+                            text_ref: tab.history.as_ref().unwrap().items["turn"][0]
+                                .text
+                                .text_ref
+                                .clone(),
+                            index: 0,
+                        };
+                        let mut find = |target: &SessionFindTarget, tab: &mut Conversation| {
+                            let hit = crate::search::found(target.clone(), "reply");
+                            let reveal = Reveal {
+                                search: WeakEntity::new_invalid(),
+                                find: std::rc::Rc::downgrade(&hit),
+                                target: target.clone(),
+                            };
+                            tab.load_found(reveal, window, cx);
+                        };
+                        let generation = tab.generation;
+                        find(&target, tab);
+                        assert!(tab.opening.is_none());
+                        assert_eq!(tab.generation, generation);
+                        assert!(tab.history.is_some());
+
+                        // A reply that grows keeps its mark, but a jump has to
+                        // wait for the text the search read.
+                        let hit = crate::search::found(target.clone(), "reply");
+                        let history = tab.history.as_mut().unwrap();
+                        let item = &mut history.items.get_mut("turn").unwrap()[0];
+                        let revision =
+                            std::mem::replace(&mut item.text.text_ref.revision, "2".into());
+                        assert!(hit.matches(item) && !hit.read(item));
+                        item.text.text_ref.revision = revision;
+
+                        // An Item above the loaded ones has to be read.
+                        target.position.item_id = "earlier".into();
+                        find(&target, tab);
+                        assert!(tab.opening.is_some());
+                    });
+                });
+            },
+        );
     }
 }

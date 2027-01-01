@@ -60,6 +60,12 @@ impl DetailRead {
         self.error.is_none() && self.page.is_some()
     }
 
+    /// A page that grows is read once per step of a stream, not per fragment.
+    fn wait(&self, cx: &App) -> Option<Duration> {
+        self.page.as_ref()?;
+        shown::step_left(self.read_at, cx)
+    }
+
     fn needs_page(&self, value: &HistoryTextValue, dropped: Option<u32>) -> bool {
         self.job.is_none()
             && self
@@ -163,7 +169,7 @@ impl Conversation {
                 }
             },
         );
-        let slice = self.tool_slice(id, index, &rendered, color, window, cx);
+        let slice = self.tool_slice(id, index, rendered.clone(), color, window, cx);
         #[cfg(feature = "driver")]
         let slice = slice.when(acceptance::measuring_output(cx), |view| {
             view.relative()
@@ -190,7 +196,16 @@ impl Conversation {
         let (page, index) = selection(&id, count, window, cx);
         let count = count.unwrap_or(1);
         let raw = History::inline_output(&value.preview, index);
-        let source = value.text_ref.revision.clone();
+        // A full page of a growing output stays as it is, like `Page`.
+        let source = if dropped != u32::MAX && History::full_tool_page(value, index) {
+            let sequence = self
+                .history
+                .as_ref()
+                .and_then(|h| h.item_sequence(&item.turn_id, &item.id));
+            format!("full-{sequence:?}")
+        } else {
+            value.text_ref.revision.clone()
+        };
         let mut body = self.output_slice(
             item, &id, index, count, raw, source, dropped, color, window, cx,
         );
@@ -257,6 +272,19 @@ impl Conversation {
                         );
                     },
                 )));
+            } else if let Some(wait) = read.wait(cx) {
+                // Its end draws the row again, which then reads the newest text.
+                let job = cx.spawn({
+                    let state = state.downgrade();
+                    async move |_, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = state.update(cx, |read, cx| {
+                            read.job = None;
+                            cx.notify();
+                        });
+                    }
+                });
+                state.update(cx, |read, _| read.job = Some(job));
             } else {
                 self.start_tool_read(
                     request,
@@ -271,7 +299,8 @@ impl Conversation {
             body = body.child(caption("Loading…", p));
         }
         if let Some(snapshot) = state.read(cx).page.clone() {
-            if !snapshot.current(value, dropped) && state.read(cx).job.is_some() {
+            // A page that only grew shows its own text, without the newest part.
+            if snapshot.dropped != dropped && state.read(cx).job.is_some() {
                 body = body.child(caption("Updating output…", p));
             }
             let slice = match snapshot.dropped {
@@ -289,7 +318,7 @@ impl Conversation {
                     window,
                     cx,
                 ),
-                None => self.tool_slice(&id, index, &snapshot.text, color, window, cx),
+                None => self.tool_slice(&id, index, snapshot.text.clone(), color, window, cx),
             };
             #[cfg(feature = "driver")]
             let slice = slice.when(

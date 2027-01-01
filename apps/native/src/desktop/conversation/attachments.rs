@@ -13,7 +13,9 @@ mod tile;
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
     session: String,
+    /// The sent message, or the queued one.
     item: String,
+    queued: bool,
     file: MessageAttachment,
 }
 
@@ -59,11 +61,7 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
                 .iter()
                 .filter(|item| first.is_none_or(|f| f.id != item.id)),
         ) {
-            if item.session_id != current.session
-                || item.turn_id != turn.id
-                || item.kind != ItemKind::UserMessage
-                || item.child_item_id.is_some()
-            {
+            if item.session_id != current.session || item.turn_id != turn.id || !user_words(item) {
                 continue;
             }
             for file in item
@@ -91,8 +89,23 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
     Some(Target {
         session: current.session.clone(),
         item: item.clone(),
+        queued: false,
         file: file.clone(),
     })
+}
+
+fn queued(row: &SessionSummary, message: &str, file: &MessageAttachment) -> bool {
+    row.queue.entries.iter().any(|entry| {
+        entry.id == message
+            && entry.delivery_turn_id.is_none()
+            && entry.attachments.iter().flatten().any(|f| f == file)
+    })
+}
+
+/// A message or a steer of the user, which both own the files sent with them.
+fn user_words(item: &HistoryItem) -> bool {
+    (item.kind == ItemKind::UserMessage && item.child_item_id.is_none())
+        || steer::read(item).is_some()
 }
 
 impl Conversation {
@@ -123,8 +136,7 @@ impl Conversation {
             .justify_end()
             .max_w_full()
             .gap(px(8.));
-        let local = item.kind == ItemKind::UserMessage
-            && item.child_item_id.is_none()
+        let local = user_words(item)
             && self.local_attachment_session(&item.session_id, cx)
             && self.history.as_ref().is_some_and(|h| {
                 h.control.session_id == item.session_id
@@ -138,6 +150,7 @@ impl Conversation {
             let target = Target {
                 session: item.session_id.clone(),
                 item: item.id.clone(),
+                queued: false,
                 file: file.clone(),
             };
             let epoch = self.services.model.read(cx).snapshot.epoch.clone();
@@ -235,6 +248,11 @@ impl Conversation {
             && self.services.model.read(cx).snapshot.epoch == view.epoch
             && self.generation == view.generation
             && self.local_attachment_session(&view.target.session, cx)
+            // A queued message takes its files along when it is sent or removed.
+            && (!view.target.queued
+                || self
+                    .summary(cx)
+                    .is_some_and(|row| queued(row, &view.target.item, &view.target.file)))
     }
 
     fn dismiss_attachment(&mut self, cx: &mut ViewCx) {
@@ -360,6 +378,9 @@ impl Desktop {
         let target = Target {
             session: session.into(),
             item: item.into(),
+            queued: self
+                .summary(key, cx)
+                .is_some_and(|row| queued(row, item, file)),
             file: file.clone(),
         };
         self.tabs[&key].update(cx, |tab, cx| tab.load_attachment(target, w, cx));

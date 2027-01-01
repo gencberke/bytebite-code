@@ -334,6 +334,7 @@ impl Conversation {
             && !pending
             && task.state.can_request_stop();
         let mut failed = false;
+        let mut counting = None;
         let meta = match task.state {
             Status::Ended {
                 reason, exit_code, ..
@@ -346,7 +347,16 @@ impl Conversation {
             Status::Stopping { .. } => "stopping".into(),
             Status::Running if pending => "stopping".into(),
             Status::Running => {
-                live_clock(format!("background-clock-{key}-{}", task.id), w, cx);
+                // Its seconds change without drawing the transcript around it.
+                counting = Some(line::counted(
+                    format!("background-clock-{key}-{}", task.id),
+                    String::new(),
+                    task.started_at_ms as f64,
+                    line::Room::Left,
+                    p.muted,
+                    w,
+                    cx,
+                ));
                 let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
                 duration(now.saturating_sub(task.started_at_ms) / 1000)
             }
@@ -389,7 +399,13 @@ impl Conversation {
                 .child(label.clone()),
         )
         .child(
-            caption(meta, p)
+            div()
+                .text_size(px((p.ui_size - 2.).max(10.)))
+                .text_color(p.muted)
+                .map(|label| match counting {
+                    Some(line) => label.child(line),
+                    None => label.child(meta),
+                })
                 .flex_shrink_0()
                 .when(failed, |s| s.text_color(p.danger))
                 .when(can_stop, |s| {

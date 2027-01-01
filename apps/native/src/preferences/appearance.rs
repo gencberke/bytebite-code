@@ -10,7 +10,7 @@ use bytebite_code_contracts::{
     ColorTheme, ConversationFont, InterfaceFont, MotionPreference, NewSessionScene,
     SceneBehindText, SceneMovement, SceneStrength, Translucency, UI_FONT_SIZES,
 };
-use std::ops::RangeInclusive;
+use std::{borrow::Cow, ops::RangeInclusive};
 
 #[derive(Default)]
 pub(super) struct Look {
@@ -22,8 +22,21 @@ pub(super) struct Look {
     stills_settings: Option<(AppearancePreferences, bool)>,
     pub(super) session: bool,
     copied: bool,
+    /// A color on show that the settings do not hold yet.
+    pub(super) draft: Option<AppearancePreferences>,
+    /// The draft changed since the last sync.
+    drafted: bool,
+    /// A slider of a color picker is held.
+    dragging: bool,
 }
 impl Look {
+    /// Forgets what the page showed, and hands back a color on show.
+    pub(super) fn leave(&mut self) -> Option<AppearancePreferences> {
+        std::mem::take(self).draft
+    }
+    pub(super) fn take_drafted(&mut self) -> bool {
+        std::mem::take(&mut self.drafted)
+    }
     pub(super) fn invalidate_stills(&mut self) {
         self.stills_settings = None;
     }
@@ -99,8 +112,69 @@ impl Preferences {
         let before = value.clone();
         change(&mut value);
         if value != before {
+            if self.look.draft.is_some() {
+                self.show_draft(value.clone(), cx);
+            }
             self.save(APPEARANCE_SETTING_KEY, json!(value), cx);
         }
+        self.settle_draft(cx);
+    }
+
+    /// What the window shows while a color is dragged or on its way to disk.
+    pub fn appearance_preview(&self) -> Option<&AppearancePreferences> {
+        self.look.draft.as_ref()
+    }
+
+    fn show_draft(&mut self, value: AppearancePreferences, cx: &mut Context<Self>) {
+        if self.look.draft.as_ref() == Some(&value) {
+            return;
+        }
+        self.appearance = value.clone();
+        self.look.draft = Some(value);
+        self.look.drafted = true;
+        cx.emit(PreferencesEvent::AppearancePreviewed);
+    }
+
+    /// The settings take over once nothing is held or being saved. A refused
+    /// save gives the last saved color back.
+    pub(super) fn settle_draft(&mut self, cx: &mut Context<Self>) {
+        if self.look.dragging || self.pending_value(APPEARANCE_SETTING_KEY).is_some() {
+            return;
+        }
+        let Some(draft) = self.look.draft.take() else {
+            return;
+        };
+        self.appearance = appearance_from_settings(&self.settings);
+        if self.appearance != draft {
+            self.look.drafted = true;
+            cx.emit(PreferencesEvent::AppearancePreviewed);
+        }
+    }
+
+    /// Ends a drag whose release cannot arrive anymore, and keeps its color.
+    pub fn finish_color_drag(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.look.dragging) {
+            return;
+        }
+        if let Some(value) = self.look.draft.clone() {
+            self.appearance_change(cx, |appearance| *appearance = value);
+        }
+    }
+
+    /// The settings as the window shows them.
+    pub(super) fn shown_settings(&self) -> Cow<'_, SettingsSnapshot> {
+        let Some(draft) = &self.look.draft else {
+            return Cow::Borrowed(&self.settings);
+        };
+        let mut settings = self.settings.clone();
+        settings
+            .settings
+            .retain(|item| item.key != APPEARANCE_SETTING_KEY);
+        settings.settings.push(Setting {
+            key: APPEARANCE_SETTING_KEY.into(),
+            value: json!(draft),
+        });
+        Cow::Owned(settings)
     }
 
     pub(super) fn basics(&self, cx: &Context<Self>) -> Div {

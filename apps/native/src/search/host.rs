@@ -13,7 +13,6 @@ pub(super) struct Selection {
     revision: u64,
     epoch: String,
     pub(super) session: String,
-    position: Option<u32>,
     hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
     pub(super) displaced: bool,
     pub(super) expired: bool,
@@ -29,10 +28,54 @@ impl Desktop {
             .update(cx, |state, _| state.searching = search.is_some());
         std::mem::replace(&mut self.search, search)
     }
-    fn load_found(&self, key: TabId, position: u32, window: &Window, cx: &mut Cx) {
+    /// Find follows the conversation it searches.
+    pub(in crate::desktop) fn refresh_find(
+        &self,
+        events: &[EngineEvent],
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let Some(session) = search.read(cx).find_session() else {
+            return;
+        };
+        let message = |kind: &ItemKind| {
+            matches!(
+                kind,
+                ItemKind::UserMessage | ItemKind::AssistantMessage | ItemKind::Plan
+            )
+        };
+        let tab = self.tab(self.state(cx).focused_tab(), cx);
+        let history = tab.and_then(|tab| tab.history.as_ref());
+        let changed = events.iter().any(|event| match &event.update {
+            EngineUpdate::ItemChanged { session_id, item } => {
+                session_id == session && item.child_item_id.is_none() && message(&item.kind)
+            }
+            EngineUpdate::ContentAppended {
+                session_id,
+                item_id,
+                field: bytebite_code_contracts::ContentField::Text,
+                ..
+            } => {
+                // An Item outside the loaded page can be a reply too.
+                session_id == session
+                    && history
+                        .and_then(|history| history.item(item_id))
+                        .is_none_or(|item| message(&item.kind))
+            }
+            _ => false,
+        });
+        if changed {
+            search.update(cx, |view, cx| view.content_changed(window, cx));
+        }
+    }
+
+    fn load_found(&self, key: TabId, window: &Window, cx: &mut Cx) {
         let reveal = self.search.as_ref().and_then(|s| Reveal::of(s, cx));
-        if let Some(view) = self.tabs.get(&key) {
-            view.update(cx, |tab, cx| tab.load_found(position, reveal, window, cx));
+        if let (Some(view), Some(reveal)) = (self.tabs.get(&key), reveal) {
+            view.update(cx, |tab, cx| tab.load_found(reveal, window, cx));
         }
     }
 
@@ -148,11 +191,7 @@ impl Desktop {
                             cx,
                         );
                     }
-                    SearchEvent::Open {
-                        session_id,
-                        turn_position,
-                        hit,
-                    } => {
+                    SearchEvent::Open { session_id, hit } => {
                         if !SearchContext::available(&this.model.read(cx).snapshot, session_id)
                             || finding.is_some_and(|id| id != session_id)
                         {
@@ -161,9 +200,7 @@ impl Desktop {
                         }
                         if finding.is_some() {
                             // Find shares focus with the active editor.
-                            if let Some(position) = turn_position {
-                                this.load_found(focused, *position, window, cx);
-                            }
+                            this.load_found(focused, window, cx);
                             return;
                         }
                         let selection = Selection {
@@ -173,7 +210,6 @@ impl Desktop {
                             revision,
                             epoch: epoch.clone(),
                             session: session_id.clone(),
-                            position: *turn_position,
                             hit: hit.clone(),
                             expired: false,
                             displaced: this.navigation.pending.is_some()
@@ -262,10 +298,10 @@ impl Desktop {
         }
         self.search_picks
             .remember(source.read(cx).query(), &choice.session);
-        if let (Some(position), Some(hit)) = (choice.position, choice.hit) {
+        if let Some(hit) = choice.hit {
             self.set_search(Some(source.clone()), cx);
             source.update(cx, |view, cx| view.reveal_hit(&hit, window, cx));
-            self.load_found(focused, position, window, cx);
+            self.load_found(focused, window, cx);
         }
         self.sync_surface(window, cx);
         true

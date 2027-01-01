@@ -1696,6 +1696,7 @@ impl Desktop {
     fn settle_frame(&mut self, window: &mut Window, cx: &mut Cx) {
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
+        self.rest_scene(window, cx);
         self.sync_file_drag(window, cx);
         self.settle_side_width(window, cx);
         let moved = self.sync_selection(cx);

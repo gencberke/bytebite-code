@@ -29,6 +29,8 @@ pub struct Configuration {
     // Consumed synchronously by Submissions::send. A project Configure can carry
     // a suggested model, but it is still a target change, not a model edit.
     workspace: Option<Step>,
+    /// A place is chosen, and cannot be sent until cleanup after a crash ends.
+    pub holding: bool,
 }
 
 struct Change {
@@ -95,6 +97,9 @@ impl Configuration {
     }
 
     pub fn blocked(&self, session: Option<&str>) -> Option<&'static str> {
+        if session.is_none() && self.holding {
+            return Some("Updating workspace…");
+        }
         let change = self
             .changes
             .iter()
@@ -113,9 +118,11 @@ impl Configuration {
     }
 
     pub fn changing_draft(&self) -> bool {
-        self.changes
-            .iter()
-            .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
+        self.holding
+            || self
+                .changes
+                .iter()
+                .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
     }
 
     /// A new explicit selection in the current checkout supersedes a failed

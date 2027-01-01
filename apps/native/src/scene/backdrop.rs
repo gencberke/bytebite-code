@@ -189,7 +189,9 @@ impl Surface {
             }
         });
         let ticked = cx.subscribe(&scene, |surface, _, _: &Ticked, cx| {
-            if !surface.current(cx) && !surface.show_next(cx) {
+            // The clock can run for another place. A still place has no later frame, and one that
+            // is clipped away has none at all.
+            if surface.moving.get() && !surface.current(cx) && !surface.show_next(cx) {
                 surface.draw_again(cx);
             }
         });
@@ -698,6 +700,7 @@ mod tests {
                 div()
                     .id(id)
                     .relative()
+                    .flex_none()
                     .w(px(width))
                     .h(px(500.))
                     .child(SceneBackdrop::new(&self.scene, place))
@@ -816,6 +819,32 @@ mod tests {
         }
         // Both panes follow the one clock.
         assert_eq!(count(cx), (renders, (frames + 16, live + 16)));
+    }
+
+    #[gpui::test]
+    fn a_pane_clipped_away_draws_nothing_on_a_tick(cx: &mut TestAppContext) {
+        let (split, scene, cx) = open(Some(Place::Open), Some(Place::Launch), cx);
+        // Only the left pane fits.
+        cx.simulate_resize(size(px(300.), px(500.)));
+        cx.run_until_parked();
+        assert!(moves(&scene, cx));
+        let count = |cx: &mut VisualTestContext| {
+            let frames = scene.read_with(cx, |scene, _| scene.work.frames);
+            (split.read_with(cx, |split, _| split.renders), frames)
+        };
+        let (renders, frames) = count(cx);
+        for _ in 0..8 {
+            cx.executor().advance_clock(Duration::from_millis(125));
+            cx.run_until_parked();
+        }
+        assert_eq!(count(cx), (renders, frames + 8));
+        // Room for both again, and both follow the clock.
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        cx.run_until_parked();
+        let (renders, frames) = count(cx);
+        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.run_until_parked();
+        assert_eq!(count(cx), (renders, frames + 2));
     }
 
     /// Characters that need no font from the system, which only the main thread can open. Each has

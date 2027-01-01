@@ -321,6 +321,7 @@ struct DetailRead {
     error: Option<String>,
     page: Option<large::Page>,
     failed_revision: Option<String>,
+    read_at: Option<Instant>,
 }
 
 const COPY_CHANGED: &str = "Content changed before it could be copied.";
@@ -487,9 +488,11 @@ impl Conversation {
                 });
             });
         });
+        let now = cx.background_executor().now();
         state.update(cx, |s, _| {
             s.error = None;
             s.failed_revision = None;
+            s.read_at = Some(now);
             s.job = Some(job);
         });
     }
@@ -938,7 +941,7 @@ impl Conversation {
     pub(super) fn tool_text(
         &self,
         id: String,
-        text: &str,
+        text: &SharedString,
         color: Hsla,
         window: &mut Window,
         cx: &mut ViewCx,
@@ -946,15 +949,20 @@ impl Conversation {
         let p = transcript(Palette::current(cx));
         let starts = segments(text);
         let (page, index) = large::selection(&id, Some(starts.len()), window, cx);
-        let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
-        let mut block = self.tool_slice(&id, index, slice, color, window, cx);
+        let slice = if starts.len() == 1 {
+            text.clone()
+        } else {
+            let end = starts.get(index + 1).copied().unwrap_or(text.len());
+            SharedString::from(text[starts[index]..end].to_owned())
+        };
+        let mut block = self.tool_slice(&id, index, slice.clone(), color, window, cx);
         #[cfg(feature = "driver")]
         if id.starts_with("task-output-") && acceptance::measuring_output(cx) {
             block = block.relative().child(acceptance::output_body(
                 self.state(cx).active,
                 index,
                 starts.len(),
-                slice,
+                &slice,
             ));
         }
         if starts.len() > 1 {
@@ -967,7 +975,7 @@ impl Conversation {
         &self,
         id: &str,
         index: usize,
-        slice: &str,
+        slice: SharedString,
         color: Hsla,
         window: &mut Window,
         cx: &mut ViewCx,
@@ -983,7 +991,7 @@ impl Conversation {
                         .code
                         .families[0],
                 )
-                .child(slice.to_owned()),
+                .child(slice),
         )
     }
 

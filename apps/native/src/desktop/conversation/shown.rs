@@ -9,6 +9,13 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 /// the last screen of the tabs a reader goes back and forth between.
 const HIDDEN_BYTES: usize = 256 * 1024;
 
+/// What is left of a step that began then, see D-61.
+pub(super) fn step_left(began: Option<Instant>, cx: &App) -> Option<Duration> {
+    let now = cx.background_executor().now();
+    let left = message::STEP.checked_sub(now.saturating_duration_since(began?))?;
+    (!left.is_zero()).then_some(left)
+}
+
 /// One field that grew in a batch of engine events.
 pub(in crate::desktop) struct Arrival {
     session: String,
@@ -50,6 +57,12 @@ enum Effect {
     Draw,
 }
 
+/// A drawing of the rows that waits for its step, or for the caret.
+struct Late {
+    due: Instant,
+    _timer: Task<()>,
+}
+
 struct Message {
     frame: u64,
     turn: String,
@@ -73,10 +86,15 @@ pub(super) struct Shown {
     cards: HashMap<String, Cards>,
     /// Items whose row reads their text or output from History directly.
     items: HashSet<String>,
+    /// The last frame, on the clock that the steps follow.
+    stepped: Option<Instant>,
+    late: Option<Late>,
 }
 
 impl Shown {
     fn begin(&mut self) {
+        // This frame shows what one was still due for.
+        self.late = None;
         let last = self.frame;
         self.messages.retain(|_, message| message.frame == last);
         self.cards.retain(|_, cards| cards.frame == last);
@@ -103,6 +121,16 @@ impl Shown {
         document
     }
 
+    /// The document of a row that this frame may leave out. Returns whether it
+    /// has the height it will keep.
+    pub(super) fn keep(&mut self, id: &str, cx: &App) -> bool {
+        let frame = self.frame;
+        self.messages.get_mut(id).is_some_and(|message| {
+            message.frame = frame;
+            !message.document.read(cx).is_parsing(cx)
+        })
+    }
+
     fn drawn(&self, id: &str) -> Option<&Entity<Document>> {
         self.messages
             .get(id)
@@ -116,7 +144,7 @@ impl Shown {
         let document = self.drawn(row);
         if let Some(document) = document
             && field == ContentField::Text
-            && item.kind == ItemKind::AssistantMessage
+            && matches!(item.kind, ItemKind::AssistantMessage | ItemKind::Plan)
             && item.text.complete
         {
             return Effect::Reveal(document.clone());
@@ -146,14 +174,10 @@ impl Shown {
 
     /// Show all text waiting in a paced reveal and drop its timer.
     fn settle(&self, cx: &mut App) {
-        let documents: Vec<_> = self
-            .messages
-            .values()
-            .map(|message| message.document.clone())
-            .collect();
-        for document in documents {
-            let text = document.read(cx).text().to_owned();
-            document.update(cx, |document, cx| document.show(text.as_str(), cx));
+        for message in self.messages.values() {
+            message
+                .document
+                .update(cx, |document, cx| document.show_rest(cx));
         }
     }
 
@@ -194,7 +218,11 @@ impl Shown {
 
 impl Conversation {
     pub(super) fn begin_frame(&self, window: &mut Window, cx: &mut ViewCx) {
-        self.conversation.shown.borrow_mut().begin();
+        {
+            let mut shown = self.conversation.shown.borrow_mut();
+            shown.begin();
+            shown.stepped = Some(cx.background_executor().now());
+        }
         let mut returned = false;
         window.use_keyed_state(("transcript-frames", self.key), cx, |_, _| returned = true);
         if returned {
@@ -210,6 +238,8 @@ impl Conversation {
     /// Losing activation or visibility stops paced reveals: show all text now
     /// and drop the reveal timer. Returning notifies the transcript again.
     pub(in crate::desktop) fn settle_reveals(&mut self, cx: &mut ViewCx) {
+        // Returning draws the rows again.
+        self.conversation.shown.borrow_mut().late = None;
         self.conversation.shown.borrow().settle(cx);
     }
 
@@ -283,11 +313,45 @@ impl Conversation {
             .is_none_or(|turn| self.conversation.shown.borrow().measured(&turn.id, cx))
     }
 
-    /// Reveals new reply text. Returns whether the rows have to be drawn, once
-    /// the whole batch is in History.
-    fn text_arrived(&self, arrivals: &[Arrival], cx: &mut ViewCx) -> bool {
+    /// Text that a row reads from History keeps the pace of a reply: one
+    /// drawing for each step, and the first at once.
+    fn draw_rows(&self, wait: Duration, cx: &mut ViewCx) {
+        let mut shown = self.conversation.shown.borrow_mut();
+        if shown.late.is_some() {
+            return;
+        }
+        let step = step_left(shown.stepped, cx).unwrap_or_default();
+        let wait = wait.max(step);
+        if wait.is_zero() {
+            App::notify(cx, self.body.entity_id());
+            return;
+        }
+        shown.late = Some(Late {
+            due: cx.background_executor().now() + step,
+            _timer: cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.conversation.shown.borrow_mut().late = None;
+                    App::notify(cx, this.body.entity_id());
+                });
+            }),
+        });
+    }
+
+    /// The caret draws a frame now, which can show them too.
+    pub(super) fn release_rows(&self, cx: &mut ViewCx) {
+        let mut shown = self.conversation.shown.borrow_mut();
+        let now = cx.background_executor().now();
+        if shown.late.as_ref().is_some_and(|late| late.due <= now) {
+            shown.late = None;
+            App::notify(cx, self.body.entity_id());
+        }
+    }
+
+    /// Reveals new text, once the whole batch is in History.
+    fn text_arrived(&self, arrivals: &[Arrival], cx: &mut ViewCx) {
         let Some(history) = self.history.as_ref() else {
-            return false;
+            return;
         };
         let wait = self.caret_wait(cx);
         let mut draw = false;
@@ -309,7 +373,7 @@ impl Conversation {
                 Effect::Quiet => {}
                 Effect::Draw => draw = true,
                 Effect::Reveal(document) => {
-                    let text = message::Text::growing(&item.text.preview, history.text_run(item));
+                    let text = message::Text::of(&item.text, history.text_run(item));
                     let motion = Palette::current(cx).motion;
                     let reduced = crate::theme::motion_reduced(motion, cx.reduce_motion());
                     document.update(cx, |document, cx| {
@@ -322,7 +386,9 @@ impl Conversation {
                 }
             }
         }
-        draw
+        if draw {
+            self.draw_rows(wait, cx);
+        }
     }
 }
 
@@ -358,11 +424,7 @@ impl Desktop {
             return;
         }
         for key in self.shown_tabs(cx) {
-            self.tabs[&key].update(cx, |tab, cx| {
-                if tab.text_arrived(arrivals, cx) {
-                    App::notify(cx, tab.body.entity_id());
-                }
-            });
+            self.tabs[&key].update(cx, |tab, cx| tab.text_arrived(arrivals, cx));
         }
     }
 }
@@ -519,6 +581,11 @@ mod tests {
             Effect::Reveal(_)
         ));
         assert!(draws(&shown, &reply(false), ContentField::Text));
+        // So does a plan.
+        assert!(matches!(
+            shown.effect("row", &item("plan", true), ContentField::Text),
+            Effect::Reveal(_)
+        ));
     }
 
     #[gpui::test]
@@ -571,5 +638,76 @@ mod tests {
             document.read_with(cx, |document, _| document.shown().to_owned()),
             text
         );
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod pace {
+    use super::super::super::test_window::{Shown, on_a_window};
+    use core::prelude::v1::test;
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[test]
+    fn open_output_keeps_the_pace_of_a_reply() {
+        let name = "desktop::conversation::shown::pace::open_output_keeps_the_pace_of_a_reply";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            let value = |text: &str, id: &str, revision: usize| {
+                json!({
+                    "preview":text,"complete":true,"byteLength":text.len().to_string(),
+                    "textRef":{"id":id,"revision":revision.to_string()}
+                })
+            };
+            let mut text = "line\n".to_owned();
+            shown.event(json!({"kind":"itemChanged","sessionId":"one","item":{
+                "id":"call","sessionId":"one","turnId":"turn","position":2,
+                "kind":"commandExecution","completed":false,"createdAtMs":1,
+                "text":value("", "words", 1),
+                "work":{
+                    "title":value("cargo test", "title", 1),"output":value(&text, "output", 1),
+                    "status":"running","outputDroppedBytes":0,"changeCount":0
+                }
+            }}));
+            shown.act(|this, _, cx| {
+                let active = this.state(cx).active;
+                this.tabs[&active].update(cx, |tab, cx| {
+                    for row in ["run", "item"] {
+                        let id = format!("{row}-{}-call", tab.key);
+                        tab.conversation.details.insert(id, true);
+                    }
+                    cx.notify();
+                });
+            });
+            for _ in 0..10 {
+                shown.settle();
+            }
+            let drawn = |shown: &mut Shown| {
+                shown.read(|this, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    tab.body.read(cx).renders
+                })
+            };
+            let start = drawn(shown);
+            for revision in 1..=20 {
+                text.push_str("line\n");
+                shown.apply(json!({
+                    "kind":"contentAppended","sessionId":"one","itemId":"call","field":"output",
+                    "previousRevision":revision.to_string(),
+                    "value":value(&text, "output", revision + 1),
+                    "fragment":"line\n","trimStartBytes":0,"outputDroppedBytes":0
+                }));
+            }
+            let burst = drawn(shown) - start;
+            assert!(burst <= 1, "{burst} frames for one step");
+            shown.cx.advance_clock(Duration::from_millis(80));
+            shown.cx.run_until_parked();
+            // The last piece shows after one step, and nothing more is due.
+            assert!((1..=2).contains(&(drawn(shown) - start)));
+            let last = drawn(shown);
+            shown.cx.advance_clock(Duration::from_millis(200));
+            shown.cx.run_until_parked();
+            assert_eq!(drawn(shown), last);
+        });
     }
 }

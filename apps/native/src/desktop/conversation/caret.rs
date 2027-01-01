@@ -12,6 +12,7 @@ impl Conversation {
     pub(in crate::desktop) fn caret_drawn(&mut self, _: Entity<TextareaState>, cx: &mut ViewCx) {
         self.conversation.caret = Some(cx.background_executor().now());
         self.conversation.shown.borrow().release(cx);
+        self.release_rows(cx);
     }
 
     /// How long a step waits for the caret, or zero.

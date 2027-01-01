@@ -12,6 +12,8 @@ const HIDDEN_DOCUMENT: Duration = Duration::from_secs(30);
 pub(super) struct FileCheck {
     // A trigger during the check can belong to a write after it.
     again: bool,
+    // Showing the window started or joined it. Its activation follows.
+    returned: bool,
     _task: Task<()>,
 }
 
@@ -56,6 +58,7 @@ impl Inspector {
         });
         self.file_check = Some(FileCheck {
             again: false,
+            returned: false,
             _task: task,
         });
         true
@@ -89,7 +92,12 @@ impl Inspector {
             return;
         }
         // Showing the window has just started this read. One return, one read.
-        if self.loading && self.tabs.returned == Some(self.generation) && !self.tabs.stale {
+        let checking = self
+            .file_check
+            .as_mut()
+            .is_some_and(|check| std::mem::take(&mut check.returned));
+        let reading = self.loading && self.tabs.returned == Some(self.generation);
+        if (checking || reading) && !self.tabs.stale {
             return;
         }
         self.refresh_on_return(window, cx);
@@ -106,16 +114,17 @@ impl Inspector {
     /// unless a Turn settled unseen.
     fn refresh_on_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stale = std::mem::take(&mut self.tabs.stale);
-        if !self.visible || self.side_selected() {
+        // The task watch reads its own pages again on every return.
+        if !self.visible || self.side_selected() || self.shows_tasks() {
             return;
         }
         if self.loading {
-            // Changes and Diff did not queue an extra read on focus; stale
-            // work still has to survive the in-flight read.
+            // These did not queue an extra read on focus; stale work still
+            // has to survive the in-flight read.
             if stale
                 || !matches!(
                     self.screen.location,
-                    Location::Root(Tab::Changes) | Location::Diff(_)
+                    Location::Root(Tab::Changes) | Location::Diff(_) | Location::Detail(_)
                 )
             {
                 self.tabs.refresh = true;
@@ -147,6 +156,8 @@ impl Inspector {
             if read {
                 self.reload(window, cx);
             }
+        } else if stale && matches!(self.screen.location, Location::Detail(_)) {
+            self.reload(window, cx);
         }
     }
 
@@ -163,6 +174,9 @@ impl Inspector {
         if visibility == WindowVisibility::Visible {
             self.refresh_on_return(window, cx);
             self.tabs.returned = self.loading.then_some(self.generation);
+            if let Some(check) = &mut self.file_check {
+                check.returned = true;
+            }
             return;
         }
         self.sync_hidden_document(window, cx);
@@ -226,11 +240,15 @@ impl Inspector {
             .document_view
             .as_ref()
             .is_some_and(|(view, _)| view.read(cx).has_selection());
-        if self.document_expanded || selected {
+        if selected {
             return;
         }
+        let expanded = self.document_expanded;
         self.invalidate(cx);
         tabs::clear_body(&mut self.screen);
+        // An expanded file keeps its place until the return reads it again.
+        self.document_expanded = expanded;
+        self.rereading = expanded;
         self.tabs.stale = true;
         cx.notify();
     }
@@ -336,6 +354,100 @@ mod tests {
                 view.invalidate(cx);
             });
         }
+    }
+
+    #[gpui::test]
+    fn one_return_checks_an_open_file_once(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), file("clip.mp3"), cx);
+        view.update(cx, |view, _| view.screen.page = page("clip.mp3"));
+        view.update_in(cx, |view, window, cx| {
+            view.preview_visibility(WindowVisibility::Visible, window, cx);
+            let again = |view: &Inspector| view.file_check.as_ref().unwrap().again;
+            view.refresh_on_activation(window, cx);
+            assert!(!again(view), "the activation of this return checked again");
+            // The reader left and came back during a slow check.
+            view.refresh_on_activation(window, cx);
+            assert!(again(view));
+            view.invalidate(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn recent_git_marks_also_answer_for_a_folder_opened_later(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), Location::Root(Tab::Files), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.screen.page.binding = Some("binding".into());
+            view.run(window, cx, async { Ok::<_, String>(()) }, |_, ()| {});
+            view.tabs.keep_git = true;
+        });
+        settle(&view, cx, |view| !view.loading);
+        // A folder read starts Git only while this is empty.
+        view.read_with(cx, |view, _| assert!(view.git_read.is_some()));
+    }
+
+    #[gpui::test]
+    fn a_hidden_panel_reads_its_subagents_once_when_it_returns(cx: &mut TestAppContext) {
+        use bytebite_code_contracts::{EngineEvent, EngineUpdate, HistoryWindow};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let text = serde_json::json!({
+            "preview": "test", "complete": true, "byteLength": "4",
+            "textRef": {"id": "field", "revision": "1"}
+        });
+        let turn = serde_json::from_value(serde_json::json!({
+            "id": "turn", "sessionId": "child", "position": 1, "origin": "user",
+            "status": "completed", "startedAtMs": 1, "modelProvider": text, "modelId": text,
+            "runtimeMode": text, "itemCount": 1, "requestCount": 0, "noticeCount": 0,
+            "planCount": 0, "hasUnfinishedContent": false, "hasUnfinishedMessageContent": false
+        }))
+        .unwrap();
+        let finished = [EngineEvent {
+            sequence: 1,
+            update: EngineUpdate::TurnChanged {
+                session_id: "child".into(),
+                turn: Box::new(turn),
+            },
+        }];
+        let child = session::Child {
+            epoch: "epoch".into(),
+            parent: "session".into(),
+            item: "item".into(),
+            task: "task".into(),
+            session: "child".into(),
+            position: 1,
+        };
+        let report = Location::Detail(session::Detail::Child(child, HistoryWindow::Latest));
+        let (view, cx) = open(folder.path(), report, cx);
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        view.update_in(cx, |view, window, cx| {
+            view.child_updates(&finished, window, cx);
+            view.child_updates(&finished, window, cx);
+            assert!(!view.loading, "a hidden panel read a report");
+        });
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        view.update_in(cx, |view, window, cx| {
+            view.refresh_on_activation(window, cx);
+            assert!(view.loading && !view.tabs.refresh, "one return reads once");
+            view.invalidate(cx);
+            view.screen = Screen::new(Location::Root(Tab::Session));
+        });
+        // The list reads on every return, and that is its only read.
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        view.update(cx, |view, cx| {
+            assert!(view.loading && !view.tabs.refresh, "one return reads once");
+            view.invalidate(cx);
+        });
     }
 
     #[gpui::test]
@@ -521,9 +633,10 @@ mod tests {
             );
         });
         settle(&view, cx, |view| !view.loading);
-        view.read_with(cx, |view, _| {
+        view.update(cx, |view, _| {
             assert!(view.screen.page.document.is_some());
             assert!(view.hidden_document.is_some());
+            view.document_expanded = true;
         });
         cx.run_until_parked();
         cx.executor()
@@ -532,6 +645,12 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert!(view.screen.page.document.is_none());
             assert!(view.tabs.stale);
+            assert!(view.expanded_file(), "the file left its full size");
+        });
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        view.update(cx, |view, cx| {
+            assert!(view.loading && view.expanded_file());
+            view.invalidate(cx);
         });
     }
 

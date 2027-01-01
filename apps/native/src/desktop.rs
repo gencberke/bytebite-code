@@ -12,6 +12,7 @@ mod composer;
 mod conversation;
 mod delivery;
 mod details;
+mod display_rate;
 mod draft;
 mod editor;
 mod external;
@@ -40,7 +41,12 @@ struct Services {
     window_state: Entity<WindowState>,
     submissions: Entity<Submissions>,
     notices: Entity<Notices>,
+    attention: Entity<conversation::Attention>,
 }
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod color_drag;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod scene_rest;
 mod surfaces;
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
 mod test_window;
@@ -176,10 +182,28 @@ impl Conversation {
             && !self.input.read(cx).is_composing()
     }
 
-    // Splice only the two changed edges. GPUI tracks the measured rows and
-    // scroll anchor inside the overlap, even when the row count is unchanged.
     fn update_history(&mut self, update: impl FnOnce(&mut History)) {
         self.invalidate_gallery();
+        self.splice_history(update);
+    }
+
+    /// Text that grows belongs to a Turn at work, which has no pictures in the
+    /// gallery. It can only push older rows out.
+    fn grow_history(&mut self, update: impl FnOnce(&mut History)) {
+        let loaded = |tab: &Self| {
+            let history = tab.history.as_ref()?;
+            Some((history.window(), history.item_before.len()))
+        };
+        let before = loaded(self);
+        self.splice_history(update);
+        if loaded(self) != before {
+            self.invalidate_gallery();
+        }
+    }
+
+    // Splice only the two changed edges. GPUI tracks the measured rows and
+    // scroll anchor inside the overlap, even when the row count is unchanged.
+    fn splice_history(&mut self, update: impl FnOnce(&mut History)) {
         let Some(history) = self.history.as_mut() else {
             return;
         };
@@ -291,6 +315,7 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     editor_probe: Option<acceptance::EditorProbe>,
     notices: Entity<Notices>,
+    attention: Entity<conversation::Attention>,
 
     tabs: HashMap<TabId, Entity<Conversation>>,
     other_panel: Option<navigation::OtherPanel>,
@@ -527,11 +552,22 @@ impl Desktop {
             sidebar_width: layout.saved.sidebar_width,
             ..Default::default()
         });
+        let attention = cx.new(|cx| {
+            conversation::Attention::new(
+                model.clone(),
+                notices.clone(),
+                submissions.clone(),
+                status_requests.clone(),
+                cx,
+            )
+        });
+        Self::watch_attention(&attention, window, cx);
         let services = Services {
             model: model.clone(),
             window_state: window_state.clone(),
             submissions: submissions.clone(),
             notices: notices.clone(),
+            attention: attention.clone(),
         };
         let launch = cx.new(|_| {
             choices::workspace::Launch::new(services.clone(), host.workspace_preferences())
@@ -616,6 +652,7 @@ impl Desktop {
             #[cfg(feature = "driver")]
             editor_probe: None,
             notices,
+            attention,
 
             tabs: HashMap::new(),
             other_panel: None,
@@ -773,11 +810,19 @@ impl Desktop {
     }
 
     fn watch_window(window: &mut Window, cx: &mut Cx) {
-        cx.observe_window_bounds(window, |this, window, cx| this.schedule_layout(window, cx))
+        display_rate::follow(window);
+        cx.observe_window_bounds(window, |this, window, cx| {
+            display_rate::follow(window);
+            this.schedule_layout(window, cx);
+        })
+        .detach();
+        // A display can change its rate while the window stays where it is.
+        cx.observe_window_display(window, |_, window, _| display_rate::follow(window))
             .detach();
         cx.observe_window_appearance(window, |this, window, cx| this.sync_surface(window, cx))
             .detach();
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            display_rate::follow(window);
             this.sync_attachments(window, cx);
             let visible = visibility == WindowVisibility::Visible;
             if !visible {
@@ -788,8 +833,15 @@ impl Desktop {
                 this.settle_reveals(cx);
                 #[cfg(target_os = "linux")]
                 crate::preview::pause_all();
+            } else if cfg!(target_os = "linux") {
+                // Only a new paint resumes a paused page, and a region that
+                // did not change would show its last frame.
+                window.refresh();
             }
             this.sync_window_reads(visible, cx);
+            if let Some(search) = &this.search {
+                search.update(cx, |view, cx| view.refresh_find(window, cx));
+            }
             this.notifications
                 .foreground(visible && window.is_window_active());
             // The next visible paint reconsiders only cards in the viewport.
@@ -797,6 +849,8 @@ impl Desktop {
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
+            // A variable rate that becomes fixed at the same maximum is not announced.
+            display_rate::follow(window);
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
@@ -854,6 +908,10 @@ impl Desktop {
                 .update(cx, |rail, cx| rail.suspend_activity_for_sign_out(cx));
             self.remote_drafts = Default::default();
             self.retire_readers(None, window, cx);
+            return;
+        }
+        if matches!(event, PreferencesEvent::AppearancePreviewed) {
+            self.sync_surface(window, cx);
             return;
         }
         if let PreferencesEvent::OpenPeer(peer, label) = event {
@@ -1080,8 +1138,10 @@ impl Desktop {
             .configuration
             .awaiting_projection();
         let arrivals = conversation::Arrival::collect(&events);
+        self.refresh_find(&events, window, cx);
         if let Some(details) = &self.details {
-            details.update(cx, |view, cx| view.update_agents(&events, cx));
+            let visible = self.usage_watch.visible;
+            details.update(cx, |view, cx| view.update_agents(&events, visible, cx));
         }
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
@@ -1229,7 +1289,11 @@ impl Desktop {
                                 ))
                             };
                             let before = loaded(tab);
-                            tab.update_history(|history| history.apply_visible(&event, following));
+                            if matches!(event.update, ContentAppended { .. }) {
+                                tab.grow_history(|h| h.apply_visible(&event, following));
+                            } else {
+                                tab.update_history(|h| h.apply_visible(&event, following));
+                            }
                             batch.histories.insert(key);
                             if loaded(tab) != before {
                                 cx.notify();
@@ -1444,18 +1508,14 @@ impl Desktop {
             self.preferences.update(cx, |prefs, cx| {
                 prefs.hide(cx);
             });
-            let mut look = bytebite_code_native::scene::theme::resolve(
+            let look = bytebite_code_native::scene::theme::resolve(
                 &self.model.read(cx).settings,
                 Palette::current(cx).dark,
             );
-            // Behind the scrim of a dialog the picture stays and holds still.
-            let state = self.state(cx);
-            if state.importing || (state.searching && !self.visible_find(cx)) {
-                look.pace = 0.;
-            }
             self.scene.update(cx, |scene, cx| {
                 scene.configure_resolved(look, new_session && !hidden, cx)
             });
+            self.rest_scene(window, cx);
         }
         let session = self
             .tab(self.state(cx).active, cx)
@@ -1477,8 +1537,28 @@ impl Desktop {
         cx.notify();
     }
 
+    /// The scene rests while a dialog covers the draft. Menus leave it moving.
+    fn rest_scene(&self, window: &mut Window, cx: &mut Cx) {
+        let state = self.state(cx);
+        let resting = state.importing
+            || (state.searching && !self.visible_find(cx))
+            || state.popover == Some(Popover::Shortcuts)
+            || self.attachment_open(cx)
+            || window_state::modal_blocks_input(
+                &self.window_state,
+                false,
+                self.visible_gallery(cx).is_some(),
+                window,
+                cx,
+            );
+        self.scene.update(cx, |scene, cx| scene.rest(resting, cx));
+    }
+
     fn sync_appearance(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
-        let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
+        // A color shows while it is dragged, before it is saved.
+        let preview = self.preferences.read(cx).appearance_preview().cloned();
+        let preferences = preview
+            .unwrap_or_else(|| theme::appearance_from_settings(&self.model.read(cx).settings));
         let palette = Palette::from_preferences(&preferences, dark(window));
         let dark_changed = Palette::current(cx).dark != palette.dark;
         if dark_changed {

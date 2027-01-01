@@ -44,46 +44,78 @@ impl Conversation {
         }
         if shows_limit || detail.is_some() {
             let id = format!("details-{:?}-{:?}", scope.location(), error.text_ref);
-            let state = window.use_keyed_state(id.clone(), cx, |_, _| false);
-            let open = *state.read(cx);
-            body = body.child(
-                action(format!("toggle-{id}"), "Details", p, cx, move |_, _, cx| {
-                    state.update(cx, |open, _| *open = !*open);
-                    cx.notify();
-                })
-                .aria_expanded(open)
-                .self_start()
-                .child(mark(
-                    if open {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    12.,
-                    p.muted,
-                ))
-                .child(caption("Details", p)),
-            );
+            let (toggle, open) = details_toggle(&id, p, window, cx);
+            body = body.child(toggle);
             if open && shows_limit {
                 body = body.child(scope.text(self, error, "", false, window, cx));
             }
             if open && let Some(detail) = detail {
-                body = body.child(
-                    history_page::reader(format!("raw-{id}"), p, window, cx)
-                        .max_h(px(160.))
-                        .rounded(px(8.))
-                        .bg(p.code)
-                        .p(px(8.))
-                        .text_size(px(p.code_size))
-                        .font_family(
-                            theme::Fonts::from_settings(&self.services.model.read(cx).settings)
-                                .code
-                                .families[0],
-                        )
-                        .child(detail.to_owned()),
-                );
+                body = body.child(self.raw_output(&id, detail, p, window, cx));
             }
         }
         Some(body)
     }
+
+    /// The output of the provider behind its disclosure.
+    pub(super) fn raw_details(
+        &self,
+        id: String,
+        detail: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Div {
+        let (toggle, open) = details_toggle(&id, p, window, cx);
+        let output = open.then(|| self.raw_output(&id, detail, p, window, cx));
+        column().gap(px(4.)).child(toggle).children(output)
+    }
+
+    fn raw_output(
+        &self,
+        id: &str,
+        detail: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Stateful<Div> {
+        history_page::reader(format!("raw-{id}"), p, window, cx)
+            .max_h(px(160.))
+            .rounded(px(8.))
+            .bg(p.code)
+            .p(px(8.))
+            .text_size(px(p.code_size))
+            .font_family(
+                theme::Fonts::from_settings(&self.services.model.read(cx).settings)
+                    .code
+                    .families[0],
+            )
+            .child(detail.to_owned())
+    }
+}
+
+fn details_toggle(
+    id: &str,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut ViewCx,
+) -> (Stateful<Div>, bool) {
+    let state = window.use_keyed_state(id.to_owned(), cx, |_, _| false);
+    let open = *state.read(cx);
+    let toggle = action(format!("toggle-{id}"), "Details", p, cx, move |_, _, cx| {
+        state.update(cx, |open, _| *open = !*open);
+        cx.notify();
+    })
+    .aria_expanded(open)
+    .self_start()
+    .child(mark(
+        if open {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        },
+        12.,
+        p.muted,
+    ))
+    .child(caption("Details", p));
+    (toggle, open)
 }

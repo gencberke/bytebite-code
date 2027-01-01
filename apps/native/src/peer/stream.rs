@@ -156,7 +156,8 @@ fn files_panel_refreshed(
                 .sessions
                 .iter()
                 .find(|old| old.id == row.id)
-                .is_some_and(|old| {
+                // A Session that began and ended unseen can have changed a file too.
+                .is_none_or(|old| {
                     old.latest_turn_status != row.latest_turn_status
                         || old.latest_turn_started_at_ms != row.latest_turn_started_at_ms
                 })
@@ -880,6 +881,12 @@ mod tests {
             Some(&old)
         ));
         assert!(!files_panel_refreshed(None, &overview, Some(&old)));
+        let mut before = old.clone();
+        before.sessions.clear();
+        assert!(
+            files_panel_refreshed(Some(("another", "/other")), &overview, Some(&before)),
+            "a Session can start and finish while the reader is paused"
+        );
     }
 
     #[cfg(feature = "driver")]

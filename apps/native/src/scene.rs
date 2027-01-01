@@ -143,6 +143,8 @@ pub struct Scene {
     pace: f64,
     kept: f32,
     allow_motion: bool,
+    /// Whether a dialog covers the scene, which stays in sight and holds still.
+    resting: bool,
     visible: bool,
     window_visible: bool,
     focused: bool,
@@ -194,6 +196,7 @@ impl Scene {
             pace: resolved.pace,
             kept: resolved.kept,
             allow_motion: false,
+            resting: false,
             visible: true,
             window_visible: true,
             focused: true,
@@ -255,6 +258,14 @@ impl Scene {
         // settings. Only a different look is worth a drawing.
         if before != (self.shown(), self.visit) {
             cx.notify();
+        }
+    }
+
+    /// Holds the picture still while a dialog covers it, and goes on from there.
+    pub fn rest(&mut self, resting: bool, cx: &mut Context<Self>) {
+        if self.resting != resting {
+            self.resting = resting;
+            self.refresh_motion(cx);
         }
     }
 
@@ -477,6 +488,7 @@ impl Scene {
             && self.window_visible
             && self.focused
             && self.allow_motion
+            && !self.resting
             && self.picture.is_some()
             && self.observers.is_some()
             && self.preparing.is_none()

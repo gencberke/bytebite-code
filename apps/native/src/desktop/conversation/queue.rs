@@ -2,7 +2,9 @@
 //! command awaiting its own receipt, separate from the ordinary composer.
 use super::*;
 use bytebite_code_contracts::{
-    ChildRequestKind, CommandRefusal, QueuedMessage, SkillSelection, SteerStatus,
+    BackgroundTask, BackgroundTaskKind, BackgroundTaskState, ChildRequestKind, CommandRefusal,
+    InteractionMode, MessageAttachment, MessageAttachmentKind, ProviderCapabilities, ProviderCheck,
+    QueuedMessage, SkillSelection, SteerStatus,
 };
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
@@ -95,6 +97,158 @@ fn held(tab: &Conversation, session: &SessionSummary) -> bool {
             history.control.session_id == session.id
                 && history.control.waiting_for_background_tasks == Some(true)
         })
+}
+
+/// Why a waiting message cannot steer the working Turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Obstacle {
+    Compaction,
+    Provider,
+    Plan,
+    Attachments,
+    Steering,
+    Turn,
+}
+
+impl Obstacle {
+    fn of(
+        session: &SessionSummary,
+        turn: &TurnOverview,
+        caps: Option<&ProviderCapabilities>,
+        message: &QueuedMessage,
+    ) -> Self {
+        let plan = turn
+            .work_modes
+            .as_ref()
+            .is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
+        let images = caps.is_some_and(|c| c.attachments && c.image_steering == Some(true));
+        let mut files = message.attachments.iter().flatten();
+        if turn.compaction.is_some() {
+            Self::Compaction
+        } else if session.steering_unavailable == Some(true) || caps.is_some_and(|c| !c.steering) {
+            Self::Provider
+        } else if plan {
+            Self::Plan
+        } else if files.any(|file| !images || !file.sends_as_image()) {
+            Self::Attachments
+        } else if session
+            .latest_steer
+            .as_ref()
+            .is_some_and(|s| s.turn_id == turn.id && s.status == SteerStatus::Submitting)
+        {
+            Self::Steering
+        } else {
+            Self::Turn
+        }
+    }
+
+    /// Nothing the user waits for would end these, so no Steer is offered.
+    fn lasting(self) -> bool {
+        matches!(self, Self::Compaction | Self::Provider | Self::Plan)
+    }
+
+    fn text(self, provider: &str) -> String {
+        match self {
+            Self::Compaction => "Wait for context compaction to finish before steering.",
+            Self::Provider => {
+                return format!(
+                    "{} can't steer a turn in progress.",
+                    provider_label(provider)
+                );
+            }
+            Self::Plan => "A turn in Plan can't be steered.",
+            Self::Attachments => "Messages with attachments can't steer.",
+            Self::Steering => "Another message is still steering this turn.",
+            Self::Turn => "This turn isn't ready to steer yet.",
+        }
+        .into()
+    }
+}
+
+fn hold_reason(tasks: &[BackgroundTask]) -> String {
+    let running: Vec<_> = tasks
+        .iter()
+        .filter(|task| task.state == BackgroundTaskState::Running)
+        .collect();
+    if let [task] = running.as_slice() {
+        let label = task.short_label.as_ref().unwrap_or(&task.label);
+        return format!("\"{label}\" is still running. This sends when it ends.");
+    }
+    if running.is_empty() {
+        return "Background tasks are still running. This sends when they end.".into();
+    }
+    let agents = running
+        .iter()
+        .filter(|task| task.kind == BackgroundTaskKind::Agent)
+        .count();
+    let counted = |count: usize, one: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{count} {one}s")),
+    };
+    let counts: Vec<_> = [
+        counted(running.len() - agents, "background task"),
+        counted(agents, "subagent"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!(
+        "{} are still running. This sends when they end.",
+        counts.join(" and ")
+    )
+}
+
+/// The model, effort and permission a message was queued with.
+fn settings_label(message: &QueuedMessage, check: Option<&ProviderCheck>) -> String {
+    let choice = &message.model_selection;
+    let models = check.and_then(|check| {
+        check
+            .availability
+            .as_ref()
+            .map(|a| &a.models)
+            .or_else(|| check.last_successful_catalog.as_ref().map(|c| &c.models))
+    });
+    let model = models
+        .and_then(|models| models.iter().find(|m| m.id == choice.model))
+        .map_or(&choice.model, |model| &model.label);
+    let mut parts = vec![model.clone()];
+    if let Some(effort) = choice.effort.as_deref().filter(|e| !e.is_empty()) {
+        parts.push(choices::model::effort_label(effort));
+    }
+    let catalog = check.and_then(|check| check.work_mode_catalog.as_ref());
+    let plan = message
+        .work_modes
+        .as_ref()
+        .is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
+    let mode = catalog
+        .and_then(|catalog| {
+            catalog
+                .plan_runtime_label
+                .as_ref()
+                .filter(|_| plan)
+                .or_else(|| {
+                    let mut modes = catalog.runtime_modes.iter();
+                    modes
+                        .find(|mode| mode.id == message.runtime_mode)
+                        .map(|mode| &mode.label)
+                })
+        })
+        .unwrap_or(&message.runtime_mode);
+    parts.push(mode.clone());
+    if plan {
+        parts.push("Plan".into());
+    }
+    parts.join(" · ")
+}
+
+fn pill(text: String, p: Palette) -> Div {
+    caption(text, p)
+        .max_w_full()
+        .truncate()
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(p.hover)
 }
 
 fn queued_label(message: &QueuedMessage) -> String {
@@ -739,11 +893,20 @@ impl Conversation {
             frame =
                 frame.child(caption(format!("Queue paused · {reason}"), p).text_color(p.warning));
         } else if held(self, session) {
-            let mut line = row().child(
-                caption("Waiting for background tasks", p)
-                    .flex_1()
-                    .truncate(),
-            );
+            let tasks = self.history.as_ref().map(|h| h.tasks.headers());
+            let mut line = row()
+                .gap(px(8.))
+                .child(
+                    caption("Waiting for background tasks", p)
+                        .flex_shrink_0()
+                        .text_color(p.foreground),
+                )
+                .child(
+                    caption(hold_reason(tasks.unwrap_or_default()), p)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                );
             if let Some(observed) = managed.cloned() {
                 let command = Command::StopAllBackgroundTasks {
                     command_id: id(),
@@ -760,7 +923,22 @@ impl Conversation {
             frame = frame.child(line);
         }
         if !tray.collapsed {
+            let check = self.check(cx);
+            let working = self.active_turn().filter(|turn| {
+                turn.status == TurnStatus::Working && self.stopping_turn(cx).is_none()
+            });
+            let prefers_steer = self
+                .services
+                .model
+                .read(cx)
+                .setting("general.followUpBehavior")
+                .and_then(|value| value.as_str())
+                == Some("steer");
             for entry in entries {
+                let target = self.queue_steer_target(session, entry, cx);
+                let obstacle = working
+                    .filter(|_| target.is_none() && waiting(entry) && !steering(session, entry))
+                    .map(|turn| Obstacle::of(session, turn, check.map(|c| &c.capabilities), entry));
                 let uid = format!("{key}-{}", entry.id);
                 let mut line = row().gap(px(4.)).child(
                     div()
@@ -774,7 +952,31 @@ impl Conversation {
                 } else if entry.delivery_turn_id.is_some() {
                     line = line.child(caption("Sending…", p));
                 } else if let Some(observed) = managed {
-                    if let Some(target) = self.queue_steer_target(session, entry, cx) {
+                    if let Some(reason) = obstacle
+                        .filter(|obstacle| !obstacle.lasting())
+                        .map(|obstacle| obstacle.text(&session.provider))
+                    {
+                        line = line.child(
+                            action(
+                                format!("steer-{uid}"),
+                                format!("Steer: {reason}"),
+                                Palette {
+                                    hover: gpui::transparent_black(),
+                                    ..p
+                                },
+                                cx,
+                                |_, _, _| {},
+                            )
+                            .px(px(9.))
+                            .text_size(px(p.ui_size))
+                            .cursor_default()
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(reason.clone()).build(w, cx)
+                            })
+                            .child(div().opacity(0.5).child("Steer")),
+                        );
+                    }
+                    if let Some(target) = target {
                         let observed = observed.clone();
                         let cmd = Command::SteerQueuedMessage {
                             command_id: id(),
@@ -829,47 +1031,93 @@ impl Conversation {
                     ));
                     line = line.child(remove);
                 }
-                let mut details = Vec::new();
+                let mut card = column()
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(p.panel)
+                    .rounded(px(8.))
+                    .px(px(7.))
+                    .py(px(3.))
+                    .gap(px(2.))
+                    .child(line);
                 if let Some(sender) = entry
                     .sender_session_id
                     .as_deref()
                     .and_then(|id| self.services.model.read(cx).session(id))
                 {
-                    details.push(format!("From {}", sender.title));
+                    card = card.child(caption(format!("From {}", sender.title), p).truncate());
                 }
                 let (_, refs) = crate::commands::split_session_references(&entry.text);
-                details.extend(
-                    refs.into_iter()
-                        .filter_map(|id| self.services.model.read(cx).session(id))
-                        .map(|s| format!("@{}", s.title)),
-                );
-                details.extend(entry.attachments.iter().flatten().map(|f| f.name.clone()));
+                let mut pills: Vec<_> = refs
+                    .into_iter()
+                    .filter_map(|id| self.services.model.read(cx).session(id))
+                    .map(|s| pill(format!("@{}", s.title), p))
+                    .collect();
+                // A message that is only Skills already names them in its line.
                 if !entry.text.is_empty() {
-                    details.extend(
-                        entry
-                            .skills
-                            .iter()
-                            .flatten()
-                            .map(|s| format!("/{}", s.name)),
+                    let skills = entry.skills.iter().flatten();
+                    pills.extend(skills.map(|s| pill(format!("/{}", s.name), p)));
+                }
+                if !pills.is_empty() {
+                    card = card.child(row().flex_wrap().gap(px(4.)).children(pills));
+                }
+                let mut files = entry.attachments.iter().flatten().peekable();
+                if files.peek().is_some() {
+                    card = card.child(row().flex_wrap().gap(px(4.)).children(
+                        files.map(|file| self.queued_file(&session.id, entry, file, p, cx)),
+                    ));
+                }
+                let mut details = settings_label(entry, check);
+                // The queue itself shows a message that waits behind a compaction.
+                if let Some(obstacle) =
+                    obstacle.filter(|obstacle| prefers_steer && *obstacle != Obstacle::Compaction)
+                {
+                    details = format!(
+                        "{details} · Sends after this turn. {}",
+                        obstacle.text(&session.provider)
                     );
                 }
-                details.push(entry.model_selection.model.clone());
-                details.extend(entry.model_selection.effort.clone());
-                details.push(entry.runtime_mode.clone());
-                frame = frame.child(
-                    column()
-                        .w_full()
-                        .flex_shrink_0()
-                        .bg(p.panel)
-                        .rounded(px(8.))
-                        .px(px(7.))
-                        .py(px(3.))
-                        .child(line)
-                        .child(caption(details.join(" · "), p).truncate()),
-                );
+                frame = frame.child(card.child(caption(details, p).truncate()));
             }
         }
         Some(frame.into_any_element())
+    }
+
+    fn queued_file(
+        &self,
+        session: &str,
+        message: &QueuedMessage,
+        file: &MessageAttachment,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Stateful<Div> {
+        let open = (session.to_owned(), message.id.clone(), file.clone());
+        let name = file.name.clone();
+        let tile = action(
+            format!("queued-file-{}-{}-{}", self.key, message.id, file.id),
+            format!("Inspect {name}"),
+            p,
+            cx,
+            move |_, _, cx| {
+                let (session, message, file) = open.clone();
+                cx.emit(Event::Attachment(session, message, file));
+            },
+        )
+        .max_w_full()
+        .rounded(px(4.))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx));
+        if file.kind == MessageAttachmentKind::Image {
+            return tile
+                .h(px(32.))
+                .child(self.queued_tile(session, &message.id, file, p, cx));
+        }
+        tile.h(px(20.))
+            .max_w(px(192.))
+            .px(px(6.))
+            .gap(px(4.))
+            .bg(p.hover)
+            .child(mark("file-document", 14., p.muted))
+            .child(caption(file.name.clone(), p).min_w_0().truncate())
     }
 
     fn queue_editor(&self, edit: &Edit, cx: &ViewCx) -> Div {
@@ -1012,8 +1260,96 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Draft, SessionSummary, left_queue, merge_edit};
+    use super::{
+        BackgroundTask, Draft, Obstacle, ProviderCapabilities, SessionSummary, TurnOverview,
+        hold_reason, left_queue, merge_edit,
+    };
     use serde_json::json;
+
+    #[test]
+    fn a_waiting_message_names_what_keeps_it_from_steering() {
+        let mut row: SessionSummary = serde_json::from_value(json!({
+            "id":"s", "title":"Work", "workspace":"/workspace", "provider":"claude",
+            "providerInstance":"local", "createdAtMs":1, "lastActivityAtMs":10,
+            "latestTurnStatus":"working", "pendingRequests":0,
+            "latestModelSelection":{"provider":"claude","model":"model"},
+            "queue":{"paused":false, "entries":[{
+                "id":"m", "text":"look", "runtimeMode":"default",
+                "modelSelection":{"provider":"claude","model":"model"},
+                "attachments":[{"id":"f","name":"notes.txt","mimeType":"text/plain",
+                    "sizeBytes":4,"kind":"text"}]
+            }]}
+        }))
+        .unwrap();
+        let text = json!({
+            "preview":"x","complete":true,"byteLength":"1","textRef":{"id":"t","revision":"1"}
+        });
+        let mut turn: TurnOverview = serde_json::from_value(json!({
+            "id":"turn","sessionId":"s","position":1,"origin":"user","status":"working",
+            "startedAtMs":1,"modelProvider":text,"modelId":text,"runtimeMode":text,
+            "itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":true,"hasUnfinishedMessageContent":true
+        }))
+        .unwrap();
+        let mut caps: ProviderCapabilities = serde_json::from_value(json!({
+            "continuation":true,"interrupt":true,"approvals":true,"steering":true,
+            "questions":true,"rollback":true,"fork":true,"attachments":true,
+            "imageSteering":true
+        }))
+        .unwrap();
+        let of = |row: &SessionSummary, turn: &TurnOverview, caps: &ProviderCapabilities| {
+            Obstacle::of(row, turn, Some(caps), &row.queue.entries[0])
+        };
+        assert_eq!(of(&row, &turn, &caps), Obstacle::Attachments);
+        row.queue.entries[0].attachments = None;
+        assert_eq!(of(&row, &turn, &caps), Obstacle::Turn);
+        assert!(!Obstacle::Turn.lasting());
+        turn.work_modes = Some(
+            serde_json::from_value(json!({"runtimeMode":"default","interactionMode":"plan"}))
+                .unwrap(),
+        );
+        assert_eq!(of(&row, &turn, &caps), Obstacle::Plan);
+        caps.steering = false;
+        let provider = of(&row, &turn, &caps);
+        assert!(provider.lasting());
+        assert_eq!(
+            provider.text(&row.provider),
+            "Claude Code can't steer a turn in progress."
+        );
+    }
+
+    #[test]
+    fn a_held_queue_names_the_work_it_waits_for() {
+        let task = |id: &str, kind: &str, running: bool| -> BackgroundTask {
+            let state = if running {
+                json!({"kind":"running"})
+            } else {
+                json!({"kind":"ended","reason":"exited","exitCode":0,"atMs":2,"afterTurn":null})
+            };
+            serde_json::from_value(json!({
+                "id":id,"turnId":null,"itemId":null,"label":id,"kind":kind,"startedAtMs":1,
+                "state":state,"outputRevision":"1","outputWhileRunning":false
+            }))
+            .unwrap()
+        };
+        let mut tasks = vec![
+            task("build", "command", true),
+            task("old", "command", false),
+        ];
+        assert_eq!(
+            hold_reason(&tasks),
+            "\"build\" is still running. This sends when it ends."
+        );
+        tasks.push(task("review", "agent", true));
+        assert_eq!(
+            hold_reason(&tasks),
+            "1 background task and 1 subagent are still running. This sends when they end."
+        );
+        assert_eq!(
+            hold_reason(&[]),
+            "Background tasks are still running. This sends when they end."
+        );
+    }
 
     #[test]
     fn queue_edit_recovery_requires_the_same_known_queue() {

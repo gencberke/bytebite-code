@@ -59,6 +59,28 @@ impl super::Inspector {
         self.refreshing_diff = true;
     }
 
+    /// The patch itself, which can hold more than the rows on screen.
+    pub(super) fn copy_diff(&mut self, cx: &mut gpui::Context<Self>) {
+        let Location::Diff(file) = &self.screen.location else {
+            return;
+        };
+        let Some(patch) = file.patch.clone() else {
+            return;
+        };
+        let copied = crate::clipboard::CopyIntent::begin(cx).write(patch, cx);
+        let fade = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1200))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        });
+        self.copied = Some((copied.is_ok(), fade));
+        cx.notify();
+    }
+
     /// Switching sessions parks the editor with its original selection. Both
     /// that parked input and the visible one are volatile until added to a draft.
     pub fn pending_comments(
@@ -381,6 +403,35 @@ pub(super) fn diff(file: &WorkspaceFileChange) -> Result<Page, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn copy_diff_takes_the_whole_patch(cx: &mut gpui::TestAppContext) {
+        use crate::inspector::{Inspector, Screen};
+        use gpui::AppContext;
+        cx.update(gpui_component::init);
+        let folder = tempfile::tempdir().unwrap();
+        let engine = LocalWorkspace::fixture(folder.path());
+        let patch = "diff --git a/file b/file\n@@ -0,0 +1 @@\n+new\n";
+        let file = WorkspaceFileChange {
+            path: "file".into(),
+            layer: Layer::Untracked,
+            change: Kind::Added,
+            additions: 1,
+            deletions: 0,
+            availability: Availability::Ready,
+            patch: Some(patch.into()),
+            message: None,
+        };
+        let cx = cx.add_empty_window();
+        let view = cx.update(|window, cx| cx.new(|cx| Inspector::new(engine, window, cx)));
+        view.update(cx, |view, cx| {
+            view.screen = Screen::new(Location::Diff(Arc::new(file)));
+            view.copy_diff(cx);
+            assert!(matches!(view.copied, Some((true, _))));
+        });
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some(patch));
+    }
 
     #[::core::prelude::v1::test]
     fn review_keeps_the_original_edit_anchor_across_deletions_and_separate_hunks() {

@@ -50,6 +50,7 @@ pub enum PreferencesEvent {
     ReviewRemoval(providers::RemovalRequest),
     SidebarSubmitted { token: String, value: Value },
     SigningOut,
+    AppearancePreviewed,
     Close,
     OpenArchive(bytebite_code_native_client::workspace_access::LocalArchiveEntry),
     OpenPeer(crate::remote::Peer, String),
@@ -198,6 +199,8 @@ impl Preferences {
             if window.is_window_active() {
                 this.refresh_login(cx);
                 this.enter_scene(cx);
+            } else {
+                this.finish_color_drag(cx);
             }
         })
         .detach();
@@ -266,7 +269,10 @@ impl Preferences {
         if changed {
             self.sync_saves(&model.settings);
             self.settings.clone_from(&model.settings);
-            self.appearance = appearance_from_settings(&self.settings);
+            self.appearance = self
+                .appearance_preview()
+                .cloned()
+                .unwrap_or_else(|| appearance_from_settings(&self.settings));
         }
         let snapshot = &model.snapshot;
         let reset = self.epoch != snapshot.epoch;
@@ -278,6 +284,12 @@ impl Preferences {
         let mut redraw =
             opening || reset || changed || dark_changed || self.setup_read_only != read_only;
         redraw |= self.general_state.observe_changes(model);
+        // Settling can change the color again, which the next sync shows.
+        let drafted = self.look.take_drafted();
+        redraw |= drafted;
+        self.settle_draft(cx);
+        let model = source.read(cx);
+        let snapshot = &model.snapshot;
         self.setup_read_only = read_only;
         // Once a job starts, the engine takes over. Never attach an old
         // refusal to a replaced profile or to a later provider check.
@@ -361,7 +373,7 @@ impl Preferences {
             self.refresh_login(cx);
             self.refresh_notifications(cx);
         }
-        if opening || changed || dark_changed {
+        if opening || changed || dark_changed || drafted {
             self.configure_scene(cx);
         }
         self.sync_archive(cx);
@@ -378,7 +390,12 @@ impl Preferences {
             || self.page == Page::Appearance
             || (preview && (!self.look.session || self.appearance.scene_in_sessions));
         self.scene.update(cx, |scene, cx| {
-            scene.configure(&self.settings, Palette::current(cx).dark, visible, cx);
+            scene.configure(
+                &self.shown_settings(),
+                Palette::current(cx).dark,
+                visible,
+                cx,
+            );
             if preview && visible {
                 scene.set_preview(self.look.session, cx);
             }
@@ -397,12 +414,16 @@ impl Preferences {
         if !self.visible {
             return;
         }
+        self.finish_color_drag(cx);
         self.leave_notifications(cx);
         self.visible = false;
         self.sync_archive(cx);
         self.account.pause();
         self.general_state.dismiss();
-        self.look = Default::default();
+        // Nothing here follows the saves of a closed page.
+        if self.look.leave().is_some() {
+            cx.emit(PreferencesEvent::AppearancePreviewed);
+        }
         self.profile_form = None;
         self.notice = None;
     }
@@ -419,10 +440,12 @@ impl Preferences {
         if !self.can_close() || self.page == page {
             return;
         }
+        self.finish_color_drag(cx);
         self.leave_notifications(cx);
         self.account.pause();
         self.general_state.dismiss();
-        self.look = Default::default();
+        // A color that is being saved stays on show.
+        self.look.draft = self.look.leave();
         self.profile_form = None;
         self.notice = None;
         self.page = page;

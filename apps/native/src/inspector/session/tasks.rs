@@ -469,7 +469,7 @@ impl Inspector {
         self.resume_task_page(window, cx);
     }
 
-    fn shows_tasks(&self) -> bool {
+    pub(in crate::inspector) fn shows_tasks(&self) -> bool {
         self.visible
             && !self.side_selected()
             && matches!(

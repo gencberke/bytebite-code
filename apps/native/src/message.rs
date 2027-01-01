@@ -10,7 +10,7 @@
 //! parsed incrementally and an unchanged message is not parsed again.
 
 mod document;
-pub use document::{Document, Text};
+pub use document::{Document, STEP, Text};
 mod fences;
 mod find;
 pub use find::Find;
@@ -119,9 +119,9 @@ pub struct Interactions<'a> {
 }
 
 /// Rich fences apply only to complete, settled assistant messages.
-pub fn reply(
+pub fn reply<'a>(
     id: &str,
-    text: &str,
+    text: impl Into<Text<'a>>,
     palette: crate::theme::Palette,
     actions: Interactions<'_>,
     window: &mut Window,

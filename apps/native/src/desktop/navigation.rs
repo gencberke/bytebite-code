@@ -198,6 +198,7 @@ impl Desktop {
                 submissions: self.submissions.clone(),
                 window_state: self.window_state.clone(),
                 notices: self.notices.clone(),
+                attention: self.attention.clone(),
             },
             workspace: self.host.workspace.clone(),
             #[cfg(feature = "driver")]

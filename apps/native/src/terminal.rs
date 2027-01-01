@@ -23,6 +23,9 @@ const INPUT: usize = 16 * 1024;
 const OUTPUT: usize = 64 * 1024;
 const PENDING: usize = 256 * 1024;
 const HISTORY: usize = 3000;
+/// How long a hidden window lets short output gather. The host keeps the last
+/// 1 MiB for a reader, far more than such output fills in this time.
+const UNSEEN: Duration = Duration::from_millis(100);
 const INVALID: &str = "Unexpected terminal response. Reattach to check the shell.";
 
 pub enum TerminalEvent {
@@ -43,6 +46,9 @@ pub struct Terminal {
     name: Option<Entity<InputState>>,
     pane: Option<Pane>,
     focus: FocusHandle,
+    hidden: bool,
+    shown: Arc<tokio::sync::Notify>,
+    visibility: Option<Subscription>,
     _keys: Subscription,
 }
 
@@ -188,6 +194,9 @@ impl Terminal {
             name: None,
             pane: None,
             focus: cx.focus_handle(),
+            hidden: false,
+            shown: Default::default(),
+            visibility: None,
             _keys: Self::keys(cx),
         }
     }
@@ -304,6 +313,13 @@ impl Terminal {
         self.generation += 1;
         self.error = None;
         let generation = self.generation;
+        self.hidden = !window.is_visible();
+        self.visibility = Some(
+            cx.observe_window_visibility(window, |this, visibility, _, _| {
+                this.hidden = !visibility.is_visible();
+                this.shown.notify_one();
+            }),
+        );
         // Focus belongs to this explicit attach action. If it moves elsewhere
         // while waiting, do not steal it back when the reply arrives.
         self.focus = cx.focus_handle();
@@ -393,6 +409,7 @@ impl Terminal {
         let target = lease.target.clone();
         let generation = self.generation;
         let mut live = self.pane.as_ref().is_some_and(|p| p.ready);
+        let shown = self.shown.clone();
         cx.spawn(async move |this, cx| {
             let mut offset = 0;
             let mut limit = None;
@@ -400,21 +417,19 @@ impl Terminal {
                 let reader = target.clone();
                 let result =
                     outcome(tokio::spawn(async move { reader.read(offset, live).await })).await;
-                let again = this
+                let next = this
                     .update(cx, |this, cx| {
                         if this.generation != generation {
-                            return false;
+                            return None;
                         }
                         let mut output = match result {
                             Ok(output) => output,
                             Err(error) => {
                                 this.fail(error, cx);
-                                return false;
+                                return None;
                             }
                         };
-                        let Some(p) = this.pane.as_mut() else {
-                            return false;
-                        };
+                        let p = this.pane.as_mut()?;
                         let ceiling =
                             *limit.get_or_insert_with(|| output.offset.saturating_add(1024 * 1024));
                         if output.gap {
@@ -445,7 +460,7 @@ impl Terminal {
                             p.ready = false;
                             p.discard_input();
                             cx.notify();
-                            return false;
+                            return None;
                         }
                         if !live && (received < OUTPUT || offset >= ceiling) {
                             live = true;
@@ -455,17 +470,25 @@ impl Terminal {
                         } else if !output.bytes.is_empty() || output.gap {
                             cx.notify();
                         }
-                        true
+                        Some(this.hidden && live && received < OUTPUT)
                     })
-                    .unwrap_or(false);
-                if !again {
+                    .ok()
+                    .flatten();
+                let Some(unseen) = next else {
                     break;
-                }
+                };
                 // Backpressure: at most one 64 KiB reply per frame and one
                 // long poll outstanding. No retry or poll after a lost lease.
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
+                let wait = if unseen {
+                    UNSEEN
+                } else {
+                    Duration::from_millis(16)
+                };
+                let timer = cx.background_executor().timer(wait);
+                tokio::select! {
+                    _ = timer => {},
+                    _ = shown.notified(), if unseen => {},
+                }
             }
         })
         .detach();

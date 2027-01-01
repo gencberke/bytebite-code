@@ -193,9 +193,14 @@ impl Conversation {
             Palette::current(cx)
         };
         let mut detail = format!(
-            "{} · {} · Saved with message",
+            "{} · {} · {}",
             file.mime_type,
-            size_label(file.size_bytes)
+            size_label(file.size_bytes),
+            if view.target.queued {
+                "Queued attachment"
+            } else {
+                "Saved with message"
+            }
         );
         if let Content::Picture(_, true) = content {
             detail.push_str(" · Still frame (animation exceeds preview limits)");

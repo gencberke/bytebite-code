@@ -11,6 +11,7 @@ pub(super) mod background;
 pub(super) use attachments::size_label;
 mod caret;
 mod children;
+mod compaction;
 mod delivery;
 pub(super) use delivery::Deferred;
 mod delivery_check;
@@ -22,8 +23,11 @@ pub(super) use line::{duration, live_clock};
 mod message_copy;
 pub(super) use message_copy::copy_cancelled;
 pub(super) mod navigator;
+mod notices;
+pub(super) use notices::Attention;
 mod outcome;
 mod paging;
+mod plan;
 mod queue;
 pub(super) mod quote;
 mod recall;
@@ -31,10 +35,12 @@ pub(super) use recall::Recall;
 mod receipt;
 mod restart;
 mod retry;
+mod rows;
 mod selection;
 mod sent;
 mod shown;
 pub(super) use shown::Arrival;
+mod steer;
 mod stopped;
 mod turn_files;
 mod work;
@@ -45,6 +51,7 @@ pub(super) struct ConversationState {
     pub(super) inherited: Option<branches::inherited::Reading>,
     details: HashMap<String, bool>,
     shown: std::cell::RefCell<shown::Shown>,
+    rows: std::rc::Rc<std::cell::RefCell<rows::Rows>>,
     /// When the composer last drew itself.
     caret: Option<Instant>,
     passage: Option<selection::Passage>,
@@ -275,6 +282,9 @@ impl Conversation {
         // Keep the located message visible when Find closes or yields.
         if item.kind == ItemKind::UserMessage {
             self.expanded.insert(format!("user-{key}-{}", item.id));
+        }
+        if item.kind == ItemKind::Plan {
+            self.expanded.insert(format!("plan-{key}-{}", item.id));
         }
         if turn.user_message.as_ref().is_none_or(|m| m.id != item.id)
             && answer(turn, items).is_none_or(|m| m.id != item.id)
@@ -511,6 +521,15 @@ impl Desktop {
 impl Conversation {
     fn transcript_body(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
         self.begin_frame(window, cx);
+        self.conversation.rows.borrow_mut().begin(rows::Look {
+            width,
+            scale: window.scale_factor(),
+            palette: Palette::current(cx),
+            fonts: [
+                window.text_style().font_family,
+                gpui_base::Theme::global(cx).tokens.typography.mono.clone(),
+            ],
+        });
         let Some(history) = self.history.as_ref() else {
             return div();
         };
@@ -747,6 +766,7 @@ impl Desktop {
             .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
         let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
         let mut foot = column().w_full().px(px(12.)).gap(px(6.)).pb(px(12.));
+        foot = foot.children(self.tabs[&key].update(cx, |tab, cx| tab.session_notices(cx)));
         if let Some(queue) = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(cx)) {
             foot = foot.child(queue);
         }
@@ -758,20 +778,6 @@ impl Desktop {
             self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., cx))
         });
         let tab = self.tabs[&key].read(cx);
-        if let Some(control) = tab.history.as_ref().map(|h| &h.control)
-            && control.extension_proposal.is_some()
-        {
-            foot = foot.child(button(
-                format!("extension-request-{key}"),
-                "Review in Extensions",
-                p,
-                cx,
-                move |this, w, cx| {
-                    this.activate(key, w, cx);
-                    this.show_extensions(None, w, cx);
-                },
-            ));
-        }
         if let Some(reason) = self.tab(key, cx).and_then(|t| t.continuation_block(cx)) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
@@ -963,6 +969,11 @@ impl Conversation {
             && let Some(lines) = self.child_delivery(h, &turn.id, tasks, cx)
         {
             body = body.child(lines);
+        } else if let Some(notice) = &turn.opening_notice
+            && let notice = items.iter().find(|i| i.id == notice.id).unwrap_or(notice)
+            && let Some(compaction) = &notice.compaction
+        {
+            body = body.child(self.compaction_notice(notice, compaction, window, cx));
         } else if let Some(notice) = &turn.opening_notice {
             let preview = caption(notice.text.preview.clone(), p);
             body = body.child(if notice.text.complete {
@@ -999,6 +1010,16 @@ impl Conversation {
                     .self_start(),
                 );
             }
+            // Assistive tools and Find read every row, also out of sight. A
+            // selection ends with the row that an end of it is in, and copies
+            // what lies between from the rows that are there.
+            let sparse = live
+                && !window.is_a11y_active()
+                && self.find_hit(cx).is_none()
+                && !gpui_base::TextSelection::has_selection(window, cx);
+            let hold = window
+                .focused(cx)
+                .is_some_and(|focus| focus != self.input.focus_handle(cx));
             let jobs = background::by_item(h, &turn.id);
             // Only replace a successful delegate tool with a corresponding
             // child on this page. Keep failures and unmatched receipts.
@@ -1033,7 +1054,13 @@ impl Conversation {
                     && item.child_item_id.is_none()
                 {
                     offset += 1;
-                    work = work.child(self.tool_line(item, pref, live, window, cx));
+                    let row = sparse
+                        .then(|| self.sparse_row(h, index, offset - 1..offset, pref, hold, cx))
+                        .flatten();
+                    work = match row {
+                        Some(row) => work.child(row),
+                        None => work.child(self.tool_line(item, pref, live, window, cx)),
+                    };
                     continue;
                 }
                 if work::tool(item) {
@@ -1049,15 +1076,28 @@ impl Conversation {
                     {
                         offset += 1;
                     }
-                    work = work.child(self.tool_run(&items[start..offset], pref, window, cx));
+                    let row = sparse
+                        .then(|| self.sparse_row(h, index, start..offset, pref, hold, cx))
+                        .flatten();
+                    work = match row {
+                        Some(row) => work.child(row),
+                        None => work.child(self.tool_run(&items[start..offset], pref, window, cx)),
+                    };
                     continue;
                 }
                 offset += 1;
                 if user.is_some_and(|u| u.id == item.id)
                     || item.child_item_id.is_some()
-                    || matches!(item.kind, ItemKind::Notice | ItemKind::Plan)
+                    || item.kind == ItemKind::Plan
+                    || (item.kind == ItemKind::Notice && !steer::placed(item))
                     || final_message.is_some_and(|last| last.id == item.id)
                 {
+                    continue;
+                }
+                if item.kind == ItemKind::Notice
+                    && let Some(lines) = self.child_report(h, item, cx)
+                {
+                    work = work.child(lines);
                     continue;
                 }
                 if item.kind == ItemKind::Subagent
@@ -1068,7 +1108,11 @@ impl Conversation {
                     }
                     continue;
                 }
-                if let Some(el) = self.item(item, pref, window, cx) {
+                if sparse
+                    && let Some(row) = self.sparse_row(h, index, offset - 1..offset, pref, hold, cx)
+                {
+                    work = work.child(row);
+                } else if let Some(el) = self.item(item, pref, window, cx) {
                     work = work.child(el);
                 }
             }
@@ -1122,13 +1166,13 @@ impl Conversation {
         for item in items.iter().filter(|i| {
             matches!(i.kind, ItemKind::Notice | ItemKind::Plan)
                 && i.child_item_id.is_none()
+                && !(i.kind == ItemKind::Notice && steer::placed(i))
                 && !turn.opening_notice.as_ref().is_some_and(|n| n.id == i.id)
         }) {
             if let Some(lines) = item
                 .delegated_task_ids
                 .as_deref()
                 .and_then(|tasks| self.child_delivery(h, &item.id, tasks, cx))
-                .or_else(|| self.child_report(h, item, cx))
             {
                 body = body.child(lines);
             } else if let Some(el) = self.item(item, pref, window, cx) {
@@ -1139,7 +1183,9 @@ impl Conversation {
         let shows_limit = turn.limit.is_some() && recovery.is_some();
         body = body.children(recovery);
         body = body.children(outcome::unsaved_message(turn, p));
-        if let Some(notice) = self.failure_notice(turn, shows_limit, window, cx) {
+        if !compaction::tells_outcome(turn, items)
+            && let Some(notice) = self.failure_notice(turn, shows_limit, window, cx)
+        {
             body = body.child(notice);
             if turn.limit.is_none() {
                 body = body.children(self.try_again(turn, cx));
@@ -1231,8 +1277,11 @@ impl Conversation {
         let key = self.key;
         let p = transcript(Palette::current(cx));
         let uid = format!("user-{key}-{}", item.id);
-        let long = item.text.preview.lines().nth(7).is_some()
-            || item.text.preview.chars().take(601).count() > 600;
+        let steer = steer::read(item);
+        let text = steer
+            .as_ref()
+            .map_or(item.text.preview.as_str(), |steer| steer.words);
+        let long = text.lines().nth(7).is_some() || text.chars().take(601).count() > 600;
         let hit = self.find_message(item, cx);
         let collapsed = long && !self.expanded.contains(&uid);
         let mut root = column()
@@ -1262,9 +1311,8 @@ impl Conversation {
                     ),
             );
         }
-        let text = &item.text.preview;
         if !item.text.complete {
-            let preview = column().child(text.clone());
+            let preview = column().child(text.to_owned());
             inner = inner.child(self.more_text(item, &item.text, preview, window, cx));
         } else if !text.is_empty() {
             let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
@@ -1272,9 +1320,13 @@ impl Conversation {
                 content.child(message::found(&uid, item, p, hit, window, cx))
             } else if text.contains(['*', '`', '[', '\n', '_']) {
                 let document = self.document(&uid, &item.turn_id, text, cx);
+                let text = match &steer {
+                    Some(steer) => steer.words.into(),
+                    None => message::Text::of(&item.text, None),
+                };
                 content.child(message::owned(&uid, &document, text, true, p, window, cx))
             } else {
-                content.child(text.clone())
+                content.child(text.to_owned())
             });
         }
         if long && item.text.complete {
@@ -1296,6 +1348,9 @@ impl Conversation {
         }
         if !skills.is_empty() || !text.is_empty() || !item.text.complete {
             root = root.child(inner);
+        }
+        if let Some(line) = steer.and_then(|steer| self.steer_delivery(item, steer.status, p, cx)) {
+            return root.child(line).into_any_element();
         }
         let mut actions = row()
             .h(px(24.))
@@ -1405,7 +1460,7 @@ impl Conversation {
                     body = body.child(message::owned(
                         &id,
                         &document,
-                        message::Text::growing(text, run),
+                        message::Text::of(&item.text, run),
                         item.completed,
                         p,
                         window,
@@ -1416,7 +1471,13 @@ impl Conversation {
                 let selection = self.passage_handler(item, cx);
                 let workspace = self.summary(cx)?.workspace.clone();
                 let workspace = workspace.as_str();
-                if let Some(cards) = self.reply_cards(item, workspace) {
+                let cards = self.reply_cards(item, workspace);
+                let part = hit
+                    .as_ref()
+                    .zip(cards.as_ref())
+                    .and_then(|(hit, cards)| hit.part(item, cards));
+                // A match in the label of a card shows that label as text.
+                if let Some(cards) = cards.filter(|_| hit.is_none() || part.is_some()) {
                     let generation = self.generation;
                     let media = self.media.clone();
                     for (index, block) in cards.iter().enumerate() {
@@ -1428,7 +1489,13 @@ impl Conversation {
                         body = body.child(match block {
                             Block::Markdown(text) => {
                                 let files = self.message_files(&item.session_id, workspace, cx);
-                                let document = self.document(&node, &item.turn_id, text, cx);
+                                let find = part
+                                    .as_ref()
+                                    .filter(|(at, _)| *at == index)
+                                    .map(|(_, hit)| hit);
+                                let document = find
+                                    .is_none()
+                                    .then(|| self.document(&node, &item.turn_id, text, cx));
                                 message::reply(
                                     &node,
                                     text,
@@ -1436,8 +1503,8 @@ impl Conversation {
                                     message::Interactions {
                                         files,
                                         selection: selection.clone(),
-                                        find: None,
-                                        document: Some(&document),
+                                        find,
+                                        document: document.as_ref(),
                                     },
                                     window,
                                     cx,
@@ -1509,7 +1576,7 @@ impl Conversation {
                         .flatten();
                     body = body.child(message::reply(
                         &id,
-                        text,
+                        message::Text::of(&item.text, None),
                         p,
                         message::Interactions {
                             files,
@@ -1522,6 +1589,18 @@ impl Conversation {
                     ));
                 }
             }
+            ItemKind::Notice if item.compaction.is_some() => {
+                let compaction = item.compaction.as_ref()?;
+                return Some(self.compaction_notice(item, compaction, window, cx));
+            }
+            ItemKind::Notice if compaction::inline(item) => {
+                return Some(compaction::inline_notice(p));
+            }
+            ItemKind::Notice if steer::read(item).is_some() => {
+                return Some(self.user_bubble(item, window, cx));
+            }
+            ItemKind::Notice if steer::placed(item) => return None,
+            ItemKind::Plan => return self.plan_card(item, &id, window, cx),
             ItemKind::Notice => {
                 body = body.child(caption(item.text.preview.clone(), p));
                 if !item.text.complete {
@@ -1533,24 +1612,12 @@ impl Conversation {
                 if reasoning && pref.reasoning == ReasoningDetail::Hidden {
                     return None;
                 }
-                let visible = if reasoning {
-                    pref.reasoning == ReasoningDetail::Open
-                } else {
-                    if item.kind == ItemKind::CommandExecution {
-                        pref.command_output == ToolDetail::Open
-                    } else {
-                        pref.tool_calls == ToolDetail::Open
-                            || item.kind == ItemKind::Plan
-                            || !item.completed
-                    }
-                };
-                let fold = self.conversation.detail(&id, visible);
+                let fold = self.item_fold(&id, item, pref);
                 let open = fold.open;
                 let (glyph, label) = match item.kind {
                     ItemKind::Reasoning => ("brain", "Thinking"),
                     ItemKind::Tool | ItemKind::McpToolCall => ("wrench", "Tool call"),
                     ItemKind::WebSearch => ("globe", "Web search"),
-                    ItemKind::Plan => ("list-checks", "Plan"),
                     ItemKind::FileChange => ("file-pen", "Changes"),
                     ItemKind::Subagent => ("users", "Subagent"),
                     _ => ("terminal", "Command"),
@@ -1625,6 +1692,15 @@ impl Conversation {
             }
         }
         Some(body.into_any_element())
+    }
+
+    fn item_fold(&self, id: &str, item: &HistoryItem, pref: SessionViewPreferences) -> DetailFold {
+        let open = match item.kind {
+            ItemKind::Reasoning => pref.reasoning == ReasoningDetail::Open,
+            ItemKind::CommandExecution => pref.command_output == ToolDetail::Open,
+            _ => pref.tool_calls == ToolDetail::Open || !item.completed,
+        };
+        self.conversation.detail(id, open)
     }
 
     fn toggle_detail(&mut self, id: &str, fold: DetailFold, cx: &mut ViewCx) {

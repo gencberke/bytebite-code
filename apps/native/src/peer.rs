@@ -10,6 +10,7 @@ mod attachments;
 pub use attachments::WindowBudget;
 mod delivery;
 mod destination;
+mod details;
 pub use destination::Destination;
 mod files;
 mod forks;
@@ -100,6 +101,7 @@ pub struct PeerView {
     timeline_scroll: Option<ScrollHandle>,
     text_return: Option<ScrollHandle>,
     search: Option<search::Search>,
+    details: bool,
     jump: Option<crate::remote::SearchHit>,
     chunk: Option<HistoryTextChunk>,
     highlight: Option<std::ops::Range<usize>>,
@@ -172,6 +174,7 @@ impl PeerView {
             timeline_scroll: None,
             text_return: None,
             search: None,
+            details: false,
             jump: None,
             chunk: None,
             highlight: None,

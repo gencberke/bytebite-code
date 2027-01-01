@@ -62,6 +62,11 @@ pub(super) const DIRECTORY: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// The address is in the directory that ByteBite reviewed.
+pub fn verified(url: &str) -> bool {
+    DIRECTORY.iter().any(|entry| entry.3 == url)
+}
+
 struct CancelOnDrop(tokio::task::AbortHandle);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {

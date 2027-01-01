@@ -24,8 +24,8 @@ use std::{
 };
 
 use bytebite_code_contracts::{
-    HistoryWindow, MessageAuthor, SearchRange, SessionFindPosition, SessionFindQuery,
-    SessionMessageMatch, SessionSearchQuery, SessionSearchResults,
+    MessageAuthor, SearchRange, SessionFindPosition, SessionFindQuery, SessionMessageMatch,
+    SessionSearchQuery, SessionSearchResults,
 };
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{
@@ -62,6 +62,8 @@ const MAX_QUERY_CHARS: usize = 200;
 const PALETTE_DEBOUNCE: Duration = Duration::from_millis(120);
 /// How long the Find bar waits before reading the engine after a keystroke.
 const FIND_DEBOUNCE: Duration = Duration::from_millis(100);
+/// A streaming reply is counted again at most this often, as in the beta.
+const FIND_REFRESH: Duration = Duration::from_millis(250);
 /// How many remembered palette picks the beta keeps.
 const MAX_PICKS: usize = 50;
 
@@ -80,11 +82,9 @@ pub enum SearchEvent {
     Close,
     /// The host must unmount any previous marked text, even for an empty result.
     ClearReveal,
-    /// A Session, or a message's Turn, was chosen. `turn_position` is set when
-    /// the target resolves to a Turn in the Session's history.
+    /// A Session was chosen, or a message in it.
     Open {
         session_id: String,
-        turn_position: Option<u32>,
         /// The palette stays a palette until the host admits this result.
         hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
     },
@@ -125,6 +125,9 @@ pub struct SearchView {
     partial: bool,
     search_task: Option<Task<()>>,
     find_task: Option<Task<()>>,
+    /// The conversation changed since Find last read it.
+    find_stale: bool,
+    refresh: Option<Task<()>>,
     open_task: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -137,7 +140,7 @@ enum PaletteState {
     Ready(SessionSearchResults),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum FindStatus {
     Idle,
     Searching,
@@ -239,7 +242,6 @@ impl BuiltRow {
 enum OpenOutcome {
     Opened {
         session_id: String,
-        turn_position: u32,
         hit: bytebite_code_contracts::SessionFindResults,
     },
     Missing,
@@ -295,6 +297,8 @@ impl SearchView {
             partial: false,
             search_task: None,
             find_task: None,
+            find_stale: false,
+            refresh: None,
             open_task: None,
             _subscriptions: subscriptions,
         };
@@ -556,17 +560,11 @@ impl SearchView {
                 };
                 match engine.find_in_session_until_cancelled(input, cancelled) {
                     Ok(found) => {
-                        let Some(target) = confirmed_message(&message, &found, &epoch) else {
+                        if confirmed_message(&message, &found, &epoch).is_none() {
                             return Ok(OpenOutcome::Missing);
-                        };
-                        let Some(turn_position) =
-                            turn_position(&engine, &session_id, &target.turn_id, &epoch)?
-                        else {
-                            return Ok(OpenOutcome::Missing);
-                        };
+                        }
                         Ok(OpenOutcome::Opened {
                             session_id,
-                            turn_position,
                             hit: found,
                         })
                     }
@@ -581,14 +579,9 @@ impl SearchView {
                 }
                 view.opening = false;
                 match result {
-                    Ok(OpenOutcome::Opened {
-                        session_id,
-                        turn_position,
-                        hit,
-                    }) => {
+                    Ok(OpenOutcome::Opened { session_id, hit }) => {
                         cx.emit(SearchEvent::Open {
                             session_id,
-                            turn_position: Some(turn_position),
                             hit: Some(Box::new(hit)),
                         });
                         cx.notify();
@@ -610,6 +603,10 @@ impl SearchView {
         self.open_task = Some(task);
     }
 
+    pub fn target(&self) -> Option<&bytebite_code_contracts::SessionFindTarget> {
+        self.reveal.as_ref().map(|found| &found.target)
+    }
+
     pub fn reveal(&self) -> Option<&std::rc::Rc<crate::message::Find>> {
         self.reveal.as_ref()
     }
@@ -629,10 +626,7 @@ impl SearchView {
 
     fn request_reveal(&mut self, hit: &bytebite_code_contracts::SessionFindResults) {
         self.reveal = hit.target.as_ref().map(|target| {
-            std::rc::Rc::new(crate::message::Find {
-                target: target.clone(),
-                query: hit.query.clone(),
-            })
+            std::rc::Rc::new(crate::message::Find::new(target.clone(), hit.query.clone()))
         });
     }
 
@@ -776,78 +770,143 @@ impl SearchView {
             if !current {
                 return;
             }
-            let session_for_task = session_id.clone();
+            let input_session = session_id.clone();
             let result = run_replaceable(&FIND_READ, move |cancelled| {
                 let input = SessionFindQuery {
-                    session_id: session_for_task.clone(),
+                    session_id: input_session,
                     query,
                     start,
                     expected_text: None,
                     offset,
                 };
-                let found = engine.find_in_session_until_cancelled(input, cancelled)?;
-                let position = match found.target.as_ref() {
-                    Some(target) => {
-                        turn_position(&engine, &session_for_task, &target.turn_id, &found.epoch)?
-                    }
-                    None => None,
-                };
-                Ok::<_, String>((found, position))
+                engine.find_in_session_until_cancelled(input, cancelled)
             })
             .await;
-            let _ = this.update_in(cx, |view, _, cx| {
+            let _ = this.update_in(cx, |view, window, cx| {
                 if view.generation != ticket || view.session.as_deref() != Some(session_id.as_str())
                 {
                     return;
                 }
-                match result {
-                    Ok((found, position)) => {
-                        if found.session_id != session_id
-                            || found.epoch != view.context.epoch
-                            || (found.target.is_some() && position.is_none())
-                        {
-                            view.clear_reveal(cx);
-                            view.find_selected = None;
-                            view.find_status = FindStatus::Error;
-                        } else if let Some(target) = &found.target {
-                            view.find_selected = Some(target.position.clone());
-                            view.find_status = FindStatus::Ready {
-                                current: target.index.saturating_add(1),
-                                total: found.total_matches,
-                            };
-                            if view.yielded {
-                                cx.notify();
-                                return;
-                            }
-                            view.request_reveal(&found);
-                            cx.emit(SearchEvent::Open {
-                                session_id,
-                                turn_position: position,
-                                hit: None,
-                            });
-                        } else {
-                            view.clear_reveal(cx);
-                            view.find_selected = None;
-                            view.find_status = FindStatus::Ready {
-                                current: 0,
-                                total: found.total_matches,
-                            };
-                        }
-                    }
-                    Err(error) => {
-                        view.clear_reveal(cx);
-                        view.find_selected = None;
-                        view.find_status = if is_missing_error(&error) {
-                            FindStatus::Missing
-                        } else {
-                            FindStatus::Error
-                        };
-                    }
-                }
-                cx.notify();
+                view.find_finished(result, session_id, false, cx);
+                view.refresh_find(window, cx);
             });
         });
         self.find_task = Some(task);
+    }
+
+    fn find_finished(
+        &mut self,
+        result: Result<bytebite_code_contracts::SessionFindResults, String>,
+        session_id: String,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.find_status.clone();
+        match result {
+            Ok(found) => {
+                if found.session_id != session_id || found.epoch != self.context.epoch {
+                    self.clear_reveal(cx);
+                    self.find_selected = None;
+                    self.find_status = FindStatus::Error;
+                } else if let Some(target) = &found.target {
+                    // A refresh keeps the mark of the same occurrence. Only a
+                    // new one moves the reader.
+                    let kept = refresh
+                        && self.target().is_some_and(|shown| {
+                            shown.turn_id == target.turn_id && shown.position == target.position
+                        });
+                    self.find_selected = Some(target.position.clone());
+                    self.find_status = FindStatus::Ready {
+                        current: target.index.saturating_add(1),
+                        total: found.total_matches,
+                    };
+                    if !self.yielded && !kept {
+                        self.request_reveal(&found);
+                        cx.emit(SearchEvent::Open {
+                            session_id,
+                            hit: None,
+                        });
+                    }
+                } else {
+                    self.clear_reveal(cx);
+                    self.find_selected = None;
+                    self.find_status = FindStatus::Ready {
+                        current: 0,
+                        total: found.total_matches,
+                    };
+                }
+            }
+            Err(error) => {
+                self.clear_reveal(cx);
+                self.find_selected = None;
+                self.find_status = if is_missing_error(&error) {
+                    FindStatus::Missing
+                } else {
+                    FindStatus::Error
+                };
+            }
+        }
+        if !refresh || self.find_status != before {
+            cx.notify();
+        }
+    }
+
+    /// Find counts what the conversation says now.
+    pub fn content_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_stale = true;
+        self.refresh_find(window, cx);
+    }
+
+    /// Reads again once per pause while a reply streams. A hidden window waits
+    /// until it returns.
+    pub fn refresh_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = matches!(self.find_status, FindStatus::Idle | FindStatus::Searching);
+        if !self.find_stale || waiting || self.refresh.is_some() || !window.is_visible() {
+            return;
+        }
+        let Some(session_id) = self.session.clone() else {
+            return;
+        };
+        let ticket = self.generation;
+        self.refresh = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(FIND_REFRESH).await;
+            let input = this.update_in(cx, |view, window, cx| {
+                if view.generation != ticket || !window.is_visible() {
+                    view.refresh = None;
+                    view.refresh_find(window, cx);
+                    return None;
+                }
+                view.find_stale = false;
+                let input = SessionFindQuery {
+                    session_id: session_id.clone(),
+                    query: view.query.clone(),
+                    start: view.find_selected.clone(),
+                    expected_text: None,
+                    offset: 0,
+                };
+                Some((view.engine.clone(), input))
+            });
+            let Ok(Some((engine, input))) = input else {
+                return;
+            };
+            let result = run_replaceable(&FIND_READ, move |cancelled| {
+                engine.find_in_session_until_cancelled(input, cancelled)
+            })
+            .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.refresh = None;
+                // A newer request answers for itself. Text that changed under
+                // this read is no missing match, and is read again below.
+                let raced = result.is_err() && view.find_stale;
+                if !raced
+                    && view.generation == ticket
+                    && view.session.as_deref() == Some(session_id.as_str())
+                {
+                    view.find_finished(result, session_id, true, cx);
+                }
+                view.refresh_find(window, cx);
+            });
+        }));
     }
 
     fn confirm_find(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -945,7 +1004,6 @@ impl SearchView {
                     } else {
                         cx.emit(SearchEvent::Open {
                             session_id: session.session_id.clone(),
-                            turn_position: None,
                             hit: None,
                         });
                     }
@@ -1839,29 +1897,13 @@ fn confirmed_message<'a>(
     })
 }
 
-// Never substitute the latest turn when a delayed message lookup loses its anchor.
-fn turn_position(
-    engine: &LocalWorkspace,
-    session_id: &str,
-    turn_id: &str,
-    epoch: &str,
-) -> Result<Option<u32>, String> {
-    let page = engine
-        .read_session_history(
-            session_id,
-            HistoryWindow::Around {
-                anchor_id: turn_id.to_string(),
-            },
-        )
-        .map_err(|e| e.message)?;
-    if page.epoch != epoch || page.session_id != session_id {
-        return Ok(None);
-    }
-    Ok(page
-        .entries
-        .into_iter()
-        .find(|turn| turn.id == turn_id && turn.session_id == session_id)
-        .map(|turn| turn.position))
+/// A result without a search, for tests of what shows it.
+#[cfg(feature = "driver")]
+pub fn found(
+    target: bytebite_code_contracts::SessionFindTarget,
+    query: &str,
+) -> std::rc::Rc<crate::message::Find> {
+    std::rc::Rc::new(crate::message::Find::new(target, query.into()))
 }
 
 fn is_missing_error(error: &str) -> bool {

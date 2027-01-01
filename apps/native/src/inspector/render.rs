@@ -267,6 +267,23 @@ impl Inspector {
                 )),
             );
         }
+        if let Location::Diff(file) = &self.screen.location
+            && file.patch.is_some()
+        {
+            let generation = self.generation;
+            let (glyph, tip) = match &self.copied {
+                Some((true, _)) => (IconName::Check, "Copied"),
+                Some((false, _)) => (IconName::Copy, "Copy failed"),
+                None => (IconName::Copy, "Copy diff"),
+            };
+            header = header.child(icon_button("copy-diff", glyph, tip).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if this.generation == generation {
+                        this.copy_diff(cx);
+                    }
+                },
+            )));
+        }
         if matches!(self.screen.location, Location::File { .. }) && self.shows_body() {
             let generation = self.generation;
             for (key, name, tip, target) in [

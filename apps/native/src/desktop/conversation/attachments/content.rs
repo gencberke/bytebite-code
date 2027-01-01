@@ -28,6 +28,7 @@ pub(super) enum Request {
     Viewer(Target),
     Message(Target),
     Detail(Target),
+    Queued(Target),
     Draft { session: Option<String>, id: String },
 }
 
@@ -38,7 +39,7 @@ impl Request {
             Self::Viewer(_) => return None,
             Self::Message(_) => MESSAGE_SIZE,
             Self::Detail(_) => (DETAIL_SIDE, DETAIL_SIDE),
-            Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
+            Self::Queued(_) | Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
         };
         Some(width * height * 4)
     }
@@ -176,7 +177,7 @@ async fn reserve(most: u32) -> Option<SemaphorePermit<'static>> {
 
 fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let tile = !matches!(request, Request::Viewer(_));
-    let draft = matches!(request, Request::Draft { .. });
+    let square = matches!(request, Request::Draft { .. } | Request::Queued(_));
     let compact = matches!(request, Request::Detail(_));
     let (file, saved) = match request {
         Request::Draft { session, id } => {
@@ -191,16 +192,22 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
             let saved = engine.read_draft_attachment(session.as_deref(), &id).ok()?;
             (file, saved)
         }
-        Request::Viewer(target) | Request::Message(target) | Request::Detail(target) => {
+        Request::Viewer(target)
+        | Request::Message(target)
+        | Request::Detail(target)
+        | Request::Queued(target) => {
             let file = target.file;
             if (tile && file.kind != Kind::Image)
                 || (file.kind == Kind::Image && file.size_bytes as usize > MAX_BYTES)
             {
                 return None;
             }
-            let saved = engine
-                .read_message_attachment(&target.session, &target.item, &file.id)
-                .ok()?;
+            let saved = if target.queued {
+                engine.read_queued_attachment(&target.session, &target.item, &file.id)
+            } else {
+                engine.read_message_attachment(&target.session, &target.item, &file.id)
+            }
+            .ok()?;
             (file, saved)
         }
     };
@@ -305,7 +312,7 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let mut reader = ImageReader::with_format(cursor, format);
     reader.limits(limits);
     let mut picture = reader.decode().ok()?;
-    if draft {
+    if square {
         let side = width.min(height);
         picture = picture.crop_imm((width - side) / 2, (height - side) / 2, side, side);
         if side > DRAFT_SIDE {

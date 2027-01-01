@@ -687,7 +687,8 @@ impl Sidebar {
         if !self.activity {
             return;
         }
-        let regroup = drawn.places || !self.sidebar_state.filters.date.is_empty();
+        let dated = !self.sidebar_state.filters.date.is_empty();
+        let regroup = drawn.places || (drawn.days && dated);
         let moved = regroup && self.rebuild_sidebar(cx);
         let quoted = || {
             self.sidebar_rows.iter().any(|row| {

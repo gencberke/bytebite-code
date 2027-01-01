@@ -893,9 +893,7 @@ impl Conversation {
                     .child("This computer"),
                 ),
         );
-        if let Some(error) = draft.and_then(|d| d.error.as_ref()) {
-            input = input.child(caption(error.clone(), p).px(px(14.)).text_color(p.warning));
-        }
+        input = input.children(self.launch_notices(cx));
         let compact = window.viewport_size().height < px(640.);
         column().size_full().items_center().justify_center().child(
             column()
