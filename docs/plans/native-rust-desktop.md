@@ -58,8 +58,10 @@ GEN-410 tracks seven numbered steps and a separate
 [architecture audit](#architecture-audit-before-step-5). Finish all seven
 local workflows in step 4, then proceed directly to the audit and its fixes.
 **Step 5 is closed. Step 6 meets its targets on macOS and is open on Windows
-and Linux.** On 1 January the owner asked for both, and for the packages of
-step 7. Keep publication and the final transfer separate.
+and Linux.** On 1 January the owner asked for both, for the packages of
+step 7 and for the [approved designs](#approved-designs-1-january). The
+owner then found many visible differences from the beta in daily use, so
+parity of looks and behavior counts only side by side in the same state. Keep publication and the final transfer separate.
 Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
@@ -545,12 +547,42 @@ Turns. The beta's data was not written and stays as the way back.
 
 | Target | Package | State |
 | --- | --- | --- |
-| macOS | `c7a2f021`, 45 of 45 package checks | Installed beside the beta, in use |
-| Windows 11 x64 | `1579be30`, 27 of 27 package checks | Installed beside the beta. The installed app itself was not opened yet. |
-| Debian and Arch | | Building |
+| macOS | `e702b7c5`, 45 of 45 package checks | Replaces the installed `2faf8ffb` when the owner next closes the app |
+| Windows 11 x64 | `3e10fe04`, packaged | Installed beside the beta. The installed app itself was not opened yet. |
+| Debian and Arch | `3e10fe04` | Building on the Linux laptop |
 
-Still open for this step: updates and relaunch of the packaged app, Linux,
-the independent design review, and the owner's acceptance.
+`3e10fe04` differs from `e702b7c5` in the version numbers of the lock file.
+
+Still open for this step: updates and relaunch of the packaged app, journeys
+on this version, the independent design review, and the owner's acceptance.
+
+### Approved designs, 1 January
+
+The app has the designs of [D-104 to D-109](../decisions.md): state marks,
+glass and open Session details, the model picker with hidden models, Project
+rows, folded edits and Files. On Windows and Linux it draws its own window
+buttons, as the beta does. At `e702b7c5` all native tests pass on macOS (650)
+and on Windows (796 with the client), and Clippy is clean on both. Two
+independent source reviews found 18 defects, among them a crash on cancelling
+a line comment, and all are fixed.
+
+Not verified: no journey ran on this version on macOS, because the owner
+needed the Mac. Fast and Ultracode had no live turn, and Persistent was not
+tried because it spends much allowance.
+
+**Work that goes on without the Mac.** Codex continues on the Linux laptop
+(user unit `gen410-agent`) and on the Windows PC (task `GEN410-agent`). Each
+keeps `STATUS.md`, `REPORT.md` and `changes.patch` in `gen-410/agent` in the
+home folder. The briefs and runners are in `artifacts/gen-410/cheaper/handoff`.
+Read both reports, review each patch and apply it here before the next package.
+
+**Known differences from the beta:**
+
+- Times follow a 12-hour clock whatever the system's language is.
+- The plan card has no fade, and closing surfaces do not animate out.
+- Some actions are missing in the tabs of a remote Session.
+- Code colors differ slightly, and the effort slider's track is a shade lighter.
+- The approved Fast hint says that it uses 2 to 2.5 times the allowance.
 
 ## Left open by the structure phase
 

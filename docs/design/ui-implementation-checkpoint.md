@@ -22,17 +22,20 @@ The retention decision on GEN-335 is separate.
 
 ## Designs of 31 December and 1 January in the native app
 
-Built in the native app and not yet compared by eye in the running app: filled
-state marks (D-104), glass Session details (D-105), the model picker, its effort
-current and hidden models (D-106), open Session details (D-107), Project rows
-(D-108), and folded edits, Files and the file reader (D-109). Windows and Linux
-are unchecked for all of them. The approved pictures are the reference.
+Built in the native app: filled state marks (D-104), glass Session details
+(D-105), the model picker, its effort current and hidden models (D-106), open
+Session details (D-107), Project rows (D-108), and folded edits, Files and the
+file reader (D-109). On 2027-01-01 an agent compared pictures of the real views
+in dark and light with the approved ones and found no remaining difference in
+the parts they show. The owner has not accepted them in the running app, and no
+one has looked at them on Windows or Linux. PDF, image and the full folder tree
+in Files have no test picture.
 
 ## Surface references
 
 **Filled state marks ([D-104](../decisions.md#d-104-state-marks-are-filled)).**
 On 2026-12-31 the owner approved filled marks for states alone. This approves
-the design; the app does not have it yet. Pin `43e1acaa`, neutral, 2×, in
+the design; the native app has it. Pin `43e1acaa`, neutral, 2×, in
 [dark](../images/filled-states-dark.png) and [light](../images/filled-states-light.png):
 today's marks at the left, the approved ones at the right. Use
 `session-list/filled-states:comparison` for every Session state, `inApp` for
@@ -40,14 +43,14 @@ rows and tabs, and `providerStatus` for Settings.
 
 **Glass Session details ([D-105](../decisions.md#d-105-only-session-details-are-glass-over-the-scene)).**
 On 2026-12-31 the owner approved a quiet glass for the Session details card
-alone. This approves the design; the app does not have it yet. Pin `08f26ef6`,
+alone. This approves the design; the native app has it. Pin `08f26ef6`,
 neutral, 2×, in [dark](../images/details-glass-dark.png) and
 [light](../images/details-glass-light.png). Use `session-view/details-glass:approvedCard`
 over the strongest scene, `standardScene` for the usual one and `today` to compare.
 
 **Model picker and effort ([D-106](../decisions.md#d-106-the-model-picker-keeps-two-steps-and-draws-effort-as-a-current)).**
 On 2026-12-31 the owner approved the two-step picker and the effort current. This
-approves the design; the app does not have it yet. Pin `154e74db`, neutral, 2×: the
+approves the design; the native app has it. Pin `154e74db`, neutral, 2×: the
 picker in [dark](../images/model-picker-dark.png) and [light](../images/model-picker-light.png),
 the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 [light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
@@ -59,8 +62,7 @@ neutral, 2×, in [dark](../images/shown-models-dark.png) and
 `openCodeModels`, `onlyShown`, `search`, `hundredsOfModels` and `narrow`.
 
 **Edits in the chat and changes in Files ([D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)).**
-On 2027-01-01 the owner approved both. This approves the design; the app does not
-have it yet. Pin `49a91f81`, neutral, 2×: Files in [dark](../images/files-reader-dark.png)
+On 2027-01-01 the owner approved both. This approves the design; the native app has it. Pin `49a91f81`, neutral, 2×: Files in [dark](../images/files-reader-dark.png)
 and [light](../images/files-reader-light.png), the folded edits in
 [dark](../images/edit-run-dark.png) and [light](../images/edit-run-light.png). Use
 `files-panel/file-reader-draft` and `session-timeline/edit-run-draft`. The PDF pages
@@ -68,14 +70,14 @@ there are drawn samples, not a rendered PDF.
 
 **Open Session details ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).**
 On 2026-12-31 the owner approved the card that stays open. This approves the
-design; the app does not have it yet. Pin `154e74db`, neutral, 2×, in
+design; the native app has it. Pin `154e74db`, neutral, 2×, in
 [dark](../images/open-details-dark.png) and [light](../images/open-details-light.png).
 Use `session-inspector/open-details:besideBusy`, `besideQuiet` and `narrow`. Take
 the surface from D-105.
 
 **Project rows ([D-108](../decisions.md#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits)).**
 On 2026-12-31 the owner approved rows without an indent. This approves the design;
-the app does not have it yet. Pin `154e74db`, neutral, 2×, in
+the native app has it. Pin `154e74db`, neutral, 2×, in
 [dark](../images/project-rows-dark.png) and [light](../images/project-rows-light.png):
 today at the left, the approved rows at the right. Use
 `session-list/project-rows:comparison` and `inApp`.

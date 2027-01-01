@@ -177,3 +177,18 @@ Twelve journeys passed without focus. Not verified on Windows at this
 revision: the focused journeys, the moving scene, a matched beta run, a real
 touchpad and a display above 60 Hz. Copying a long reply is refused while the
 window is inactive, so those journeys need focus too.
+
+## Parity and designs, 1 January evening
+
+| Check | Revision | Result |
+| --- | --- | --- |
+| Native tests, macOS | `e702b7c5` | 650 passed |
+| Client, contracts and checkpoint tests, macOS | `e702b7c5` | All passed |
+| Provider and engine suites touched by the modes, macOS | before the last review fixes | All passed |
+| Clippy, warnings denied | `e702b7c5` | Clean on macOS and Windows |
+| Native and client tests, Windows | `e702b7c5` | 796 passed |
+| Package checks, macOS | `e702b7c5` | 45 of 45 |
+| Journeys in the assembled app | | Not run on macOS. Windows and Linux are in progress, see the [plan](../plans/native-rust-desktop.md#approved-designs-1-january). |
+
+The designs were compared as pictures of the real views from headless test
+windows. No one has compared them in the running app.

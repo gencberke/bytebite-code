@@ -1623,6 +1623,8 @@ The `capabilities` overview lists up to eight models per provider, with
 the caller's active model first, then defaults, then catalog order.
 `omitted_models` counts the remainder. Pass `provider_instance` to see
 the offered `efforts` and a supported `default_effort` for available models.
+Models the user [hid](model-choice.md#hidden-models) are left out, and a request
+that names or would inherit one is refused with the reason.
 Use the same provider and pass `next_model_offset` as `model_offset` to
 read the next page while one remains.
 

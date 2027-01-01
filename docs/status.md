@@ -30,6 +30,12 @@ For earlier releases see [M1](https://linear.app/gencberke/issue/GEN-29),
 See [M3](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30)
 for milestone scope.
 
+The [native Rust desktop](plans/native-rust-desktop.md)
+([GEN-410](https://linear.app/gencberke/issue/GEN-410)) is a separate test app,
+"ByteBite Code Native", on the branch `gen-410-integrated`. It is installed
+beside the beta on the owner's Mac and Windows PC and has its own store. The
+beta stays until the owner accepts the replacement.
+
 ## Before resuming
 
 For upgrades, compare the [installed build and store](workflows/release.md#verify-each-package)

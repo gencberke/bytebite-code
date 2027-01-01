@@ -660,3 +660,15 @@ recorded it as interrupted.
   avoids that cost. It was taken out.
 - Results for a translucent window from before `0875ad89` do not count. The
   window was not translucent then.
+
+**Daily use, recorded from the owner's installed app.** The scripted window is
+smaller, and three window surfaces alone take 61 MB in the owner's.
+
+| Installed version | In front | Memory in front, mean and peak | Hidden |
+| --- | ---: | ---: | --- |
+| `c7a2f021` | 7.6 min | 196 and 293 MB | 145 MB |
+| `2faf8ffb` | 3.7 min | 141 and 153 MB | 135 MB, CPU and GPU at zero |
+
+CPU in front was 12% and 10% on average, partly while builds loaded the Mac.
+The sample is short. `c7a2f021` passed 290 MB three times, and the cause was
+not traced. Watch for it in the newer version.

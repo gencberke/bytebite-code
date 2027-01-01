@@ -110,6 +110,11 @@ or enforce that restriction on arbitrary values.
     client write errors go to the log, and its server setting failures show
     feedback. GEN-25 requires visible feedback and Retry for this local save.
 
+- `providers.hiddenModels.<provider instance>`: the models an account does not
+  show, `{ models, sources }`. It holds what is hidden, so a model that the
+  provider adds later shows by itself. An absent or unreadable value hides
+  nothing. See [hidden models](model-choice.md#hidden-models). No secrets.
+
 - `notifications` ([GEN-41](https://linear.app/gencberke/issue/GEN-41)): the
   [notification](notifications.md) switches, `{ enabled, workCompletes,
   inputNeeded }`. Absent or a field that is not a boolean keeps its default
