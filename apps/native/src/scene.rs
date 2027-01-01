@@ -514,7 +514,8 @@ impl Scene {
         if self.task.is_some() {
             return;
         }
-        self.last_tick = None;
+        // The first step shows the time since now, not this same frame again.
+        self.last_tick = Some(Instant::now());
         let interval = Duration::from_millis(1000 / FRAMES_PER_SECOND as u64);
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut next = cx.background_executor().now() + interval;

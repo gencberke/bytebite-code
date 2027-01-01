@@ -8,7 +8,7 @@
 //! screen. Tiles that the newest surface already shows are copied from there
 //! and the rest is drawn.
 use super::*;
-use gpui::{CHANGE_TILE, SceneChanges};
+use gpui::{CHANGE_TILE, PaintNativeView, PartArea, SceneChanges, ScenePart};
 use objc2::{
     class,
     encode::{Encoding, RefEncode},
@@ -26,11 +26,13 @@ use std::{
 
 /// Losslessly compressed BGRA, as the drawables of a Metal layer are.
 const COMPRESSED_BGRA: u32 = u32::from_be_bytes(*b"&BGA");
-/// More rectangles than this are joined, as each is drawn on its own.
-const MAX_RECTS: usize = 4;
 const MAX_SURFACES: usize = 3;
-/// How long to wait for the screen to let go of a surface.
+/// Up to so many tenths of a frame are drawn on their own.
+const MOST_CHANGED: usize = 9;
+/// How long AppKit's own transaction waits for the screen to let go of a surface.
 const LONGEST_WAIT: Duration = Duration::from_millis(50);
+/// How long other frames are put off for that, without waiting for it.
+const LONGEST_BUSY: Duration = Duration::from_millis(250);
 /// When waiting that long was in vain twice within this time, the window goes
 /// back to drawables.
 const WAITS_APART: Duration = Duration::from_secs(10);
@@ -39,7 +41,7 @@ mod pace;
 mod shown;
 
 use pace::Pace;
-use shown::{Frame, Shown, show_when_scheduled};
+use shown::{Frame, LostWork, Shown, present_again_after_lost_work, show_when_scheduled};
 
 #[repr(C)]
 struct IoSurface([u8; 0]);
@@ -73,12 +75,19 @@ struct Kept {
     is_drawn: bool,
 }
 
+impl Kept {
+    fn has_size(&self, size: Size<DevicePixels>) -> bool {
+        (self.texture.width(), self.texture.height())
+            == (size.width.0 as usize, size.height.0 as usize)
+    }
+}
+
 /// A frame to draw into kept pixels.
 #[derive(Clone, Copy)]
 pub(super) struct Part<'a> {
-    /// Left, top, right and bottom, in tiles.
-    draw: &'a [[usize; 4]],
-    copy: &'a [[usize; 4]],
+    changed: &'a ScenePart,
+    /// What the newest surface shows already and this one does not.
+    copied: &'a [PartArea],
     newest: Option<&'a ProtocolObject<dyn MTLTexture>>,
     pipelines: &'a Pipelines,
 }
@@ -95,15 +104,19 @@ pub(super) struct KeptFrames {
     newest: Option<usize>,
     /// What the newest shows: the version of its scene, and the seed.
     drawn: Option<(u64, u64)>,
+    /// Since when frames are put off.
+    busy_since: Option<Instant>,
     /// When no surface came back in time.
     waited_in_vain: Option<Instant>,
     /// Which colors the surfaces have.
     spaces: u64,
+    /// The native views that the last frame leaves room for.
+    native_views: Vec<PaintNativeView>,
+    lost_work: LostWork,
     changes: SceneChanges,
     pace: Pace,
-    marks: Vec<bool>,
-    draw: Vec<[usize; 4]>,
-    copy: Vec<[usize; 4]>,
+    changed: ScenePart,
+    copied: Vec<PartArea>,
     last_work: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     /// How long the last frame held the main thread.
     waited: Duration,
@@ -139,13 +152,15 @@ impl KeptFrames {
             surfaces: Vec::new(),
             newest: None,
             drawn: None,
+            busy_since: None,
             waited_in_vain: None,
+            native_views: Vec::new(),
+            lost_work: LostWork::default(),
             spaces: 0,
             changes: SceneChanges::default(),
             pace: Pace::default(),
-            marks: Vec::new(),
-            draw: Vec::new(),
-            copy: Vec::new(),
+            changed: ScenePart::default(),
+            copied: Vec::new(),
             last_work: None,
             waited: Duration::ZERO,
             #[cfg(test)]
@@ -203,14 +218,7 @@ impl KeptFrames {
             }
             if start.elapsed() >= LONGEST_WAIT {
                 self.waited += start.elapsed();
-                let last = self.waited_in_vain.replace(Instant::now());
-                anyhow::ensure!(
-                    last.is_none_or(|last| last.elapsed() >= WAITS_APART),
-                    "no surface came back from the screen"
-                );
-                // Something held it up once, as when the display wakes. Whatever
-                // still shows the old surfaces keeps them alive.
-                self.forget();
+                self.give_up_surfaces()?;
                 start = Instant::now();
                 continue;
             }
@@ -218,6 +226,33 @@ impl KeptFrames {
         };
         self.waited += start.elapsed();
         Ok(index)
+    }
+
+    /// Goes on with new surfaces, as no old one came back in time.
+    fn give_up_surfaces(&mut self) -> Result<()> {
+        let last = self.waited_in_vain.replace(Instant::now());
+        anyhow::ensure!(
+            last.is_none_or(|last| last.elapsed() >= WAITS_APART),
+            "no surface came back from the screen"
+        );
+        // Something held it up once, as when the display wakes. Whatever still
+        // shows the old surfaces keeps them alive.
+        self.forget();
+        Ok(())
+    }
+
+    /// Whether a frame drawn now would have to wait: for the work of the last
+    /// one to be scheduled, as nothing shows that before, or for a surface.
+    fn is_busy(&self, size: Size<DevicePixels>) -> bool {
+        let is_unscheduled = |work: &Retained<ProtocolObject<dyn MTLCommandBuffer>>| {
+            work.status().0 < MTLCommandBufferStatus::Scheduled.0
+        };
+        let waits = |shown: &Arc<Mutex<Shown>>| shown.lock().is_waiting();
+        self.shown.as_ref().is_some_and(waits)
+            && self.last_work.as_ref().is_some_and(is_unscheduled)
+            || self.surfaces.len() == MAX_SURFACES
+                && self.surfaces[0].has_size(size)
+                && !(0..MAX_SURFACES).any(|index| self.is_free(index))
     }
 
     fn is_free(&self, index: usize) -> bool {
@@ -233,79 +268,83 @@ impl KeptFrames {
             && unsafe { IOSurfaceIsInUse(ptr::from_ref(&*kept.surface).cast()) } == 0
     }
 
-    /// Finds the rectangles to draw and to copy, and returns whether keeping
-    /// the surface's pixels is worth it.
-    fn plan(&mut self, index: usize) -> bool {
-        self.draw.clear();
-        self.copy.clear();
+    /// Finds what to draw and what to copy, and returns whether keeping the
+    /// surface's pixels is worth it.
+    fn plan(
+        &mut self,
+        index: usize,
+        scene: &Scene,
+        target: Size<DevicePixels>,
+        color: [u8; 4],
+    ) -> bool {
         let changes = &self.changes;
         let Some(newest) = self.newest.map(|newest| self.surfaces[newest].number) else {
             return false;
         };
-        let (tiles, columns) = (0..changes.tiles(), changes.columns());
-        self.marks.clear();
-        self.marks
-            .extend(tiles.clone().map(|tile| !changes.is_same(tile, newest)));
-        join(&self.marks, columns, &mut self.draw);
-        // What this one shows as it is now the newest does too, being later. So
-        // a copied rectangle can only bring old pixels to tiles that are drawn.
+        let tiles = changes.tiles();
+        let changed = (0..tiles)
+            .filter(|tile| !changes.is_same(*tile, newest))
+            .count();
+        if changed * 10 > tiles * MOST_CHANGED {
+            return false;
+        }
+        // What this one shows as it is now the newest does too, being later.
         let old = &self.surfaces[index];
         let old = old.is_drawn.then_some(old.number);
-        let is_old = |tile| old.is_none_or(|old| !changes.is_same(tile, old));
-        self.marks.clear();
-        self.marks
-            .extend(tiles.map(|tile| changes.is_same(tile, newest) && is_old(tile)));
-        join(&self.marks, columns, &mut self.copy);
-        let area = |rects: &[[usize; 4]]| rects.iter().map(area).sum::<usize>();
-        // A copied pixel costs about a third of a drawn one.
-        (area(&self.draw) * 3 + area(&self.copy)) * 4 < changes.tiles() * 3 * 3
+        let is_copied = |tile| {
+            changes.is_same(tile, newest) && old.is_none_or(|old| !changes.is_same(tile, old))
+        };
+        join(
+            tiles,
+            changes.columns(),
+            target,
+            is_copied,
+            &mut self.copied,
+        );
+        let changed = (0..tiles).map(|tile| !changes.is_same(tile, newest));
+        self.changed.cut(scene, changes, changed, color);
+        true
     }
 }
 
-fn area([left, top, right, bottom]: &[usize; 4]) -> usize {
-    (right - left) * (bottom - top)
-}
-
-fn around(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
-    [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[2].max(b[2]),
-        a[3].max(b[3]),
-    ]
-}
-
-/// Covers the marked tiles with a few rectangles.
-fn join(marks: &[bool], columns: usize, rects: &mut Vec<[usize; 4]>) {
-    for (row, marks) in marks.chunks(columns.max(1)).enumerate() {
-        let mut from = 0;
-        while let Some(start) = marks[from..].iter().position(|mark| *mark) {
-            let left = from + start;
-            let length = marks[left..].iter().position(|mark| !mark);
-            from = length.map_or(columns, |length| left + length);
-            let run = [left, row, from, row + 1];
-            // Into the rectangle that grows least for it, when that is less
-            // than a new one costs or there are enough.
-            let growth = |rect: &[usize; 4]| {
-                area(&around(*rect, run)).saturating_sub(area(rect) + area(&run))
-            };
-            let best = rects.iter_mut().min_by_key(|rect| growth(rect));
-            match best {
-                Some(rect) if growth(rect) <= 4 => *rect = around(*rect, run),
-                _ => rects.push(run),
-            }
-            while rects.len() > MAX_RECTS {
-                let mut best = (usize::MAX, 0, 1);
-                for a in 0..rects.len() {
-                    for b in a + 1..rects.len() {
-                        let joined = area(&around(rects[a], rects[b]));
-                        let grown = joined.saturating_sub(area(&rects[a]) + area(&rects[b]));
-                        best = best.min((grown, a, b));
-                    }
-                }
-                let other = rects.swap_remove(best.2);
-                rects[best.1] = around(rects[best.1], other);
-            }
+/// Covers exactly the tiles that are `marked` with rectangles.
+fn join(
+    tiles: usize,
+    columns: usize,
+    target: Size<DevicePixels>,
+    marked: impl Fn(usize) -> bool,
+    areas: &mut Vec<PartArea>,
+) {
+    areas.clear();
+    let mut tile = 0;
+    while tile < tiles {
+        if !marked(tile) {
+            tile += 1;
+            continue;
+        }
+        let (row, column) = (tile / columns, tile % columns);
+        let end = (tile..(row + 1) * columns)
+            .find(|tile| !marked(*tile))
+            .unwrap_or((row + 1) * columns);
+        let side =
+            |tiles: usize, most: DevicePixels| ((tiles * CHANGE_TILE) as u32).min(most.0 as u32);
+        let sides = [
+            side(column, target.width),
+            side(row, target.height),
+            side(column + end - tile, target.width),
+            side(row + 1, target.height),
+        ];
+        tile = end;
+        // Most of what moves is taller than a tile.
+        let above = areas.iter_mut().rev().take(columns).find(|area| {
+            (area.sides[0], area.sides[2], area.sides[3]) == (sides[0], sides[2], sides[1])
+        });
+        match above {
+            Some(area) => area.sides[3] = sides[3],
+            None => areas.push(PartArea {
+                sides,
+                color: [0.; 4],
+            }),
         }
     }
 }
@@ -372,11 +411,32 @@ impl MetalRenderer {
         }
         let scale = parent.contentsScale();
         let opaque = self.opaque && !self.shows_native_views;
-        let at_once = self.presents_with_transaction;
+        let has_lost_work = self.has_failed_work.load(Relaxed);
 
         let kept = self.kept.as_mut().context("keeping frames")?;
         kept.waited = Duration::ZERO;
+        // AppKit moves native views as soon as this returns. Their openings move
+        // in the same transaction.
+        let place = |view: &PaintNativeView| (view.id, view.bounds, view.content_mask.bounds);
+        let places = kept.native_views.iter().map(place);
+        let moves_native_views = !places.eq(scene.native_views.iter().map(place));
+        let at_once = self.presents_with_transaction || moves_native_views;
+        if moves_native_views {
+            kept.native_views.clone_from(&scene.native_views);
+        }
         let shown = kept.shown.get_or_insert_with(|| Shown::new(parent)).clone();
+        if has_lost_work {
+            // Nobody knows what the one that waits shows.
+            shown.lock().waiting = None;
+        } else if !at_once && kept.is_busy(size) {
+            // Other windows and the keyboard go on meanwhile.
+            if kept.busy_since.get_or_insert_with(Instant::now).elapsed() < LONGEST_BUSY {
+                scene.present_again().store(true, Relaxed);
+                return Ok(());
+            }
+            kept.give_up_surfaces()?;
+        }
+        kept.busy_since = None;
         // At most one frame waits, so the last one is due now.
         if shown.lock().is_waiting() {
             kept.wait_until_scheduled();
@@ -398,6 +458,13 @@ impl MetalRenderer {
             scale,
             opaque,
         };
+        present_again_after_lost_work(
+            &shown,
+            scene.present_again(),
+            &self.has_failed_work,
+            &kept.lost_work,
+            &command_buffer,
+        );
         // The window server waits for the work on a surface once that is
         // scheduled, and not before.
         if at_once || !shown.lock().is_like(&frame) {
@@ -443,10 +510,11 @@ impl MetalRenderer {
         if self.has_failed_work.swap(false, Relaxed) {
             kept.forget();
         }
-        if kept.surfaces.first().is_some_and(|kept| {
-            kept.texture.width() != size.width.0 as usize
-                || kept.texture.height() != size.height.0 as usize
-        }) {
+        if kept
+            .surfaces
+            .first()
+            .is_some_and(|kept| !kept.has_size(size))
+        {
             kept.forget();
         }
         // The scale changes no pixel, but what shows them.
@@ -458,12 +526,8 @@ impl MetalRenderer {
             return Ok(None);
         }
         let has_newest = kept.newest.is_some();
-        let is_known = if kept.pace.compares(scene.primitives(), Instant::now()) {
-            kept.changes.follow(scene, size, seed)
-        } else {
-            kept.changes.skip(size);
-            false
-        };
+        let compares = kept.pace.compares(scene.primitives(), Instant::now());
+        let is_known = kept.changes.follow(scene, size, seed, compares);
         if let Some(newest) = kept.newest.map(|newest| &kept.surfaces[newest])
             && kept.changes.is_all_same(newest.number)
         {
@@ -471,7 +535,8 @@ impl MetalRenderer {
             return Ok(None);
         }
         let index = kept.next_surface(&self.device, size)?;
-        let is_part = kept.plan(index);
+        let color = if self.opaque { [0, 0, 0, 255] } else { [0; 4] };
+        let is_part = kept.plan(index, scene, size, color);
         if is_known && has_newest {
             kept.pace.found(!is_part, scene.primitives());
         }
@@ -481,8 +546,8 @@ impl MetalRenderer {
         // Until the work is encoded, and when that fails, it shows nothing known.
         surface.is_drawn = false;
         let part = is_part.then(|| Part {
-            draw: &kept.draw,
-            copy: &kept.copy,
+            changed: &kept.changed,
+            copied: &kept.copied,
             newest: kept.newest.map(|newest| &*kept.surfaces[newest].texture),
             pipelines: &kept.pipelines,
         });
@@ -495,12 +560,10 @@ impl MetalRenderer {
     }
 
     /// Draws the parts of a frame that its texture does not show yet.
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn draw_part(
         &self,
-        scene: &Scene,
         part: Part,
-        clear_color: MTLClearColor,
+        areas: &[InstanceBinding; 2],
         instance_bindings: &InstanceBindings,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
@@ -519,42 +582,8 @@ impl MetalRenderer {
         let encoder = command_buffer
             .renderCommandEncoderWithDescriptor(&descriptor)
             .context("creating render command encoder")?;
-        let (width, height) = (texture.width(), texture.height());
-        let pixels = |[left, top, right, bottom]: [usize; 4]| {
-            [
-                left * CHANGE_TILE,
-                top * CHANGE_TILE,
-                (right * CHANGE_TILE).min(width),
-                (bottom * CHANGE_TILE).min(height),
-            ]
-            .map(|side| side as u32)
-        };
-        let fill = |rects: &[[u32; 4]]| {
-            // SAFETY: Metal copies the rectangles, which match the shader's.
-            unsafe {
-                encoder.setVertexBytes_length_atIndex(
-                    NonNull::from(rects).cast(),
-                    mem::size_of_val(rects),
-                    2,
-                );
-                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    rects.len(),
-                );
-            }
-        };
         let depth_scale = 0f32;
-        let MTLClearColor {
-            red,
-            green,
-            blue,
-            alpha,
-        } = clear_color;
-        let clear_color = [red, green, blue, alpha].map(|level| level as f32);
-        // SAFETY: As in `draw_primitives_to_texture`. The color matches the
-        // shader's, and no other fragment shader reads the slot.
+        // SAFETY: As in `draw_primitives_to_texture`.
         unsafe {
             encoder.setVertexBytes_length_atIndex(
                 NonNull::from(&viewport_size).cast(),
@@ -566,51 +595,55 @@ impl MetalRenderer {
                 mem::size_of_val(&depth_scale),
                 GlobalInputIndex::DepthScale as usize,
             );
-            encoder.setFragmentBytes_length_atIndex(
-                NonNull::from(&clear_color).cast(),
-                mem::size_of_val(&clear_color),
-                0,
-            );
         }
+        let fill = |areas: &InstanceBinding, count| {
+            // SAFETY: The rectangles match the shader's.
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(&areas.buffer), areas.offset, 2);
+                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    count,
+                );
+            }
+        };
         if let Some(newest) = part.newest
-            && !part.copy.is_empty()
+            && !part.copied.is_empty()
         {
             encoder.setRenderPipelineState(&part.pipelines.copy);
             // SAFETY: The shader reads the texture at pixels both have.
             unsafe { encoder.setFragmentTexture_atIndex(Some(newest), 0) };
-            for rect in part.copy {
-                fill(&[pixels(*rect)]);
-            }
+            fill(&areas[1], part.copied.len());
         }
-        for rect in part.draw {
-            let area @ [left, top, right, bottom] = pixels(*rect);
-            encoder.setScissorRect(MTLScissorRect {
-                x: left as usize,
-                y: top as usize,
-                width: (right - left) as usize,
-                height: (bottom - top) as usize,
-            });
+        if !part.changed.areas.is_empty() {
             encoder.setRenderPipelineState(&part.pipelines.clear);
-            fill(&[area]);
-            if let Err(error) = self.draw_batches(
-                scene,
-                &self.flat_pipelines,
-                None,
-                Some(Bounds::from_corners(
-                    gpui::point(ScaledPixels(left as f32), ScaledPixels(top as f32)),
-                    gpui::point(ScaledPixels(right as f32), ScaledPixels(bottom as f32)),
-                )),
-                instance_bindings,
-                viewport_size,
-                &encoder,
-                surface_textures,
-            ) {
-                encoder.endEncoding();
-                return Err(error);
-            }
+            fill(&areas[0], part.changed.areas.len());
         }
+        let drawn = self.draw_batches(
+            &part.changed.scene,
+            &self.flat_pipelines,
+            None,
+            Some(&part.changed.areas),
+            instance_bindings,
+            viewport_size,
+            &encoder,
+            surface_textures,
+        );
         encoder.endEncoding();
-        Ok(command_buffer)
+        drawn.map(|()| command_buffer)
+    }
+}
+
+impl Part<'_> {
+    /// What to draw in the rectangles.
+    pub(super) fn scene(&self) -> &Scene {
+        &self.changed.scene
+    }
+
+    /// The rectangles to draw in, and those to copy.
+    pub(super) fn areas(&self) -> [&[PartArea]; 2] {
+        [&self.changed.areas, self.copied]
     }
 }
 

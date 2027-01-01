@@ -13,6 +13,7 @@ pub use backdrop::Backdrop;
 pub use changes::{CHANGE_TILE, SceneChanges};
 pub(crate) use live_layer::LiveGlyphs;
 use live_layer::PlacedLiveLayer;
+pub use part::{PartArea, ScenePart};
 use smallvec::SmallVec;
 use std::{
     collections::VecDeque,
@@ -21,13 +22,17 @@ use std::{
     ops::Range,
     rc::Rc,
     slice,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 mod backdrop;
 mod changes;
 mod live_layer;
+mod part;
 
 #[expect(missing_docs)]
 pub type DrawOrder = u32;
@@ -83,6 +88,8 @@ pub struct Scene {
     live_layers: Vec<PlacedLiveLayer>,
     /// What the scene draws now, or zero while it is being painted.
     version: u64,
+    /// Of the window that shows it.
+    pub(crate) present_again: Arc<AtomicBool>,
 }
 
 #[expect(missing_docs)]
@@ -92,6 +99,13 @@ impl Scene {
     /// place.
     pub fn version(&self) -> Option<u64> {
         (self.version != 0 && self.surfaces.is_empty()).then_some(self.version)
+    }
+
+    /// Tells the window that it has to present its last scene once more, as when
+    /// a frame could not be drawn or got lost. Set it from any thread. The window
+    /// notices when it presents or is asked for a frame next.
+    pub fn present_again(&self) -> &Arc<AtomicBool> {
+        &self.present_again
     }
 
     fn set_changed(&mut self) {

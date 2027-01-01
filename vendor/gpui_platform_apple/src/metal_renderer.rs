@@ -692,7 +692,11 @@ impl MetalRenderer {
             &self.instance_buffer_pool,
             self.is_unified_memory,
         )?;
-        let backdrop = scene.backdrop(viewport_size, !self.opaque);
+        let scene = part.as_ref().map_or(scene, |part| part.scene());
+        let backdrop = match part {
+            Some(_) => None,
+            None => scene.backdrop(viewport_size, !self.opaque),
+        };
         let cleared = backdrop
             .as_ref()
             .map_or(&[][..], |backdrop| &backdrop.quads);
@@ -710,15 +714,27 @@ impl MetalRenderer {
             )
         })?;
         let mut surface_textures = Vec::new();
-        let command_buffer = self.draw_primitives_to_texture(
-            scene,
-            backdrop.map(|backdrop| backdrop.color),
-            &instance_bindings,
-            texture,
-            viewport_size,
-            part,
-            &mut surface_textures,
-        )?;
+        let command_buffer = if let Some(part) = part {
+            let [drawn, copied] = part.areas();
+            let areas = [writer.write(drawn)?, writer.write(copied)?];
+            self.draw_part(
+                part,
+                &areas,
+                &instance_bindings,
+                texture,
+                viewport_size,
+                &mut surface_textures,
+            )?
+        } else {
+            self.draw_primitives_to_texture(
+                scene,
+                backdrop.map(|backdrop| backdrop.color),
+                &instance_bindings,
+                texture,
+                viewport_size,
+                &mut surface_textures,
+            )?
+        };
 
         let has_failed_work = self.has_failed_work.clone();
         let instance_buffer_pool = self.instance_buffer_pool.clone();
@@ -889,7 +905,6 @@ impl MetalRenderer {
         })
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn draw_primitives_to_texture(
         &mut self,
         scene: &Scene,
@@ -897,7 +912,6 @@ impl MetalRenderer {
         instance_bindings: &InstanceBindings,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
-        part: Option<kept_frames::Part>,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
@@ -908,17 +922,6 @@ impl MetalRenderer {
             blue,
             alpha,
         };
-        if let Some(part) = part {
-            return self.draw_part(
-                scene,
-                part,
-                clear_color,
-                instance_bindings,
-                texture,
-                viewport_size,
-                surface_textures,
-            );
-        }
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue
             .commandBuffer()
@@ -994,15 +997,15 @@ impl MetalRenderer {
         Ok(command_buffer)
     }
 
-    /// Draws the batches, or what touches a part of the frame. The quads of a pass
-    /// with depth are culled at `depth_scale`.
+    /// Draws the batches, or those of a part of the frame in its `areas`. The
+    /// quads of a pass with depth are culled at `depth_scale`.
     #[expect(clippy::too_many_arguments)]
     fn draw_batches(
         &self,
         scene: &Scene,
         pipelines: &BatchPipelines,
         depth_scale: Option<f32>,
-        part: Option<Bounds<ScaledPixels>>,
+        areas: Option<&[gpui::PartArea]>,
         instance_bindings: &InstanceBindings,
         viewport_size: Size<DevicePixels>,
         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
@@ -1011,19 +1014,43 @@ impl MetalRenderer {
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
         for batch in scene.batches() {
-            let batch = if let Some(part) = part {
-                let path_tiles = match &batch {
-                    PrimitiveBatch::Paths(range) => count_path_tiles(scene, range.clone()),
-                    _ => 0,
-                };
-                let Some(batch) = scene.touching(batch, part) else {
-                    path_tile_cursor += path_tiles;
-                    continue;
-                };
-                batch
-            } else {
-                batch
-            };
+            if let Some(areas) = areas
+                && batch.needs_scissor()
+            {
+                let tiles_start = path_tile_cursor;
+                for area in areas {
+                    let Some(batch) = scene.touching(&batch, area.bounds()) else {
+                        continue;
+                    };
+                    let [left, top, right, bottom] = area.sides.map(|side| side as usize);
+                    command_encoder.setScissorRect(MTLScissorRect {
+                        x: left,
+                        y: top,
+                        width: right - left,
+                        height: bottom - top,
+                    });
+                    path_tile_cursor = tiles_start;
+                    self.draw_batch(
+                        scene,
+                        pipelines,
+                        batch,
+                        &mut path_tile_cursor,
+                        instance_bindings,
+                        command_encoder,
+                        surface_textures,
+                    )?;
+                }
+                if let PrimitiveBatch::Paths(range) = batch {
+                    path_tile_cursor = tiles_start + count_path_tiles(scene, range);
+                }
+                command_encoder.setScissorRect(MTLScissorRect {
+                    x: 0,
+                    y: 0,
+                    width: viewport_size.width.0 as usize,
+                    height: viewport_size.height.0 as usize,
+                });
+                continue;
+            }
             if let Some(depth_scale) = depth_scale {
                 // Quad shaders assign each quad its own depth.
                 // In every other batch type, the depth is fixed to the position of the quad cursor.
@@ -1043,65 +1070,90 @@ impl MetalRenderer {
                 });
             }
 
-            match batch {
-                PrimitiveBatch::Shadows(range) => {
-                    Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
-                }
-                PrimitiveBatch::Quads(range) => {
-                    quad_cursor += range.len() as u32;
-                    Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
-                }
-                PrimitiveBatch::Paths(range) => {
-                    let tiles_start = path_tile_cursor;
-                    path_tile_cursor += count_path_tiles(scene, range);
-                    Self::draw_path_tiles(
-                        pipelines,
-                        tiles_start..path_tile_cursor,
-                        instance_bindings,
-                        command_encoder,
-                    )
-                }
-                PrimitiveBatch::Underlines(range) => {
-                    Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
-                }
-                PrimitiveBatch::MonochromeSprites { texture_id, range } => {
-                    Self::draw_monochrome_sprites(
-                        pipelines,
-                        &self.sprite_atlas,
-                        texture_id,
-                        range,
-                        instance_bindings,
-                        command_encoder,
-                    )
-                }
-                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
-                    Self::draw_polychrome_sprites(
-                        pipelines,
-                        &self.sprite_atlas,
-                        texture_id,
-                        range,
-                        instance_bindings,
-                        command_encoder,
-                    )
-                }
-                PrimitiveBatch::Surfaces(range) => {
-                    Self::draw_surfaces(
-                        pipelines,
-                        &self.core_video_texture_cache,
-                        &scene.surfaces[range.clone()],
-                        range.start,
-                        instance_bindings,
-                        command_encoder,
-                        surface_textures,
-                    )?;
-                }
-                PrimitiveBatch::NativeViews(range) => {
-                    Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
-                }
-                PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+            if let PrimitiveBatch::Quads(range) = &batch {
+                quad_cursor += range.len() as u32;
             }
+            self.draw_batch(
+                scene,
+                pipelines,
+                batch,
+                &mut path_tile_cursor,
+                instance_bindings,
+                command_encoder,
+                surface_textures,
+            )?;
         }
 
+        Ok(())
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn draw_batch(
+        &self,
+        scene: &Scene,
+        pipelines: &BatchPipelines,
+        batch: PrimitiveBatch,
+        path_tile_cursor: &mut usize,
+        instance_bindings: &InstanceBindings,
+        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+    ) -> Result<()> {
+        match batch {
+            PrimitiveBatch::Shadows(range) => {
+                Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
+            }
+            PrimitiveBatch::Quads(range) => {
+                Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
+            }
+            PrimitiveBatch::Paths(range) => {
+                let tiles_start = *path_tile_cursor;
+                *path_tile_cursor += count_path_tiles(scene, range);
+                Self::draw_path_tiles(
+                    pipelines,
+                    tiles_start..*path_tile_cursor,
+                    instance_bindings,
+                    command_encoder,
+                )
+            }
+            PrimitiveBatch::Underlines(range) => {
+                Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
+            }
+            PrimitiveBatch::MonochromeSprites { texture_id, range } => {
+                Self::draw_monochrome_sprites(
+                    pipelines,
+                    &self.sprite_atlas,
+                    texture_id,
+                    range,
+                    instance_bindings,
+                    command_encoder,
+                )
+            }
+            PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+                Self::draw_polychrome_sprites(
+                    pipelines,
+                    &self.sprite_atlas,
+                    texture_id,
+                    range,
+                    instance_bindings,
+                    command_encoder,
+                )
+            }
+            PrimitiveBatch::Surfaces(range) => {
+                Self::draw_surfaces(
+                    pipelines,
+                    &self.core_video_texture_cache,
+                    &scene.surfaces[range.clone()],
+                    range.start,
+                    instance_bindings,
+                    command_encoder,
+                    surface_textures,
+                )?;
+            }
+            PrimitiveBatch::NativeViews(range) => {
+                Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
+            }
+            PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+        }
         Ok(())
     }
 

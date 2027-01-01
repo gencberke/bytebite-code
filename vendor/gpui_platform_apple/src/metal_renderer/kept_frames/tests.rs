@@ -165,6 +165,12 @@ fn repaint(buffer: &CVPixelBuffer, level: u8) {
     }
 }
 
+/// The mark that the sprites of a live layer have.
+fn live_mark() -> gpui::SpriteAnimationId {
+    // SAFETY: It is an integer.
+    unsafe { mem::transmute(1u32 << 31) }
+}
+
 /// Something random of any kind a scene can hold on this platform.
 fn primitive(
     dice: &mut Dice,
@@ -281,7 +287,11 @@ fn primitive(
             };
             Primitive::MonochromeSprite(MonochromeSprite {
                 order: 0,
-                animation: Default::default(),
+                animation: if dice.one_in(3) {
+                    live_mark()
+                } else {
+                    Default::default()
+                },
                 tile,
                 bounds,
                 content_mask,
@@ -506,9 +516,13 @@ fn kept_frames_match_whole_ones() {
             frames += 1;
             match drawn {
                 Some(index) => {
-                    let covered: usize = kept.draw.iter().chain(&kept.copy).map(super::area).sum();
-                    parts += usize::from(covered > 0 && covered < kept.changes.tiles() / 2);
-                    copies += usize::from(!kept.copy.is_empty());
+                    let covered = |areas: &[PartArea]| -> u32 {
+                        let sides = areas.iter().map(|area| area.sides);
+                        sides.map(|[l, t, r, b]| (r - l) * (b - t)).sum()
+                    };
+                    let drawn = covered(&kept.changed.areas);
+                    parts += usize::from(drawn > 0 && drawn < (width * height) as u32 / 2);
+                    copies += usize::from(!kept.copied.is_empty());
                     most = most.max(kept.surfaces.len());
                     let frame = Frame {
                         number: kept.surfaces[index].number,
@@ -516,7 +530,13 @@ fn kept_frames_match_whole_ones() {
                         scale: 1.,
                         opaque,
                     };
-                    kept.shown.as_ref().unwrap().lock().show(frame);
+                    let mut shown = kept.shown.as_ref().unwrap().lock();
+                    if seed % 4 != 0 {
+                        // No time for the window server, as there is none.
+                        shown.refresh = Duration::ZERO;
+                    }
+                    shown.show(frame);
+                    drop(shown);
                     flush();
                 }
                 None => same += 1,

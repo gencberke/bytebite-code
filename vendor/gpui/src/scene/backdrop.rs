@@ -102,10 +102,8 @@ impl Scene {
     }
 }
 
-/// What a quad that is a plain rectangle leaves in a cleared target, or `None`
-/// when a channel lies so close between two of the target's values that a
-/// shader's arithmetic could round it to the other one.
-fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
+/// The color of a quad that is a plain rectangle.
+pub(super) fn plain(quad: &Quad) -> Option<Rgba> {
     let Corners {
         top_left,
         top_right,
@@ -131,7 +129,14 @@ fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
     if shape.iter().any(|length| length.0 != 0.) {
         return None;
     }
-    let Rgba { r, g, b, a } = quad.background.as_solid()?.into();
+    Some(quad.background.as_solid()?.into())
+}
+
+/// What such a quad leaves in a cleared target, or `None` when a channel lies so
+/// close between two of the target's values that a shader's arithmetic could
+/// round it to the other one.
+fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
+    let Rgba { r, g, b, a } = plain(quad)?;
     let mut stored = [0; 4];
     for (stored, channel) in stored.iter_mut().zip([r * a, g * a, b * a, a]) {
         let level = channel * 255.;

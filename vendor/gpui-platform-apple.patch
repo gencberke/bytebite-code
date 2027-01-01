@@ -61,13 +61,15 @@ diff -ruN a/src/metal_atlas.rs b/src/metal_atlas.rs
 diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_frames/pace.rs
 --- a/src/metal_renderer/kept_frames/pace.rs
 +++ b/src/metal_renderer/kept_frames/pace.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,105 @@
 +use std::time::{Duration, Instant};
 +
 +/// After so many frames in a row that had to be drawn whole, looking for what
 +/// changed is given up for a while.
 +const WHOLE: u32 = 2;
-+const MOST_SKIPPED: u32 = 32;
++/// So few that after such a movement the first small changes are drawn whole only
++/// for a moment.
++const MOST_SKIPPED: u32 = 8;
 +/// A picture that moves has the next frame sooner.
 +const STILL: Duration = Duration::from_millis(400);
 +
@@ -113,7 +115,6 @@ diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_fra
 +        }
 +        self.whole += 1;
 +        if self.whole >= WHOLE {
-+            // Twice as many after each look, as a look takes two frames.
 +            self.skipped = (4 << (self.whole - WHOLE).min(8)).min(MOST_SKIPPED);
 +        }
 +    }
@@ -125,16 +126,14 @@ diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_fra
 +
 +    /// Runs frames and returns which were compared.
 +    fn run(pace: &mut Pace, now: &mut Instant, frames: &[(bool, usize, u64)]) -> Vec<bool> {
-+        let mut known = false;
 +        frames
 +            .iter()
 +            .map(|&(is_whole, primitives, after)| {
 +                *now += Duration::from_millis(after);
 +                let compares = pace.compares(primitives, *now);
-+                if compares && known {
++                if compares {
 +                    pace.found(is_whole, primitives);
 +                }
-+                known = compares;
 +                compares
 +            })
 +            .collect()
@@ -145,7 +144,11 @@ diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_fra
 +        let (mut pace, mut now) = (Pace::default(), Instant::now());
 +        let compared = run(&mut pace, &mut now, &[(true, 6000, 125); 400]);
 +        let count = compared.iter().filter(|compares| **compares).count();
-+        assert!(count < 36, "{count} of 400");
++        assert!(count < 50, "{count} of 400");
++        // Small changes at the same speed are seen soon, and from then on.
++        let compared = run(&mut pace, &mut now, &[(false, 6000, 125); 20]);
++        assert!(compared[8..].iter().all(|compares| *compares));
++        run(&mut pace, &mut now, &[(true, 6000, 125); 50]);
 +        // A moment without a frame, or another view, ends that at once.
 +        assert!(run(&mut pace, &mut now, &[(false, 6000, 500)])[0]);
 +        run(&mut pace, &mut now, &[(true, 6000, 125); 50]);
@@ -167,7 +170,7 @@ diff -ruN a/src/metal_renderer/kept_frames/pace.rs b/src/metal_renderer/kept_fra
 diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_frames/shown.rs
 --- a/src/metal_renderer/kept_frames/shown.rs
 +++ b/src/metal_renderer/kept_frames/shown.rs
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,420 @@
 +//! The layer that shows the kept frames of a window.
 +//!
 +//! All of this runs on the main thread. Nothing here commits a transaction: a
@@ -178,9 +181,12 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +use objc2::runtime::NSObject;
 +use objc2_core_foundation::CGRect;
 +
-+/// Two refreshes of a 60 Hz display. After that nothing shows the frame that
-+/// was replaced.
-+const REPLACED: Duration = Duration::from_millis(34);
++/// The window server takes a change of the layer at the next refresh. After so
++/// many of them, one and some room, it has taken the one that replaced a frame,
++/// and the use count of the surface tells whether it still shows it.
++const REPLACED: f64 = 1.5;
++/// So many frames in a row that the GPU gives up are tried again at once.
++pub(super) const MOST_LOST: u32 = 3;
 +
 +#[link(name = "AppKit", kind = "framework")]
 +unsafe extern "C" {
@@ -219,7 +225,10 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +    /// Since when it waits.
 +    #[cfg(feature = "test-support")]
 +    waiting_since: Instant,
-+    replaced: Option<(u64, Instant)>,
++    /// The frames that were replaced lately, and when.
++    replaced: Vec<(u64, Instant)>,
++    /// The time between two refreshes of the window's screen.
++    pub(super) refresh: Duration,
 +    /// The colors of the surfaces, and how often these changed.
 +    space: Option<Retained<CGColorSpace>>,
 +    spaces: u64,
@@ -279,7 +288,8 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +            waiting: None,
 +            #[cfg(feature = "test-support")]
 +            waiting_since: Instant::now(),
-+            replaced: None,
++            replaced: Vec::new(),
++            refresh: Duration::from_secs(1) / 60,
 +            space: None,
 +            spaces: 0,
 +            observer: None,
@@ -341,7 +351,11 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +            if on_layer.number >= frame.number {
 +                return;
 +            }
-+            self.replaced = Some((on_layer.number, Instant::now()));
++            let now = Instant::now();
++            let protects = self.refresh.mul_f64(REPLACED);
++            self.replaced
++                .retain(|(_, at)| now.duration_since(*at) < protects);
++            self.replaced.push((on_layer.number, now));
 +        } else {
 +            self.parent.addSublayer(&self.layer);
 +        }
@@ -391,15 +405,18 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +        let is = |frame: &Option<Frame>| frame.as_ref().is_some_and(|frame| frame.number == number);
 +        is(&self.on_layer)
 +            || is(&self.waiting)
-+            || self
-+                .replaced
-+                .is_some_and(|(replaced, at)| replaced == number && at.elapsed() < REPLACED)
++            || self.replaced.iter().any(|(replaced, at)| {
++                *replaced == number && at.elapsed() < self.refresh.mul_f64(REPLACED)
++            })
 +    }
 +
 +    /// Takes the colors of the screen that the window is on now, and gives them
 +    /// to what it shows. Returns how often they changed: surfaces from before a
 +    /// change have other colors.
 +    pub(super) fn follow_colors(&mut self) -> u64 {
++        if let Some(rate) = screen(&self.parent).map(|screen| refresh_rate(&screen)) {
++            self.refresh = Duration::from_secs(1) / rate;
++        }
 +        let space = self
 +            .parent
 +            .colorspace()
@@ -452,18 +469,35 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +    }
 +}
 +
-+/// The colors of the screen that shows most of the layer's window, if any.
-+fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
-+    // SAFETY: AppKit makes a view the delegate of its layer. Messages to nil
-+    // give nil.
++/// The view that the layer belongs to, if any: AppKit makes it the delegate.
++fn view(layer: &CAMetalLayer) -> Option<Retained<AnyObject>> {
++    // SAFETY: Every object tells whether it has a method.
 +    unsafe {
 +        let view: Option<Retained<AnyObject>> = msg_send![layer, delegate];
-+        let view = view.filter(|view| msg_send![&**view, respondsToSelector: objc2::sel!(window)]);
-+        let window: Option<Retained<AnyObject>> = view.and_then(|view| msg_send![&*view, window]);
-+        let screen: Option<Retained<AnyObject>> =
-+            window.and_then(|window| msg_send![&*window, screen]);
-+        let space: Option<Retained<AnyObject>> =
-+            screen.and_then(|screen| msg_send![&*screen, colorSpace]);
++        view.filter(|view| msg_send![&**view, respondsToSelector: objc2::sel!(window)])
++    }
++}
++
++/// The screen that shows most of the layer's window, if any.
++fn screen(layer: &CAMetalLayer) -> Option<Retained<AnyObject>> {
++    // SAFETY: These are methods of a view and its window.
++    unsafe {
++        let window: Option<Retained<AnyObject>> = msg_send![&*view(layer)?, window];
++        msg_send![&*window?, screen]
++    }
++}
++
++/// How often a screen can refresh in a second.
++fn refresh_rate(screen: &AnyObject) -> u32 {
++    // SAFETY: This is a method of a screen.
++    let rate: isize = unsafe { msg_send![screen, maximumFramesPerSecond] };
++    (rate as u32).clamp(24, 240)
++}
++
++fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
++    // SAFETY: These are methods of a screen and its colors.
++    unsafe {
++        let space: Option<Retained<AnyObject>> = msg_send![&*screen(layer)?, colorSpace];
 +        space.and_then(|space| {
 +            let space: *mut CGColorSpace = msg_send![&*space, CGColorSpace];
 +            Retained::retain(space)
@@ -474,35 +508,93 @@ diff -ruN a/src/metal_renderer/kept_frames/shown.rs b/src/metal_renderer/kept_fr
 +/// Shows the waiting frame once the work is scheduled, without holding the main
 +/// thread for it. Metal tells so on a thread of its own, where a change of the
 +/// layer could be committed between two halves of what the main thread changes.
-+/// So that thread only asks the main run loop, in every mode a window is drawn
-+/// in and also within a block of the main queue.
++/// So that thread only asks the main run loop.
 +pub(super) fn show_when_scheduled(
 +    shown: &Arc<Mutex<Shown>>,
 +    number: u64,
 +    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
 +) {
 +    let shown = Arc::downgrade(shown);
-+    let show = RcBlock::new(move || {
++    let show: RcBlock<dyn Fn()> = RcBlock::new(move || {
 +        if let Some(shown) = shown.upgrade() {
 +            shown.lock().show_waiting(Some(number));
 +        }
 +    });
 +    let scheduled = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-+        // SAFETY: The run loop copies the block and calls it on the main thread.
-+        // All that the block holds is a weak reference.
-+        unsafe {
-+            let main = CFRunLoopGetMain();
-+            CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &show);
-+            CFRunLoopWakeUp(main);
-+        }
++        on_main_run_loop(&show);
 +    });
 +    // SAFETY: Metal copies the block and calls it once.
 +    unsafe { command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled)) };
 +}
++
++/// How often in a row the GPU gave up the work of a frame.
++#[derive(Default)]
++pub(super) struct LostWork {
++    in_a_row: Arc<std::sync::atomic::AtomicU32>,
++    #[cfg(test)]
++    pub(super) is_lost: Arc<AtomicBool>,
++}
++
++/// When the GPU gives up this frame, as when it is lost, no change of the window
++/// may ever come to draw it again. So it is asked for its last scene once more,
++/// but not for ever.
++pub(super) fn present_again_after_lost_work(
++    shown: &Arc<Mutex<Shown>>,
++    present_again: &Arc<AtomicBool>,
++    has_failed_work: &Arc<AtomicBool>,
++    lost_work: &LostWork,
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++) {
++    let shown = Arc::downgrade(shown);
++    let draw: RcBlock<dyn Fn()> = RcBlock::new(move || {
++        // As after a resize, the window is asked for a frame.
++        let view = shown.upgrade().and_then(|shown| view(&shown.lock().parent));
++        if let Some(view) = view {
++            // SAFETY: This is a method of a view, called on the main thread.
++            unsafe { msg_send![&*view, setNeedsDisplay: true] }
++        }
++    });
++    let (present_again, has_failed_work) = (present_again.clone(), has_failed_work.clone());
++    let in_a_row = lost_work.in_a_row.clone();
++    #[cfg(test)]
++    let is_lost = lost_work.is_lost.clone();
++    let completed = RcBlock::new(
++        move |command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++            // SAFETY: Metal passes the live command buffer.
++            let has_failed =
++                unsafe { command_buffer.as_ref() }.status() == MTLCommandBufferStatus::Error;
++            #[cfg(test)]
++            let has_failed = has_failed || is_lost.load(Relaxed);
++            if !has_failed {
++                in_a_row.store(0, Relaxed);
++                return;
++            }
++            has_failed_work.store(true, Relaxed);
++            if in_a_row.fetch_add(1, Relaxed) < MOST_LOST {
++                present_again.store(true, Relaxed);
++                on_main_run_loop(&draw);
++            }
++        },
++    );
++    // SAFETY: Metal copies the block and calls it once.
++    unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed)) };
++}
++
++/// Runs the block on the main thread, in every mode a window is drawn in and
++/// also within a block of the main queue.
++fn on_main_run_loop(block: &RcBlock<dyn Fn()>) {
++    // SAFETY: The run loop copies the block and calls it on the main thread. All
++    // that the blocks here hold is a weak reference.
++    unsafe {
++        let main = CFRunLoopGetMain();
++        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, block);
++        CFRunLoopWakeUp(main);
++    }
++}
 diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_renderer/kept_frames/tests/composited.rs
 --- a/src/metal_renderer/kept_frames/tests/composited.rs
 +++ b/src/metal_renderer/kept_frames/tests/composited.rs
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,795 @@
 +//! What Core Animation makes of the layers, without a window or a screen.
 +use super::*;
 +use objc2_core_foundation::{CGPoint, CGRect};
@@ -774,7 +866,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +    let said = String::from_utf8_lossy(&output.stderr).into_owned()
 +        + &String::from_utf8_lossy(&output.stdout);
 +    assert!(output.status.success(), "{said}");
-+    assert_eq!(said, "the run loop showed both\n");
++    assert_eq!(said, "the run loop showed both\nthe view asked again\n");
 +}
 +
 +const ON_MAIN_THREAD: &str = "KEPT_FRAMES_ON_MAIN_THREAD";
@@ -787,6 +879,8 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +            // A panic here ends the process with an error.
 +            show_scheduled_frames();
 +            println!("the run loop showed both");
++            draw_lost_frames_again();
++            println!("the view asked again");
 +            std::process::exit(0);
 +        }
 +    }
@@ -817,6 +911,89 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +    let delays = kept_frame_delays::totals();
 +    assert_eq!(delays.frames, before.frames + 2);
 +    assert!(delays.median > Duration::ZERO && delays.longest >= delays.median / 2);
++}
++
++static ASKED: AtomicBool = AtomicBool::new(false);
++
++/// What a view is to its layer: it can be asked to display.
++fn asked_view() -> Retained<AnyObject> {
++    extern "C" fn set_needs_display(
++        _: &AnyObject,
++        _: objc2::runtime::Sel,
++        needs: objc2::runtime::Bool,
++    ) {
++        ASKED.store(needs.as_bool(), Relaxed);
++    }
++    extern "C" fn window(_: &AnyObject, _: objc2::runtime::Sel) -> *mut AnyObject {
++        ptr::null_mut()
++    }
++    let mut class = objc2::runtime::ClassBuilder::new(c"AskedView", class!(NSObject)).unwrap();
++    // SAFETY: Both have the arguments of a view's methods.
++    unsafe {
++        class.add_method(
++            objc2::sel!(setNeedsDisplay:),
++            set_needs_display as extern "C" fn(_, _, _),
++        );
++        class.add_method(objc2::sel!(window), window as extern "C" fn(_, _) -> _);
++        msg_send![class.register(), new]
++    }
++}
++
++/// Nothing changes any more after the frame that the GPU gives up, so the view
++/// has to ask for its scene again. Runs on the main thread, as the above.
++fn draw_lost_frames_again() {
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let view = asked_view();
++    let layer = renderer.layer.clone().unwrap();
++    let asks = || {
++        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
++        ASKED.swap(false, Relaxed)
++    };
++    let frames = [60., 80.].map(|at| scene(300., 200., at, 1.));
++    renderer.draw(&frames[0]);
++    unsafe {
++        let () = msg_send![&*layer, setDelegate: &*view];
++    }
++    finish_work(&renderer);
++    asks();
++    assert!(!asks() && !frames[0].present_again().load(Relaxed));
++
++    let is_lost = renderer.kept.as_ref().unwrap().lost_work.is_lost.clone();
++    is_lost.store(true, Relaxed);
++    renderer.draw(&frames[1]);
++    finish_work(&renderer);
++    assert!(asks() && frames[1].present_again().swap(false, Relaxed));
++    // What such work leaves behind.
++    let noise = scene(300., 200., 10., 0.3);
++    for index in 0..renderer.kept.as_ref().unwrap().surfaces.len() {
++        let texture = &renderer.kept.as_ref().unwrap().surfaces[index].texture;
++        let texture = texture.clone();
++        let work = renderer.render_frame(&noise, &texture, target(300, 200), None);
++        work.unwrap().commit();
++    }
++    is_lost.store(false, Relaxed);
++    renderer.draw(&frames[1]);
++    finish_work(&renderer);
++    asks();
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[1]),
++        "drawn again",
++    );
++
++    // A GPU that gives up every frame is not asked for ever.
++    is_lost.store(true, Relaxed);
++    let asked = (0..10).filter(|_| {
++        renderer.draw(&frames[0]);
++        finish_work(&renderer);
++        asks();
++        frames[0].present_again().swap(false, Relaxed)
++    });
++    assert_eq!(asked.count(), shown::MOST_LOST as usize);
++    unsafe {
++        let () = msg_send![&*layer, setDelegate: ptr::null::<AnyObject>()];
++    }
 +}
 +
 +/// Frames that come before the run loop does are shown in their sequence, and a
@@ -880,21 +1057,119 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +    let _alone = COMPOSITOR.lock();
 +    let mut renderer = renderer(true);
 +    resize(&mut renderer, 300, 200, 1);
-+    let (mut last, mut before) = (None, None);
++    let mut replaced = std::collections::HashMap::new();
 +    for step in 0..40 {
-+        renderer.draw(&scene(300., 200., 60. + step as f32, 1.));
++        let scene = scene(300., 200., 60. + step as f32, 1.);
++        let last = renderer.kept.as_ref().unwrap().newest;
++        while {
++            renderer.draw(&scene);
++            scene.present_again().swap(false, Relaxed)
++        } {
++            std::thread::sleep(Duration::from_millis(1));
++        }
 +        let kept = renderer.kept.as_ref().unwrap();
-+        let newest = Retained::as_ptr(&kept.surfaces[kept.newest.unwrap()].surface);
-+        assert!(
-+            Some(newest) != last && Some(newest) != before,
-+            "step {step}"
-+        );
 +        assert!(kept.surfaces.len() <= MAX_SURFACES);
-+        (before, last) = (last, Some(newest));
++        let newest = kept.newest.unwrap();
++        assert_ne!(Some(newest), last, "step {step}");
++        if let Some(at) = replaced.remove(&newest) {
++            let ago = Instant::now().duration_since(at);
++            assert!(ago > Duration::from_secs(1) / 60, "step {step}: {ago:?}");
++        }
 +        if step > 0 {
 +            renderer.run_loop();
++            replaced.insert(last.unwrap(), Instant::now());
 +        }
-+        std::thread::sleep(Duration::from_millis(4));
++    }
++}
++
++/// Every frame that the window server may still take is left alone, not only the
++/// last one that was replaced.
++#[test]
++fn each_replaced_frame_is_protected() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    renderer.draw(&scene(300., 200., 60., 1.));
++    let shown = renderer.shown();
++    let mut shown = shown.lock();
++    shown.refresh = Duration::from_secs(1);
++    let first = shown.on_layer.clone().unwrap();
++    for number in 1..3 {
++        let number = first.number + number;
++        shown.show(Frame {
++            number,
++            ..first.clone()
++        });
++    }
++    let needed = [0, 1, 2, 3].map(|number| shown.needs(first.number + number));
++    assert_eq!(needed, [true, true, true, false]);
++    shown.refresh = Duration::ZERO;
++    let needed = [0, 1, 2].map(|number| shown.needs(first.number + number));
++    assert_eq!(needed, [false, false, true]);
++}
++
++/// While the screen has all surfaces, a frame is put off, and the main thread
++/// goes on. The window is asked for it until it is there.
++#[test]
++fn a_frame_without_a_surface_holds_nothing_up() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let frames = [60., 80.].map(|at| scene(300., 200., at, 1.));
++    renderer.draw(&frames[0]);
++    let size = target(300, 200);
++    for _ in 1..MAX_SURFACES {
++        let surface = new_surface(&renderer.device, size).unwrap();
++        renderer.kept.as_mut().unwrap().surfaces.push(surface);
++    }
++    renderer.kept.as_mut().unwrap().is_all_in_use = true;
++    for _ in 0..8 {
++        let start = Instant::now();
++        renderer.draw(&frames[1]);
++        assert!(start.elapsed() < Duration::from_millis(8));
++        assert!(frames[1].present_again().swap(false, Relaxed));
++        assert!(!renderer.shown().lock().is_waiting());
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    renderer.kept.as_mut().unwrap().is_all_in_use = false;
++    renderer.draw(&frames[1]);
++    assert!(!frames[1].present_again().load(Relaxed));
++    renderer.run_loop();
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[1]),
++        "once a surface is free",
++    );
++}
++
++/// AppKit moves a native view right after the frame that leaves room for it, so
++/// that frame does not wait.
++#[test]
++fn native_views_move_with_their_openings() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(false);
++    resize(&mut renderer, 300, 200, 1);
++    for (step, left) in [40., 40., 60., 60.].into_iter().enumerate() {
++        let mut scene = scene(300., 200., 60. + step as f32, 1.);
++        scene.native_views.push(native_view(left));
++        renderer.draw(&scene);
++        renderer.shown().lock().refresh = Duration::ZERO;
++        let waits = renderer.shown().lock().is_waiting();
++        assert_eq!(waits, step % 2 == 1, "step {step}");
++        finish_work(&renderer);
++    }
++}
++
++fn native_view(left: f32) -> PaintNativeView {
++    PaintNativeView {
++        order: 1000,
++        id: NativeViewId::for_test(1),
++        hitbox_id: HitboxId::placeholder(),
++        background: Hsla::default(),
++        bounds: area(left, 20., 80., 60.),
++        content_mask: ContentMask {
++            bounds: area(0., 0., 300., 200.),
++        },
 +    }
 +}
 +
@@ -994,6 +1269,69 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +    assert!(renderer.kept.is_some());
 +}
 +
++/// A frame that still waits when the GPU gives up is never shown.
++#[test]
++fn a_waiting_frame_of_lost_work_is_dropped() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(true);
++    resize(&mut renderer, 300, 200, 1);
++    let frames = [60., 80., 100.].map(|at| scene(300., 200., at, 1.));
++    renderer.draw(&frames[0]);
++    renderer.draw(&frames[1]);
++    renderer.has_failed_work.store(true, Relaxed);
++    renderer.draw(&frames[2]);
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[0]),
++        "the last good one",
++    );
++    renderer.run_loop();
++    assert_same(
++        &composite(&renderer),
++        &renderer.whole(&frames[2]),
++        "the next one",
++    );
++}
++
++/// A panel over the glyphs of a live layer stays over them when only what is on
++/// it changes.
++#[test]
++fn a_panel_stays_over_a_live_layer() {
++    let _alone = COMPOSITOR.lock();
++    let mut renderer = renderer(false);
++    resize(&mut renderer, 300, 200, 1);
++    renderer.set_presents_with_transaction(true);
++    let glyph = tile(&renderer, 0, 1, false);
++    for at in [60., 64., 70.] {
++        let full = ContentMask {
++            bounds: area(0., 0., 300., 200.),
++        };
++        let quad = |bounds, lightness, alpha| Quad {
++            bounds,
++            content_mask: full,
++            background: hsla(0., 0., lightness, alpha).into(),
++            ..Default::default()
++        };
++        let mut scene = Scene::default();
++        scene.insert_primitive(quad(full.bounds, 0.2, 0.6));
++        scene.insert_primitive(MonochromeSprite {
++            order: 0,
++            animation: live_mark(),
++            tile: glyph,
++            bounds: area(66., 66., 20., 30.),
++            content_mask: full,
++            color: hsla(0., 0., 1., 1.),
++            transformation: TransformationMatrix::unit(),
++        });
++        scene.insert_primitive(quad(area(32., 32., 128., 128.), 0.7, 0.5));
++        scene.insert_primitive(quad(area(at, 70., 4., 4.), 0., 1.));
++        scene.finish();
++        renderer.draw(&scene);
++        let whole = renderer.whole(&scene);
++        assert_same(&composite(&renderer), &whole, "the panel");
++    }
++}
++
 +/// Without a surface to draw in, the window goes on with drawables. The last
 +/// kept frame stays until the first of them is there. When surfaces only did
 +/// not come back in time, it tries new ones first.
@@ -1029,7 +1367,12 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 +            renderer.set_presents_with_transaction(false);
 +        }
 +        renderer.draw(&frames[1]);
-+        assert!(start.elapsed() < Duration::from_millis(400));
++        while busy && renderer.kept.is_some() {
++            assert!(frames[1].present_again().swap(false, Relaxed));
++            std::thread::sleep(Duration::from_millis(5));
++            renderer.draw(&frames[1]);
++        }
++        assert!(start.elapsed() < Duration::from_millis(600));
 +        assert!(renderer.kept.is_none() && renderer.retired.is_none());
 +        assert_same(
 +            &composite(&renderer),
@@ -1050,7 +1393,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/composited.rs b/src/metal_rende
 diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/kept_frames/tests/cost.rs
 --- a/src/metal_renderer/kept_frames/tests/cost.rs
 +++ b/src/metal_renderer/kept_frames/tests/cost.rs
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,424 @@
 +//! What a frame of the app costs, whole and in parts. Run it in release.
 +use super::*;
 +
@@ -1106,10 +1449,15 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                ..Default::default()
 +            })
 +        };
-+        quad(full, 0.104, self.alpha, 0., 0.);
-+        quad(area(0., 0., 560., 1700.), 0.05, self.alpha, 0., 0.);
-+        quad(area(560., 0., 1040., 1700.), 0.104, self.alpha, 0., 0.);
-+        quad(area(1600., 0., 960., 1700.), 0.104, self.alpha, 0., 0.);
++        if self.alpha < 1. {
++            // The window's material shows through both.
++            quad(area(0., 0., 560., 1700.), 0.05, 0.6, 0., 0.);
++            quad(area(560., 0., 2000., 1700.), 0.104, 0.75, 0., 0.);
++        } else {
++            quad(full, 0.104, 1., 0., 0.);
++            quad(area(0., 0., 560., 1700.), 0.05, 1., 0., 0.);
++            quad(area(560., 0., 2000., 1700.), 0.104, 1., 0., 0.);
++        }
 +        quad(area(16., 432., 528., 64.), 0.15, 1., 16., 0.);
 +        quad(area(16., 1532., 528., 72.), 0.12, 1., 16., 0.);
 +        quad(area(576., 8., 448., 56.), 0.18, 1., 16., 0.);
@@ -1264,7 +1612,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +            }
 +            // What it takes to find the changes, for the next frames of this kind.
 +            let mut changes = SceneChanges::default();
-+            changes.follow(&scene, target(2560, 1700), 0);
++            changes.follow(&scene, target(2560, 1700), 0, true);
 +            let mut finding = Vec::new();
 +            for frame in 0..40 {
 +                match kinds[frame % kinds.len()] {
@@ -1275,7 +1623,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +                }
 +                app.scene(&whole, &mut scene);
 +                let start = cpu(16);
-+                changes.follow(&scene, target(2560, 1700), 0);
++                changes.follow(&scene, target(2560, 1700), 0, true);
 +                finding.push(cpu(16) - start);
 +                std::thread::sleep(Duration::from_millis(20));
 +            }
@@ -1352,10 +1700,128 @@ diff -ruN a/src/metal_renderer/kept_frames/tests/cost.rs b/src/metal_renderer/ke
 +        }
 +    }
 +}
++
++/// The glyphs of a scene at one moment: thousands on a grid, of which those of a
++/// few figures differ from the moment before. As many as the app's scenes have.
++fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
++    let glyphs: Vec<_> = (0..8).map(|index| glyph(renderer, index)).collect();
++    let figures = (0..8).map(|figure| {
++        let turn = moment as f32 * 0.05 + figure as f32 * 0.8;
++        let (x, y) = (turn.cos(), (turn * 1.3).sin());
++        (1560. + 800. * x, 850. + 700. * y)
++    });
++    let figures: Vec<_> = figures.collect();
++    for row in 0..113 {
++        for column in 0..285 {
++            let (x, y) = (563. + 7. * column as f32, 2. + 15. * row as f32);
++            let near = figures
++                .iter()
++                .map(|(left, top)| (x - left).hypot(y - top))
++                .fold(f32::MAX, f32::min);
++            let tile = if near < 130. {
++                glyphs[2 + near as usize / 22]
++            } else if (row * 31 + column * 17) % 7 == 0 {
++                glyphs[(row + column) % 2]
++            } else {
++                continue;
++            };
++            scene.insert_primitive(MonochromeSprite {
++                order: 0,
++                animation: live_mark(),
++                tile,
++                bounds: area(x, y, 7., 12.),
++                content_mask: ContentMask {
++                    bounds: area(560., 0., 2000., 1700.),
++                },
++                color: hsla(0., 0., 0.9, 0.3),
++                transformation: TransformationMatrix::unit(),
++            });
++        }
++    }
++}
++
++fn instructions() -> f64 {
++    // SAFETY: The call fills the structure for this process.
++    let mut usage = unsafe { mem::zeroed::<libc::rusage_info_v4>() };
++    unsafe {
++        let usage = ptr::from_mut(&mut usage).cast();
++        libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, usage);
++    }
++    usage.ri_instructions as f64 / 1e6
++}
++
++/// A scene that moves behind a conversation, a reply that grows a line, and both.
++#[test]
++#[ignore = "a measurement"]
++fn cost_of_a_moving_scene() {
++    let size = target(2560, 1700);
++    for alpha in [0.6, 1.] {
++        let mut renderer = renderer(alpha == 1.);
++        for (what, moves, grows) in [
++            ("scene", true, false),
++            ("line", false, true),
++            ("scene and line", true, true),
++        ] {
++            let mut results = Vec::new();
++            for keeps in [false, true] {
++                let mut app = App {
++                    alpha,
++                    scrolled: 0,
++                    last_line: 6,
++                    typed: 3,
++                    moved: 0,
++                };
++                let (mut gpu, mut counted, mut moment) = (Vec::new(), Vec::new(), 0);
++                for frame in 0..40 {
++                    if moves && (!grows || frame % 2 == 0) {
++                        moment += 1;
++                    } else {
++                        // Every sixth place is a space.
++                        app.last_line += 1 + usize::from(app.last_line % 6 == 5);
++                    }
++                    let mut scene = Scene::default();
++                    app.scene(&renderer, &mut scene);
++                    scene_glyphs(&renderer, moment, &mut scene);
++                    scene.finish();
++                    if !keeps {
++                        let kept = renderer.kept.as_mut().unwrap();
++                        kept.forget();
++                        kept.pace = Pace::default();
++                    }
++                    let before = instructions();
++                    objc2::rc::autoreleasepool(|_| {
++                        let Some((_, work)) = renderer.render_kept(&scene, size, 1.).unwrap()
++                        else {
++                            return;
++                        };
++                        counted.push(instructions() - before);
++                        work.commit();
++                        work.waitUntilCompleted();
++                        gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
++                    });
++                    // The pace of a scene, so that the GPU is as slow as it is then.
++                    std::thread::sleep(Duration::from_millis(60));
++                }
++                results.push((median(gpu), median(counted)));
++            }
++            println!(
++                "{} {what:14} GPU ms whole {:.3} kept {:.3}, which takes {:.2} M instructions",
++                if alpha < 1. {
++                    "translucent"
++                } else {
++                    "opaque     "
++                },
++                results[0].0,
++                results[1].0,
++                results[1].1,
++            );
++        }
++    }
++}
 diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_frames/tests.rs
 --- a/src/metal_renderer/kept_frames/tests.rs
 +++ b/src/metal_renderer/kept_frames/tests.rs
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,565 @@
 +use super::*;
 +use gpui::{
 +    AtlasKey, AtlasTile, Corners, Edges, HitboxId, Hsla, ImageId, MonochromeSprite, NativeViewId,
@@ -1523,6 +1989,12 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +    }
 +}
 +
++/// The mark that the sprites of a live layer have.
++fn live_mark() -> gpui::SpriteAnimationId {
++    // SAFETY: It is an integer.
++    unsafe { mem::transmute(1u32 << 31) }
++}
++
 +/// Something random of any kind a scene can hold on this platform.
 +fn primitive(
 +    dice: &mut Dice,
@@ -1639,7 +2111,11 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +            };
 +            Primitive::MonochromeSprite(MonochromeSprite {
 +                order: 0,
-+                animation: Default::default(),
++                animation: if dice.one_in(3) {
++                    live_mark()
++                } else {
++                    Default::default()
++                },
 +                tile,
 +                bounds,
 +                content_mask,
@@ -1864,9 +2340,13 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +            frames += 1;
 +            match drawn {
 +                Some(index) => {
-+                    let covered: usize = kept.draw.iter().chain(&kept.copy).map(super::area).sum();
-+                    parts += usize::from(covered > 0 && covered < kept.changes.tiles() / 2);
-+                    copies += usize::from(!kept.copy.is_empty());
++                    let covered = |areas: &[PartArea]| -> u32 {
++                        let sides = areas.iter().map(|area| area.sides);
++                        sides.map(|[l, t, r, b]| (r - l) * (b - t)).sum()
++                    };
++                    let drawn = covered(&kept.changed.areas);
++                    parts += usize::from(drawn > 0 && drawn < (width * height) as u32 / 2);
++                    copies += usize::from(!kept.copied.is_empty());
 +                    most = most.max(kept.surfaces.len());
 +                    let frame = Frame {
 +                        number: kept.surfaces[index].number,
@@ -1874,7 +2354,13 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 +                        scale: 1.,
 +                        opaque,
 +                    };
-+                    kept.shown.as_ref().unwrap().lock().show(frame);
++                    let mut shown = kept.shown.as_ref().unwrap().lock();
++                    if seed % 4 != 0 {
++                        // No time for the window server, as there is none.
++                        shown.refresh = Duration::ZERO;
++                    }
++                    shown.show(frame);
++                    drop(shown);
 +                    flush();
 +                }
 +                None => same += 1,
@@ -1904,7 +2390,7 @@ diff -ruN a/src/metal_renderer/kept_frames/tests.rs b/src/metal_renderer/kept_fr
 diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.rs
 --- a/src/metal_renderer/kept_frames.rs
 +++ b/src/metal_renderer/kept_frames.rs
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,651 @@
 +//! Frames a window keeps, so that the next one draws only what changed.
 +//!
 +//! A `CAMetalLayer` does not promise what an old drawable contains, and copying
@@ -1915,7 +2401,7 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +//! screen. Tiles that the newest surface already shows are copied from there
 +//! and the rest is drawn.
 +use super::*;
-+use gpui::{CHANGE_TILE, SceneChanges};
++use gpui::{CHANGE_TILE, PaintNativeView, PartArea, SceneChanges, ScenePart};
 +use objc2::{
 +    class,
 +    encode::{Encoding, RefEncode},
@@ -1933,11 +2419,13 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +
 +/// Losslessly compressed BGRA, as the drawables of a Metal layer are.
 +const COMPRESSED_BGRA: u32 = u32::from_be_bytes(*b"&BGA");
-+/// More rectangles than this are joined, as each is drawn on its own.
-+const MAX_RECTS: usize = 4;
 +const MAX_SURFACES: usize = 3;
-+/// How long to wait for the screen to let go of a surface.
++/// Up to so many tenths of a frame are drawn on their own.
++const MOST_CHANGED: usize = 9;
++/// How long AppKit's own transaction waits for the screen to let go of a surface.
 +const LONGEST_WAIT: Duration = Duration::from_millis(50);
++/// How long other frames are put off for that, without waiting for it.
++const LONGEST_BUSY: Duration = Duration::from_millis(250);
 +/// When waiting that long was in vain twice within this time, the window goes
 +/// back to drawables.
 +const WAITS_APART: Duration = Duration::from_secs(10);
@@ -1946,7 +2434,7 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +mod shown;
 +
 +use pace::Pace;
-+use shown::{Frame, Shown, show_when_scheduled};
++use shown::{Frame, LostWork, Shown, present_again_after_lost_work, show_when_scheduled};
 +
 +#[repr(C)]
 +struct IoSurface([u8; 0]);
@@ -1980,12 +2468,19 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +    is_drawn: bool,
 +}
 +
++impl Kept {
++    fn has_size(&self, size: Size<DevicePixels>) -> bool {
++        (self.texture.width(), self.texture.height())
++            == (size.width.0 as usize, size.height.0 as usize)
++    }
++}
++
 +/// A frame to draw into kept pixels.
 +#[derive(Clone, Copy)]
 +pub(super) struct Part<'a> {
-+    /// Left, top, right and bottom, in tiles.
-+    draw: &'a [[usize; 4]],
-+    copy: &'a [[usize; 4]],
++    changed: &'a ScenePart,
++    /// What the newest surface shows already and this one does not.
++    copied: &'a [PartArea],
 +    newest: Option<&'a ProtocolObject<dyn MTLTexture>>,
 +    pipelines: &'a Pipelines,
 +}
@@ -2002,15 +2497,19 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +    newest: Option<usize>,
 +    /// What the newest shows: the version of its scene, and the seed.
 +    drawn: Option<(u64, u64)>,
++    /// Since when frames are put off.
++    busy_since: Option<Instant>,
 +    /// When no surface came back in time.
 +    waited_in_vain: Option<Instant>,
 +    /// Which colors the surfaces have.
 +    spaces: u64,
++    /// The native views that the last frame leaves room for.
++    native_views: Vec<PaintNativeView>,
++    lost_work: LostWork,
 +    changes: SceneChanges,
 +    pace: Pace,
-+    marks: Vec<bool>,
-+    draw: Vec<[usize; 4]>,
-+    copy: Vec<[usize; 4]>,
++    changed: ScenePart,
++    copied: Vec<PartArea>,
 +    last_work: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
 +    /// How long the last frame held the main thread.
 +    waited: Duration,
@@ -2046,13 +2545,15 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            surfaces: Vec::new(),
 +            newest: None,
 +            drawn: None,
++            busy_since: None,
 +            waited_in_vain: None,
++            native_views: Vec::new(),
++            lost_work: LostWork::default(),
 +            spaces: 0,
 +            changes: SceneChanges::default(),
 +            pace: Pace::default(),
-+            marks: Vec::new(),
-+            draw: Vec::new(),
-+            copy: Vec::new(),
++            changed: ScenePart::default(),
++            copied: Vec::new(),
 +            last_work: None,
 +            waited: Duration::ZERO,
 +            #[cfg(test)]
@@ -2110,14 +2611,7 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            }
 +            if start.elapsed() >= LONGEST_WAIT {
 +                self.waited += start.elapsed();
-+                let last = self.waited_in_vain.replace(Instant::now());
-+                anyhow::ensure!(
-+                    last.is_none_or(|last| last.elapsed() >= WAITS_APART),
-+                    "no surface came back from the screen"
-+                );
-+                // Something held it up once, as when the display wakes. Whatever
-+                // still shows the old surfaces keeps them alive.
-+                self.forget();
++                self.give_up_surfaces()?;
 +                start = Instant::now();
 +                continue;
 +            }
@@ -2125,6 +2619,33 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +        };
 +        self.waited += start.elapsed();
 +        Ok(index)
++    }
++
++    /// Goes on with new surfaces, as no old one came back in time.
++    fn give_up_surfaces(&mut self) -> Result<()> {
++        let last = self.waited_in_vain.replace(Instant::now());
++        anyhow::ensure!(
++            last.is_none_or(|last| last.elapsed() >= WAITS_APART),
++            "no surface came back from the screen"
++        );
++        // Something held it up once, as when the display wakes. Whatever still
++        // shows the old surfaces keeps them alive.
++        self.forget();
++        Ok(())
++    }
++
++    /// Whether a frame drawn now would have to wait: for the work of the last
++    /// one to be scheduled, as nothing shows that before, or for a surface.
++    fn is_busy(&self, size: Size<DevicePixels>) -> bool {
++        let is_unscheduled = |work: &Retained<ProtocolObject<dyn MTLCommandBuffer>>| {
++            work.status().0 < MTLCommandBufferStatus::Scheduled.0
++        };
++        let waits = |shown: &Arc<Mutex<Shown>>| shown.lock().is_waiting();
++        self.shown.as_ref().is_some_and(waits)
++            && self.last_work.as_ref().is_some_and(is_unscheduled)
++            || self.surfaces.len() == MAX_SURFACES
++                && self.surfaces[0].has_size(size)
++                && !(0..MAX_SURFACES).any(|index| self.is_free(index))
 +    }
 +
 +    fn is_free(&self, index: usize) -> bool {
@@ -2140,79 +2661,83 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            && unsafe { IOSurfaceIsInUse(ptr::from_ref(&*kept.surface).cast()) } == 0
 +    }
 +
-+    /// Finds the rectangles to draw and to copy, and returns whether keeping
-+    /// the surface's pixels is worth it.
-+    fn plan(&mut self, index: usize) -> bool {
-+        self.draw.clear();
-+        self.copy.clear();
++    /// Finds what to draw and what to copy, and returns whether keeping the
++    /// surface's pixels is worth it.
++    fn plan(
++        &mut self,
++        index: usize,
++        scene: &Scene,
++        target: Size<DevicePixels>,
++        color: [u8; 4],
++    ) -> bool {
 +        let changes = &self.changes;
 +        let Some(newest) = self.newest.map(|newest| self.surfaces[newest].number) else {
 +            return false;
 +        };
-+        let (tiles, columns) = (0..changes.tiles(), changes.columns());
-+        self.marks.clear();
-+        self.marks
-+            .extend(tiles.clone().map(|tile| !changes.is_same(tile, newest)));
-+        join(&self.marks, columns, &mut self.draw);
-+        // What this one shows as it is now the newest does too, being later. So
-+        // a copied rectangle can only bring old pixels to tiles that are drawn.
++        let tiles = changes.tiles();
++        let changed = (0..tiles)
++            .filter(|tile| !changes.is_same(*tile, newest))
++            .count();
++        if changed * 10 > tiles * MOST_CHANGED {
++            return false;
++        }
++        // What this one shows as it is now the newest does too, being later.
 +        let old = &self.surfaces[index];
 +        let old = old.is_drawn.then_some(old.number);
-+        let is_old = |tile| old.is_none_or(|old| !changes.is_same(tile, old));
-+        self.marks.clear();
-+        self.marks
-+            .extend(tiles.map(|tile| changes.is_same(tile, newest) && is_old(tile)));
-+        join(&self.marks, columns, &mut self.copy);
-+        let area = |rects: &[[usize; 4]]| rects.iter().map(area).sum::<usize>();
-+        // A copied pixel costs about a third of a drawn one.
-+        (area(&self.draw) * 3 + area(&self.copy)) * 4 < changes.tiles() * 3 * 3
++        let is_copied = |tile| {
++            changes.is_same(tile, newest) && old.is_none_or(|old| !changes.is_same(tile, old))
++        };
++        join(
++            tiles,
++            changes.columns(),
++            target,
++            is_copied,
++            &mut self.copied,
++        );
++        let changed = (0..tiles).map(|tile| !changes.is_same(tile, newest));
++        self.changed.cut(scene, changes, changed, color);
++        true
 +    }
 +}
 +
-+fn area([left, top, right, bottom]: &[usize; 4]) -> usize {
-+    (right - left) * (bottom - top)
-+}
-+
-+fn around(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
-+    [
-+        a[0].min(b[0]),
-+        a[1].min(b[1]),
-+        a[2].max(b[2]),
-+        a[3].max(b[3]),
-+    ]
-+}
-+
-+/// Covers the marked tiles with a few rectangles.
-+fn join(marks: &[bool], columns: usize, rects: &mut Vec<[usize; 4]>) {
-+    for (row, marks) in marks.chunks(columns.max(1)).enumerate() {
-+        let mut from = 0;
-+        while let Some(start) = marks[from..].iter().position(|mark| *mark) {
-+            let left = from + start;
-+            let length = marks[left..].iter().position(|mark| !mark);
-+            from = length.map_or(columns, |length| left + length);
-+            let run = [left, row, from, row + 1];
-+            // Into the rectangle that grows least for it, when that is less
-+            // than a new one costs or there are enough.
-+            let growth = |rect: &[usize; 4]| {
-+                area(&around(*rect, run)).saturating_sub(area(rect) + area(&run))
-+            };
-+            let best = rects.iter_mut().min_by_key(|rect| growth(rect));
-+            match best {
-+                Some(rect) if growth(rect) <= 4 => *rect = around(*rect, run),
-+                _ => rects.push(run),
-+            }
-+            while rects.len() > MAX_RECTS {
-+                let mut best = (usize::MAX, 0, 1);
-+                for a in 0..rects.len() {
-+                    for b in a + 1..rects.len() {
-+                        let joined = area(&around(rects[a], rects[b]));
-+                        let grown = joined.saturating_sub(area(&rects[a]) + area(&rects[b]));
-+                        best = best.min((grown, a, b));
-+                    }
-+                }
-+                let other = rects.swap_remove(best.2);
-+                rects[best.1] = around(rects[best.1], other);
-+            }
++/// Covers exactly the tiles that are `marked` with rectangles.
++fn join(
++    tiles: usize,
++    columns: usize,
++    target: Size<DevicePixels>,
++    marked: impl Fn(usize) -> bool,
++    areas: &mut Vec<PartArea>,
++) {
++    areas.clear();
++    let mut tile = 0;
++    while tile < tiles {
++        if !marked(tile) {
++            tile += 1;
++            continue;
++        }
++        let (row, column) = (tile / columns, tile % columns);
++        let end = (tile..(row + 1) * columns)
++            .find(|tile| !marked(*tile))
++            .unwrap_or((row + 1) * columns);
++        let side =
++            |tiles: usize, most: DevicePixels| ((tiles * CHANGE_TILE) as u32).min(most.0 as u32);
++        let sides = [
++            side(column, target.width),
++            side(row, target.height),
++            side(column + end - tile, target.width),
++            side(row + 1, target.height),
++        ];
++        tile = end;
++        // Most of what moves is taller than a tile.
++        let above = areas.iter_mut().rev().take(columns).find(|area| {
++            (area.sides[0], area.sides[2], area.sides[3]) == (sides[0], sides[2], sides[1])
++        });
++        match above {
++            Some(area) => area.sides[3] = sides[3],
++            None => areas.push(PartArea {
++                sides,
++                color: [0.; 4],
++            }),
 +        }
 +    }
 +}
@@ -2279,11 +2804,32 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +        }
 +        let scale = parent.contentsScale();
 +        let opaque = self.opaque && !self.shows_native_views;
-+        let at_once = self.presents_with_transaction;
++        let has_lost_work = self.has_failed_work.load(Relaxed);
 +
 +        let kept = self.kept.as_mut().context("keeping frames")?;
 +        kept.waited = Duration::ZERO;
++        // AppKit moves native views as soon as this returns. Their openings move
++        // in the same transaction.
++        let place = |view: &PaintNativeView| (view.id, view.bounds, view.content_mask.bounds);
++        let places = kept.native_views.iter().map(place);
++        let moves_native_views = !places.eq(scene.native_views.iter().map(place));
++        let at_once = self.presents_with_transaction || moves_native_views;
++        if moves_native_views {
++            kept.native_views.clone_from(&scene.native_views);
++        }
 +        let shown = kept.shown.get_or_insert_with(|| Shown::new(parent)).clone();
++        if has_lost_work {
++            // Nobody knows what the one that waits shows.
++            shown.lock().waiting = None;
++        } else if !at_once && kept.is_busy(size) {
++            // Other windows and the keyboard go on meanwhile.
++            if kept.busy_since.get_or_insert_with(Instant::now).elapsed() < LONGEST_BUSY {
++                scene.present_again().store(true, Relaxed);
++                return Ok(());
++            }
++            kept.give_up_surfaces()?;
++        }
++        kept.busy_since = None;
 +        // At most one frame waits, so the last one is due now.
 +        if shown.lock().is_waiting() {
 +            kept.wait_until_scheduled();
@@ -2305,6 +2851,13 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            scale,
 +            opaque,
 +        };
++        present_again_after_lost_work(
++            &shown,
++            scene.present_again(),
++            &self.has_failed_work,
++            &kept.lost_work,
++            &command_buffer,
++        );
 +        // The window server waits for the work on a surface once that is
 +        // scheduled, and not before.
 +        if at_once || !shown.lock().is_like(&frame) {
@@ -2350,10 +2903,11 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +        if self.has_failed_work.swap(false, Relaxed) {
 +            kept.forget();
 +        }
-+        if kept.surfaces.first().is_some_and(|kept| {
-+            kept.texture.width() != size.width.0 as usize
-+                || kept.texture.height() != size.height.0 as usize
-+        }) {
++        if kept
++            .surfaces
++            .first()
++            .is_some_and(|kept| !kept.has_size(size))
++        {
 +            kept.forget();
 +        }
 +        // The scale changes no pixel, but what shows them.
@@ -2365,12 +2919,8 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            return Ok(None);
 +        }
 +        let has_newest = kept.newest.is_some();
-+        let is_known = if kept.pace.compares(scene.primitives(), Instant::now()) {
-+            kept.changes.follow(scene, size, seed)
-+        } else {
-+            kept.changes.skip(size);
-+            false
-+        };
++        let compares = kept.pace.compares(scene.primitives(), Instant::now());
++        let is_known = kept.changes.follow(scene, size, seed, compares);
 +        if let Some(newest) = kept.newest.map(|newest| &kept.surfaces[newest])
 +            && kept.changes.is_all_same(newest.number)
 +        {
@@ -2378,7 +2928,8 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +            return Ok(None);
 +        }
 +        let index = kept.next_surface(&self.device, size)?;
-+        let is_part = kept.plan(index);
++        let color = if self.opaque { [0, 0, 0, 255] } else { [0; 4] };
++        let is_part = kept.plan(index, scene, size, color);
 +        if is_known && has_newest {
 +            kept.pace.found(!is_part, scene.primitives());
 +        }
@@ -2388,8 +2939,8 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +        // Until the work is encoded, and when that fails, it shows nothing known.
 +        surface.is_drawn = false;
 +        let part = is_part.then(|| Part {
-+            draw: &kept.draw,
-+            copy: &kept.copy,
++            changed: &kept.changed,
++            copied: &kept.copied,
 +            newest: kept.newest.map(|newest| &*kept.surfaces[newest].texture),
 +            pipelines: &kept.pipelines,
 +        });
@@ -2402,12 +2953,10 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +    }
 +
 +    /// Draws the parts of a frame that its texture does not show yet.
-+    #[expect(clippy::too_many_arguments)]
 +    pub(super) fn draw_part(
 +        &self,
-+        scene: &Scene,
 +        part: Part,
-+        clear_color: MTLClearColor,
++        areas: &[InstanceBinding; 2],
 +        instance_bindings: &InstanceBindings,
 +        texture: &ProtocolObject<dyn MTLTexture>,
 +        viewport_size: Size<DevicePixels>,
@@ -2426,42 +2975,8 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +        let encoder = command_buffer
 +            .renderCommandEncoderWithDescriptor(&descriptor)
 +            .context("creating render command encoder")?;
-+        let (width, height) = (texture.width(), texture.height());
-+        let pixels = |[left, top, right, bottom]: [usize; 4]| {
-+            [
-+                left * CHANGE_TILE,
-+                top * CHANGE_TILE,
-+                (right * CHANGE_TILE).min(width),
-+                (bottom * CHANGE_TILE).min(height),
-+            ]
-+            .map(|side| side as u32)
-+        };
-+        let fill = |rects: &[[u32; 4]]| {
-+            // SAFETY: Metal copies the rectangles, which match the shader's.
-+            unsafe {
-+                encoder.setVertexBytes_length_atIndex(
-+                    NonNull::from(rects).cast(),
-+                    mem::size_of_val(rects),
-+                    2,
-+                );
-+                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
-+                    MTLPrimitiveType::TriangleStrip,
-+                    0,
-+                    4,
-+                    rects.len(),
-+                );
-+            }
-+        };
 +        let depth_scale = 0f32;
-+        let MTLClearColor {
-+            red,
-+            green,
-+            blue,
-+            alpha,
-+        } = clear_color;
-+        let clear_color = [red, green, blue, alpha].map(|level| level as f32);
-+        // SAFETY: As in `draw_primitives_to_texture`. The color matches the
-+        // shader's, and no other fragment shader reads the slot.
++        // SAFETY: As in `draw_primitives_to_texture`.
 +        unsafe {
 +            encoder.setVertexBytes_length_atIndex(
 +                NonNull::from(&viewport_size).cast(),
@@ -2473,51 +2988,55 @@ diff -ruN a/src/metal_renderer/kept_frames.rs b/src/metal_renderer/kept_frames.r
 +                mem::size_of_val(&depth_scale),
 +                GlobalInputIndex::DepthScale as usize,
 +            );
-+            encoder.setFragmentBytes_length_atIndex(
-+                NonNull::from(&clear_color).cast(),
-+                mem::size_of_val(&clear_color),
-+                0,
-+            );
 +        }
++        let fill = |areas: &InstanceBinding, count| {
++            // SAFETY: The rectangles match the shader's.
++            unsafe {
++                encoder.setVertexBuffer_offset_atIndex(Some(&areas.buffer), areas.offset, 2);
++                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
++                    MTLPrimitiveType::TriangleStrip,
++                    0,
++                    4,
++                    count,
++                );
++            }
++        };
 +        if let Some(newest) = part.newest
-+            && !part.copy.is_empty()
++            && !part.copied.is_empty()
 +        {
 +            encoder.setRenderPipelineState(&part.pipelines.copy);
 +            // SAFETY: The shader reads the texture at pixels both have.
 +            unsafe { encoder.setFragmentTexture_atIndex(Some(newest), 0) };
-+            for rect in part.copy {
-+                fill(&[pixels(*rect)]);
-+            }
++            fill(&areas[1], part.copied.len());
 +        }
-+        for rect in part.draw {
-+            let area @ [left, top, right, bottom] = pixels(*rect);
-+            encoder.setScissorRect(MTLScissorRect {
-+                x: left as usize,
-+                y: top as usize,
-+                width: (right - left) as usize,
-+                height: (bottom - top) as usize,
-+            });
++        if !part.changed.areas.is_empty() {
 +            encoder.setRenderPipelineState(&part.pipelines.clear);
-+            fill(&[area]);
-+            if let Err(error) = self.draw_batches(
-+                scene,
-+                &self.flat_pipelines,
-+                None,
-+                Some(Bounds::from_corners(
-+                    gpui::point(ScaledPixels(left as f32), ScaledPixels(top as f32)),
-+                    gpui::point(ScaledPixels(right as f32), ScaledPixels(bottom as f32)),
-+                )),
-+                instance_bindings,
-+                viewport_size,
-+                &encoder,
-+                surface_textures,
-+            ) {
-+                encoder.endEncoding();
-+                return Err(error);
-+            }
++            fill(&areas[0], part.changed.areas.len());
 +        }
++        let drawn = self.draw_batches(
++            &part.changed.scene,
++            &self.flat_pipelines,
++            None,
++            Some(&part.changed.areas),
++            instance_bindings,
++            viewport_size,
++            &encoder,
++            surface_textures,
++        );
 +        encoder.endEncoding();
-+        Ok(command_buffer)
++        drawn.map(|()| command_buffer)
++    }
++}
++
++impl Part<'_> {
++    /// What to draw in the rectangles.
++    pub(super) fn scene(&self) -> &Scene {
++        &self.changed.scene
++    }
++
++    /// The rectangles to draw in, and those to copy.
++    pub(super) fn areas(&self) -> [&[PartArea]; 2] {
++        [&self.changed.areas, self.copied]
 +    }
 +}
 +
@@ -3019,7 +3538,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          } else {
              command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
              command_buffer.commit();
-@@ -513,13 +685,19 @@
+@@ -513,13 +685,23 @@
          scene: &Scene,
          texture: &ProtocolObject<dyn MTLTexture>,
          viewport_size: Size<DevicePixels>,
@@ -3031,7 +3550,11 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              self.is_unified_memory,
          )?;
 -        let instance_bindings = write_instances(scene, &mut writer).with_context(|| {
-+        let backdrop = scene.backdrop(viewport_size, !self.opaque);
++        let scene = part.as_ref().map_or(scene, |part| part.scene());
++        let backdrop = match part {
++            Some(_) => None,
++            None => scene.backdrop(viewport_size, !self.opaque),
++        };
 +        let cleared = backdrop
 +            .as_ref()
 +            .map_or(&[][..], |backdrop| &backdrop.quads);
@@ -3040,17 +3563,38 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              format!(
                  "writing instance data: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                  scene.paths.len(),
-@@ -534,17 +712,25 @@
+@@ -532,19 +714,39 @@
+             )
+         })?;
          let mut surface_textures = Vec::new();
-         let command_buffer = self.draw_primitives_to_texture(
-             scene,
-+            backdrop.map(|backdrop| backdrop.color),
-             &instance_bindings,
-             texture,
-             viewport_size,
-+            part,
-             &mut surface_textures,
-         )?;
+-        let command_buffer = self.draw_primitives_to_texture(
+-            scene,
+-            &instance_bindings,
+-            texture,
+-            viewport_size,
+-            &mut surface_textures,
+-        )?;
++        let command_buffer = if let Some(part) = part {
++            let [drawn, copied] = part.areas();
++            let areas = [writer.write(drawn)?, writer.write(copied)?];
++            self.draw_part(
++                part,
++                &areas,
++                &instance_bindings,
++                texture,
++                viewport_size,
++                &mut surface_textures,
++            )?
++        } else {
++            self.draw_primitives_to_texture(
++                scene,
++                backdrop.map(|backdrop| backdrop.color),
++                &instance_bindings,
++                texture,
++                viewport_size,
++                &mut surface_textures,
++            )?
++        };
 
 +        let has_failed_work = self.has_failed_work.clone();
          let instance_buffer_pool = self.instance_buffer_pool.clone();
@@ -3067,7 +3611,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
                  if let Some((instance_buffer, _surface_textures, atlas_frame)) =
                      frame_resources.take()
                  {
-@@ -632,7 +818,7 @@
+@@ -632,7 +834,7 @@
              .newTextureWithDescriptor(&texture_descriptor)
              .context("allocating offscreen render target")?;
 
@@ -3076,7 +3620,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
          // Managed textures require an explicit blit synchronize before the CPU
          // can read back the rendered data. Without this, get_bytes returns
-@@ -694,7 +880,7 @@
+@@ -694,7 +896,7 @@
                  .clone()
                  .context("retrieving headless render target")?;
 
@@ -3085,11 +3629,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
              // Commit without waiting, mirroring presentation to a real window where
              // the CPU doesn't block on the GPU.
-@@ -703,34 +889,68 @@
-         })
-     }
-
-+    #[expect(clippy::too_many_arguments)]
+@@ -706,31 +908,52 @@
      fn draw_primitives_to_texture(
          &mut self,
          scene: &Scene,
@@ -3097,7 +3637,6 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          instance_bindings: &InstanceBindings,
          texture: &ProtocolObject<dyn MTLTexture>,
          viewport_size: Size<DevicePixels>,
-+        part: Option<kept_frames::Part>,
          surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
      ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
 +        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
@@ -3108,17 +3647,6 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +            blue,
 +            alpha,
 +        };
-+        if let Some(part) = part {
-+            return self.draw_part(
-+                scene,
-+                part,
-+                clear_color,
-+                instance_bindings,
-+                texture,
-+                viewport_size,
-+                surface_textures,
-+            );
-+        }
          let command_queue = self.command_queue.clone();
          let command_buffer = command_queue
              .commandBuffer()
@@ -3164,7 +3692,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: Metal copies both values, which match every vertex shader's
          // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
          unsafe {
-@@ -746,88 +966,143 @@
+@@ -746,88 +969,192 @@
              );
          }
 
@@ -3198,15 +3726,15 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +        Ok(command_buffer)
 +    }
 +
-+    /// Draws the batches, or what touches a part of the frame. The quads of a pass
-+    /// with depth are culled at `depth_scale`.
++    /// Draws the batches, or those of a part of the frame in its `areas`. The
++    /// quads of a pass with depth are culled at `depth_scale`.
 +    #[expect(clippy::too_many_arguments)]
 +    fn draw_batches(
 +        &self,
 +        scene: &Scene,
 +        pipelines: &BatchPipelines,
 +        depth_scale: Option<f32>,
-+        part: Option<Bounds<ScaledPixels>>,
++        areas: Option<&[gpui::PartArea]>,
 +        instance_bindings: &InstanceBindings,
 +        viewport_size: Size<DevicePixels>,
 +        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
@@ -3219,21 +3747,10 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 -            // In every other batch type, the depth is fixed to the position of the quad cursor.
 -            let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
 -                (0.0, 1.0)
-+            let batch = if let Some(part) = part {
-+                let path_tiles = match &batch {
-+                    PrimitiveBatch::Paths(range) => count_path_tiles(scene, range.clone()),
-+                    _ => 0,
-+                };
-+                let Some(batch) = scene.touching(batch, part) else {
-+                    path_tile_cursor += path_tiles;
-+                    continue;
-+                };
-+                batch
-             } else {
+-            } else {
 -                let depth = quad_depth(quad_cursor, depth_scale) as f64;
 -                (depth, depth)
-+                batch
-             };
+-            };
 -            command_encoder.setViewport(MTLViewport {
 -                originX: 0.0,
 -                originY: 0.0,
@@ -3242,6 +3759,93 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 -                znear,
 -                zfar,
 -            });
+-
+-            match batch {
+-                PrimitiveBatch::Shadows(range) => {
+-                    self.draw_shadows(range, instance_bindings, &command_encoder)
+-                }
+-                PrimitiveBatch::Quads(range) => {
+-                    quad_cursor += range.len() as u32;
+-                    self.draw_quads(range, instance_bindings, &command_encoder)
+-                }
+-                PrimitiveBatch::Paths(range) => {
+-                    let tiles_start = path_tile_cursor;
+-                    path_tile_cursor += scene.paths[range]
+-                        .iter()
+-                        .map(PaintedPath::tile_count)
+-                        .sum::<usize>();
+-                    self.draw_path_tiles(
+-                        tiles_start..path_tile_cursor,
++            if let Some(areas) = areas
++                && batch.needs_scissor()
++            {
++                let tiles_start = path_tile_cursor;
++                for area in areas {
++                    let Some(batch) = scene.touching(&batch, area.bounds()) else {
++                        continue;
++                    };
++                    let [left, top, right, bottom] = area.sides.map(|side| side as usize);
++                    command_encoder.setScissorRect(MTLScissorRect {
++                        x: left,
++                        y: top,
++                        width: right - left,
++                        height: bottom - top,
++                    });
++                    path_tile_cursor = tiles_start;
++                    self.draw_batch(
++                        scene,
++                        pipelines,
++                        batch,
++                        &mut path_tile_cursor,
+                         instance_bindings,
+-                        &command_encoder,
+-                    )
+-                }
+-                PrimitiveBatch::Underlines(range) => {
+-                    self.draw_underlines(range, instance_bindings, &command_encoder)
+-                }
+-                PrimitiveBatch::MonochromeSprites { texture_id, range } => self
+-                    .draw_monochrome_sprites(
+-                        texture_id,
+-                        range,
+-                        instance_bindings,
+-                        &command_encoder,
+-                    ),
+-                PrimitiveBatch::PolychromeSprites { texture_id, range } => self
+-                    .draw_polychrome_sprites(
+-                        texture_id,
+-                        range,
+-                        instance_bindings,
+-                        &command_encoder,
+-                    ),
+-                PrimitiveBatch::Surfaces(range) => {
+-                    if let Err(error) = self.draw_surfaces(
+-                        &scene.surfaces[range.clone()],
+-                        range.start,
+-                        instance_bindings,
+-                        &command_encoder,
++                        command_encoder,
+                         surface_textures,
+-                    ) {
+-                        command_encoder.endEncoding();
+-                        return Err(error);
+-                    }
++                    )?;
+                 }
+-                PrimitiveBatch::NativeViews(range) => {
+-                    self.draw_native_views(range, instance_bindings, &command_encoder)
++                if let PrimitiveBatch::Paths(range) = batch {
++                    path_tile_cursor = tiles_start + count_path_tiles(scene, range);
+                 }
+-                PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
++                command_encoder.setScissorRect(MTLScissorRect {
++                    x: 0,
++                    y: 0,
++                    width: viewport_size.width.0 as usize,
++                    height: viewport_size.height.0 as usize,
++                });
++                continue;
+             }
 +            if let Some(depth_scale) = depth_scale {
 +                // Quad shaders assign each quad its own depth.
 +                // In every other batch type, the depth is fixed to the position of the quad cursor.
@@ -3260,98 +3864,98 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 +                    zfar,
 +                });
 +            }
-
-             match batch {
-                 PrimitiveBatch::Shadows(range) => {
--                    self.draw_shadows(range, instance_bindings, &command_encoder)
-+                    Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
-                 }
-                 PrimitiveBatch::Quads(range) => {
-                     quad_cursor += range.len() as u32;
--                    self.draw_quads(range, instance_bindings, &command_encoder)
-+                    Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
-                 }
-                 PrimitiveBatch::Paths(range) => {
-                     let tiles_start = path_tile_cursor;
--                    path_tile_cursor += scene.paths[range]
--                        .iter()
--                        .map(PaintedPath::tile_count)
--                        .sum::<usize>();
--                    self.draw_path_tiles(
-+                    path_tile_cursor += count_path_tiles(scene, range);
-+                    Self::draw_path_tiles(
-+                        pipelines,
-                         tiles_start..path_tile_cursor,
-                         instance_bindings,
--                        &command_encoder,
-+                        command_encoder,
-                     )
-                 }
-                 PrimitiveBatch::Underlines(range) => {
--                    self.draw_underlines(range, instance_bindings, &command_encoder)
-+                    Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
-                 }
--                PrimitiveBatch::MonochromeSprites { texture_id, range } => self
--                    .draw_monochrome_sprites(
-+                PrimitiveBatch::MonochromeSprites { texture_id, range } => {
-+                    Self::draw_monochrome_sprites(
-+                        pipelines,
-+                        &self.sprite_atlas,
-                         texture_id,
-                         range,
-                         instance_bindings,
--                        &command_encoder,
--                    ),
--                PrimitiveBatch::PolychromeSprites { texture_id, range } => self
--                    .draw_polychrome_sprites(
-+                        command_encoder,
-+                    )
-+                }
-+                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
-+                    Self::draw_polychrome_sprites(
-+                        pipelines,
-+                        &self.sprite_atlas,
-                         texture_id,
-                         range,
-                         instance_bindings,
--                        &command_encoder,
--                    ),
-+                        command_encoder,
-+                    )
-+                }
-                 PrimitiveBatch::Surfaces(range) => {
--                    if let Err(error) = self.draw_surfaces(
-+                    Self::draw_surfaces(
-+                        pipelines,
-+                        &self.core_video_texture_cache,
-                         &scene.surfaces[range.clone()],
-                         range.start,
-                         instance_bindings,
--                        &command_encoder,
-+                        command_encoder,
-                         surface_textures,
--                    ) {
--                        command_encoder.endEncoding();
--                        return Err(error);
--                    }
-+                    )?;
-                 }
-                 PrimitiveBatch::NativeViews(range) => {
--                    self.draw_native_views(range, instance_bindings, &command_encoder)
-+                    Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
-                 }
-                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
-             }
++
++            if let PrimitiveBatch::Quads(range) = &batch {
++                quad_cursor += range.len() as u32;
++            }
++            self.draw_batch(
++                scene,
++                pipelines,
++                batch,
++                &mut path_tile_cursor,
++                instance_bindings,
++                command_encoder,
++                surface_textures,
++            )?;
          }
 
 -        command_encoder.endEncoding();
--
++        Ok(())
++    }
+
 -        Ok(command_buffer)
++    #[expect(clippy::too_many_arguments)]
++    fn draw_batch(
++        &self,
++        scene: &Scene,
++        pipelines: &BatchPipelines,
++        batch: PrimitiveBatch,
++        path_tile_cursor: &mut usize,
++        instance_bindings: &InstanceBindings,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
++    ) -> Result<()> {
++        match batch {
++            PrimitiveBatch::Shadows(range) => {
++                Self::draw_shadows(pipelines, range, instance_bindings, command_encoder)
++            }
++            PrimitiveBatch::Quads(range) => {
++                Self::draw_quads(pipelines, range, instance_bindings, command_encoder)
++            }
++            PrimitiveBatch::Paths(range) => {
++                let tiles_start = *path_tile_cursor;
++                *path_tile_cursor += count_path_tiles(scene, range);
++                Self::draw_path_tiles(
++                    pipelines,
++                    tiles_start..*path_tile_cursor,
++                    instance_bindings,
++                    command_encoder,
++                )
++            }
++            PrimitiveBatch::Underlines(range) => {
++                Self::draw_underlines(pipelines, range, instance_bindings, command_encoder)
++            }
++            PrimitiveBatch::MonochromeSprites { texture_id, range } => {
++                Self::draw_monochrome_sprites(
++                    pipelines,
++                    &self.sprite_atlas,
++                    texture_id,
++                    range,
++                    instance_bindings,
++                    command_encoder,
++                )
++            }
++            PrimitiveBatch::PolychromeSprites { texture_id, range } => {
++                Self::draw_polychrome_sprites(
++                    pipelines,
++                    &self.sprite_atlas,
++                    texture_id,
++                    range,
++                    instance_bindings,
++                    command_encoder,
++                )
++            }
++            PrimitiveBatch::Surfaces(range) => {
++                Self::draw_surfaces(
++                    pipelines,
++                    &self.core_video_texture_cache,
++                    &scene.surfaces[range.clone()],
++                    range.start,
++                    instance_bindings,
++                    command_encoder,
++                    surface_textures,
++                )?;
++            }
++            PrimitiveBatch::NativeViews(range) => {
++                Self::draw_native_views(pipelines, range, instance_bindings, command_encoder)
++            }
++            PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
++        }
 +        Ok(())
      }
 
      fn depth_texture_matching(
-@@ -900,7 +1175,7 @@
+@@ -900,7 +1227,7 @@
      }
 
      fn draw_native_views(
@@ -3360,7 +3964,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          native_views: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -909,7 +1184,7 @@
+@@ -909,7 +1236,7 @@
              return;
          }
 
@@ -3369,7 +3973,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The SurfaceBounds instances match the shader layout and slot.
          // Metal retains the buffer, and writer.finish publishes its writes.
          unsafe {
-@@ -929,7 +1204,7 @@
+@@ -929,7 +1256,7 @@
      }
 
      fn draw_path_tiles(
@@ -3378,7 +3982,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          tiles: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -938,7 +1213,7 @@
+@@ -938,7 +1265,7 @@
              return;
          }
 
@@ -3387,7 +3991,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's tile range and its curves and paints match the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -978,7 +1253,7 @@
+@@ -978,7 +1305,7 @@
      }
 
      fn draw_shadows(
@@ -3396,7 +4000,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          shadows: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -987,7 +1262,7 @@
+@@ -987,7 +1314,7 @@
              return;
          }
 
@@ -3405,7 +4009,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's shadow range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1012,7 +1287,7 @@
+@@ -1012,7 +1339,7 @@
      }
 
      fn draw_quads(
@@ -3414,7 +4018,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          quads: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -1021,7 +1296,7 @@
+@@ -1021,7 +1348,7 @@
              return;
          }
 
@@ -3423,7 +4027,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's quad range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1046,7 +1321,7 @@
+@@ -1046,7 +1373,7 @@
      }
 
      fn draw_underlines(
@@ -3432,7 +4036,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          underlines: Range<usize>,
          instance_bindings: &InstanceBindings,
          command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-@@ -1055,7 +1330,7 @@
+@@ -1055,7 +1382,7 @@
              return;
          }
 
@@ -3441,7 +4045,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's underline range matches the uploaded shader layouts and slots.
          // Metal retains the buffers, and writer.finish publishes their writes.
          unsafe {
-@@ -1080,7 +1355,8 @@
+@@ -1080,7 +1407,8 @@
      }
 
      fn draw_monochrome_sprites(
@@ -3451,7 +4055,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          texture_id: AtlasTextureId,
          sprites: Range<usize>,
          instance_bindings: &InstanceBindings,
-@@ -1090,14 +1366,14 @@
+@@ -1090,14 +1418,14 @@
              return;
          }
 
@@ -3468,7 +4072,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's sprite range and copied sizes match the shader layouts and slots.
          // Metal retains the buffers and texture, and writer.finish publishes the instance writes.
          unsafe {
-@@ -1111,11 +1387,6 @@
+@@ -1111,11 +1439,6 @@
                  mem::size_of_val(&texture_size),
                  SpriteInputIndex::AtlasTextureSize as usize,
              );
@@ -3480,7 +4084,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              command_encoder.setFragmentTexture_atIndex(
                  Some(&texture),
                  SpriteInputIndex::AtlasTexture as usize,
-@@ -1131,7 +1402,8 @@
+@@ -1131,7 +1454,8 @@
      }
 
      fn draw_polychrome_sprites(
@@ -3490,7 +4094,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          texture_id: AtlasTextureId,
          sprites: Range<usize>,
          instance_bindings: &InstanceBindings,
-@@ -1141,14 +1413,14 @@
+@@ -1141,14 +1465,14 @@
              return;
          }
 
@@ -3507,7 +4111,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The scene's sprite range and copied sizes match the shader layouts and slots.
          // Metal retains the buffers and texture, and writer.finish publishes the instance writes.
          unsafe {
-@@ -1182,7 +1454,8 @@
+@@ -1182,7 +1506,8 @@
      }
 
      fn draw_surfaces(
@@ -3517,7 +4121,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          surfaces: &[PaintSurface],
          first_surface: usize,
          instance_bindings: &InstanceBindings,
-@@ -1193,7 +1466,7 @@
+@@ -1193,7 +1518,7 @@
              return Ok(());
          }
 
@@ -3526,7 +4130,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          // SAFETY: The SurfaceBounds instances match the shader layout and slot.
          // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
          unsafe {
-@@ -1225,7 +1498,7 @@
+@@ -1225,7 +1550,7 @@
                  let status = unsafe {
                      CVMetalTextureCache::create_texture_from_image(
                          None,
@@ -3535,7 +4139,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
                          image_buffer,
                          None,
                          format,
-@@ -1285,12 +1558,17 @@
+@@ -1285,12 +1610,17 @@
      }
  }
 
@@ -3554,7 +4158,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
      let render_pass_descriptor = MTLRenderPassDescriptor::new();
      // SAFETY: Index zero is within the render pass's color attachment array.
-@@ -1303,13 +1581,22 @@
+@@ -1303,13 +1633,22 @@
      color_attachment.setStoreAction(MTLStoreAction::Store);
      color_attachment.setLoadAction(MTLLoadAction::Clear);
      color_attachment.setClearColor(clear_color);
@@ -3583,7 +4187,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
      let command_encoder = command_buffer
          .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
-@@ -1357,6 +1644,7 @@
+@@ -1357,6 +1696,7 @@
      RgbaImage::from_raw(width, height, pixels).context("creating RGBA image from pixel data")
  }
 
@@ -3591,7 +4195,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
  fn build_pipeline_state(
      device: &ProtocolObject<dyn MTLDevice>,
      library: &ProtocolObject<dyn MTLLibrary>,
-@@ -1364,6 +1652,7 @@
+@@ -1364,6 +1704,7 @@
      vertex_fn_name: &str,
      fragment_fn_name: &str,
      pixel_format: MTLPixelFormat,
@@ -3599,7 +4203,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
      blending: bool,
  ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
      let vertex_fn = library
-@@ -1387,7 +1676,7 @@
+@@ -1387,7 +1728,7 @@
      color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
      color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
      color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
@@ -3608,7 +4212,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
 
      device
          .newRenderPipelineStateWithDescriptor_error(&descriptor)
-@@ -1425,18 +1714,23 @@
+@@ -1425,18 +1766,23 @@
      native_views: InstanceBinding,
  }
 
@@ -3641,7 +4245,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
          shadows: writer.write(&scene.shadows)?,
          underlines: writer.write(&scene.underlines)?,
          monochrome_sprites: writer.write(&scene.monochrome_sprites)?,
-@@ -1520,6 +1814,27 @@
+@@ -1520,6 +1866,27 @@
          Ok(binding)
      }
 
@@ -3669,7 +4273,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
      fn write_iter<T>(
          &mut self,
          values: impl ExactSizeIterator<Item = T>,
-@@ -1880,6 +2195,7 @@
+@@ -1880,6 +2247,7 @@
                  &scene,
                  &target_texture,
                  size(DevicePixels(16), DevicePixels(16)),
@@ -3677,7 +4281,7 @@ diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
              )
              .unwrap();
          if !uses_shared_storage {
-@@ -1893,5 +2209,136 @@
+@@ -1893,5 +2261,136 @@
          command_buffer.waitUntilCompleted();
          assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
          assert_eq!(read_texture_to_image(&target_texture).unwrap(), image);
@@ -3854,31 +4458,44 @@ diff -ruN a/src/shaders.metal b/src/shaders.metal
    );
 
    // Convert linear sRGB to non-linear sRGB
-@@ -1351,4 +1351,27 @@
+@@ -1351,4 +1351,40 @@
 
  bool is_shaped(Quad quad) {
    return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
 +}
 +
-+// Rectangles of a kept frame, as left, top, right and bottom in pixels. They
-+// replace what is beneath them.
-+vertex float4 kept_rect_vertex(
++// A rectangle of a kept frame: left, top, right and bottom in pixels, and the
++// color to start with. It replaces what is beneath it.
++struct KeptRect {
++  uint4 sides;
++  float4 color;
++};
++
++struct KeptRectFragmentInput {
++  float4 position [[position]];
++  float4 color [[flat]];
++};
++
++vertex KeptRectFragmentInput kept_rect_vertex(
 +    uint vertex_id [[vertex_id]], uint rect_id [[instance_id]],
-+    constant uint4 *rects [[buffer(2)]],
++    constant KeptRect *rects [[buffer(2)]],
 +    constant Size_DevicePixels *viewport_size
 +    [[buffer(GlobalInputIndex_ViewportSize)]]) {
-+  uint4 rect = rects[rect_id];
-+  float2 position = float2((vertex_id & 1u) != 0u ? rect.z : rect.x,
-+                           (vertex_id & 2u) != 0u ? rect.w : rect.y);
-+  return to_device_position_impl(position, viewport_size);
++  KeptRect rect = rects[rect_id];
++  float2 position =
++      float2((vertex_id & 1u) != 0u ? rect.sides.z : rect.sides.x,
++             (vertex_id & 2u) != 0u ? rect.sides.w : rect.sides.y);
++  return KeptRectFragmentInput{to_device_position_impl(position, viewport_size),
++                               rect.color};
 +}
 +
 +fragment float4 kept_rect_copy_fragment(
-+    float4 position [[position]],
++    KeptRectFragmentInput input [[stage_in]],
 +    texture2d<float, access::read> frame [[texture(0)]]) {
-+  return frame.read(uint2(position.xy));
++  return frame.read(uint2(input.position.xy));
 +}
 +
-+fragment float4 kept_rect_clear_fragment(constant float4 *color [[buffer(0)]]) {
-+  return *color;
++fragment float4 kept_rect_clear_fragment(
++    KeptRectFragmentInput input [[stage_in]]) {
++  return input.color;
  }

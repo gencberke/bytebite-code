@@ -269,7 +269,7 @@ fn the_main_run_loop_shows_a_scheduled_frame() {
     let said = String::from_utf8_lossy(&output.stderr).into_owned()
         + &String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{said}");
-    assert_eq!(said, "the run loop showed both\n");
+    assert_eq!(said, "the run loop showed both\nthe view asked again\n");
 }
 
 const ON_MAIN_THREAD: &str = "KEPT_FRAMES_ON_MAIN_THREAD";
@@ -282,6 +282,8 @@ static BEFORE_MAIN: extern "C" fn() = {
             // A panic here ends the process with an error.
             show_scheduled_frames();
             println!("the run loop showed both");
+            draw_lost_frames_again();
+            println!("the view asked again");
             std::process::exit(0);
         }
     }
@@ -312,6 +314,89 @@ fn show_scheduled_frames() {
     let delays = kept_frame_delays::totals();
     assert_eq!(delays.frames, before.frames + 2);
     assert!(delays.median > Duration::ZERO && delays.longest >= delays.median / 2);
+}
+
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// What a view is to its layer: it can be asked to display.
+fn asked_view() -> Retained<AnyObject> {
+    extern "C" fn set_needs_display(
+        _: &AnyObject,
+        _: objc2::runtime::Sel,
+        needs: objc2::runtime::Bool,
+    ) {
+        ASKED.store(needs.as_bool(), Relaxed);
+    }
+    extern "C" fn window(_: &AnyObject, _: objc2::runtime::Sel) -> *mut AnyObject {
+        ptr::null_mut()
+    }
+    let mut class = objc2::runtime::ClassBuilder::new(c"AskedView", class!(NSObject)).unwrap();
+    // SAFETY: Both have the arguments of a view's methods.
+    unsafe {
+        class.add_method(
+            objc2::sel!(setNeedsDisplay:),
+            set_needs_display as extern "C" fn(_, _, _),
+        );
+        class.add_method(objc2::sel!(window), window as extern "C" fn(_, _) -> _);
+        msg_send![class.register(), new]
+    }
+}
+
+/// Nothing changes any more after the frame that the GPU gives up, so the view
+/// has to ask for its scene again. Runs on the main thread, as the above.
+fn draw_lost_frames_again() {
+    let mut renderer = renderer(true);
+    resize(&mut renderer, 300, 200, 1);
+    let view = asked_view();
+    let layer = renderer.layer.clone().unwrap();
+    let asks = || {
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
+        ASKED.swap(false, Relaxed)
+    };
+    let frames = [60., 80.].map(|at| scene(300., 200., at, 1.));
+    renderer.draw(&frames[0]);
+    unsafe {
+        let () = msg_send![&*layer, setDelegate: &*view];
+    }
+    finish_work(&renderer);
+    asks();
+    assert!(!asks() && !frames[0].present_again().load(Relaxed));
+
+    let is_lost = renderer.kept.as_ref().unwrap().lost_work.is_lost.clone();
+    is_lost.store(true, Relaxed);
+    renderer.draw(&frames[1]);
+    finish_work(&renderer);
+    assert!(asks() && frames[1].present_again().swap(false, Relaxed));
+    // What such work leaves behind.
+    let noise = scene(300., 200., 10., 0.3);
+    for index in 0..renderer.kept.as_ref().unwrap().surfaces.len() {
+        let texture = &renderer.kept.as_ref().unwrap().surfaces[index].texture;
+        let texture = texture.clone();
+        let work = renderer.render_frame(&noise, &texture, target(300, 200), None);
+        work.unwrap().commit();
+    }
+    is_lost.store(false, Relaxed);
+    renderer.draw(&frames[1]);
+    finish_work(&renderer);
+    asks();
+    assert_same(
+        &composite(&renderer),
+        &renderer.whole(&frames[1]),
+        "drawn again",
+    );
+
+    // A GPU that gives up every frame is not asked for ever.
+    is_lost.store(true, Relaxed);
+    let asked = (0..10).filter(|_| {
+        renderer.draw(&frames[0]);
+        finish_work(&renderer);
+        asks();
+        frames[0].present_again().swap(false, Relaxed)
+    });
+    assert_eq!(asked.count(), shown::MOST_LOST as usize);
+    unsafe {
+        let () = msg_send![&*layer, setDelegate: ptr::null::<AnyObject>()];
+    }
 }
 
 /// Frames that come before the run loop does are shown in their sequence, and a
@@ -375,21 +460,119 @@ fn surfaces_on_the_screen_are_left_alone() {
     let _alone = COMPOSITOR.lock();
     let mut renderer = renderer(true);
     resize(&mut renderer, 300, 200, 1);
-    let (mut last, mut before) = (None, None);
+    let mut replaced = std::collections::HashMap::new();
     for step in 0..40 {
-        renderer.draw(&scene(300., 200., 60. + step as f32, 1.));
+        let scene = scene(300., 200., 60. + step as f32, 1.);
+        let last = renderer.kept.as_ref().unwrap().newest;
+        while {
+            renderer.draw(&scene);
+            scene.present_again().swap(false, Relaxed)
+        } {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let kept = renderer.kept.as_ref().unwrap();
-        let newest = Retained::as_ptr(&kept.surfaces[kept.newest.unwrap()].surface);
-        assert!(
-            Some(newest) != last && Some(newest) != before,
-            "step {step}"
-        );
         assert!(kept.surfaces.len() <= MAX_SURFACES);
-        (before, last) = (last, Some(newest));
+        let newest = kept.newest.unwrap();
+        assert_ne!(Some(newest), last, "step {step}");
+        if let Some(at) = replaced.remove(&newest) {
+            let ago = Instant::now().duration_since(at);
+            assert!(ago > Duration::from_secs(1) / 60, "step {step}: {ago:?}");
+        }
         if step > 0 {
             renderer.run_loop();
+            replaced.insert(last.unwrap(), Instant::now());
         }
-        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+/// Every frame that the window server may still take is left alone, not only the
+/// last one that was replaced.
+#[test]
+fn each_replaced_frame_is_protected() {
+    let _alone = COMPOSITOR.lock();
+    let mut renderer = renderer(true);
+    resize(&mut renderer, 300, 200, 1);
+    renderer.draw(&scene(300., 200., 60., 1.));
+    let shown = renderer.shown();
+    let mut shown = shown.lock();
+    shown.refresh = Duration::from_secs(1);
+    let first = shown.on_layer.clone().unwrap();
+    for number in 1..3 {
+        let number = first.number + number;
+        shown.show(Frame {
+            number,
+            ..first.clone()
+        });
+    }
+    let needed = [0, 1, 2, 3].map(|number| shown.needs(first.number + number));
+    assert_eq!(needed, [true, true, true, false]);
+    shown.refresh = Duration::ZERO;
+    let needed = [0, 1, 2].map(|number| shown.needs(first.number + number));
+    assert_eq!(needed, [false, false, true]);
+}
+
+/// While the screen has all surfaces, a frame is put off, and the main thread
+/// goes on. The window is asked for it until it is there.
+#[test]
+fn a_frame_without_a_surface_holds_nothing_up() {
+    let _alone = COMPOSITOR.lock();
+    let mut renderer = renderer(true);
+    resize(&mut renderer, 300, 200, 1);
+    let frames = [60., 80.].map(|at| scene(300., 200., at, 1.));
+    renderer.draw(&frames[0]);
+    let size = target(300, 200);
+    for _ in 1..MAX_SURFACES {
+        let surface = new_surface(&renderer.device, size).unwrap();
+        renderer.kept.as_mut().unwrap().surfaces.push(surface);
+    }
+    renderer.kept.as_mut().unwrap().is_all_in_use = true;
+    for _ in 0..8 {
+        let start = Instant::now();
+        renderer.draw(&frames[1]);
+        assert!(start.elapsed() < Duration::from_millis(8));
+        assert!(frames[1].present_again().swap(false, Relaxed));
+        assert!(!renderer.shown().lock().is_waiting());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    renderer.kept.as_mut().unwrap().is_all_in_use = false;
+    renderer.draw(&frames[1]);
+    assert!(!frames[1].present_again().load(Relaxed));
+    renderer.run_loop();
+    assert_same(
+        &composite(&renderer),
+        &renderer.whole(&frames[1]),
+        "once a surface is free",
+    );
+}
+
+/// AppKit moves a native view right after the frame that leaves room for it, so
+/// that frame does not wait.
+#[test]
+fn native_views_move_with_their_openings() {
+    let _alone = COMPOSITOR.lock();
+    let mut renderer = renderer(false);
+    resize(&mut renderer, 300, 200, 1);
+    for (step, left) in [40., 40., 60., 60.].into_iter().enumerate() {
+        let mut scene = scene(300., 200., 60. + step as f32, 1.);
+        scene.native_views.push(native_view(left));
+        renderer.draw(&scene);
+        renderer.shown().lock().refresh = Duration::ZERO;
+        let waits = renderer.shown().lock().is_waiting();
+        assert_eq!(waits, step % 2 == 1, "step {step}");
+        finish_work(&renderer);
+    }
+}
+
+fn native_view(left: f32) -> PaintNativeView {
+    PaintNativeView {
+        order: 1000,
+        id: NativeViewId::for_test(1),
+        hitbox_id: HitboxId::placeholder(),
+        background: Hsla::default(),
+        bounds: area(left, 20., 80., 60.),
+        content_mask: ContentMask {
+            bounds: area(0., 0., 300., 200.),
+        },
     }
 }
 
@@ -489,6 +672,69 @@ fn the_frame_after_failed_work_is_right() {
     assert!(renderer.kept.is_some());
 }
 
+/// A frame that still waits when the GPU gives up is never shown.
+#[test]
+fn a_waiting_frame_of_lost_work_is_dropped() {
+    let _alone = COMPOSITOR.lock();
+    let mut renderer = renderer(true);
+    resize(&mut renderer, 300, 200, 1);
+    let frames = [60., 80., 100.].map(|at| scene(300., 200., at, 1.));
+    renderer.draw(&frames[0]);
+    renderer.draw(&frames[1]);
+    renderer.has_failed_work.store(true, Relaxed);
+    renderer.draw(&frames[2]);
+    assert_same(
+        &composite(&renderer),
+        &renderer.whole(&frames[0]),
+        "the last good one",
+    );
+    renderer.run_loop();
+    assert_same(
+        &composite(&renderer),
+        &renderer.whole(&frames[2]),
+        "the next one",
+    );
+}
+
+/// A panel over the glyphs of a live layer stays over them when only what is on
+/// it changes.
+#[test]
+fn a_panel_stays_over_a_live_layer() {
+    let _alone = COMPOSITOR.lock();
+    let mut renderer = renderer(false);
+    resize(&mut renderer, 300, 200, 1);
+    renderer.set_presents_with_transaction(true);
+    let glyph = tile(&renderer, 0, 1, false);
+    for at in [60., 64., 70.] {
+        let full = ContentMask {
+            bounds: area(0., 0., 300., 200.),
+        };
+        let quad = |bounds, lightness, alpha| Quad {
+            bounds,
+            content_mask: full,
+            background: hsla(0., 0., lightness, alpha).into(),
+            ..Default::default()
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(full.bounds, 0.2, 0.6));
+        scene.insert_primitive(MonochromeSprite {
+            order: 0,
+            animation: live_mark(),
+            tile: glyph,
+            bounds: area(66., 66., 20., 30.),
+            content_mask: full,
+            color: hsla(0., 0., 1., 1.),
+            transformation: TransformationMatrix::unit(),
+        });
+        scene.insert_primitive(quad(area(32., 32., 128., 128.), 0.7, 0.5));
+        scene.insert_primitive(quad(area(at, 70., 4., 4.), 0., 1.));
+        scene.finish();
+        renderer.draw(&scene);
+        let whole = renderer.whole(&scene);
+        assert_same(&composite(&renderer), &whole, "the panel");
+    }
+}
+
 /// Without a surface to draw in, the window goes on with drawables. The last
 /// kept frame stays until the first of them is there. When surfaces only did
 /// not come back in time, it tries new ones first.
@@ -524,7 +770,12 @@ fn drawables_take_over_without_a_gap() {
             renderer.set_presents_with_transaction(false);
         }
         renderer.draw(&frames[1]);
-        assert!(start.elapsed() < Duration::from_millis(400));
+        while busy && renderer.kept.is_some() {
+            assert!(frames[1].present_again().swap(false, Relaxed));
+            std::thread::sleep(Duration::from_millis(5));
+            renderer.draw(&frames[1]);
+        }
+        assert!(start.elapsed() < Duration::from_millis(600));
         assert!(renderer.kept.is_none() && renderer.retired.is_none());
         assert_same(
             &composite(&renderer),

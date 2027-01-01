@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 /// After so many frames in a row that had to be drawn whole, looking for what
 /// changed is given up for a while.
 const WHOLE: u32 = 2;
-const MOST_SKIPPED: u32 = 32;
+/// So few that after such a movement the first small changes are drawn whole only
+/// for a moment.
+const MOST_SKIPPED: u32 = 8;
 /// A picture that moves has the next frame sooner.
 const STILL: Duration = Duration::from_millis(400);
 
@@ -49,7 +51,6 @@ impl Pace {
         }
         self.whole += 1;
         if self.whole >= WHOLE {
-            // Twice as many after each look, as a look takes two frames.
             self.skipped = (4 << (self.whole - WHOLE).min(8)).min(MOST_SKIPPED);
         }
     }
@@ -61,16 +62,14 @@ mod tests {
 
     /// Runs frames and returns which were compared.
     fn run(pace: &mut Pace, now: &mut Instant, frames: &[(bool, usize, u64)]) -> Vec<bool> {
-        let mut known = false;
         frames
             .iter()
             .map(|&(is_whole, primitives, after)| {
                 *now += Duration::from_millis(after);
                 let compares = pace.compares(primitives, *now);
-                if compares && known {
+                if compares {
                     pace.found(is_whole, primitives);
                 }
-                known = compares;
                 compares
             })
             .collect()
@@ -81,7 +80,11 @@ mod tests {
         let (mut pace, mut now) = (Pace::default(), Instant::now());
         let compared = run(&mut pace, &mut now, &[(true, 6000, 125); 400]);
         let count = compared.iter().filter(|compares| **compares).count();
-        assert!(count < 36, "{count} of 400");
+        assert!(count < 50, "{count} of 400");
+        // Small changes at the same speed are seen soon, and from then on.
+        let compared = run(&mut pace, &mut now, &[(false, 6000, 125); 20]);
+        assert!(compared[8..].iter().all(|compares| *compares));
+        run(&mut pace, &mut now, &[(true, 6000, 125); 50]);
         // A moment without a frame, or another view, ends that at once.
         assert!(run(&mut pace, &mut now, &[(false, 6000, 500)])[0]);
         run(&mut pace, &mut now, &[(true, 6000, 125); 50]);

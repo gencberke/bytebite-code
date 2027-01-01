@@ -110,14 +110,23 @@ loads and stores only the tiles it draws in.
 A window keeps its last two or three frames in `IOSurface`s of its own and shows
 them in a layer above the empty Metal layer, because a Metal layer does not
 promise what an old drawable contains. `SceneChanges` compares each scene with
-the one before and knows in which frame every tile of 64 pixels changed last.
-Only tiles that the newest surface does not show as they are now are drawn. A
-picture that moves over the whole window is soon not compared any more, and
-neither is a scene that GPUI shows again. A frame is shown once its work is
+the one before and knows in which frame every tile of 32 pixels changed last.
+Only tiles that the newest surface does not show as they are now are drawn.
+`ScenePart` cuts them out of the scene as a few hundred rectangles at most. Each
+starts with the color that the plain panels at the bottom leave there, and what
+touches them is clipped to them, all in one pass. So a moving scene costs the GPU
+about a third of a whole frame, and about a millisecond more of the CPU at the
+speed it has then. A frame of which more than nine tenths changed is drawn whole.
+A picture that moves over the whole window is soon compared only now and then,
+and a scene that GPUI shows again is not. A frame is shown once its work is
 scheduled: in the open transaction while AppKit resizes or activates the window,
 and otherwise from the main run loop, which does not wait for it. So a busy main
-thread delays a frame that is already drawn. When a surface can't be had, the
-window goes back to drawables. The driver state `window_frames` counts both and
+thread delays a frame that is already drawn. A frame that leaves room for a
+native view somewhere else joins the transaction that moves the view. While no
+surface is free, a frame is put off to the next refresh and the main thread goes
+on. When none comes back for long, the window goes back to drawables. When the
+GPU gives up the work of a frame, the window presents its last scene again, which
+`Scene::present_again` asks for. The driver state `window_frames` counts both and
 the delays. Tests draw random scenes both ways and composite the layers with
 Core Animation offscreen, and require the same pixels.
 
@@ -133,6 +142,14 @@ the app places below GPUI's view (`appearance/material.rs`). GPUI's own blurred
 background takes the tint out of that material. The root view paints nothing,
 because an opaque fill there hides the material, and each surface adds the coat
 that `appearance::surface` or `appearance::page` names.
+
+The system composites most of the window for each frame it gets, however small
+the change, so the number of frames decides much of the GPU time. For a window
+that is not opaque it also makes the shadow anew each time, which cost more than
+the rest. The material therefore calls its window opaque, as it fills it, and
+gives it the plain window color. In a window that is drawn steadily,
+as while a reply streams, a new step of the scene or the clock waits up to 60 ms
+and shares the next frame.
 
 When upgrading, start from the published crates, replay both patches, review
 the [notices](../THIRD_PARTY_NOTICES.md) and run the scene and region tests.

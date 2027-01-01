@@ -8,9 +8,12 @@ use super::*;
 use objc2::runtime::NSObject;
 use objc2_core_foundation::CGRect;
 
-/// Two refreshes of a 60 Hz display. After that nothing shows the frame that
-/// was replaced.
-const REPLACED: Duration = Duration::from_millis(34);
+/// The window server takes a change of the layer at the next refresh. After so
+/// many of them, one and some room, it has taken the one that replaced a frame,
+/// and the use count of the surface tells whether it still shows it.
+const REPLACED: f64 = 1.5;
+/// So many frames in a row that the GPU gives up are tried again at once.
+pub(super) const MOST_LOST: u32 = 3;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
@@ -49,7 +52,10 @@ pub(super) struct Shown {
     /// Since when it waits.
     #[cfg(feature = "test-support")]
     waiting_since: Instant,
-    replaced: Option<(u64, Instant)>,
+    /// The frames that were replaced lately, and when.
+    replaced: Vec<(u64, Instant)>,
+    /// The time between two refreshes of the window's screen.
+    pub(super) refresh: Duration,
     /// The colors of the surfaces, and how often these changed.
     space: Option<Retained<CGColorSpace>>,
     spaces: u64,
@@ -109,7 +115,8 @@ impl Shown {
             waiting: None,
             #[cfg(feature = "test-support")]
             waiting_since: Instant::now(),
-            replaced: None,
+            replaced: Vec::new(),
+            refresh: Duration::from_secs(1) / 60,
             space: None,
             spaces: 0,
             observer: None,
@@ -171,7 +178,11 @@ impl Shown {
             if on_layer.number >= frame.number {
                 return;
             }
-            self.replaced = Some((on_layer.number, Instant::now()));
+            let now = Instant::now();
+            let protects = self.refresh.mul_f64(REPLACED);
+            self.replaced
+                .retain(|(_, at)| now.duration_since(*at) < protects);
+            self.replaced.push((on_layer.number, now));
         } else {
             self.parent.addSublayer(&self.layer);
         }
@@ -221,15 +232,18 @@ impl Shown {
         let is = |frame: &Option<Frame>| frame.as_ref().is_some_and(|frame| frame.number == number);
         is(&self.on_layer)
             || is(&self.waiting)
-            || self
-                .replaced
-                .is_some_and(|(replaced, at)| replaced == number && at.elapsed() < REPLACED)
+            || self.replaced.iter().any(|(replaced, at)| {
+                *replaced == number && at.elapsed() < self.refresh.mul_f64(REPLACED)
+            })
     }
 
     /// Takes the colors of the screen that the window is on now, and gives them
     /// to what it shows. Returns how often they changed: surfaces from before a
     /// change have other colors.
     pub(super) fn follow_colors(&mut self) -> u64 {
+        if let Some(rate) = screen(&self.parent).map(|screen| refresh_rate(&screen)) {
+            self.refresh = Duration::from_secs(1) / rate;
+        }
         let space = self
             .parent
             .colorspace()
@@ -282,18 +296,35 @@ impl Shown {
     }
 }
 
-/// The colors of the screen that shows most of the layer's window, if any.
-fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
-    // SAFETY: AppKit makes a view the delegate of its layer. Messages to nil
-    // give nil.
+/// The view that the layer belongs to, if any: AppKit makes it the delegate.
+fn view(layer: &CAMetalLayer) -> Option<Retained<AnyObject>> {
+    // SAFETY: Every object tells whether it has a method.
     unsafe {
         let view: Option<Retained<AnyObject>> = msg_send![layer, delegate];
-        let view = view.filter(|view| msg_send![&**view, respondsToSelector: objc2::sel!(window)]);
-        let window: Option<Retained<AnyObject>> = view.and_then(|view| msg_send![&*view, window]);
-        let screen: Option<Retained<AnyObject>> =
-            window.and_then(|window| msg_send![&*window, screen]);
-        let space: Option<Retained<AnyObject>> =
-            screen.and_then(|screen| msg_send![&*screen, colorSpace]);
+        view.filter(|view| msg_send![&**view, respondsToSelector: objc2::sel!(window)])
+    }
+}
+
+/// The screen that shows most of the layer's window, if any.
+fn screen(layer: &CAMetalLayer) -> Option<Retained<AnyObject>> {
+    // SAFETY: These are methods of a view and its window.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send![&*view(layer)?, window];
+        msg_send![&*window?, screen]
+    }
+}
+
+/// How often a screen can refresh in a second.
+fn refresh_rate(screen: &AnyObject) -> u32 {
+    // SAFETY: This is a method of a screen.
+    let rate: isize = unsafe { msg_send![screen, maximumFramesPerSecond] };
+    (rate as u32).clamp(24, 240)
+}
+
+fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
+    // SAFETY: These are methods of a screen and its colors.
+    unsafe {
+        let space: Option<Retained<AnyObject>> = msg_send![&*screen(layer)?, colorSpace];
         space.and_then(|space| {
             let space: *mut CGColorSpace = msg_send![&*space, CGColorSpace];
             Retained::retain(space)
@@ -304,28 +335,86 @@ fn screen_colors(layer: &CAMetalLayer) -> Option<Retained<CGColorSpace>> {
 /// Shows the waiting frame once the work is scheduled, without holding the main
 /// thread for it. Metal tells so on a thread of its own, where a change of the
 /// layer could be committed between two halves of what the main thread changes.
-/// So that thread only asks the main run loop, in every mode a window is drawn
-/// in and also within a block of the main queue.
+/// So that thread only asks the main run loop.
 pub(super) fn show_when_scheduled(
     shown: &Arc<Mutex<Shown>>,
     number: u64,
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
 ) {
     let shown = Arc::downgrade(shown);
-    let show = RcBlock::new(move || {
+    let show: RcBlock<dyn Fn()> = RcBlock::new(move || {
         if let Some(shown) = shown.upgrade() {
             shown.lock().show_waiting(Some(number));
         }
     });
     let scheduled = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-        // SAFETY: The run loop copies the block and calls it on the main thread.
-        // All that the block holds is a weak reference.
-        unsafe {
-            let main = CFRunLoopGetMain();
-            CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &show);
-            CFRunLoopWakeUp(main);
-        }
+        on_main_run_loop(&show);
     });
     // SAFETY: Metal copies the block and calls it once.
     unsafe { command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled)) };
+}
+
+/// How often in a row the GPU gave up the work of a frame.
+#[derive(Default)]
+pub(super) struct LostWork {
+    in_a_row: Arc<std::sync::atomic::AtomicU32>,
+    #[cfg(test)]
+    pub(super) is_lost: Arc<AtomicBool>,
+}
+
+/// When the GPU gives up this frame, as when it is lost, no change of the window
+/// may ever come to draw it again. So it is asked for its last scene once more,
+/// but not for ever.
+pub(super) fn present_again_after_lost_work(
+    shown: &Arc<Mutex<Shown>>,
+    present_again: &Arc<AtomicBool>,
+    has_failed_work: &Arc<AtomicBool>,
+    lost_work: &LostWork,
+    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+) {
+    let shown = Arc::downgrade(shown);
+    let draw: RcBlock<dyn Fn()> = RcBlock::new(move || {
+        // As after a resize, the window is asked for a frame.
+        let view = shown.upgrade().and_then(|shown| view(&shown.lock().parent));
+        if let Some(view) = view {
+            // SAFETY: This is a method of a view, called on the main thread.
+            unsafe { msg_send![&*view, setNeedsDisplay: true] }
+        }
+    });
+    let (present_again, has_failed_work) = (present_again.clone(), has_failed_work.clone());
+    let in_a_row = lost_work.in_a_row.clone();
+    #[cfg(test)]
+    let is_lost = lost_work.is_lost.clone();
+    let completed = RcBlock::new(
+        move |command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            // SAFETY: Metal passes the live command buffer.
+            let has_failed =
+                unsafe { command_buffer.as_ref() }.status() == MTLCommandBufferStatus::Error;
+            #[cfg(test)]
+            let has_failed = has_failed || is_lost.load(Relaxed);
+            if !has_failed {
+                in_a_row.store(0, Relaxed);
+                return;
+            }
+            has_failed_work.store(true, Relaxed);
+            if in_a_row.fetch_add(1, Relaxed) < MOST_LOST {
+                present_again.store(true, Relaxed);
+                on_main_run_loop(&draw);
+            }
+        },
+    );
+    // SAFETY: Metal copies the block and calls it once.
+    unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed)) };
+}
+
+/// Runs the block on the main thread, in every mode a window is drawn in and
+/// also within a block of the main queue.
+fn on_main_run_loop(block: &RcBlock<dyn Fn()>) {
+    // SAFETY: The run loop copies the block and calls it on the main thread. All
+    // that the blocks here hold is a weak reference.
+    unsafe {
+        let main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, block);
+        CFRunLoopWakeUp(main);
+    }
 }

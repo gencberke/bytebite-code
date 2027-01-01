@@ -147,6 +147,22 @@ fn mark(layer: usize) -> u32 {
     1 << 31 | layer as u32
 }
 
+impl MonochromeSprite {
+    /// Whether it belongs to a live layer.
+    #[inline]
+    pub(super) fn is_live(&self) -> bool {
+        self.animation.0 >> 31 != 0 && self.animation != SpriteAnimationId::NONE
+    }
+}
+
+impl SubpixelSprite {
+    /// Whether it belongs to a live layer.
+    #[inline]
+    pub(super) fn is_live(&self) -> bool {
+        self.pad >> 31 != 0
+    }
+}
+
 impl LayerSprite for MonochromeSprite {
     const UNMARKED: u32 = SpriteAnimationId::NONE.0;
     #[inline]

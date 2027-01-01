@@ -63,7 +63,10 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{
+            AtomicBool, AtomicUsize,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     thread::AccessError,
     time::Duration,
@@ -1582,6 +1585,9 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    pace: live_layer::Pace,
+    /// What its scenes hand out to ask for that.
+    present_again: Arc<AtomicBool>,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -2036,6 +2042,7 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let present_again = Arc::<AtomicBool>::default();
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
@@ -2203,6 +2210,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let present_again = present_again.clone();
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
@@ -2265,6 +2273,9 @@ impl Window {
                 let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
                 let keep_display_fast = high_rate_input && !fixed_display_rate.get();
                 let has_next_frame_callbacks = !next_frame_callbacks.borrow().is_empty();
+                if present_again.swap(false, Relaxed) {
+                    needs_present.set(true);
+                }
                 let has_demand_besides_animation = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
@@ -2734,6 +2745,11 @@ impl Window {
 
         platform_window.map_window().unwrap();
 
+        let new_frame = || {
+            let mut frame = Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone()));
+            frame.scene.present_again = present_again.clone();
+            frame
+        };
         Ok(Window {
             handle,
             invalidator,
@@ -2763,8 +2779,8 @@ impl Window {
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
-            rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
-            next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            rendered_frame: new_frame(),
+            next_frame: new_frame(),
             frame_number: 1,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
@@ -2791,6 +2807,8 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            pace: Default::default(),
+            present_again,
             scene_animation_interval,
             input_rate_tracker,
             fixed_display_rate,
@@ -2951,6 +2969,7 @@ impl Window {
             "frame": {
                 "dirty": self.invalidator.is_dirty(),
                 "needs_present": self.needs_present.get(),
+                "layers_wait": self.pace.holds(),
                 "refreshing": self.refreshing,
                 "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
             },
@@ -4217,6 +4236,7 @@ impl Window {
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
+        self.pace.draws(cx.background_executor().now());
         self.invalidate_entities();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
@@ -4420,7 +4440,13 @@ impl Window {
                 || self.scene_animation_interval.get().is_some(),
             self.scene_animation_interval.get().is_some(),
         );
-        self.needs_present.set(false);
+        let present_again = self.present_again.swap(false, Relaxed);
+        self.needs_present.set(present_again);
+        if present_again {
+            self.platform_window.schedule_frame();
+            self.invalidator.wake_platform();
+        }
+        self.pace.presented();
         profiling::finish_frame!();
     }
 

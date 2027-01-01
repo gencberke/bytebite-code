@@ -242,7 +242,7 @@ impl Elapsed {
         self.second = second;
         let line = self.shape(&style, window, cx);
         let origin = self.origin(&line, bounds);
-        let shown = window.repaint_live_layer(&layer, |painter| {
+        let shown = window.repaint_live_layer(&layer, cx, |painter| {
             self.glyphs(&line, origin, style.color, painter)
         });
         if shown {

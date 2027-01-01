@@ -53,10 +53,15 @@ impl App {
                 ..Default::default()
             })
         };
-        quad(full, 0.104, self.alpha, 0., 0.);
-        quad(area(0., 0., 560., 1700.), 0.05, self.alpha, 0., 0.);
-        quad(area(560., 0., 1040., 1700.), 0.104, self.alpha, 0., 0.);
-        quad(area(1600., 0., 960., 1700.), 0.104, self.alpha, 0., 0.);
+        if self.alpha < 1. {
+            // The window's material shows through both.
+            quad(area(0., 0., 560., 1700.), 0.05, 0.6, 0., 0.);
+            quad(area(560., 0., 2000., 1700.), 0.104, 0.75, 0., 0.);
+        } else {
+            quad(full, 0.104, 1., 0., 0.);
+            quad(area(0., 0., 560., 1700.), 0.05, 1., 0., 0.);
+            quad(area(560., 0., 2000., 1700.), 0.104, 1., 0., 0.);
+        }
         quad(area(16., 432., 528., 64.), 0.15, 1., 16., 0.);
         quad(area(16., 1532., 528., 72.), 0.12, 1., 16., 0.);
         quad(area(576., 8., 448., 56.), 0.18, 1., 16., 0.);
@@ -211,7 +216,7 @@ fn cost() {
             }
             // What it takes to find the changes, for the next frames of this kind.
             let mut changes = SceneChanges::default();
-            changes.follow(&scene, target(2560, 1700), 0);
+            changes.follow(&scene, target(2560, 1700), 0, true);
             let mut finding = Vec::new();
             for frame in 0..40 {
                 match kinds[frame % kinds.len()] {
@@ -222,7 +227,7 @@ fn cost() {
                 }
                 app.scene(&whole, &mut scene);
                 let start = cpu(16);
-                changes.follow(&scene, target(2560, 1700), 0);
+                changes.follow(&scene, target(2560, 1700), 0, true);
                 finding.push(cpu(16) - start);
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -295,6 +300,124 @@ fn cost_of_presenting() {
                 median(wall),
                 footprint() - empty,
                 renderer.kept.as_ref().map_or(0, |kept| kept.surfaces.len()),
+            );
+        }
+    }
+}
+
+/// The glyphs of a scene at one moment: thousands on a grid, of which those of a
+/// few figures differ from the moment before. As many as the app's scenes have.
+fn scene_glyphs(renderer: &MetalRenderer, moment: usize, scene: &mut Scene) {
+    let glyphs: Vec<_> = (0..8).map(|index| glyph(renderer, index)).collect();
+    let figures = (0..8).map(|figure| {
+        let turn = moment as f32 * 0.05 + figure as f32 * 0.8;
+        let (x, y) = (turn.cos(), (turn * 1.3).sin());
+        (1560. + 800. * x, 850. + 700. * y)
+    });
+    let figures: Vec<_> = figures.collect();
+    for row in 0..113 {
+        for column in 0..285 {
+            let (x, y) = (563. + 7. * column as f32, 2. + 15. * row as f32);
+            let near = figures
+                .iter()
+                .map(|(left, top)| (x - left).hypot(y - top))
+                .fold(f32::MAX, f32::min);
+            let tile = if near < 130. {
+                glyphs[2 + near as usize / 22]
+            } else if (row * 31 + column * 17) % 7 == 0 {
+                glyphs[(row + column) % 2]
+            } else {
+                continue;
+            };
+            scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                animation: live_mark(),
+                tile,
+                bounds: area(x, y, 7., 12.),
+                content_mask: ContentMask {
+                    bounds: area(560., 0., 2000., 1700.),
+                },
+                color: hsla(0., 0., 0.9, 0.3),
+                transformation: TransformationMatrix::unit(),
+            });
+        }
+    }
+}
+
+fn instructions() -> f64 {
+    // SAFETY: The call fills the structure for this process.
+    let mut usage = unsafe { mem::zeroed::<libc::rusage_info_v4>() };
+    unsafe {
+        let usage = ptr::from_mut(&mut usage).cast();
+        libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, usage);
+    }
+    usage.ri_instructions as f64 / 1e6
+}
+
+/// A scene that moves behind a conversation, a reply that grows a line, and both.
+#[test]
+#[ignore = "a measurement"]
+fn cost_of_a_moving_scene() {
+    let size = target(2560, 1700);
+    for alpha in [0.6, 1.] {
+        let mut renderer = renderer(alpha == 1.);
+        for (what, moves, grows) in [
+            ("scene", true, false),
+            ("line", false, true),
+            ("scene and line", true, true),
+        ] {
+            let mut results = Vec::new();
+            for keeps in [false, true] {
+                let mut app = App {
+                    alpha,
+                    scrolled: 0,
+                    last_line: 6,
+                    typed: 3,
+                    moved: 0,
+                };
+                let (mut gpu, mut counted, mut moment) = (Vec::new(), Vec::new(), 0);
+                for frame in 0..40 {
+                    if moves && (!grows || frame % 2 == 0) {
+                        moment += 1;
+                    } else {
+                        // Every sixth place is a space.
+                        app.last_line += 1 + usize::from(app.last_line % 6 == 5);
+                    }
+                    let mut scene = Scene::default();
+                    app.scene(&renderer, &mut scene);
+                    scene_glyphs(&renderer, moment, &mut scene);
+                    scene.finish();
+                    if !keeps {
+                        let kept = renderer.kept.as_mut().unwrap();
+                        kept.forget();
+                        kept.pace = Pace::default();
+                    }
+                    let before = instructions();
+                    objc2::rc::autoreleasepool(|_| {
+                        let Some((_, work)) = renderer.render_kept(&scene, size, 1.).unwrap()
+                        else {
+                            return;
+                        };
+                        counted.push(instructions() - before);
+                        work.commit();
+                        work.waitUntilCompleted();
+                        gpu.push((work.GPUEndTime() - work.GPUStartTime()) * 1e3);
+                    });
+                    // The pace of a scene, so that the GPU is as slow as it is then.
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                results.push((median(gpu), median(counted)));
+            }
+            println!(
+                "{} {what:14} GPU ms whole {:.3} kept {:.3}, which takes {:.2} M instructions",
+                if alpha < 1. {
+                    "translucent"
+                } else {
+                    "opaque     "
+                },
+                results[0].0,
+                results[1].0,
+                results[1].1,
             );
         }
     }

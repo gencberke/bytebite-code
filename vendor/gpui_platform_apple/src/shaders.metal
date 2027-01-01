@@ -1353,25 +1353,38 @@ bool is_shaped(Quad quad) {
   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
 }
 
-// Rectangles of a kept frame, as left, top, right and bottom in pixels. They
-// replace what is beneath them.
-vertex float4 kept_rect_vertex(
+// A rectangle of a kept frame: left, top, right and bottom in pixels, and the
+// color to start with. It replaces what is beneath it.
+struct KeptRect {
+  uint4 sides;
+  float4 color;
+};
+
+struct KeptRectFragmentInput {
+  float4 position [[position]];
+  float4 color [[flat]];
+};
+
+vertex KeptRectFragmentInput kept_rect_vertex(
     uint vertex_id [[vertex_id]], uint rect_id [[instance_id]],
-    constant uint4 *rects [[buffer(2)]],
+    constant KeptRect *rects [[buffer(2)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]]) {
-  uint4 rect = rects[rect_id];
-  float2 position = float2((vertex_id & 1u) != 0u ? rect.z : rect.x,
-                           (vertex_id & 2u) != 0u ? rect.w : rect.y);
-  return to_device_position_impl(position, viewport_size);
+  KeptRect rect = rects[rect_id];
+  float2 position =
+      float2((vertex_id & 1u) != 0u ? rect.sides.z : rect.sides.x,
+             (vertex_id & 2u) != 0u ? rect.sides.w : rect.sides.y);
+  return KeptRectFragmentInput{to_device_position_impl(position, viewport_size),
+                               rect.color};
 }
 
 fragment float4 kept_rect_copy_fragment(
-    float4 position [[position]],
+    KeptRectFragmentInput input [[stage_in]],
     texture2d<float, access::read> frame [[texture(0)]]) {
-  return frame.read(uint2(position.xy));
+  return frame.read(uint2(input.position.xy));
 }
 
-fragment float4 kept_rect_clear_fragment(constant float4 *color [[buffer(0)]]) {
-  return *color;
+fragment float4 kept_rect_clear_fragment(
+    KeptRectFragmentInput input [[stage_in]]) {
+  return input.color;
 }

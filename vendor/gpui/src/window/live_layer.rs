@@ -1,11 +1,14 @@
 use super::round_half_toward_zero;
 use crate::{
-    Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
+    App, Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
     RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
-    SubpixelSprite, TransformationMatrix, Window,
+    SubpixelSprite, Task, TransformationMatrix, Window,
     scene::{LiveGlyphs, SpriteAnimationId},
 };
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// Glyphs painted as one flat layer that can be replaced between frames.
 ///
@@ -20,6 +23,40 @@ struct Area {
     /// this and not from the glyphs of one moment, so it holds for all of them.
     bounds: Bounds<ScaledPixels>,
     opacity: f32,
+}
+
+/// The longest time between the frames of a window that is drawn steadily, as
+/// while text streams in. New glyphs of a layer wait this long for the next one.
+const STEADY: Duration = Duration::from_millis(60);
+
+/// How often the window is drawn. The system composites all of a window for
+/// each frame, however small the change, so a layer shares one that comes soon.
+#[derive(Default)]
+pub(super) struct Pace {
+    drawn: Option<Instant>,
+    steady: bool,
+    late: Option<Task<()>>,
+}
+
+impl Pace {
+    pub(super) fn draws(&mut self, now: Instant) {
+        self.steady = self.soon(now);
+        self.drawn = Some(now);
+    }
+
+    pub(super) fn presented(&mut self) {
+        self.late = None;
+    }
+
+    /// Whether new glyphs wait for the next frame.
+    pub(super) fn holds(&self) -> bool {
+        self.late.is_some()
+    }
+
+    fn soon(&self, now: Instant) -> bool {
+        self.drawn
+            .is_some_and(|last| now.duration_since(last) <= STEADY)
+    }
 }
 
 impl LiveLayer {
@@ -56,11 +93,12 @@ impl Window {
     }
 
     /// Replaces the glyphs of a layer in the last frame and presents that frame
-    /// again. Returns false, having changed nothing, when the last frame does
+    /// again, or the next one when it is about to come. Returns false, having changed nothing, when the last frame does
     /// not show the layer or can't be shown again. Notify its view instead.
     pub fn repaint_live_layer(
         &mut self,
         layer: &LiveLayer,
+        cx: &App,
         paint: impl FnOnce(&mut GlyphPainter),
     ) -> bool {
         // A pending refresh paints every view again, perhaps at another scale.
@@ -83,12 +121,27 @@ impl Window {
         };
         let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
         self.rendered_frame.scene.end_replacing_live_layer(glyphs);
+        if self.pace.late.is_some() {
+            return true;
+        }
+        if self.pace.steady && self.pace.soon(cx.background_executor().now()) {
+            self.pace.late = Some(self.spawn(cx, async move |cx| {
+                cx.background_executor().timer(STEADY).await;
+                let _ = cx.update(|window, _| window.present_soon());
+            }));
+        } else {
+            self.present_soon();
+        }
+        true
+    }
+
+    fn present_soon(&mut self) {
+        self.pace.late = None;
         self.needs_present.set(true);
         self.platform_window.schedule_frame();
         // Presenting again does not dirty the window, so the platform's frame
         // source must be woken explicitly.
         self.invalidator.wake_platform();
-        true
     }
 
     fn paint_live_glyphs(

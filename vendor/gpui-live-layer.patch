@@ -1,10 +1,14 @@
 Our change to gpui 0.3.0. `vendor/gpui` is the published crate with this patch
 applied. `Window::paint_live_layer` paints glyphs as one flat layer, and
 `Window::repaint_live_layer` replaces them in the last frame and presents it
-again without drawing a view. `Scene::backdrop` names the color a renderer can
+again without drawing a view. In a window that is drawn steadily the new glyphs
+wait up to 60 ms for its next frame, because the system composites the whole
+window for each one. `Scene::backdrop` names the color a renderer can
 clear a frame to and the quads that then need no painting. `SceneChanges` tells
-in which tiles a frame differs from the ones before, and `Scene::version`
-whether a scene is still the same. A cached view that
+in which tiles a frame differs from the ones before, `ScenePart` cuts what those
+show out of a scene, and `Scene::version` tells whether a scene is still the
+same. `Scene::present_again` lets a renderer ask the window for its last scene.
+A cached view that
 keeps its last frame also keeps its accessibility nodes, actions and focus and
 its window control hitboxes. One that lies in another cached view is drawn again
 after a frame that replayed only the outer one, because its ranges no longer
@@ -19,7 +23,7 @@ refuses the space that marks an empty line.
 diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 --- a/src/scene/backdrop.rs
 +++ b/src/scene/backdrop.rs
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,150 @@
 +use super::{PrimitiveKind, Quad, Scene};
 +use crate::{Bounds, Corners, DevicePixels, Edges, Rgba, ScaledPixels, Size, TransformationMatrix};
 +use smallvec::SmallVec;
@@ -124,10 +128,8 @@ diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 +    }
 +}
 +
-+/// What a quad that is a plain rectangle leaves in a cleared target, or `None`
-+/// when a channel lies so close between two of the target's values that a
-+/// shader's arithmetic could round it to the other one.
-+fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
++/// The color of a quad that is a plain rectangle.
++pub(super) fn plain(quad: &Quad) -> Option<Rgba> {
 +    let Corners {
 +        top_left,
 +        top_right,
@@ -153,7 +155,14 @@ diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 +    if shape.iter().any(|length| length.0 != 0.) {
 +        return None;
 +    }
-+    let Rgba { r, g, b, a } = quad.background.as_solid()?.into();
++    Some(quad.background.as_solid()?.into())
++}
++
++/// What such a quad leaves in a cleared target, or `None` when a channel lies so
++/// close between two of the target's values that a shader's arithmetic could
++/// round it to the other one.
++fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
++    let Rgba { r, g, b, a } = plain(quad)?;
 +    let mut stored = [0; 4];
 +    for (stored, channel) in stored.iter_mut().zip([r * a, g * a, b * a, a]) {
 +        let level = channel * 255.;
@@ -168,16 +177,16 @@ diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
 diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 --- a/src/scene/changes.rs
 +++ b/src/scene/changes.rs
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,675 @@
 +use super::{
-+    MonochromeSprite, PaintNativeView, PaintedPath, PolychromeSprite, PrimitiveBatch, Quad, Scene,
-+    Shadow, SubpixelSprite, Underline,
++    MonochromeSprite, PaintNativeView, PaintSurface, PaintedPath, PolychromeSprite, PrimitiveBatch,
++    Quad, Scene, Shadow, SubpixelSprite, TransformationMatrix, Underline,
 +};
-+use crate::{Bounds, DevicePixels, ScaledPixels, Size};
-+use std::{ops::Range, rc::Rc, slice};
++use crate::{Bounds, DevicePixels, ScaledPixels, Size, point};
++use std::{ops::Range, ptr, rc::Rc, slice};
 +
 +/// The side of a tile, in device pixels.
-+pub const CHANGE_TILE: usize = 64;
++pub const CHANGE_TILE: usize = 32;
 +/// How far to look for where two lists go on alike. After so many looks without
 +/// success, as when all of it scrolled, only some differences are worth one.
 +const LOOK_AHEAD: usize = 24;
@@ -202,83 +211,70 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    last_change: u64,
 +    target: Size<DevicePixels>,
 +    seed: u64,
-+    /// Whether the lists are those of the last frame.
-+    known: bool,
-+    shadows: Vec<Shadow>,
-+    quads: Vec<Quad>,
-+    paths: Vec<PaintedPath>,
-+    underlines: Vec<Underline>,
-+    monochrome_sprites: Vec<MonochromeSprite>,
-+    subpixel_sprites: Vec<SubpixelSprite>,
-+    polychrome_sprites: Vec<PolychromeSprite>,
-+    native_views: Vec<PaintNativeView>,
-+    surfaces: Vec<Bounds<ScaledPixels>>,
++    pub(super) shadows: Drawing<Shadow>,
++    pub(super) quads: Drawing<Quad>,
++    pub(super) paths: Drawing<PaintedPath>,
++    pub(super) underlines: Drawing<Underline>,
++    pub(super) monochrome_sprites: Drawing<MonochromeSprite>,
++    pub(super) subpixel_sprites: Drawing<SubpixelSprite>,
++    pub(super) polychrome_sprites: Drawing<PolychromeSprite>,
++    pub(super) native_views: Drawing<PaintNativeView>,
++    /// Where the surfaces are. Holding one would keep its pixels in use.
++    pub(super) surfaces: Vec<Span>,
 +}
 +
 +impl SceneChanges {
 +    /// Starts the next frame, which shows the finished `scene` in `target`. Put
-+    /// into `seed` what else all of its pixels depend on. Returns whether there
-+    /// was a frame to compare it with.
-+    pub fn follow(&mut self, scene: &Scene, target: Size<DevicePixels>, seed: u64) -> bool {
-+        let known = self.known && self.target == target && self.seed == seed;
++    /// into `seed` what else all of its pixels depend on. Without `compares`,
++    /// every tile counts as changed. Returns whether it was compared.
++    pub fn follow(
++        &mut self,
++        scene: &Scene,
++        target: Size<DevicePixels>,
++        seed: u64,
++        compares: bool,
++    ) -> bool {
++        let known = compares && self.frame > 0 && self.target == target && self.seed == seed;
 +        self.start(target);
 +        self.seed = seed;
-+        self.known = true;
++        if !known {
++            self.changed_in.fill(self.frame);
++        }
 +        let mut marks = Marks {
-+            columns: self.columns,
-+            rows: self.rows,
++            grid: TileGrid {
++                columns: self.columns,
++                rows: self.rows,
++            },
 +            changed_in: &mut self.changed_in,
 +            frame: self.frame,
-+            left: 0,
++            is_full: !known,
 +        };
-+        if known {
-+            marks.left = marks.changed_in.len();
-+        } else {
-+            marks.changed_in.fill(self.frame);
-+        }
-+        follow_list(&mut self.shadows, &scene.shadows, &mut marks);
-+        follow_list(&mut self.quads, &scene.quads, &mut marks);
-+        follow_list(&mut self.paths, &scene.paths, &mut marks);
-+        follow_list(&mut self.underlines, &scene.underlines, &mut marks);
-+        follow_list(
-+            &mut self.monochrome_sprites,
-+            &scene.monochrome_sprites,
-+            &mut marks,
-+        );
-+        follow_list(
-+            &mut self.subpixel_sprites,
-+            &scene.subpixel_sprites,
-+            &mut marks,
-+        );
-+        follow_list(
-+            &mut self.polychrome_sprites,
-+            &scene.polychrome_sprites,
-+            &mut marks,
-+        );
-+        follow_list(&mut self.native_views, &scene.native_views, &mut marks);
++        self.shadows.follow(&scene.shadows, known, &mut marks);
++        self.quads.follow(&scene.quads, known, &mut marks);
++        self.paths.follow(&scene.paths, known, &mut marks);
++        self.underlines.follow(&scene.underlines, known, &mut marks);
++        self.monochrome_sprites
++            .follow(&scene.monochrome_sprites, known, &mut marks);
++        self.subpixel_sprites
++            .follow(&scene.subpixel_sprites, known, &mut marks);
++        self.polychrome_sprites
++            .follow(&scene.polychrome_sprites, known, &mut marks);
++        self.native_views
++            .follow(&scene.native_views, known, &mut marks);
 +        // The pixels of a surface can change in place.
-+        self.surfaces.iter().for_each(|shown| marks.mark(*shown));
++        if known {
++            self.surfaces.iter().for_each(|span| marks.mark(*span));
++        }
 +        self.surfaces.clear();
-+        self.surfaces.extend(
-+            scene
-+                .surfaces
-+                .iter()
-+                .map(|surface| surface.bounds.intersect(&surface.content_mask.bounds)),
-+        );
-+        self.surfaces.iter().for_each(|shown| marks.mark(*shown));
-+        if !known || marks.left < marks.changed_in.len() {
++        let grid = marks.grid;
++        let spans = scene.surfaces.iter();
++        self.surfaces
++            .extend(spans.map(|surface| grid.span(&surface.shown())));
++        self.surfaces.iter().for_each(|span| marks.mark(*span));
++        if self.changed_in.contains(&self.frame) {
 +            self.last_change = self.frame;
 +        }
 +        known
-+    }
-+
-+    /// Starts a frame without a look at its scene: every tile counts as changed,
-+    /// and in the frame after it too.
-+    pub fn skip(&mut self, target: Size<DevicePixels>) {
-+        self.start(target);
-+        self.changed_in.fill(self.frame);
-+        self.last_change = self.frame;
-+        self.known = false;
 +    }
 +
 +    fn start(&mut self, target: Size<DevicePixels>) {
@@ -293,6 +289,11 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    /// The number of the current frame. It grows with each.
 +    pub fn frame(&self) -> u64 {
 +        self.frame
++    }
++
++    /// The size of the frames' target.
++    pub fn target(&self) -> Size<DevicePixels> {
++        self.target
 +    }
 +
 +    /// How many tiles are next to each other.
@@ -316,55 +317,173 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    }
 +}
 +
-+struct Marks<'a> {
++/// The tiles a primitive can change pixels of: some columns in some rows.
++#[derive(Clone, Copy, Default)]
++pub(super) struct Span {
++    pub(super) left: u16,
++    pub(super) top: u16,
++    pub(super) right: u16,
++    pub(super) bottom: u16,
++}
++
++impl Span {
++    pub(super) fn is_empty(self) -> bool {
++        self.left == self.right
++    }
++
++    /// Whether it has tiles, but no more than two in each direction.
++    #[inline]
++    pub(super) fn is_small(self) -> bool {
++        self.right - self.left <= 2 && self.bottom - self.top <= 2 && !self.is_empty()
++    }
++
++    #[inline]
++    pub(super) fn first(self, columns: usize) -> usize {
++        usize::from(self.top) * columns + usize::from(self.left)
++    }
++
++    /// The tiles of its corners when these are all it has, as of nearly every
++    /// glyph. Some can be the same.
++    #[inline]
++    pub(super) fn corners(self, columns: usize) -> Option<[usize; 4]> {
++        if !self.is_small() {
++            return None;
++        }
++        let tile = |row: u16, column: u16| usize::from(row) * columns + usize::from(column);
++        Some([
++            tile(self.top, self.left),
++            tile(self.top, self.right - 1),
++            tile(self.bottom - 1, self.left),
++            tile(self.bottom - 1, self.right - 1),
++        ])
++    }
++
++    /// The tiles of each row.
++    pub(super) fn lines(self, columns: usize) -> impl Iterator<Item = Range<usize>> {
++        (usize::from(self.top)..usize::from(self.bottom)).map(move |row| {
++            row * columns + usize::from(self.left)..row * columns + usize::from(self.right)
++        })
++    }
++}
++
++#[derive(Clone, Copy)]
++struct TileGrid {
 +    columns: usize,
 +    rows: usize,
++}
++
++impl TileGrid {
++    #[inline]
++    fn span(self, shown: &Sides) -> Span {
++        // A pixel is drawn when its middle is inside, which leaves room for the
++        // rounding of coordinates. Casts saturate.
++        const ROOM: f32 = 1. / 64.;
++        let tile = |at: f32| (at as usize) / CHANGE_TILE;
++        let (left, top) = (tile(shown.left - ROOM), tile(shown.top - ROOM));
++        let right = (tile(shown.right + ROOM) + 1).min(self.columns);
++        let bottom = (tile(shown.bottom + ROOM) + 1).min(self.rows);
++        if shown.is_empty()
++            || shown.right <= 0.
++            || shown.bottom <= 0.
++            || left >= right
++            || top >= bottom
++        {
++            return Span::default();
++        }
++        Span {
++            left: left as u16,
++            top: top as u16,
++            right: right as u16,
++            bottom: bottom as u16,
++        }
++    }
++}
++
++struct Marks<'a> {
++    grid: TileGrid,
 +    changed_in: &'a mut [u64],
 +    frame: u64,
-+    /// The tiles that are not marked yet.
-+    left: usize,
++    /// Whether every tile is marked, as far as known.
++    is_full: bool,
 +}
 +
 +impl Marks<'_> {
-+    fn mark(&mut self, shown: Bounds<ScaledPixels>) {
-+        if self.left == 0 {
-+            return;
-+        }
-+        // A pixel more on each side, for the rounding of coordinates. Casts
-+        // saturate, and turn what is not a number into the first tile.
-+        let tile = |at: f32| (at as usize) / CHANGE_TILE;
-+        let left = tile(shown.origin.x.0 - 1.);
-+        let right = (tile(shown.right().0 + 1.) + 1).min(self.columns);
-+        let top = tile(shown.origin.y.0 - 1.);
-+        let bottom = (tile(shown.bottom().0 + 1.) + 1).min(self.rows);
-+        if left >= right {
-+            return;
-+        }
-+        for row in top..bottom {
-+            let row = row * self.columns;
-+            for changed_in in &mut self.changed_in[row + left..row + right] {
-+                self.left -= usize::from(*changed_in != self.frame);
-+                *changed_in = self.frame;
++    #[inline]
++    fn mark(&mut self, span: Span) {
++        if let Some(corners) = span.corners(self.grid.columns) {
++            for tile in corners {
++                self.changed_in[tile] = self.frame;
 +            }
++            return;
++        }
++        for line in span.lines(self.grid.columns) {
++            self.changed_in[line].fill(self.frame);
++        }
++    }
++
++    fn find_full(&mut self) {
++        self.is_full = self.changed_in.iter().all(|tile| *tile == self.frame);
++    }
++}
++
++/// What the last frame drew of one kind, and where.
++pub(super) struct Drawing<T> {
++    items: Vec<T>,
++    spans: Vec<Span>,
++    /// Room for the spans of what changes.
++    changed: Vec<Span>,
++}
++
++impl<T> Default for Drawing<T> {
++    fn default() -> Self {
++        Self {
++            items: Vec::new(),
++            spans: Vec::new(),
++            changed: Vec::new(),
 +        }
 +    }
 +}
 +
-+/// Marks what differs between the lists of two frames, and keeps the new one.
-+fn follow_list<T: Drawn>(old: &mut Vec<T>, new: &[T], marks: &mut Marks) {
-+    let mut start = 0;
-+    if marks.left > 0 {
-+        start = same_start(old, new);
-+        let end = same_end(&old[start..], &new[start..]);
-+        let changed = start..new.len() - end;
-+        mark_differences(&old[start..old.len() - end], &new[changed.clone()], marks);
-+        if old.len() == new.len() {
-+            old[changed.clone()].clone_from_slice(&new[changed]);
++impl<T: Drawn> Drawing<T> {
++    pub(super) fn spans(&self) -> &[Span] {
++        &self.spans
++    }
++
++    /// Marks what differs from the last frame, and keeps the new one. Nothing
++    /// of the last one is `known` to be of use when all of it changes.
++    fn follow(&mut self, new: &[T], known: bool, marks: &mut Marks) {
++        if !known {
++            self.items.clear();
++            self.items.extend_from_slice(new);
++            // Found when the next frame needs them.
++            self.spans.clear();
 +            return;
 +        }
++        if self.spans.len() != self.items.len() {
++            let spans = self.items.iter().map(|item| marks.grid.span(&item.shown()));
++            self.spans.extend(spans);
++        }
++        let old = &mut self.items;
++        let start = same_start(old, new);
++        let end = same_end(&old[start..], &new[start..]);
++        let (removed, added) = (start..old.len() - end, start..new.len() - end);
++        self.changed.clear();
++        mark_differences(
++            &old[removed.clone()],
++            &self.spans[removed.clone()],
++            &new[added.clone()],
++            marks,
++            &mut self.changed,
++        );
++        if removed == added {
++            old[added.clone()].clone_from_slice(&new[added.clone()]);
++            self.spans[added].copy_from_slice(&self.changed);
++        } else {
++            old.truncate(start);
++            old.extend_from_slice(&new[start..]);
++            self.spans.splice(removed, self.changed.iter().copied());
++        }
 +    }
-+    old.truncate(start);
-+    old.extend_from_slice(&new[start..]);
 +}
 +
 +fn same_start<T: Drawn>(old: &[T], new: &[T]) -> usize {
@@ -391,56 +510,159 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +/// Pairs up equal primitives, in the sequence of both lists, and marks what the
-+/// others touch.
-+fn mark_differences<T: Drawn>(old: &[T], new: &[T], marks: &mut Marks) {
++/// others touch. Adds the spans of the new ones.
++fn mark_differences<T: Drawn>(
++    old: &[T],
++    old_spans: &[Span],
++    new: &[T],
++    marks: &mut Marks,
++    spans: &mut Vec<Span>,
++) {
++    let grid = marks.grid;
 +    let (mut at, mut new_at) = (0, 0);
 +    let mut failed = 0;
-+    while marks.left > 0 && (at < old.len() || new_at < new.len()) {
-+        let (Some(before), Some(after)) = (old.get(at), new.get(new_at)) else {
-+            old[at..]
-+                .iter()
-+                .chain(&new[new_at..])
-+                .for_each(|drawn| marks.mark(drawn.shown()));
-+            return;
-+        };
++    let mut steps = 0;
++    while let (Some(before), Some(after)) = (old.get(at), new.get(new_at)) {
 +        if before.is_same(after) {
++            spans.push(old_spans[at]);
 +            at += 1;
 +            new_at += 1;
 +            continue;
 +        }
-+        // The lists go on alike after something was added or removed.
-+        let looks = failed < LOOKS || failed % LATER_LOOKS == 0;
-+        let ahead = looks.then(|| {
-+            (1..=LOOK_AHEAD).find_map(|by| {
-+                if new.get(new_at + by).is_some_and(|new| before.is_same(new)) {
-+                    Some((0, by))
-+                } else if old.get(at + by).is_some_and(|old| old.is_same(after)) {
-+                    Some((by, 0))
-+                } else {
-+                    None
-+                }
-+            })
-+        });
-+        let ahead = ahead.flatten();
-+        failed = if ahead.is_some() { 0 } else { failed + 1 };
-+        let (removed, added) = ahead.unwrap_or((1, 1));
-+        let removed = &old[at..at + removed];
-+        let added = &new[new_at..new_at + added];
-+        removed
-+            .iter()
-+            .chain(added)
-+            .for_each(|drawn| marks.mark(drawn.shown()));
-+        at += removed.len();
-+        new_at += added.len();
++        // Once all of it is known to change, the rest need not be looked at.
++        steps += 1;
++        if steps % 256 == 0 {
++            marks.find_full();
++        }
++        if marks.is_full {
++            break;
++        }
++        let (removed, added) =
++            if let (Some(before), Some(after)) = (before.in_grid(), after.in_grid()) {
++                step_in_grid(before, after)
++            } else {
++                // The lists go on alike after something was added or removed.
++                let looks = failed < LOOKS || failed % LATER_LOOKS == 0;
++                let ahead = looks.then(|| go_on_alike(&old[at..], &new[new_at..]));
++                let ahead = ahead.flatten();
++                failed = if ahead.is_some() { 0 } else { failed + 1 };
++                ahead.unwrap_or((1, 1))
++            };
++        for span in &old_spans[at..at + removed] {
++            marks.mark(*span);
++        }
++        for after in &new[new_at..new_at + added] {
++            let span = grid.span(&after.shown());
++            marks.mark(span);
++            spans.push(span);
++        }
++        at += removed;
++        new_at += added;
++    }
++    for span in &old_spans[at..] {
++        marks.mark(*span);
++    }
++    for after in &new[new_at..] {
++        let span = grid.span(&after.shown());
++        marks.mark(span);
++        spans.push(span);
++    }
++}
++
++/// How many of each list to leave out for both to go on alike.
++fn go_on_alike<T: Drawn>(old: &[T], new: &[T]) -> Option<(usize, usize)> {
++    (1..=LOOK_AHEAD).find_map(|by| {
++        if new.get(by).is_some_and(|new| old[0].is_same(new)) {
++            Some((0, by))
++        } else if old.get(by).is_some_and(|old| old.is_same(&new[0])) {
++            Some((by, 0))
++        } else {
++            None
++        }
++    })
++}
++
++/// The same for the next of two lists that go along lines: what comes first is
++/// left out, or both at one place.
++fn step_in_grid(old: &Bounds<ScaledPixels>, new: &Bounds<ScaledPixels>) -> (usize, usize) {
++    let (old, new) = (Sides::of(old), Sides::of(new));
++    let height = (old.bottom - old.top).max(new.bottom - new.top);
++    let lower = (new.top + new.bottom - old.top - old.bottom) / 2.;
++    if lower > height {
++        (1, 0)
++    } else if lower < -height {
++        (0, 1)
++    } else if old.right <= new.left {
++        (1, 0)
++    } else if new.right <= old.left {
++        (0, 1)
++    } else {
++        (1, 1)
++    }
++}
++
++/// The edges of an area, in device pixels.
++#[derive(Clone, Copy)]
++pub(super) struct Sides {
++    pub(super) left: f32,
++    pub(super) top: f32,
++    pub(super) right: f32,
++    pub(super) bottom: f32,
++}
++
++impl Sides {
++    #[inline]
++    fn of(bounds: &Bounds<ScaledPixels>) -> Self {
++        let (ScaledPixels(left), ScaledPixels(top)) = (bounds.origin.x, bounds.origin.y);
++        Self {
++            left,
++            top,
++            right: left + bounds.size.width.0,
++            bottom: top + bounds.size.height.0,
++        }
++    }
++
++    /// What both have in common.
++    #[inline]
++    fn within(&self, bounds: &Bounds<ScaledPixels>) -> Self {
++        let other = Self::of(bounds);
++        let more = |one: f32, other: f32| if one > other { one } else { other };
++        let less = |one: f32, other: f32| if one < other { one } else { other };
++        Self {
++            left: more(self.left, other.left),
++            top: more(self.top, other.top),
++            right: less(self.right, other.right),
++            bottom: less(self.bottom, other.bottom),
++        }
++    }
++
++    fn bounds(&self) -> Bounds<ScaledPixels> {
++        let [left, top, right, bottom] =
++            [self.left, self.top, self.right, self.bottom].map(ScaledPixels);
++        Bounds::from_corners(point(left, top), point(right, bottom))
++    }
++
++    #[inline]
++    pub(super) fn is_empty(&self) -> bool {
++        // Also when one is not a number.
++        !(self.left < self.right && self.top < self.bottom)
 +    }
 +}
 +
 +/// A primitive as one of its renderers draws it.
-+trait Drawn: Clone {
++pub(super) trait Drawn: Clone {
++    fn order(&self) -> u32;
 +    /// Where it can change pixels.
-+    fn shown(&self) -> Bounds<ScaledPixels>;
++    fn shown(&self) -> Sides;
++    /// The same, clipped to `area` too.
++    fn clipped(&self, area: &Sides) -> Self;
 +    /// Whether both give the same pixels at the same place in the sequence.
 +    fn is_same(&self, other: &Self) -> bool;
++    /// Where it is, if it belongs to a list that goes along lines, from the top
++    /// down.
++    fn in_grid(&self) -> Option<&Bounds<ScaledPixels>> {
++        None
++    }
 +    fn all_same(some: &[Self], others: &[Self]) -> bool {
 +        some.iter()
 +            .zip(others)
@@ -454,37 +676,80 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    unsafe { slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) }
 +}
 +
++/// Zero when both have the same bytes. In line and without a branch.
++#[inline(always)]
++fn difference<T>(one: &T, other: &T) -> u32 {
++    const { assert!(size_of::<T>().is_multiple_of(4) && align_of::<T>() >= 4) };
++    let [one, other] = [one, other].map(|value| ptr::from_ref(value).cast::<u32>());
++    (0..size_of::<T>() / 4).fold(0, |difference, at| {
++        // SAFETY: As for `bytes`, and `at` is within both.
++        difference | unsafe { *one.add(at) ^ *other.add(at) }
++    })
++}
++
 +macro_rules! drawn {
-+    ($($kind:ty => |$item:ident| $shown:expr;)*) => {
++    ($($kind:ty => |$item:ident| $shown:expr $(, $is_live:ident)?;)*) => {
 +        $(impl Drawn for $kind {
 +            #[inline]
-+            fn shown(&self) -> Bounds<ScaledPixels> {
-+                let $item = self;
-+                $shown.intersect(&$item.content_mask.bounds)
++            fn order(&self) -> u32 {
++                self.order
 +            }
 +            #[inline]
-+            fn is_same(&self, other: &Self) -> bool {
-+                bytes(slice::from_ref(self)) == bytes(slice::from_ref(other))
++            fn shown(&self) -> Sides {
++                let $item = self;
++                $shown.within(&$item.content_mask.bounds)
 +            }
++            fn clipped(&self, area: &Sides) -> Self {
++                let mut clipped = self.clone();
++                clipped.content_mask.bounds = area.within(&self.content_mask.bounds).bounds();
++                clipped
++            }
++            #[inline(always)]
++            fn is_same(&self, other: &Self) -> bool {
++                difference(self, other) == 0
++            }
++            $(#[inline]
++            fn in_grid(&self) -> Option<&Bounds<ScaledPixels>> {
++                self.$is_live().then_some(&self.bounds)
++            })?
 +            fn all_same(some: &[Self], others: &[Self]) -> bool {
-+                bytes(some) == bytes(others)
++                let pairs = some.iter().zip(others);
++                pairs.fold(0, |all, (one, other)| all | difference(one, other)) == 0
 +            }
 +        })*
 +    };
 +}
 +
 +drawn! {
-+    Shadow => |shadow| shadow.bounds;
-+    Quad => |quad| quad.bounds;
-+    Underline => |underline| underline.bounds;
-+    MonochromeSprite => |sprite| sprite.transformation.transform_bounds(sprite.bounds);
-+    SubpixelSprite => |sprite| sprite.transformation.transform_bounds(sprite.bounds);
-+    PolychromeSprite => |sprite| sprite.bounds;
++    Shadow => |shadow| Sides::of(&shadow.bounds);
++    Quad => |quad| Sides::of(&quad.bounds);
++    Underline => |underline| Sides::of(&underline.bounds);
++    MonochromeSprite => |sprite| placed(&sprite.bounds, &sprite.transformation), is_live;
++    SubpixelSprite => |sprite| placed(&sprite.bounds, &sprite.transformation), is_live;
++    PolychromeSprite => |sprite| Sides::of(&sprite.bounds);
++}
++
++#[inline]
++fn placed(bounds: &Bounds<ScaledPixels>, transformation: &TransformationMatrix) -> Sides {
++    // Nearly every sprite stays where it is.
++    if difference(transformation, &TransformationMatrix::unit()) == 0 {
++        Sides::of(bounds)
++    } else {
++        Sides::of(&transformation.transform_bounds(*bounds))
++    }
 +}
 +
 +impl Drawn for PaintedPath {
-+    fn shown(&self) -> Bounds<ScaledPixels> {
-+        self.bounds.intersect(&self.paint.content_mask.bounds)
++    fn order(&self) -> u32 {
++        self.order
++    }
++    fn clipped(&self, area: &Sides) -> Self {
++        let mut clipped = self.clone();
++        clipped.paint.content_mask.bounds = area.within(&self.paint.content_mask.bounds).bounds();
++        clipped
++    }
++    fn shown(&self) -> Sides {
++        Sides::of(&self.bounds).within(&self.paint.content_mask.bounds)
 +    }
 +    fn is_same(&self, other: &Self) -> bool {
 +        self.order == other.order
@@ -496,8 +761,16 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +}
 +
 +impl Drawn for PaintNativeView {
-+    fn shown(&self) -> Bounds<ScaledPixels> {
-+        self.bounds.intersect(&self.content_mask.bounds)
++    fn order(&self) -> u32 {
++        self.order
++    }
++    fn clipped(&self, area: &Sides) -> Self {
++        let mut clipped = self.clone();
++        clipped.content_mask.bounds = area.within(&self.content_mask.bounds).bounds();
++        clipped
++    }
++    fn shown(&self) -> Sides {
++        Sides::of(&self.bounds).within(&self.content_mask.bounds)
 +    }
 +    fn is_same(&self, other: &Self) -> bool {
 +        // Renderers erase what is beneath the view and draw nothing of it.
@@ -506,28 +779,42 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +    }
 +}
 +
++impl Drawn for PaintSurface {
++    fn order(&self) -> u32 {
++        self.order
++    }
++    fn shown(&self) -> Sides {
++        Sides::of(&self.bounds).within(&self.content_mask.bounds)
++    }
++    fn clipped(&self, area: &Sides) -> Self {
++        let mut clipped = self.clone();
++        clipped.content_mask.bounds = area.within(&self.content_mask.bounds).bounds();
++        clipped
++    }
++    fn is_same(&self, _: &Self) -> bool {
++        // Its pixels can change in place.
++        false
++    }
++}
++
 +impl Scene {
 +    /// The part of a batch that touches `area`. What is left out at its start
-+    /// and end does not.
++    /// and end does not. Only for the batches that need a scissor.
 +    pub fn touching(
 +        &self,
-+        batch: PrimitiveBatch,
++        batch: &PrimitiveBatch,
 +        area: Bounds<ScaledPixels>,
 +    ) -> Option<PrimitiveBatch> {
 +        // As when tiles are marked, a pixel more on each side.
-+        let area = area.dilate(ScaledPixels(1.));
-+        fn part<T: Drawn>(
-+            list: &[T],
-+            range: Range<usize>,
-+            area: &Bounds<ScaledPixels>,
-+        ) -> Option<Range<usize>> {
++        let area = Sides::of(&area.dilate(ScaledPixels(1.)));
++        fn part<T: Drawn>(list: &[T], range: &Range<usize>, area: &Sides) -> Option<Range<usize>> {
 +            let touches = |drawn: &T| {
 +                let shown = drawn.shown();
 +                // Not told apart from a touch when it is not a number.
-+                !(shown.right() < area.origin.x
-+                    || shown.origin.x > area.right()
-+                    || shown.bottom() < area.origin.y
-+                    || shown.origin.y > area.bottom())
++                !(shown.right < area.left
++                    || shown.left > area.right
++                    || shown.bottom < area.top
++                    || shown.top > area.bottom)
 +            };
 +            let batch = &list[range.clone()];
 +            let first = batch.iter().position(touches)?;
@@ -535,38 +822,21 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 +            Some(range.start + first..range.start + last + 1)
 +        }
 +        Some(match batch {
-+            PrimitiveBatch::Shadows(range) => {
-+                PrimitiveBatch::Shadows(part(&self.shadows, range, &area)?)
-+            }
-+            PrimitiveBatch::Quads(range) => PrimitiveBatch::Quads(part(&self.quads, range, &area)?),
 +            PrimitiveBatch::Paths(range) => {
 +                // The renderers count the tiles of every path of the batch.
-+                part(&self.paths, range.clone(), &area)?;
-+                PrimitiveBatch::Paths(range)
-+            }
-+            PrimitiveBatch::Underlines(range) => {
-+                PrimitiveBatch::Underlines(part(&self.underlines, range, &area)?)
-+            }
-+            PrimitiveBatch::MonochromeSprites { texture_id, range } => {
-+                PrimitiveBatch::MonochromeSprites {
-+                    texture_id,
-+                    range: part(&self.monochrome_sprites, range, &area)?,
-+                }
-+            }
-+            PrimitiveBatch::SubpixelSprites { texture_id, range } => {
-+                PrimitiveBatch::SubpixelSprites {
-+                    texture_id,
-+                    range: part(&self.subpixel_sprites, range, &area)?,
-+                }
++                part(&self.paths, range, &area)?;
++                PrimitiveBatch::Paths(range.clone())
 +            }
 +            PrimitiveBatch::PolychromeSprites { texture_id, range } => {
 +                PrimitiveBatch::PolychromeSprites {
-+                    texture_id,
++                    texture_id: *texture_id,
 +                    range: part(&self.polychrome_sprites, range, &area)?,
 +                }
 +            }
-+            PrimitiveBatch::Surfaces(range) => PrimitiveBatch::Surfaces(range),
-+            PrimitiveBatch::NativeViews(range) => PrimitiveBatch::NativeViews(range),
++            PrimitiveBatch::Surfaces(range) => {
++                PrimitiveBatch::Surfaces(part(&self.surfaces, range, &area)?)
++            }
++            _ => unreachable!("clipped by its content mask"),
 +        })
 +    }
 +
@@ -586,7 +856,7 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 --- a/src/scene/live_layer.rs
 +++ b/src/scene/live_layer.rs
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,506 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
 +    SubpixelSprite, sort_in_place,
@@ -734,6 +1004,22 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +/// that renderers ignore. The high bit tells it from the ids of animations.
 +fn mark(layer: usize) -> u32 {
 +    1 << 31 | layer as u32
++}
++
++impl MonochromeSprite {
++    /// Whether it belongs to a live layer.
++    #[inline]
++    pub(super) fn is_live(&self) -> bool {
++        self.animation.0 >> 31 != 0 && self.animation != SpriteAnimationId::NONE
++    }
++}
++
++impl SubpixelSprite {
++    /// Whether it belongs to a live layer.
++    #[inline]
++    pub(super) fn is_live(&self) -> bool {
++        self.pad >> 31 != 0
++    }
 +}
 +
 +impl LayerSprite for MonochromeSprite {
@@ -1077,10 +1363,415 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        assert!(scene.begin_replacing_live_layer(&pane).is_none());
 +    }
 +}
+diff -ruN a/src/scene/part.rs b/src/scene/part.rs
+--- a/src/scene/part.rs
++++ b/src/scene/part.rs
+@@ -0,0 +1,401 @@
++use super::{
++    PrimitiveBatch, PrimitiveKind, Quad, Scene, backdrop,
++    changes::{CHANGE_TILE, Drawn, SceneChanges, Sides, Span},
++};
++use crate::{Bounds, Rgba, ScaledPixels, Size, point};
++
++/// Some tiles of a frame, as few rectangles, and what has to be drawn to get
++/// exactly their pixels: each rectangle cleared to its color, then the scene.
++///
++/// What reaches from these tiles into others is clipped to the rectangles by its
++/// content mask, which ends between two pixels there. Images, video and paths
++/// are not, as their shading can follow from their clipped shape. A renderer
++/// clips them itself, see [`PrimitiveBatch::needs_scissor`].
++#[derive(Default)]
++pub struct ScenePart {
++    /// What is drawn over the cleared rectangles.
++    pub scene: Scene,
++    /// The rectangles. They do not overlap.
++    pub areas: Vec<PartArea>,
++    columns: usize,
++    rows: usize,
++    /// The rectangle each tile is in, or `CLEAN`.
++    area_of: Vec<u32>,
++    /// How many of these are in rectangles: a tile, the one to its right and the
++    /// two below them.
++    around: Vec<u8>,
++    tiles: Vec<Tile>,
++    sides: Vec<Sides>,
++    /// The lowest place of a live layer's sprites, in any tile.
++    first_live: u64,
++}
++
++/// A rectangle of whole tiles.
++#[derive(Clone, Copy, Debug, PartialEq)]
++#[repr(C)]
++pub struct PartArea {
++    /// Left, top, right and bottom, in device pixels.
++    pub sides: [u32; 4],
++    /// What the lowest quads leave there: red, green, blue and alpha, as the
++    /// target holds them, from 0 to 1.
++    pub color: [f32; 4],
++}
++
++impl PartArea {
++    /// The rectangle as primitives are placed.
++    pub fn bounds(&self) -> Bounds<ScaledPixels> {
++        let [left, top, right, bottom] = self.sides.map(|side| ScaledPixels(side as f32));
++        Bounds::from_corners(point(left, top), point(right, bottom))
++    }
++}
++
++#[derive(Clone, Copy)]
++struct Tile {
++    color: [u8; 4],
++    /// Quads before this one need no drawing here: they are in the color.
++    first_quad: u32,
++    /// The lowest place in the drawing order of anything but a quad.
++    first_other: u64,
++}
++
++const CLEAN: u32 = u32::MAX;
++
++/// Where the primitives of an order and kind come in the drawing order.
++fn place(order: u32, kind: PrimitiveKind) -> u64 {
++    u64::from(order) << 8 | kind as u64
++}
++
++impl PrimitiveBatch {
++    /// Whether the batch of a [`ScenePart`] has to be clipped to each rectangle
++    /// by the renderer.
++    pub fn needs_scissor(&self) -> bool {
++        matches!(
++            self,
++            Self::Paths(_) | Self::PolychromeSprites { .. } | Self::Surfaces(_)
++        )
++    }
++}
++
++impl ScenePart {
++    /// Takes what `scene`, which `changes` followed last, shows in the `marked`
++    /// tiles, row by row, of a target that is cleared to `color` at first.
++    pub fn cut(
++        &mut self,
++        scene: &Scene,
++        changes: &SceneChanges,
++        marked: impl ExactSizeIterator<Item = bool>,
++        color: [u8; 4],
++    ) {
++        let target = changes.target();
++        let target = target.map(|side| i32::from(side).max(0) as usize);
++        self.columns = changes.columns();
++        self.rows = changes.tiles() / self.columns.max(1);
++        assert_eq!(marked.len(), changes.tiles());
++        self.area_of.clear();
++        self.area_of
++            .extend(marked.map(|marked| if marked { 0 } else { CLEAN }));
++        self.tiles.clear();
++        self.tiles.resize(
++            self.area_of.len(),
++            Tile {
++                color,
++                first_quad: u32::MAX,
++                first_other: u64::MAX,
++            },
++        );
++        self.first_live = u64::MAX;
++
++        // Where nothing but plain quads lie at the bottom, their color is known.
++        let it = changes;
++        self.note(&scene.shadows, it.shadows.spans(), PrimitiveKind::Shadow);
++        self.note(&scene.paths, it.paths.spans(), PrimitiveKind::Path);
++        self.note(
++            &scene.underlines,
++            it.underlines.spans(),
++            PrimitiveKind::Underline,
++        );
++        self.note(
++            &scene.monochrome_sprites,
++            it.monochrome_sprites.spans(),
++            PrimitiveKind::MonochromeSprite,
++        );
++        self.note(
++            &scene.subpixel_sprites,
++            it.subpixel_sprites.spans(),
++            PrimitiveKind::SubpixelSprite,
++        );
++        self.note(
++            &scene.polychrome_sprites,
++            it.polychrome_sprites.spans(),
++            PrimitiveKind::PolychromeSprite,
++        );
++        self.note(&scene.surfaces, &it.surfaces, PrimitiveKind::Surface);
++        self.note(
++            &scene.native_views,
++            it.native_views.spans(),
++            PrimitiveKind::NativeView,
++        );
++        self.fold_quads(&scene.quads, it.quads.spans(), target);
++        self.join(target);
++        self.look_around();
++
++        let mut out = std::mem::take(&mut self.scene);
++        out.clear();
++        for (index, (quad, span)) in scene.quads.iter().zip(it.quads.spans()).enumerate() {
++            let index = index as u32;
++            self.clip(quad, *span, &mut out.quads, |tile| {
++                self.tiles[tile].first_quad <= index
++            });
++        }
++        self.clip_all(&scene.shadows, it.shadows.spans(), &mut out.shadows);
++        self.clip_all(
++            &scene.underlines,
++            it.underlines.spans(),
++            &mut out.underlines,
++        );
++        self.clip_all(
++            &scene.monochrome_sprites,
++            it.monochrome_sprites.spans(),
++            &mut out.monochrome_sprites,
++        );
++        self.clip_all(
++            &scene.subpixel_sprites,
++            it.subpixel_sprites.spans(),
++            &mut out.subpixel_sprites,
++        );
++        self.clip_all(
++            &scene.native_views,
++            it.native_views.spans(),
++            &mut out.native_views,
++        );
++        self.take(&scene.paths, it.paths.spans(), &mut out.paths);
++        self.take(
++            &scene.polychrome_sprites,
++            it.polychrome_sprites.spans(),
++            &mut out.polychrome_sprites,
++        );
++        self.take(&scene.surfaces, &it.surfaces, &mut out.surfaces);
++        self.scene = out;
++    }
++
++    /// Remembers where a list lies lowest in each tile.
++    fn note<T: Drawn>(&mut self, list: &[T], spans: &[Span], kind: PrimitiveKind) {
++        for (item, span) in list.iter().zip(spans) {
++            let place = place(item.order(), kind);
++            if item.in_grid().is_some() {
++                // There are too many of these to look at each one's tiles.
++                self.first_live = self.first_live.min(place);
++                continue;
++            }
++            if let Some(corners) = span.corners(self.columns) {
++                for tile in corners {
++                    let tile = &mut self.tiles[tile];
++                    tile.first_other = tile.first_other.min(place);
++                }
++                continue;
++            }
++            for line in span.lines(self.columns) {
++                for tile in &mut self.tiles[line] {
++                    tile.first_other = tile.first_other.min(place);
++                }
++            }
++        }
++    }
++
++    fn fold_quads(&mut self, quads: &[Quad], spans: &[Span], target: Size<usize>) {
++        for (index, (quad, span)) in quads.iter().zip(spans).enumerate() {
++            let shown = quad.shown();
++            let plain = backdrop::plain(quad);
++            // The tiles it covers whole.
++            let within = |from: f32, to: f32, tile: usize, end: usize| {
++                let start = tile * CHANGE_TILE;
++                from <= start as f32 && to >= (start + CHANGE_TILE).min(end) as f32
++            };
++            for row in usize::from(span.top)..usize::from(span.bottom) {
++                let covers_row = within(shown.top, shown.bottom, row, target.height);
++                let columns = usize::from(span.left)..usize::from(span.right);
++                let line = row * self.columns + columns.start..row * self.columns + columns.end;
++                let tiles = self.area_of[line.clone()].iter().zip(&mut self.tiles[line]);
++                for (column, (area, tile)) in columns.zip(tiles) {
++                    if *area == CLEAN || tile.first_quad != u32::MAX {
++                        continue;
++                    }
++                    let first = tile.first_other.min(self.first_live);
++                    let folded = plain
++                        .filter(|_| {
++                            covers_row
++                                && first > place(quad.order, PrimitiveKind::Quad)
++                                && within(shown.left, shown.right, column, target.width)
++                        })
++                        .and_then(|plain| blend(plain, tile.color));
++                    match folded {
++                        Some(color) => tile.color = color,
++                        None => tile.first_quad = index as u32,
++                    }
++                }
++            }
++        }
++    }
++
++    /// Joins tiles that start alike into rectangles.
++    fn join(&mut self, target: Size<usize>) {
++        self.areas.clear();
++        self.sides.clear();
++        let columns = self.columns;
++        let side = |tiles: usize, most: usize| (tiles * CHANGE_TILE).min(most) as u32;
++        let start = |tile: &Tile| (tile.color, tile.first_quad);
++        for row in 0..self.rows {
++            let mut at = row * columns;
++            let end = at + columns;
++            while let Some(first) = self.area_of[at..end].iter().position(|area| *area != CLEAN) {
++                at += first;
++                let first = start(&self.tiles[at]);
++                let length = (at..end)
++                    .position(|at| self.area_of[at] == CLEAN || start(&self.tiles[at]) != first)
++                    .unwrap_or(end - at);
++                let column = at - row * columns;
++                let sides = [
++                    side(column, target.width),
++                    side(row, target.height),
++                    side(column + length, target.width),
++                    side(row + 1, target.height),
++                ];
++                // Onto the one above when both are equally wide.
++                let above = at.checked_sub(columns).filter(|above| {
++                    self.area_of[*above] != CLEAN && start(&self.tiles[*above]) == first
++                });
++                let above = above.map(|above| self.area_of[above]).filter(|above| {
++                    let above = self.areas[*above as usize].sides;
++                    (above[0], above[2]) == (sides[0], sides[2])
++                });
++                let index = above.unwrap_or(self.areas.len() as u32);
++                match above {
++                    Some(above) => self.areas[above as usize].sides[3] = sides[3],
++                    None => self.areas.push(PartArea {
++                        sides,
++                        color: first.0.map(|level| level as f32 / 255.),
++                    }),
++                }
++                self.area_of[at..at + length].fill(index);
++                at += length;
++            }
++        }
++        self.sides.extend(self.areas.iter().map(|area| {
++            let [left, top, right, bottom] = area.sides.map(|side| side as f32);
++            Sides {
++                left,
++                top,
++                right,
++                bottom,
++            }
++        }));
++    }
++
++    fn look_around(&mut self) {
++        self.around.clear();
++        let is_drawn = self.area_of.iter().map(|area| u8::from(*area != CLEAN));
++        self.around.extend(is_drawn);
++        // Past the last column comes the first of the next row, which only makes
++        // for a second look. Each reads what the ones before it left alone.
++        for next in [1, self.columns] {
++            for tile in 0..self.around.len().saturating_sub(next) {
++                self.around[tile] += self.around[tile + next];
++            }
++        }
++    }
++
++    /// Adds an item as often as it takes to draw it in the rectangles only, and
++    /// there only in tiles where it `is_drawn`.
++    #[inline]
++    fn clip<T: Drawn>(
++        &self,
++        item: &T,
++        span: Span,
++        out: &mut Vec<T>,
++        is_drawn: impl Fn(usize) -> bool,
++    ) {
++        let add = |area: u32, out: &mut Vec<T>| {
++            let clipped = item.clipped(&self.sides[area as usize]);
++            if !clipped.shown().is_empty() {
++                out.push(clipped);
++            }
++        };
++        if let Some([a, b, c, d]) = span.corners(self.columns) {
++            let area = |tile: usize| {
++                let area = self.area_of[tile];
++                if is_drawn(tile) { area } else { CLEAN }
++            };
++            let areas @ [a, b, c, d] = [area(a), area(b), area(c), area(d)];
++            if a & b & c & d == CLEAN {
++                return;
++            }
++            if a != CLEAN && b != CLEAN && c != CLEAN && d != CLEAN {
++                out.push(item.clone());
++                return;
++            }
++            for (index, area) in areas.iter().enumerate() {
++                if *area != CLEAN && !areas[..index].contains(area) {
++                    add(*area, out);
++                }
++            }
++            return;
++        }
++        let is_drawn = |tile: usize| self.area_of[tile] != CLEAN && is_drawn(tile);
++        let mut tiles = span.lines(self.columns).flatten();
++        if tiles.all(is_drawn) {
++            if !span.is_empty() {
++                out.push(item.clone());
++            }
++            return;
++        }
++        for (index, area) in self.areas.iter().enumerate() {
++            let [left, top, ..] = area.sides.map(|side| side as usize / CHANGE_TILE);
++            if is_drawn(top * self.columns + left) {
++                add(index as u32, out);
++            }
++        }
++    }
++
++    fn clip_all<T: Drawn>(&self, list: &[T], spans: &[Span], out: &mut Vec<T>) {
++        for (item, span) in list.iter().zip(spans) {
++            if span.is_small() {
++                // As nearly every glyph, of which there are thousands.
++                match self.around[span.first(self.columns)] {
++                    0 => continue,
++                    4 => {
++                        out.push(item.clone());
++                        continue;
++                    }
++                    _ => {}
++                }
++            }
++            self.clip(item, *span, out, |_| true);
++        }
++    }
++
++    /// Adds what touches the rectangles as it is.
++    fn take<T: Drawn>(&self, list: &[T], spans: &[Span], out: &mut Vec<T>) {
++        for (item, span) in list.iter().zip(spans) {
++            let mut tiles = span.lines(self.columns).flatten();
++            if tiles.any(|tile| self.area_of[tile] != CLEAN) {
++                out.push(item.clone());
++            }
++        }
++    }
++}
++
++/// What a target holds after a plain color was drawn over what it held, or
++/// `None` when a shader's arithmetic could round it to the next value.
++fn blend(above: Rgba, below: [u8; 4]) -> Option<[u8; 4]> {
++    let alpha = above.a;
++    let mut stored = [0; 4];
++    let sources = [above.r * alpha, above.g * alpha, above.b * alpha, alpha];
++    for ((stored, source), below) in stored.iter_mut().zip(sources).zip(below) {
++        let level = source * 255. + below as f32 * (1. - alpha);
++        if (level.fract() - 0.5).abs() < 0.01 {
++            return None;
++        }
++        *stored = level.round() as u8;
++    }
++    Some(stored)
++}
 diff -ruN a/src/scene.rs b/src/scene.rs
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -9,11 +9,26 @@
+@@ -9,11 +9,31 @@
      NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
      bounds_tree::BoundsTree,
  };
@@ -1088,6 +1779,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 +pub use changes::{CHANGE_TILE, SceneChanges};
 +pub(crate) use live_layer::LiveGlyphs;
 +use live_layer::PlacedLiveLayer;
++pub use part::{PartArea, ScenePart};
  use smallvec::SmallVec;
  use std::{
 -    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
@@ -1097,24 +1789,30 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 +    ops::Range,
 +    rc::Rc,
 +    slice,
-+    sync::atomic::{AtomicU64, Ordering},
++    sync::{
++        Arc,
++        atomic::{AtomicBool, AtomicU64, Ordering},
++    },
 +    time::Duration,
  };
 
 +mod backdrop;
 +mod changes;
 +mod live_layer;
++mod part;
 +
  #[expect(missing_docs)]
  pub type DrawOrder = u32;
 
-@@ -65,11 +80,27 @@
+@@ -65,11 +85,36 @@
      pub surfaces: Vec<PaintSurface>,
      pub native_views: Vec<PaintNativeView>,
      animations: Vec<SpriteAnimation>,
 +    live_layers: Vec<PlacedLiveLayer>,
 +    /// What the scene draws now, or zero while it is being painted.
 +    version: u64,
++    /// Of the window that shows it.
++    pub(crate) present_again: Arc<AtomicBool>,
  }
 
  #[expect(missing_docs)]
@@ -1124,6 +1822,13 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 +    /// place.
 +    pub fn version(&self) -> Option<u64> {
 +        (self.version != 0 && self.surfaces.is_empty()).then_some(self.version)
++    }
++
++    /// Tells the window that it has to present its last scene once more, as when
++    /// a frame could not be drawn or got lost. Set it from any thread. The window
++    /// notices when it presents or is asked for a frame next.
++    pub fn present_again(&self) -> &Arc<AtomicBool> {
++        &self.present_again
 +    }
 +
 +    fn set_changed(&mut self) {
@@ -1136,7 +1841,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          self.paint_operations.clear();
          self.primitive_bounds.clear();
          self.layer_stack.clear();
-@@ -84,6 +115,7 @@
+@@ -84,6 +129,7 @@
          self.surfaces.clear();
          self.native_views.clear();
          self.animations.clear();
@@ -1144,7 +1849,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
      }
 
      /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-@@ -118,6 +150,10 @@
+@@ -118,6 +164,10 @@
      /// Moves every animated sprite to its pose at `elapsed` time on the app's
      /// synced animation clock, without the scene being rebuilt.
      pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
@@ -1155,7 +1860,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          for animation in &self.animations {
              let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                  continue;
-@@ -253,6 +289,7 @@
+@@ -253,6 +303,7 @@
      }
 
      fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -1163,7 +1868,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          match primitive {
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
              Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
-@@ -299,6 +336,7 @@
+@@ -299,6 +350,7 @@
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -1171,7 +1876,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
              }
          }
      }
-@@ -324,7 +362,12 @@
+@@ -324,7 +376,12 @@
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
 
@@ -1185,7 +1890,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                  if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-@@ -486,6 +529,8 @@
+@@ -486,6 +543,8 @@
      Primitive(Primitive),
      StartLayer,
      EndLayer,
@@ -1612,15 +2317,18 @@ diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
 diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 --- a/src/window/live_layer.rs
 +++ b/src/window/live_layer.rs
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,338 @@
 +use super::round_half_toward_zero;
 +use crate::{
-+    Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
++    App, Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
 +    RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
-+    SubpixelSprite, TransformationMatrix, Window,
++    SubpixelSprite, Task, TransformationMatrix, Window,
 +    scene::{LiveGlyphs, SpriteAnimationId},
 +};
-+use std::rc::Rc;
++use std::{
++    rc::Rc,
++    time::{Duration, Instant},
++};
 +
 +/// Glyphs painted as one flat layer that can be replaced between frames.
 +///
@@ -1635,6 +2343,40 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    /// this and not from the glyphs of one moment, so it holds for all of them.
 +    bounds: Bounds<ScaledPixels>,
 +    opacity: f32,
++}
++
++/// The longest time between the frames of a window that is drawn steadily, as
++/// while text streams in. New glyphs of a layer wait this long for the next one.
++const STEADY: Duration = Duration::from_millis(60);
++
++/// How often the window is drawn. The system composites all of a window for
++/// each frame, however small the change, so a layer shares one that comes soon.
++#[derive(Default)]
++pub(super) struct Pace {
++    drawn: Option<Instant>,
++    steady: bool,
++    late: Option<Task<()>>,
++}
++
++impl Pace {
++    pub(super) fn draws(&mut self, now: Instant) {
++        self.steady = self.soon(now);
++        self.drawn = Some(now);
++    }
++
++    pub(super) fn presented(&mut self) {
++        self.late = None;
++    }
++
++    /// Whether new glyphs wait for the next frame.
++    pub(super) fn holds(&self) -> bool {
++        self.late.is_some()
++    }
++
++    fn soon(&self, now: Instant) -> bool {
++        self.drawn
++            .is_some_and(|last| now.duration_since(last) <= STEADY)
++    }
 +}
 +
 +impl LiveLayer {
@@ -1671,11 +2413,12 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    }
 +
 +    /// Replaces the glyphs of a layer in the last frame and presents that frame
-+    /// again. Returns false, having changed nothing, when the last frame does
++    /// again, or the next one when it is about to come. Returns false, having changed nothing, when the last frame does
 +    /// not show the layer or can't be shown again. Notify its view instead.
 +    pub fn repaint_live_layer(
 +        &mut self,
 +        layer: &LiveLayer,
++        cx: &App,
 +        paint: impl FnOnce(&mut GlyphPainter),
 +    ) -> bool {
 +        // A pending refresh paints every view again, perhaps at another scale.
@@ -1698,12 +2441,27 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        };
 +        let glyphs = self.paint_live_glyphs(layer, glyphs, paint);
 +        self.rendered_frame.scene.end_replacing_live_layer(glyphs);
++        if self.pace.late.is_some() {
++            return true;
++        }
++        if self.pace.steady && self.pace.soon(cx.background_executor().now()) {
++            self.pace.late = Some(self.spawn(cx, async move |cx| {
++                cx.background_executor().timer(STEADY).await;
++                let _ = cx.update(|window, _| window.present_soon());
++            }));
++        } else {
++            self.present_soon();
++        }
++        true
++    }
++
++    fn present_soon(&mut self) {
++        self.pace.late = None;
 +        self.needs_present.set(true);
 +        self.platform_window.schedule_frame();
 +        // Presenting again does not dirty the window, so the platform's frame
 +        // source must be woken explicitly.
 +        self.invalidator.wake_platform();
-+        true
 +    }
 +
 +    fn paint_live_glyphs(
@@ -1901,7 +2659,19 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 diff -ruN a/src/window.rs b/src/window.rs
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -71,11 +71,13 @@
+@@ -63,7 +63,10 @@
+     rc::Rc,
+     sync::{
+         Arc, Weak,
+-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
++        atomic::{
++            AtomicBool, AtomicUsize,
++            Ordering::{Relaxed, SeqCst},
++        },
+     },
+     thread::AccessError,
+     time::Duration,
+@@ -71,11 +74,13 @@
  use uuid::Uuid;
 
  pub(crate) mod a11y;
@@ -1915,7 +2685,7 @@ diff -ruN a/src/window.rs b/src/window.rs
  pub use native_view::{NativeView, NativeViewId};
 
  use self::a11y::A11y;
-@@ -1078,6 +1080,7 @@
+@@ -1078,6 +1083,7 @@
 
  #[derive(Clone, Default)]
  pub(crate) struct PrepaintStateIndex {
@@ -1923,7 +2693,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      hitboxes_index: usize,
      tooltips_index: usize,
      deferred_draws_index: usize,
-@@ -1089,6 +1092,7 @@
+@@ -1089,6 +1095,7 @@
  #[derive(Clone, Default)]
  pub(crate) struct PaintIndex {
      scene_index: usize,
@@ -1931,7 +2701,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(any(test, feature = "test-support"))]
      debug_bounds_index: usize,
      mouse_listeners_index: usize,
-@@ -1550,6 +1554,8 @@
+@@ -1550,6 +1557,8 @@
      pub(crate) image_cache_stack: Vec<AnyImageCache>,
      pub(crate) rendered_frame: Frame,
      pub(crate) next_frame: Frame,
@@ -1940,7 +2710,16 @@ diff -ruN a/src/window.rs b/src/window.rs
      next_hitbox_id: HitboxId,
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
-@@ -1582,6 +1588,8 @@
+@@ -1576,12 +1585,17 @@
+         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
+     hovered: Rc<Cell<bool>>,
+     pub(crate) needs_present: Rc<Cell<bool>>,
++    pace: live_layer::Pace,
++    /// What its scenes hand out to ask for that.
++    present_again: Arc<AtomicBool>,
+     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
+     /// `Some`, the scene must keep being presented even when nothing is redrawn.
+     scene_animation_interval: Rc<Cell<Option<Duration>>>,
      /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
      /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -1949,7 +2728,11 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
-@@ -2031,6 +2039,7 @@
+@@ -2028,9 +2042,11 @@
+         profiler::journal::record_window_visibility(handle.window_id(), visibility);
+         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
+         let needs_present = Rc::new(Cell::new(false));
++        let present_again = Arc::<AtomicBool>::default();
          let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
          let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
          let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
@@ -1957,7 +2740,11 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          platform_window
              .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
-@@ -2197,6 +2206,7 @@
+@@ -2194,9 +2210,11 @@
+             let invalidator = invalidator.clone();
+             let active = active.clone();
+             let needs_present = needs_present.clone();
++            let present_again = present_again.clone();
              let scene_animation_interval = scene_animation_interval.clone();
              let next_frame_callbacks = next_frame_callbacks.clone();
              let input_rate_tracker = input_rate_tracker.clone();
@@ -1965,12 +2752,15 @@ diff -ruN a/src/window.rs b/src/window.rs
              let mut deferred_force_render = false;
              let mut frame_pacer = FramePacer::default();
              move |request_frame_options| {
-@@ -2253,13 +2263,14 @@
+@@ -2253,13 +2271,17 @@
                  // Keep presenting briefly after high-rate input to prevent display
                  // underclocking, but subject to the same power limits as redraws.
                  let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
 +                let keep_display_fast = high_rate_input && !fixed_display_rate.get();
                  let has_next_frame_callbacks = !next_frame_callbacks.borrow().is_empty();
++                if present_again.swap(false, Relaxed) {
++                    needs_present.set(true);
++                }
                  let has_demand_besides_animation = invalidator.is_dirty()
                      || force_render
                      || has_next_frame_callbacks
@@ -1981,7 +2771,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  let has_frame_demand =
                      has_demand_besides_animation || scene_animation_interval.get().is_some();
 
-@@ -2355,7 +2366,7 @@
+@@ -2355,7 +2377,7 @@
                  let needs_present = request_frame_options.require_presentation
                      || needs_present.get()
                      || scene_animation_interval.get().is_some()
@@ -1990,23 +2780,51 @@ diff -ruN a/src/window.rs b/src/window.rs
                  if should_draw {
                      measure("frame duration", || {
                          handle
-@@ -2754,6 +2765,7 @@
+@@ -2723,6 +2745,11 @@
+
+         platform_window.map_window().unwrap();
+
++        let new_frame = || {
++            let mut frame = Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone()));
++            frame.scene.present_again = present_again.clone();
++            frame
++        };
+         Ok(Window {
+             handle,
+             invalidator,
+@@ -2752,8 +2779,9 @@
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
              focused_text_input: None,
-             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
-             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+-            rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+-            next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
++            rendered_frame: new_frame(),
++            next_frame: new_frame(),
 +            frame_number: 1,
              next_frame_callbacks,
              next_hitbox_id: HitboxId(0),
              native_views: Vec::new(),
-@@ -2781,6 +2793,7 @@
+@@ -2779,8 +2807,11 @@
+             visibility_observers: SingleSubscriberSet::new(),
+             hovered,
              needs_present,
++            pace: Default::default(),
++            present_again,
              scene_animation_interval,
              input_rate_tracker,
 +            fixed_display_rate,
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
-@@ -4170,6 +4183,12 @@
+@@ -2938,6 +2969,7 @@
+             "frame": {
+                 "dirty": self.invalidator.is_dirty(),
+                 "needs_present": self.needs_present.get(),
++                "layers_wait": self.pace.holds(),
+                 "refreshing": self.refreshing,
+                 "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
+             },
+@@ -4170,6 +4202,12 @@
          self.last_input_modality == InputModality::Keyboard
      }
 
@@ -2019,7 +2837,15 @@ diff -ruN a/src/window.rs b/src/window.rs
      /// Returns whether the last input event came from a touch screen.
      pub fn last_input_was_touch(&self) -> bool {
          self.last_input_modality == InputModality::Touch
-@@ -4291,6 +4310,7 @@
+@@ -4198,6 +4236,7 @@
+         if self.platform_window.prepare_frame() {
+             self.refresh();
+         }
++        self.pace.draws(cx.background_executor().now());
+         self.invalidate_entities();
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+@@ -4291,6 +4330,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -2027,7 +2853,22 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4457,6 +4477,7 @@
+@@ -4400,7 +4440,13 @@
+                 || self.scene_animation_interval.get().is_some(),
+             self.scene_animation_interval.get().is_some(),
+         );
+-        self.needs_present.set(false);
++        let present_again = self.present_again.swap(false, Relaxed);
++        self.needs_present.set(present_again);
++        if present_again {
++            self.platform_window.schedule_frame();
++            self.invalidator.wake_platform();
++        }
++        self.pace.presented();
+         profiling::finish_frame!();
+     }
+
+@@ -4457,6 +4503,7 @@
          self.tooltip_bounds.take();
 
          self.a11y.sync_active_flag();
@@ -2035,7 +2876,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          if self.a11y.is_active() {
              self.a11y.begin_frame();
          }
-@@ -4561,6 +4582,7 @@
+@@ -4561,6 +4608,7 @@
          let a11y_active_end_of_frame = self.a11y.is_active();
 
          let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
@@ -2043,7 +2884,7 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4787,6 +4809,7 @@
+@@ -4787,6 +4835,7 @@
 
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -2051,7 +2892,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -4797,6 +4820,7 @@
+@@ -4797,6 +4846,7 @@
      }
 
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -2059,7 +2900,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -4851,6 +4875,7 @@
+@@ -4851,6 +4901,7 @@
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
@@ -2067,7 +2908,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
-@@ -4872,6 +4897,12 @@
+@@ -4872,6 +4923,12 @@
              self.next_frame
                  .record_debug_bounds(selector.clone(), *bounds);
          }
@@ -2080,7 +2921,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -5377,7 +5408,8 @@
+@@ -5377,7 +5434,8 @@
              if shape_bounds.is_empty() {
                  continue;
              }
@@ -2090,7 +2931,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
                  blur_radius,
-@@ -5426,7 +5458,7 @@
+@@ -5426,7 +5484,7 @@
              };
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,

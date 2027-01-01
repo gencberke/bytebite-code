@@ -244,7 +244,7 @@ impl Surface {
                 };
                 #[cfg(feature = "driver")]
                 let listed = start.elapsed();
-                let shown = window.repaint_live_layer(&layer, |painter| frame.paint(painter));
+                let shown = window.repaint_live_layer(&layer, cx, |painter| frame.paint(painter));
                 #[cfg(feature = "driver")]
                 if shown {
                     self.scene.update(cx, |scene, _| {
@@ -819,6 +819,40 @@ mod tests {
         }
         // Both panes follow the one clock.
         assert_eq!(count(cx), (renders, (frames + 16, live + 16)));
+    }
+
+    #[gpui::test]
+    fn a_tick_waits_for_the_next_frame_of_a_window_that_is_drawn_steadily(cx: &mut TestAppContext) {
+        let (split, scene, cx) = open(None, Some(Place::Launch), cx);
+        assert!(moves(&scene, cx));
+        let count = |cx: &mut VisualTestContext| {
+            scene.read_with(cx, |scene, cx| {
+                let waits = &cx.debug_state()["windows"][0]["frame"]["layers_wait"];
+                (scene.work.live_frames, waits.as_bool().unwrap())
+            })
+        };
+        // Nothing else draws, so a tick is shown at once.
+        let (mut ticks, _) = count(cx);
+        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.run_until_parked();
+        ticks += 1;
+        assert_eq!(count(cx), (ticks, false));
+        // Text streams in, a step every 48 ms.
+        let before = ticks;
+        for step in 0..27 {
+            split.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(48));
+            cx.run_until_parked();
+            let (now, waits) = count(cx);
+            assert!(now == ticks || waits || step < 2, "a frame of its own");
+            ticks = now;
+        }
+        assert!((9..=11).contains(&(ticks - before)), "{ticks}");
+        // The last one does not wait for a frame that never comes.
+        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.run_until_parked();
+        assert!(!count(cx).1);
     }
 
     #[gpui::test]
