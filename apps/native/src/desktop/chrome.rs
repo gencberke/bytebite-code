@@ -1738,7 +1738,7 @@ impl repaint::Framed for Desktop {
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
-            acceptance::visible::start_frame(window, cx);
+            acceptance::visible::start_frame(&self.shown_tabs(cx), window, cx);
         }
         if self.close_phase.finishing() {
             self.sidebar.update(cx, |s, _| s.sidebar_clock = None);

@@ -79,6 +79,53 @@ pub(super) struct Launch {
     peer: PathBuf,
     workspace: PathBuf,
     trace: Option<PathBuf>,
+    #[cfg(feature = "driver")]
+    live: Option<Live>,
+}
+
+/// An installed provider and its own home, for a measurement with real Turns.
+/// Only a launch that names all three parts and no scripted peer gets one.
+#[cfg(feature = "driver")]
+struct Live {
+    claude: bool,
+    executable: PathBuf,
+    home: PathBuf,
+}
+
+#[cfg(feature = "driver")]
+impl Live {
+    fn read(value: &impl Fn(&str) -> Option<PathBuf>) -> Result<Option<Self>, String> {
+        let parts = [
+            value("BYTEBITE_CODE_LIVE_PROVIDER"),
+            value("BYTEBITE_CODE_LIVE_EXECUTABLE"),
+            value("BYTEBITE_CODE_LIVE_HOME"),
+        ];
+        if parts.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let [Some(provider), Some(executable), Some(home)] = parts else {
+            return Err("A live run needs a provider, its executable and its home.".into());
+        };
+        if value("BYTEBITE_CODE_CODEX_EXECUTABLE").is_some() {
+            return Err("Choose the scripted peer or a live provider.".into());
+        }
+        if !executable.is_absolute()
+            || !executable.is_file()
+            || !home.is_absolute()
+            || !home.is_dir()
+        {
+            return Err("Expected an installed executable and an existing home.".into());
+        }
+        Ok(Some(Self {
+            claude: match provider.to_str() {
+                Some("claude") => true,
+                Some("codex") => false,
+                _ => return Err("Expected codex or claude.".into()),
+            },
+            executable,
+            home: canonical(home).map_err(|error| error.to_string())?,
+        }))
+    }
 }
 
 impl Launch {
@@ -90,6 +137,16 @@ impl Launch {
     fn configured(host: &Path, value: impl Fn(&str) -> Option<PathBuf>) -> Result<Self, String> {
         let store = value("BYTEBITE_CODE_DATA_DIR")
             .ok_or("Set BYTEBITE_CODE_DATA_DIR to an isolated acceptance store.")?;
+        #[cfg(feature = "driver")]
+        if let Some(live) = Live::read(&value)? {
+            return Ok(Self {
+                store,
+                peer: PathBuf::new(),
+                workspace: Self::workspace(&value)?,
+                trace: None,
+                live: Some(live),
+            });
+        }
         let requested = value("BYTEBITE_CODE_CODEX_EXECUTABLE")
             .ok_or("Set BYTEBITE_CODE_CODEX_EXECUTABLE to the scripted Codex peer.")?;
         // Only the peer staged beside this executable is trusted. A symlink
@@ -108,22 +165,37 @@ impl Launch {
                 "Acceptance requires the scripted Codex peer beside the native host.".into(),
             );
         }
-        let workspace = match value("BYTEBITE_CODE_WORKSPACE") {
-            Some(path) if path.is_absolute() && path.is_dir() => {
-                canonical(path).map_err(|error| error.to_string())?
-            }
-            Some(_) => return Err("Expected an absolute acceptance workspace directory.".into()),
-            None => PathBuf::new(),
-        };
         Ok(Self {
             store,
             peer,
-            workspace,
+            workspace: Self::workspace(&value)?,
             trace: value("BYTEBITE_CODE_CODEX_TRACE_DIR"),
+            #[cfg(feature = "driver")]
+            live: None,
         })
     }
 
+    fn workspace(value: &impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, String> {
+        match value("BYTEBITE_CODE_WORKSPACE") {
+            Some(path) if path.is_absolute() && path.is_dir() => {
+                canonical(path).map_err(|error| error.to_string())
+            }
+            Some(_) => Err("Expected an absolute acceptance workspace directory.".into()),
+            None => Ok(PathBuf::new()),
+        }
+    }
+
     pub(super) fn providers(self, directory: &Path) -> Result<(ProviderRegistry, PathBuf), String> {
+        #[cfg(feature = "driver")]
+        if let Some(live) = self.live {
+            let provider: Arc<dyn bytebite_code_provider::Provider> = if live.claude {
+                let claude = bytebite_code_claude::ClaudeProvider::new(live.executable);
+                Arc::new(claude.with_home(live.home))
+            } else {
+                Arc::new(CodexProvider::new(live.executable).with_home(live.home))
+            };
+            return Ok((ProviderRegistry::new("default", provider)?, self.workspace));
+        }
         // Let the host acquire its private store first, including its Windows ACL.
         #[cfg(feature = "driver")]
         if directory
@@ -230,6 +302,37 @@ mod tests {
         assert!(publish().is_err());
         drop(active);
         assert_eq!(publish().unwrap(), path);
+    }
+
+    #[cfg(feature = "driver")]
+    #[test]
+    fn a_live_provider_needs_every_part_and_no_scripted_peer() {
+        let root = tempfile::tempdir().unwrap();
+        let installed = root.path().join("claude");
+        fs::write(&installed, []).unwrap();
+        let configure = |given: &[(&str, &Path)]| {
+            Launch::configured(&installed, |key| {
+                (key == "BYTEBITE_CODE_DATA_DIR")
+                    .then(|| root.path().join("store"))
+                    .or_else(|| {
+                        let found = given.iter().find(|(name, _)| *name == key)?;
+                        Some(found.1.to_owned())
+                    })
+            })
+        };
+        let all = [
+            ("BYTEBITE_CODE_LIVE_PROVIDER", Path::new("claude")),
+            ("BYTEBITE_CODE_LIVE_EXECUTABLE", &installed),
+            ("BYTEBITE_CODE_LIVE_HOME", root.path()),
+            ("BYTEBITE_CODE_CODEX_EXECUTABLE", &installed),
+        ];
+        assert!(configure(&all[..3]).unwrap().live.unwrap().claude);
+        assert!(configure(&all).is_err());
+        for missing in 0..3 {
+            let mut part = all[..3].to_vec();
+            part.remove(missing);
+            assert!(configure(&part).is_err());
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ use bytebite_code_contracts::TurnStatus;
 struct PaneFrames {
     window: gpui::AnyWindowHandle,
     painted: Vec<Paint>,
-    generated: Vec<(String, Point<Pixels>)>,
+    generated: Vec<(TabId, String, Point<Pixels>)>,
 }
 struct Paint {
     key: TabId,
@@ -37,15 +37,25 @@ pub(super) fn install(window: &Window, cx: &mut App) {
     }
 }
 
-pub(in crate::desktop) fn start_frame(window: &Window, cx: &mut App) {
+/// A transcript draws again on its own, or is shown again as it was. What it
+/// painted last counts until then, for as long as its pane is on screen.
+fn forget(window: &Window, cx: &mut App, gone: impl Fn(TabId) -> bool) {
     if cx
         .try_global::<PaneFrames>()
         .is_some_and(|p| p.window == window.window_handle())
     {
         let frame = cx.global_mut::<PaneFrames>();
-        frame.painted.clear();
-        frame.generated.clear();
+        frame.painted.retain(|paint| !gone(paint.key));
+        frame.generated.retain(|(key, ..)| !gone(*key));
     }
+}
+
+pub(in crate::desktop) fn start_frame(shown: &[TabId], window: &Window, cx: &mut App) {
+    forget(window, cx, |key| !shown.contains(&key));
+}
+
+pub(in crate::desktop) fn start_transcript(key: TabId, window: &Window, cx: &mut App) {
+    forget(window, cx, |drawn| drawn == key);
 }
 
 pub(in crate::desktop) fn status(
@@ -108,6 +118,8 @@ pub(super) fn generated_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
     if !id.starts_with("turn-files-") && !id.starts_with("show-changes-") {
         return None;
     }
+    // turn-files-<tab>-… or show-changes-<tab>-…
+    let key = id.split('-').nth(2)?.parse().ok()?;
     let id = id.to_owned();
     Some(
         canvas(
@@ -118,7 +130,7 @@ pub(super) fn generated_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
                 if frame.window == window.window_handle()
                     && window.content_mask().bounds.contains(&point)
                 {
-                    frame.generated.push((id, point));
+                    frame.generated.push((key, id, point));
                 }
             },
         )
@@ -154,7 +166,7 @@ pub(super) fn generated<'a>(
         frame
             .generated
             .iter()
-            .filter_map(|(id, point)| {
+            .filter_map(|(_, id, point)| {
                 let name = if id == &fold {
                     "show all"
                 } else if id == &changes {
