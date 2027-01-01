@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-agent-endpoint-conformance"
-version = "0.4.1-beta.1"
+version = "0.4.1-beta.2"
 dependencies = [
  "async-trait",
  "bytebite-code-agent-endpoint",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-desktop-platform"
-version = "0.4.1-beta.1"
+version = "0.4.1-beta.2"
 dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-provider",
@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native"
-version = "0.4.1-beta.1"
+version = "0.4.1-beta.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native-client"
-version = "0.4.1-beta.1"
+version = "0.4.1-beta.2"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native-page"
-version = "0.4.1-beta.1"
+version = "0.4.1-beta.2"
 dependencies = [
  "async-channel",
  "gtk",
