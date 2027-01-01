@@ -11,6 +11,8 @@ mod crash;
 #[cfg(not(feature = "acceptance"))]
 mod providers;
 mod store;
+#[cfg(feature = "transfer")]
+pub mod transfer;
 
 use crate::{
     app_updates::{AppUpdates, Channel, Restart},

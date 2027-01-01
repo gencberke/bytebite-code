@@ -13,6 +13,8 @@ acceptance = [
     "bytebite-code-remote/acceptance",
 ]
 test-support = []
+# Builds the tool that copies a beta profile into a new native one.
+transfer = []
 
 [dependencies]
 base64 = "0.22"
@@ -40,6 +42,10 @@ bytebite-code-opencode = { path = "../bytebite-code-opencode" }
 bytebite-code-provider = { path = "../bytebite-code-provider" }
 bytebite-code-remote = { path = "../bytebite-code-remote" }
 bytebite-code-runtime = { path = "../bytebite-code-runtime", features = ["editor"] }
+
+[[bin]]
+name = "bytebite-code-transfer"
+required-features = ["transfer"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

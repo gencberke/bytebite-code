@@ -27,7 +27,7 @@ pub(super) struct Ownership {
     _directory: File,
 }
 
-#[cfg(any(test, feature = "acceptance"))]
+#[cfg(any(test, feature = "acceptance", feature = "transfer"))]
 pub(super) fn acquire(path: &Path) -> Result<(PathBuf, Ownership), String> {
     let (directory, owner) = claim(path)?;
     Ok((directory, owner.ok_or("The store is already in use.")?))

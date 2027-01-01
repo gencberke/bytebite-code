@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fork;
 mod preferences;
 mod profile;
-#[cfg(feature = "acceptance")]
+#[cfg(any(feature = "acceptance", feature = "transfer"))]
 mod rehearsal;
 mod storage;
 #[cfg(test)]
@@ -55,9 +55,6 @@ impl Export {
                 || sent.files.iter().chain(&ids).any(|s| s.contains('\0'))
                 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
                 || sent.files.iter().collect::<BTreeSet<_>>().len() != sent.files.len()
-                || (!ids.is_empty()
-                    && !self.draft.attachment_ids.is_empty()
-                    && self.draft.attachment_ids != ids)
                 || sent.skills.iter().any(|s| !valid_skill(s))
                 || pending.text != sent.text
                 || pending.mode != sent.mode
@@ -75,9 +72,10 @@ impl Export {
             {
                 return Err("Invalid beta composer delivery record.".into());
             }
-            if !ids.is_empty() {
+            if self.draft.attachment_ids.is_empty() {
                 // The client and host file IDs can differ. Keep the former as
                 // a reminder even when the latter were definitively refused.
+                // Each mode may wait with files of its own.
                 self.draft.attachment_ids.clone_from(&ids);
             }
             if pending.restored_refused {

@@ -1,16 +1,21 @@
-//! Build a disposable candidate beside its unpublished staging directory.
+//! Build a candidate beside its unpublished staging directory.
 //! Never discover a profile, launch an engine or dispatch imported commands.
-use super::{DraftStore, LOCAL, error, profile};
-#[cfg(test)]
+#[cfg(feature = "acceptance")]
+use super::profile;
+use super::{DraftStore, LOCAL, error};
+#[cfg(all(test, feature = "acceptance"))]
 use bytebite_code_contracts::{Setting, SettingsSnapshot};
-use rusqlite::{Connection, OpenFlags, params};
+#[cfg(feature = "acceptance")]
+use rusqlite::OpenFlags;
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "acceptance"))]
 const CHANNEL: &str = "bytebite.appUpdateChannel";
 
 impl DraftStore {
+    #[cfg(feature = "acceptance")]
     pub(crate) fn verify_beta_candidate(
         dir: &Path,
         json: &str,
@@ -32,7 +37,7 @@ impl DraftStore {
     /// Project only into a disposable view of the current settings. Never write
     /// pairing choices to the host. Recompute from the original settings on
     /// grant changes so a revoked sidebar cannot survive in a shared snapshot.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "acceptance"))]
     pub fn beta_settings(
         &self,
         scope: &str,
