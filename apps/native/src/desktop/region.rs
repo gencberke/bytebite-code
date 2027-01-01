@@ -206,6 +206,62 @@ mod kept {
         }
     }
 
+    /// A kept view with another one in it.
+    struct Nested(Entity<Label>);
+    impl Render for Nested {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let style = StyleRefinement::default().size(px(40.));
+            div().size_full().child(show(&self.0, style, true, window))
+        }
+    }
+
+    struct Around {
+        nested: Entity<Nested>,
+        keep: bool,
+        before: usize,
+    }
+    impl Render for Around {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let style = StyleRefinement::default().size(px(60.));
+            // What is drawn before the view moves its place in the frame.
+            let before = (0..self.before).map(|n| {
+                let mark = div().id(n).absolute().size(px(1.));
+                mark.on_click(|_, _, _| {})
+            });
+            let nested = show(&self.nested, style, self.keep, window);
+            div().size_full().children(before).child(nested)
+        }
+    }
+
+    #[gpui::test]
+    fn a_view_inside_a_replayed_one_is_drawn_and_not_taken_from_another_place(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let label = cx.new(|_| Label(0));
+            Around {
+                nested: cx.new(|_| Nested(label)),
+                keep: true,
+                before: 9,
+            }
+        });
+        let mut next = |keep: bool, before: usize| {
+            view.update(cx, |view, cx| {
+                (view.keep, view.before) = (keep, before);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| view.nested.read(cx).0.read(cx).0)
+        };
+        let drawn = next(false, 9);
+        // The same place in the next frame needs no drawing.
+        assert_eq!(next(false, 9), drawn);
+        assert_eq!(next(true, 9), drawn + 1);
+        assert_eq!(next(true, 0), drawn + 1);
+        assert_eq!(next(false, 0), drawn + 2);
+        assert_eq!(next(false, 0), drawn + 2);
+    }
+
     struct Owner(Entity<Label>);
     impl Render for Owner {
         fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

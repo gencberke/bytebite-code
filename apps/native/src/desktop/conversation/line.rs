@@ -119,6 +119,15 @@ struct Elapsed {
     /// The last frame showed a part of the line. One that is scrolled away is
     /// drawn again before it comes back.
     in_sight: bool,
+    /// The line as it was shaped last, which the steps of a reply repeat.
+    shaped: Option<Shaped>,
+}
+
+struct Shaped {
+    text: String,
+    style: gpui::TextStyle,
+    rem: Pixels,
+    line: gpui::ShapedLine,
 }
 
 impl Elapsed {
@@ -132,6 +141,7 @@ impl Elapsed {
             width: px(0.),
             painted: None,
             in_sight: false,
+            shaped: None,
         }
     }
 
@@ -148,16 +158,30 @@ impl Elapsed {
 
     /// The text system of a window keeps every line until the next drawing,
     /// which may be an hour away. This one goes with its only line.
-    fn shape(&self, style: &gpui::TextStyle, window: &Window, cx: &App) -> gpui::ShapedLine {
-        let text = self.text();
+    fn shape(&mut self, style: &gpui::TextStyle, window: &Window, cx: &App) -> gpui::ShapedLine {
+        let (text, rem) = (self.text(), window.rem_size());
+        if let Some(last) = &self.shaped
+            && last.text == text
+            && last.rem == rem
+            && last.style == *style
+        {
+            return last.line.clone();
+        }
         let run = style.to_run(text.len());
-        let size = style.font_size.to_pixels(window.rem_size());
-        gpui::WindowTextSystem::new(cx.text_system().clone()).shape_line(
-            text.into(),
+        let size = style.font_size.to_pixels(rem);
+        let line = gpui::WindowTextSystem::new(cx.text_system().clone()).shape_line(
+            text.clone().into(),
             size,
             &[run],
             None,
-        )
+        );
+        self.shaped = Some(Shaped {
+            text,
+            style: style.clone(),
+            rem,
+            line: line.clone(),
+        });
+        line
     }
 
     /// Places the glyphs as a text element does.
@@ -359,8 +383,9 @@ impl Clock {
         clock
     }
 
-    fn show_line(&mut self, line: Elapsed) {
+    fn show_line(&mut self, mut line: Elapsed) {
         self.started_at_ms = Some(line.started_at_ms);
+        line.shaped = self.line.take().and_then(|last| last.shaped);
         self.line = Some(line);
     }
 

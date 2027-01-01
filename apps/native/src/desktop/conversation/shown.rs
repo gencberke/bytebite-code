@@ -3,7 +3,11 @@
 use super::*;
 use crate::message::Document;
 use bytebite_code_contracts::ContentField;
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 /// Message text that the tabs out of view may keep parsed together. That is
 /// the last screen of the tabs a reader goes back and forth between.
@@ -67,10 +71,12 @@ struct Message {
     frame: u64,
     turn: String,
     document: Entity<Document>,
+    _watch: gpui::Subscription,
 }
 
 struct Cards {
     frame: u64,
+    turn: String,
     revision: String,
     workspace: String,
     blocks: Option<Rc<[Block]>>,
@@ -82,6 +88,8 @@ struct Cards {
 pub(super) struct Shown {
     frame: u64,
     drawn_at: Option<Instant>,
+    /// A message drew itself after the last frame.
+    drew: Rc<Cell<bool>>,
     messages: HashMap<String, Message>,
     cards: HashMap<String, Cards>,
     /// Items whose row reads their text or output from History directly.
@@ -110,12 +118,14 @@ impl Shown {
             return message.document.clone();
         }
         let document = cx.new(|cx| Document::new(text, cx));
+        let watch = document.update(cx, |document, cx| document.watch(self.drew.clone(), cx));
         self.messages.insert(
             id.to_owned(),
             Message {
                 frame,
                 turn: turn.to_owned(),
                 document: document.clone(),
+                _watch: watch,
             },
         );
         document
@@ -129,6 +139,29 @@ impl Shown {
             message.frame = frame;
             !message.document.read(cx).is_parsing(cx)
         })
+    }
+
+    /// The same for everything that a settled Turn holds.
+    pub(super) fn keep_turn(&mut self, turn: &str, cx: &App) -> bool {
+        let (last, frame) = (self.frame - 1, self.frame);
+        let mut ready = true;
+        for message in self.messages.values_mut() {
+            if message.turn == turn && message.frame >= last {
+                message.frame = frame;
+                ready &= !message.document.read(cx).is_parsing(cx);
+            }
+        }
+        for cards in self.cards.values_mut() {
+            if cards.turn == turn && cards.frame >= last {
+                cards.frame = frame;
+            }
+        }
+        ready
+    }
+
+    /// Whether a message drew itself since this was asked last.
+    pub(super) fn take_drew(&self) -> bool {
+        self.drew.take()
     }
 
     fn drawn(&self, id: &str) -> Option<&Entity<Document>> {
@@ -288,6 +321,7 @@ impl Conversation {
             item.id.clone(),
             Cards {
                 frame,
+                turn: item.turn_id.clone(),
                 revision: revision.clone(),
                 workspace: workspace.to_owned(),
                 blocks: blocks.clone(),

@@ -5,7 +5,11 @@
 use bytebite_code_contracts::{HistoryTextRef, HistoryTextValue};
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
 use gpui_base::text::TextViewState;
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// A reveal advances at most this often (D-61).
 pub const STEP: Duration = Duration::from_millis(48);
@@ -157,6 +161,11 @@ impl Document {
     /// Whether a long text has not produced its first layout yet.
     pub fn is_parsing(&self, cx: &App) -> bool {
         self.view.read(cx).is_parsing()
+    }
+
+    /// Tells when the message draws itself: a step, a parsed text, a selection.
+    pub fn watch(&self, drew: Rc<Cell<bool>>, cx: &mut App) -> Subscription {
+        cx.observe(&self.view, move |_, _| drew.set(true))
     }
 
     /// A message that left the window keeps its parsed text, not a selection.

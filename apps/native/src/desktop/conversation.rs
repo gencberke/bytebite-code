@@ -55,6 +55,7 @@ pub(super) struct ConversationState {
     folds: HashMap<String, bool>,
     shown: std::cell::RefCell<shown::Shown>,
     rows: std::rc::Rc<std::cell::RefCell<rows::Rows>>,
+    parts: std::cell::RefCell<rows::Parts>,
     /// When the composer last drew itself.
     caret: Option<Instant>,
     passage: Option<selection::Passage>,
@@ -518,12 +519,19 @@ impl Desktop {
         cx: &App,
     ) -> AnyElement {
         let style = StyleRefinement::default().size_full();
-        Region::mount(&self.tabs[&key].read(cx).body, width, style, window, cx)
+        let tab = self.tabs[&key].read(cx);
+        let kept = Region::mount(&tab.body, width, style.clone(), window, cx);
+        if tab.steps_alone() {
+            return region::show(&tab.body, style, false, window);
+        }
+        kept
     }
 }
 impl Conversation {
     fn transcript_body(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
         self.begin_frame(window, cx);
+        self.watch_parts(cx);
+        self.conversation.parts.borrow_mut().begin(width);
         self.conversation.rows.borrow_mut().begin(rows::Look {
             width,
             scale: window.scale_factor(),
@@ -545,7 +553,7 @@ impl Conversation {
             acceptance::visible::start_transcript(self.key, window, cx);
         }
         let timeline = list(self.list.clone(), move |index, window, cx| {
-            weak.update(cx, |this, cx| this.turn(index, width, window, cx))
+            weak.update(cx, |this, cx| this.turn_part(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
         .w_full()
@@ -1019,16 +1027,16 @@ impl Conversation {
                     .self_start(),
                 );
             }
-            // Assistive tools and Find read every row, also out of sight. A
-            // selection ends with the row that an end of it is in, and copies
-            // what lies between from the rows that are there.
-            let sparse = live
-                && !window.is_a11y_active()
-                && self.find_hit(cx).is_none()
-                && !gpui_base::TextSelection::has_selection(window, cx);
-            let hold = window
-                .focused(cx)
-                .is_some_and(|focus| focus != self.input.focus_handle(cx));
+            let seen = if !live {
+                rows::Seen::Settled
+            } else if self.only_seen(window, cx) {
+                let hold = window
+                    .focused(cx)
+                    .is_some_and(|focus| focus != self.input.focus_handle(cx));
+                rows::Seen::Near { hold }
+            } else {
+                rows::Seen::All
+            };
             let jobs = background::by_item(h, &turn.id);
             // Only replace a successful delegate tool with a corresponding
             // child on this page. Keep failures and unmatched receipts.
@@ -1063,13 +1071,15 @@ impl Conversation {
                     && item.child_item_id.is_none()
                 {
                     offset += 1;
-                    let row = sparse
-                        .then(|| self.sparse_row(h, index, offset - 1..offset, pref, hold, cx))
-                        .flatten();
-                    work = match row {
-                        Some(row) => work.child(row),
-                        None => work.child(self.tool_line(item, pref, live, window, cx)),
-                    };
+                    work = work.children(self.row(
+                        h,
+                        index,
+                        offset - 1..offset,
+                        pref,
+                        seen,
+                        window,
+                        cx,
+                    ));
                     continue;
                 }
                 if work::tool(item) {
@@ -1085,13 +1095,7 @@ impl Conversation {
                     {
                         offset += 1;
                     }
-                    let row = sparse
-                        .then(|| self.sparse_row(h, index, start..offset, pref, hold, cx))
-                        .flatten();
-                    work = match row {
-                        Some(row) => work.child(row),
-                        None => work.child(self.tool_run(&items[start..offset], pref, window, cx)),
-                    };
+                    work = work.children(self.row(h, index, start..offset, pref, seen, window, cx));
                     continue;
                 }
                 offset += 1;
@@ -1117,13 +1121,18 @@ impl Conversation {
                     }
                     continue;
                 }
-                if sparse
-                    && let Some(row) = self.sparse_row(h, index, offset - 1..offset, pref, hold, cx)
-                {
-                    work = work.child(row);
-                } else if let Some(el) = self.item(item, pref, window, cx) {
-                    work = work.child(el);
-                }
+                let hidden = pref.reasoning == ReasoningDetail::Hidden;
+                let row = match item.kind {
+                    ItemKind::Reasoning if hidden => None,
+                    ItemKind::AssistantMessage
+                    | ItemKind::Reasoning
+                    | ItemKind::WebSearch
+                    | ItemKind::CommandExecution => {
+                        self.row(h, index, offset - 1..offset, pref, seen, window, cx)
+                    }
+                    _ => self.item(item, pref, window, cx),
+                };
+                work = work.children(row);
             }
             let requests = h
                 .requests

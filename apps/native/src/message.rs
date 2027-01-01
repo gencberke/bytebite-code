@@ -40,6 +40,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, Hsla, ImageSource,
     InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, WhiteSpace, Window, div, px, relative, rems,
+    transparent_black,
 };
 use gpui_base::text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextViewStyle};
 
@@ -390,9 +391,12 @@ fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextView
     code_block.overflow.x = Some(Overflow::Scroll);
     code_block.text.white_space = Some(WhiteSpace::Nowrap);
 
-    let mut table = StyleRefinementExt::table(body_size, reading, palette.background);
+    // A table has no well (D-62), and the window can be translucent. Without
+    // a fill of its own it would get the one of the library.
+    let clear = transparent_black();
+    let mut table = StyleRefinementExt::table(body_size, reading, clear);
     table.overflow.x = Some(Overflow::Scroll);
-    let table_head = StyleRefinementExt::table_head(palette.background, palette.foreground);
+    let table_head = StyleRefinementExt::table_head(clear, palette.foreground);
     let mut table_cell = StyleRefinementExt::table_cell(palette.background);
     table_cell.text.white_space = Some(WhiteSpace::Nowrap);
 

@@ -1,15 +1,26 @@
 //! The rows of a Turn at work. One Turn is one row of the transcript, and an
 //! agent puts hundreds of calls into it. A row that was measured and is out of
-//! sight keeps its height and is not built. Rows in sight are built with every
-//! frame, so they follow hover, selection, folds and the theme as before.
+//! sight keeps its height and is not built. A row in sight is a part, which is
+//! built with every frame except the steps of a growing reply.
 use super::*;
 use gpui::{
     AvailableSpace, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Style,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 /// Rows this close to the viewport are built, so a scroll meets no gap.
 const NEAR: f32 = 240.;
+
+/// Which rows of a Turn are built.
+#[derive(Clone, Copy)]
+pub(super) enum Seen {
+    /// The Turn settled, and all of it is one part.
+    Settled,
+    All,
+    Near {
+        hold: bool,
+    },
+}
 
 /// What decides the height of a row besides its own content.
 #[derive(PartialEq)]
@@ -69,6 +80,100 @@ impl Rows {
             built: frame,
         };
         self.rows.insert(id.to_owned(), row);
+    }
+}
+
+/// A row of a Turn at work, or a whole settled Turn. It keeps its last frame
+/// while nothing but a reply grows, which draws itself. All else that changes a
+/// transcript notifies its body, and then every part is drawn again.
+#[derive(PartialEq)]
+pub(super) struct Part {
+    turn: usize,
+    /// None for the whole Turn.
+    row: Option<(Range<usize>, SessionViewPreferences)>,
+    width: f32,
+    changes: u64,
+}
+
+type PartRegion = Entity<Region<Conversation, Part>>;
+
+#[derive(Default)]
+pub(super) struct Parts {
+    frame: u64,
+    width: f32,
+    changes: u64,
+    /// The parts of this frame that can stay as they are.
+    still: usize,
+    /// The last frame of the window drew the transcript, so what its parts
+    /// know of that frame is true.
+    drawn: bool,
+    regions: HashMap<String, (u64, PartRegion)>,
+    watch: Option<gpui::Subscription>,
+}
+
+impl Parts {
+    pub(super) fn begin(&mut self, width: f32) {
+        let last = self.frame;
+        self.regions.retain(|_, (frame, _)| *frame == last);
+        self.frame += 1;
+        self.width = width;
+        self.still = 0;
+        self.drawn = true;
+    }
+}
+
+/// Keeps the names of what is in a part the same as when its region draws it,
+/// and with them the focus, the hover and a notice.
+struct Placed {
+    view: EntityId,
+    element: AnyElement,
+}
+
+impl Element for Placed {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::View(self.view))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.element.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element.paint(window, cx);
     }
 }
 
@@ -184,6 +289,139 @@ impl Element for Row {
 }
 
 impl Conversation {
+    /// Everything that changes more than a message itself comes by here.
+    pub(super) fn watch_parts(&self, cx: &mut ViewCx) {
+        let mut parts = self.conversation.parts.borrow_mut();
+        if parts.watch.is_none() {
+            parts.watch = Some(cx.observe(&self.body, |this, _, _| {
+                this.conversation.parts.borrow_mut().changes += 1;
+            }));
+        }
+    }
+
+    /// Whether the transcript draws only what changed in it. A cached view
+    /// that changed draws all that is in it, so this frame must not cache it.
+    /// The next one that does draws everything once more, which pays only
+    /// when something can be kept. Asked once for each frame of the window.
+    pub(super) fn steps_alone(&self) -> bool {
+        let drew = self.conversation.shown.borrow().take_drew();
+        let mut parts = self.conversation.parts.borrow_mut();
+        if !std::mem::take(&mut parts.drawn) {
+            parts.changes += 1;
+        }
+        drew && parts.still > 1
+    }
+
+    /// Assistive tools and Find read every row, also out of sight. A selection
+    /// ends with the row that an end of it is in, and copies what lies between
+    /// from the rows that are there.
+    pub(super) fn only_seen(&self, window: &mut Window, cx: &mut App) -> bool {
+        !window.is_a11y_active()
+            && self.find_hit(cx).is_none()
+            && !gpui_base::TextSelection::has_selection(window, cx)
+    }
+
+    /// A part that cannot stay as it is is drawn with what is around it.
+    fn part(
+        &self,
+        id: String,
+        part: Part,
+        still: bool,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> AnyElement {
+        let mut parts = self.conversation.parts.borrow_mut();
+        let frame = parts.frame;
+        parts.still += usize::from(still);
+        let (seen, region) = parts.regions.entry(id).or_insert_with(|| {
+            let region = Region::fitted(cx, |this: &mut Self, part: &Part, window, cx| {
+                this.draw_part(part, window, cx)
+            });
+            (0, region)
+        });
+        // A list that scrolls itself builds its rows twice for one frame, and
+        // the second time the region knows its place in neither.
+        let again = std::mem::replace(seen, frame) == frame;
+        if still && !again {
+            let style = StyleRefinement::default().w_full();
+            return Region::mount(region, part, style, window, cx);
+        }
+        let view = region.entity_id();
+        drop(parts);
+        let element = self.draw_part(&part, window, cx);
+        Placed { view, element }.into_any_element()
+    }
+
+    fn draw_part(&self, part: &Part, window: &mut Window, cx: &mut ViewCx) -> AnyElement {
+        match &part.row {
+            None => self.turn(part.turn, part.width, window, cx),
+            Some((items, pref)) => self
+                .built_row(part.turn, items.clone(), *pref, window, cx)
+                .unwrap_or_else(|| Empty.into_any_element()),
+        }
+    }
+
+    fn new_part(&self, turn: usize, row: Option<(Range<usize>, SessionViewPreferences)>) -> Part {
+        let parts = self.conversation.parts.borrow();
+        Part {
+            turn,
+            row,
+            width: parts.width,
+            changes: parts.changes,
+        }
+    }
+
+    /// One Turn in the list. It is a part at any time, or the focus and the
+    /// state in it would go when it settles.
+    pub(super) fn turn_part(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> AnyElement {
+        let Some(turn) = self.history.as_ref().and_then(|h| h.turns.get(index)) else {
+            return div().into_any_element();
+        };
+        let still = !turn.status.is_active()
+            && self.only_seen(window, cx)
+            && self.conversation.shown.borrow_mut().keep_turn(&turn.id, cx);
+        let id = format!("turn-{}-{}", self.key, turn.id);
+        self.part(id, self.new_part(index, None), still, window, cx)
+    }
+
+    /// A row of a Turn. At work it is a part for the same reason.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn row(
+        &self,
+        h: &History,
+        turn: usize,
+        items: Range<usize>,
+        pref: SessionViewPreferences,
+        seen: Seen,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<AnyElement> {
+        let hold = match seen {
+            Seen::Settled => return self.built_row(turn, items, pref, window, cx),
+            Seen::All => None,
+            Seen::Near { hold } => Some(hold),
+        };
+        if let Some(hold) = hold
+            && let Some(row) = self.sparse_row(h, turn, items.clone(), pref, hold, cx)
+        {
+            return Some(row.into_any_element());
+        }
+        let first = h.items.get(&h.turns.get(turn)?.id)?.get(items.start)?;
+        let id = self.row_id(first);
+        let part = self.new_part(turn, Some((items, pref)));
+        Some(self.part(id, part, false, window, cx))
+    }
+
+    fn row_id(&self, first: &HistoryItem) -> String {
+        let kind = if work::tool(first) { "run" } else { "item" };
+        format!("{kind}-{}-{}", self.key, first.id)
+    }
+
     /// Whether a call keeps nothing in the window that leaving it out would
     /// drop: an open page, a scroll position or a pending read.
     fn plain_call(&self, h: &History, item: &HistoryItem, pref: SessionViewPreferences) -> bool {
@@ -218,11 +456,11 @@ impl Conversation {
 
     /// A row that is built only near the viewport, or `None` for one that has
     /// to be there. `items` names its items in the Turn.
-    pub(super) fn sparse_row(
+    fn sparse_row(
         &self,
         h: &History,
         turn: usize,
-        items: std::ops::Range<usize>,
+        items: Range<usize>,
         pref: SessionViewPreferences,
         hold: bool,
         cx: &ViewCx,
@@ -231,8 +469,8 @@ impl Conversation {
         let rows = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
         let first = rows.first()?;
         let mut content = DefaultHasher::new();
-        let id = if work::tool(first) {
-            let id = format!("run-{}-{}", self.key, first.id);
+        let id = self.row_id(first);
+        if work::tool(first) {
             let open = self
                 .conversation
                 .detail(&id, pref.tool_calls == ToolDetail::Open)
@@ -241,9 +479,7 @@ impl Conversation {
                 return None;
             }
             open.hash(&mut content);
-            id
         } else {
-            let id = format!("item-{}-{}", self.key, first.id);
             match first.kind {
                 ItemKind::FileChange if first.work.is_some() => {
                     if !self.plain_call(h, first, pref) {
@@ -263,21 +499,22 @@ impl Conversation {
                     if first.completed && !self.item_fold(&id, first, pref).open => {}
                 _ => return None,
             }
-            id
-        };
+        }
         for item in rows {
             item.id.hash(&mut content);
             item.completed.hash(&mut content);
             item.text.byte_length.hash(&mut content);
             h.item_sequence(&item.turn_id, &item.id).hash(&mut content);
         }
-        let owner = cx.weak_entity();
+        let still = rows.iter().all(|item| item.completed);
+        let (owner, name) = (cx.weak_entity(), id.clone());
         let build: Build = Box::new(move |window, cx| {
             owner
-                .update(cx, |this, cx| this.built_row(turn, items, pref, window, cx))
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| Empty.into_any_element())
+                .update(cx, |this, cx| {
+                    let part = this.new_part(turn, Some((items, pref)));
+                    this.part(name, part, still, window, cx)
+                })
+                .unwrap_or_else(|_| Empty.into_any_element())
         });
         Some(Row {
             rows: self.conversation.rows.clone(),
@@ -293,7 +530,7 @@ impl Conversation {
     fn built_row(
         &self,
         turn: usize,
-        items: std::ops::Range<usize>,
+        items: Range<usize>,
         pref: SessionViewPreferences,
         window: &mut Window,
         cx: &mut ViewCx,
@@ -581,6 +818,215 @@ mod selected {
             });
             shown.settle();
             assert_eq!(selected(shown), before);
+        });
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod parts {
+    use super::super::super::test_window::{Shown, on_a_window};
+    use bytebite_code_contracts::EngineEvent;
+    use core::prelude::v1::test;
+    use gpui::{App, MouseMoveEvent, PlatformInput, point, px};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+
+    fn text(text: &str, id: &str, revision: usize) -> Value {
+        json!({
+            "preview":text,"complete":true,"byteLength":text.len().to_string(),
+            "textRef":{"id":id,"revision":revision.to_string()}
+        })
+    }
+
+    fn item(turn: &str, position: usize, words: &str, revision: usize, done: bool) -> Value {
+        let id = format!("{turn}-{position}");
+        json!({
+            "id":id,"sessionId":"one","turnId":turn,"position":position,
+            "kind":"assistantMessage","completed":done,"createdAtMs":1,
+            "text":text(words, &format!("text-{id}"), revision)
+        })
+    }
+
+    fn change(shown: &mut Shown, item: Value) {
+        shown.event(json!({"kind":"itemChanged","sessionId":"one","item":item}));
+    }
+
+    fn turn(shown: &mut Shown, id: &str, position: usize, last: Option<Value>) {
+        let field = text("test", "field", 1);
+        shown.event(json!({"kind":"turnChanged","sessionId":"one","turn":{
+            "id":id,"sessionId":"one","position":position,"origin":"user",
+            "status":if last.is_some() { "completed" } else { "working" },
+            "startedAtMs":4e12,"settledAtMs":last.as_ref().map(|_| 4e12),
+            "finalAssistantMessage":last,"modelProvider":field,"modelId":field,
+            "runtimeMode":field,"itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":true,"hasUnfinishedMessageContent":true
+        }}));
+    }
+
+    /// The reply that grows.
+    struct Reply {
+        words: String,
+        revision: usize,
+    }
+
+    impl Reply {
+        fn more(&mut self) -> Value {
+            self.words.push_str(" and more");
+            self.revision += 1;
+            json!({
+                "kind":"contentAppended","sessionId":"one","itemId":"next-9","field":"text",
+                "previousRevision":(self.revision - 1).to_string(),
+                "value":text(&self.words, "text-next-9", self.revision),
+                "fragment":" and more","trimStartBytes":0,"outputDroppedBytes":null
+            })
+        }
+
+        fn steps(&mut self, shown: &mut Shown, count: usize) {
+            for _ in 0..count {
+                shown.apply(self.more());
+                shown.cx.advance_clock(Duration::from_millis(80));
+                shown.cx.run_until_parked();
+            }
+        }
+    }
+
+    fn point_at(shown: &mut Shown, x: f32, y: f32) {
+        let event = MouseMoveEvent {
+            position: point(px(x), px(y)),
+            ..Default::default()
+        };
+        shown
+            .window
+            .update(&mut shown.cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::MouseMove(event), cx)
+            })
+            .unwrap();
+        shown.cx.run_until_parked();
+    }
+
+    /// How often the transcript was drawn, and its parts together.
+    fn drawn(shown: &mut Shown) -> (u64, u64) {
+        shown.read(|this, cx| {
+            let tab = this.tabs[&this.state(cx).active].read(cx);
+            let parts = tab.conversation.parts.borrow();
+            let parts = parts.regions.values().map(|(_, r)| r.read(cx).renders);
+            (tab.body.read(cx).renders, parts.sum())
+        })
+    }
+
+    fn matches_a_full_frame(shown: &mut Shown, what: &str) {
+        let window = shown.window.into();
+        let kept = shown.cx.capture_screenshot(window).unwrap();
+        shown
+            .window
+            .update(&mut shown.cx, |_, window, _| window.refresh())
+            .unwrap();
+        shown.cx.run_until_parked();
+        let full = shown.cx.capture_screenshot(window).unwrap();
+        let wrong = kept.pixels().zip(full.pixels()).filter(|(a, b)| a != b);
+        assert_eq!(wrong.count(), 0, "{what}: pixels out of date");
+    }
+
+    #[test]
+    fn a_growing_reply_leaves_the_finished_parts_as_they_are() {
+        let name = "desktop::conversation::rows::parts::a_growing_reply_leaves_the_finished_parts_as_they_are";
+        on_a_window(name, |shown| {
+            shown.event(json!({"kind":"settingChanged","setting":{
+                "key":"appearance","value":{"motion":"reduced","mode":"light"}
+            }}));
+            shown.work(4_000_000_000_000);
+            let last = item(
+                "turn",
+                5,
+                "The **end** of a Turn.\n\n```\ncode\n```",
+                1,
+                true,
+            );
+            change(shown, last.clone());
+            turn(shown, "turn", 1, Some(last));
+            turn(shown, "next", 2, None);
+            for position in 2..5 {
+                let words = format!("Step {position} with `code`.\n\n- one\n- two");
+                change(shown, item("next", position, &words, 1, true));
+            }
+            change(shown, item("next", 9, "A reply", 1, false));
+            let (words, revision) = ("A reply".to_owned(), 1);
+            let mut reply = Reply { words, revision };
+            // The caret stands still after a while.
+            for _ in 0..25 {
+                shown.settle();
+            }
+            // Two frames after a change every part knows its place.
+            reply.steps(shown, 3);
+            let before = drawn(shown);
+            reply.steps(shown, 20);
+            let after = drawn(shown);
+            assert_eq!(after.0 - before.0, 20);
+            // Four parts move when the reply takes a new line, and only then.
+            let parts = after.1 - before.1;
+            assert!(parts <= 12, "{parts} drawings of finished parts");
+            matches_a_full_frame(shown, "steps");
+
+            // The window draws other things and replays the transcript, whose
+            // parts then have another place in the frame.
+            reply.steps(shown, 3);
+            for (x, y) in [(60., 92.), (60., 732.), (14., 782.)] {
+                point_at(shown, x, y);
+            }
+            reply.steps(shown, 1);
+            matches_a_full_frame(shown, "a step after other frames");
+
+            reply.steps(shown, 3);
+            for y in (80..600).step_by(40) {
+                point_at(shown, 700., y as f32);
+                reply.steps(shown, 1);
+            }
+            matches_a_full_frame(shown, "hover");
+
+            // A row that changes in the same frame as the reply is not missed.
+            reply.steps(shown, 3);
+            let longer = item("next", 3, "Another\n\ntext\n\nhere.", 2, true);
+            let (window, desktop) = (shown.window, shown.desktop.clone());
+            window
+                .update(&mut shown.cx, |_, window, cx| {
+                    desktop.update(cx, |this, cx| {
+                        let tab = this.tabs[&this.state(cx).active].read(cx);
+                        let read = tab.history.as_ref().unwrap().control.sequence;
+                        let first = this.model.read(cx).snapshot.sequence.max(read) + 1;
+                        let change = json!({"kind":"itemChanged","sessionId":"one","item":longer});
+                        let update = serde_json::from_value(change).unwrap();
+                        let sequence = first;
+                        this.apply(vec![EngineEvent { sequence, update }], window, cx);
+                        // A step comes before the frame that shows the change.
+                        let active = this.state(cx).active;
+                        this.tabs[&active].update(cx, |tab, cx| {
+                            let id = format!("item-{}-next-9", tab.key);
+                            let document = tab.document(&id, "next", "", cx);
+                            document.update(cx, |document, cx| document.returned(cx));
+                        });
+                    })
+                })
+                .unwrap();
+            shown.cx.run_until_parked();
+            matches_a_full_frame(shown, "changed row");
+            reply.steps(shown, 3);
+            shown.event(json!({"kind":"settingChanged","setting":{
+                "key":"appearance","value":{"motion":"reduced","mode":"dark"}
+            }}));
+            reply.steps(shown, 1);
+            matches_a_full_frame(shown, "appearance");
+            reply.steps(shown, 3);
+            shown.act(|this, window, cx| this.toggle_split(window, cx));
+            reply.steps(shown, 3);
+            matches_a_full_frame(shown, "narrow");
+            shown.act(|this, window, cx| this.toggle_split(window, cx));
+            reply.steps(shown, 3);
+            shown.act(|this, _, cx| {
+                let body = this.tabs[&this.state(cx).active].read(cx).body.entity_id();
+                App::notify(cx, body);
+            });
+            reply.steps(shown, 3);
+            matches_a_full_frame(shown, "wide");
         });
     }
 }
