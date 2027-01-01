@@ -17,7 +17,12 @@ async fn show(folder: PathBuf) -> Result<(), String> {
     let (program, args) = ("/usr/bin/open", &["-a", "Finder", "--"][..]);
     #[cfg(target_os = "linux")]
     let (program, args) = ("/usr/bin/gio", &["open"][..]);
-    let opened = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let Some(name) = bytebite_code_runtime::app_only_variable() {
+        command.env_remove(name);
+    }
+    let opened = command
         .args(args)
         .arg(folder)
         .current_dir("/")

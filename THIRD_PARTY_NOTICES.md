@@ -469,7 +469,7 @@ SOFTWARE.
 - Source: https://github.com/keyline-icons/keyline-icons
 - License: MIT, Copyright (c) 2026 Keyline Icons
 - Used in:
-  - `apps/desktop/src/components/ui/icons.tsx` and `apps/native/assets/icons.rs`: eight filled state marks.
+  - `apps/desktop/src/components/session-list/filled-states.ts`, `apps/desktop/src/components/ui/icons.tsx` and `apps/native/assets/icons.rs`: eight filled state marks.
 
 ```
 MIT License

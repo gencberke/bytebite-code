@@ -211,7 +211,9 @@ fn summarize(
     items: &[&HistoryItem],
     result: impl Fn(&HistoryItem) -> WorkStatus,
 ) -> (String, Vec<String>) {
-    let declined = items.iter().all(|item| result(item) == WorkStatus::Declined);
+    let declined = items
+        .iter()
+        .all(|item| result(item) == WorkStatus::Declined);
     // New files among edited ones are edits too.
     let edited = items.iter().any(|item| family(item) == Edit);
     let mut names = HashMap::<bool, String>::new();
@@ -250,7 +252,9 @@ fn summarize(
             continue;
         }
         let added = match (kind, &item.work) {
-            (Read, _) if !page && path.is_none() => action.map_or(1, |a| a.target.split(", ").count()),
+            (Read, _) if !page && path.is_none() => {
+                action.map_or(1, |a| a.target.split(", ").count())
+            }
             (Edit | Create, Some(work)) => work.change_count.max(1) as usize,
             _ => 1,
         };
@@ -370,7 +374,9 @@ impl Conversation {
         let members = || items.iter().filter(|item| member(item, pref));
         let calls: Vec<_> = members().filter(|item| tool(item)).collect();
         let result = |item: &HistoryItem| {
-            ended.iter().find(|(at, _)| *at == item.position)
+            ended
+                .iter()
+                .find(|(at, _)| *at == item.position)
                 .map_or_else(|| status(item, active), |(_, status)| *status)
         };
         let running = calls

@@ -172,7 +172,10 @@ impl Picker {
                 instance: check.provider_instance.clone().into(),
                 model: selection.model.clone().into(),
             };
-            picker.target = target.settings(check, selection).is_some().then_some(target);
+            picker.target = target
+                .settings(check, selection)
+                .is_some()
+                .then_some(target);
         }
         if picker.target.is_none() {
             if picker.refusal(cx).is_none() {
@@ -297,8 +300,7 @@ impl Picker {
         if drafting && configuration.retry_provider() {
             // The place or the provider chosen before did not take. It is
             // tried again with this provider, and then a model can follow.
-            self.launch
-                .update(cx, |launch, _| launch.provider.picked());
+            self.launch.update(cx, |launch, _| launch.provider.picked());
             self.services.submissions.send(
                 Purpose::WorkSettings,
                 Command::SelectProvider {
@@ -337,8 +339,7 @@ impl Picker {
         }
         if drafting {
             // An explicit choice ends the automatic one.
-            self.launch
-                .update(cx, |launch, _| launch.provider.picked());
+            self.launch.update(cx, |launch, _| launch.provider.picked());
         }
         if settings {
             self.target = Some(target.clone());
@@ -368,10 +369,7 @@ impl Picker {
             if let Some(check) = self.check(cx) {
                 content = content.child(self.instance_label(check, cx));
             }
-            content = content
-                .p(px(12.))
-                .gap(px(4.))
-                .child(caption(reason, p));
+            content = content.p(px(12.)).gap(px(4.)).child(caption(reason, p));
         } else if let (Some(effort), Some(check)) = (&self.effort, self.check(cx)) {
             let on = self.selection(cx).map_or(vec![], |s| s.modes.clone());
             content = content.child(effort.panel(check, &on, p, window, cx));

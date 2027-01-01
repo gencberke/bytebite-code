@@ -147,7 +147,7 @@ pub struct VersionStatus {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Input, Job, Output, launcher};
+pub use linux::{Input, Job, Output, app_only_variable, launcher, limit_memory_arenas};
 
 /// Run `work`, which owns a job, on a blocking thread, so its waits,
 /// system calls and registry writes hold no async worker. Dropped before

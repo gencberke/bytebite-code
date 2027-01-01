@@ -439,9 +439,14 @@ impl EditorLaunch {
         use std::{process::Stdio, time::Duration};
         use tokio::{process::Command, time::timeout};
         let name = self.editor_name;
+        let mut command = Command::new(&self.executable);
+        #[cfg(target_os = "linux")]
+        if let Some(name) = bytebite_code_runtime::app_only_variable() {
+            command.env_remove(name);
+        }
         let status = timeout(
             Duration::from_secs(10),
-            Command::new(&self.executable)
+            command
                 .args(&self.args)
                 // A trusted CLI can itself be a script. Its helper tools must not
                 // resolve through the workspace, caller's directory or a relative PATH entry.

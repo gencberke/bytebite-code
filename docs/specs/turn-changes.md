@@ -2,6 +2,9 @@
 
 Status: agreed
 
+[D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)
+retires this in the native app. This describes the Tauri app.
+
 Source: [GEN-251](https://linear.app/gencberke/issue/GEN-251),
 [consolidation, part 4](../archive/pre-m2-chat-runtime-panel-2026-12-07.md#parts),
 [D-8](../decisions.md#d-8-sessions-can-run-without-git),

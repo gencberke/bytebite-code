@@ -54,3 +54,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_UI_Shell",
 ] }
+
+# Sets a process-wide limit before any other thread, so it has no harness.
+[[test]]
+name = "linux_memory_arenas"
+harness = false

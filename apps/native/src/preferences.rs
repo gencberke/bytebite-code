@@ -757,11 +757,7 @@ impl Preferences {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    scroll
-                        .overflow_y_scroll()
-                        .track_scroll(&models.scroll),
-                )
+                .child(scroll.overflow_y_scroll().track_scroll(&models.scroll))
                 .vertical_scrollbar(&models.scroll)
                 .into_any_element()
         } else if appearance {

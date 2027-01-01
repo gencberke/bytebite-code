@@ -213,7 +213,9 @@ fn status(
             },
             warning,
         ),
-        Some(_) if check.provider == "OpenCode" => ("Models listed", "check-circle-filled", p.success),
+        Some(_) if check.provider == "OpenCode" => {
+            ("Models listed", "check-circle-filled", p.success)
+        }
         Some(_) => ("Ready", "check-circle-filled", p.success),
         None if onboarding => ("Checking…", "clock", pending),
         None => ("Not checked", "circle-dashed", p.muted),
