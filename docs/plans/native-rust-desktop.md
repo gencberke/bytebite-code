@@ -539,8 +539,18 @@ bytebite-code-transfer <beta data folder> <localstorage.sqlite3> \
 - macOS asks again for folder access, because the app has a new identity. New
   session waits with "Updating workspace…" until that question is answered.
 
-Still open for this step: updates and relaunch of the packaged app, Windows
-and Linux, the independent design review, and the owner's decision.
+On 1 January the owner closed the beta and approved the switch on macOS. The
+native app now holds a `--replace` copy with the beta's 281 Sessions and 891
+Turns. The beta's data was not written and stays as the way back.
+
+| Target | Package | State |
+| --- | --- | --- |
+| macOS | `c7a2f021`, 45 of 45 package checks | Installed beside the beta, in use |
+| Windows 11 x64 | `1579be30`, 27 of 27 package checks | Installed beside the beta. The installed app itself was not opened yet. |
+| Debian and Arch | | Building |
+
+Still open for this step: updates and relaunch of the packaged app, Linux,
+the independent design review, and the owner's acceptance.
 
 ## Left open by the structure phase
 

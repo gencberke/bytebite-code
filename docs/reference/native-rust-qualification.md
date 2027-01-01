@@ -155,3 +155,25 @@ in the private trial and settle them before final acceptance in step 7.
 Also open: real Wayland, physical IME, screen readers, system notification
 delivery, matched resource figures on Windows and Linux, and helper process
 lifetime. A nested numbered list shows letters where the beta shows numbers.
+
+## Demand-driven frames, 1 January
+
+`1579be30` lets the frame source rest on Windows and X11. 1,902 tests pass on
+macOS and Clippy is clean there and on Windows.
+
+Windows 11 x64, two runs without focus, percent of one core:
+
+| | CPU | Memory |
+| --- | --- | --- |
+| New session, still scene | 0.06 to 0.10 | 78 MiB |
+| Reply streaming | 5.2 to 11.1 | 81 to 82 MiB |
+| Settled Session | 0.21 | 80 to 81 MiB |
+
+The owner's beta used 0.26 percent and 374 MiB at the time. It was open with
+other content, so this is no matched comparison. Before the change the native
+app used 0.62 percent here.
+
+Twelve journeys passed without focus. Not verified on Windows at this
+revision: the focused journeys, the moving scene, a matched beta run, a real
+touchpad and a display above 60 Hz. Copying a long reply is refused while the
+window is inactive, so those journeys need focus too.
