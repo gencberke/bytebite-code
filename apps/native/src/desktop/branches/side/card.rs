@@ -96,7 +96,7 @@ impl Desktop {
                         .role(Role::Button)
                         .aria_label(format!("Permissions: {label}"))
                         .tab_index(0)
-                        .cursor_pointer()
+                        .cursor_default()
                         .rounded(px(6.))
                         .hover(move |item| item.bg(p.hover))
                         .focus_visible(move |item| item.shadow(p.focus_halo()))

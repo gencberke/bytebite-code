@@ -452,7 +452,7 @@ impl Sidebar {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
-                    .when(pending, |b| b.tab_stop(false).cursor_default().opacity(0.5))
+                    .when(pending, |b| b.tab_stop(false).opacity(0.5))
                     .h(px(24.))
                     .text_size(px((p.ui_size - 2.).max(10.))),
                 ),

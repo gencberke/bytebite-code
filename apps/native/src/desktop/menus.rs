@@ -167,7 +167,7 @@ impl Desktop {
         }
         let which = &self.state(cx).popover.clone()?;
         let p = Palette::current(cx);
-        let target = self.state(cx).menu_anchor;
+        let mut target = self.state(cx).menu_anchor;
         let position = target.origin;
         let width = window.viewport_size().width.as_f32();
         let height = window.viewport_size().height.as_f32();
@@ -366,6 +366,7 @@ impl Desktop {
                             .update(cx, |launch, cx| launch.project_default(p, cx));
                         let escape = cx.listener(Self::dismiss_picker);
                         self.model_picker.clone()?.update(cx, |picker, cx| {
+                            target = picker.stand(target);
                             picker.contents(default, escape, p, window, cx)
                         })
                     }

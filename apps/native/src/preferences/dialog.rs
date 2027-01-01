@@ -257,7 +257,7 @@ impl Preferences {
                     .items_center()
                     .gap(px(4.))
                     .rounded(px(4.))
-                    .cursor_pointer()
+                    .cursor_default()
                     .hover(move |line| line.text_color(p.foreground))
                     .focus_visible(move |line| line.shadow(p.focus_ring()))
                     .child(

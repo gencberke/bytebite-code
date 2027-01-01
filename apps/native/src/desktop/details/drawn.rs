@@ -198,8 +198,8 @@ fn a_full_card_folds_what_has_finished() {
 
 /// Orbit at its strongest, where the text has the most to compete with.
 #[test]
-fn only_the_scene_shows_through_the_card_and_seldom_draws_it() {
-    let name = "desktop::details::drawn::only_the_scene_shows_through_the_card_and_seldom_draws_it";
+fn the_details_stand_on_the_scene_which_does_not_draw_them() {
+    let name = "desktop::details::drawn::the_details_stand_on_the_scene_which_does_not_draw_them";
     on_a_window(name, |shown| {
         conversation(shown);
         let look = |mode: &str| {
@@ -213,11 +213,9 @@ fn only_the_scene_shows_through_the_card_and_seldom_draws_it() {
         fill_card(shown);
         for mode in ["light", "dark"] {
             shown.event(look(mode));
-            picture(shown, &format!("details-glass-{mode}"));
+            picture(shown, &format!("details-on-scene-{mode}"));
         }
         let drawn = |shown: &mut Shown| shown.read(|this, cx| this.details_card.read(cx).renders);
-        let glass = |this: &Desktop, _: &App| this.glass.get().is_some();
-        assert!(shown.read(glass));
         // The clocks of the card count seconds. Without them only the scene is left.
         shown.act(|this, _, cx| {
             this.details.clone().unwrap().update(cx, |view, cx| {
@@ -233,18 +231,7 @@ fn only_the_scene_shows_through_the_card_and_seldom_draws_it() {
             shown.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(115));
         }
-        let times = drawn(shown) - before;
-        assert!(
-            (2..=8).contains(&times),
-            "drawn {times} times in three seconds"
-        );
-        // Without the system's leave it is a plain card.
-        shown.act(|_, _, cx| {
-            cx.update_global::<Appearance, _>(|style, _| style.reduced_transparency = true);
-            cx.notify();
-        });
-        assert!(!shown.read(glass));
-        picture(shown, "details-opaque");
+        assert_eq!(drawn(shown), before);
     });
 }
 

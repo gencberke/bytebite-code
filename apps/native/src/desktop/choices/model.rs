@@ -57,6 +57,8 @@ pub(in crate::desktop) struct Picker {
     /// The user came to the effort by choosing a model.
     chosen: bool,
     effort: Option<Effort>,
+    /// How wide the button was that opened the card.
+    opener: Option<Pixels>,
 }
 
 /// What the popover cannot do itself, because it leads out of it.
@@ -163,6 +165,7 @@ impl Picker {
             target: None,
             chosen: false,
             effort: None,
+            opener: None,
         };
         let usable = picker
             .check(cx)
@@ -189,6 +192,16 @@ impl Picker {
             picker.open_list(cx);
         }
         picker
+    }
+
+    /// Where the card stands. Its button names the choice, so each one moves the button's left
+    /// edge. The right edge stays, and the card keeps its distance from that.
+    pub(in crate::desktop) fn stand(&mut self, button: Bounds<Pixels>) -> Bounds<Pixels> {
+        let width = *self.opener.get_or_insert(button.size.width);
+        Bounds::from_corners(
+            point(button.right() - width, button.top()),
+            button.bottom_right(),
+        )
     }
 
     fn check<'a>(&self, cx: &'a App) -> Option<&'a ProviderCheck> {

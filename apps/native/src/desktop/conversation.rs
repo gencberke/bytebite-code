@@ -239,10 +239,11 @@ impl GalleryOrder {
 
 pub(super) const COLUMN: f32 = 736.;
 
-/// Where a pane's scene stands: behind the greeting, or around the transcript column.
-pub(super) fn pane_scene_place(session: bool, room: f32) -> Place {
+/// Where a pane's scene stands: behind the greeting, or around the transcript column and
+/// Session details `beside` it.
+pub(super) fn pane_scene_place(session: bool, room: f32, beside: bool) -> Place {
     if session {
-        Place::Conversation { room }
+        Place::Conversation { room, beside }
     } else {
         Place::Launch
     }
@@ -518,7 +519,7 @@ impl Desktop {
             .overflow_hidden()
             .child(SceneBackdrop::new(
                 &self.scene,
-                pane_scene_place(false, width),
+                pane_scene_place(false, width, false),
             ))
             .child(self.tab_content(key, width, window, cx))
     }
@@ -2576,9 +2577,12 @@ mod gallery_tests {
     #[test]
     fn session_panes_use_the_conversation_scene_place() {
         assert_eq!(
-            pane_scene_place(true, 640.),
-            Place::Conversation { room: 640. }
+            pane_scene_place(true, 640., true),
+            Place::Conversation {
+                room: 640.,
+                beside: true
+            }
         );
-        assert_eq!(pane_scene_place(false, 640.), Place::Launch);
+        assert_eq!(pane_scene_place(false, 640., false), Place::Launch);
     }
 }

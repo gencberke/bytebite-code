@@ -104,7 +104,7 @@ impl Render for Releases {
                 .px(px(6.))
                 .py(px(2.))
                 .rounded(px(8.))
-                .cursor_pointer()
+                .cursor_default()
                 .font_weight(FontWeight::MEDIUM)
                 .child(
                     crate::preferences::dialog::glyph(marker)

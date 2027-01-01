@@ -389,7 +389,6 @@ impl Inspector {
             .when(to.is_none(), |step| {
                 step.opacity(0.5)
                     .tab_stop(false)
-                    .cursor_default()
                     .hover(|step| step.bg(gpui::transparent_black()))
             });
             #[cfg(feature = "driver")]
@@ -584,7 +583,7 @@ pub(super) fn text_button(
             }
             button
                 .tab_index(0)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(move |style| {
                     if primary {
                         style.opacity(0.9)

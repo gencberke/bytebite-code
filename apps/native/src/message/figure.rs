@@ -43,7 +43,7 @@ impl Figure<'_> {
             .justify_center()
             .size(px(24.))
             .rounded(px(6.))
-            .cursor_pointer()
+            .cursor_default()
             .role(Role::Button)
             .aria_label(label)
             .tab_index(0)

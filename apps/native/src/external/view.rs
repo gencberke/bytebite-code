@@ -280,7 +280,7 @@ impl Dialog {
                     .aria_label(title)
                     .aria_description(info)
                     .tab_index(0)
-                    .cursor_pointer()
+                    .cursor_default()
                     .hover(move |s| s.bg(p.hover))
                     .focus_visible(move |s| s.shadow(p.focus_ring()))
                     .when(checked, |v| v.bg(p.selected))
@@ -344,7 +344,7 @@ impl Dialog {
                 .aria_label(label)
                 .role(Role::Button)
                 .tab_index(0)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(move |s| {
                     if primary {
                         s.opacity(0.85)

@@ -2,7 +2,6 @@
 //! document renderer. Resolve platform fonts only when the choices change.
 #[cfg(target_os = "macos")]
 mod material;
-mod transparency;
 
 use crate::theme::{self, Palette};
 use bytebite_code_contracts::{
@@ -23,8 +22,6 @@ pub struct Appearance {
     pub surface_opacity: f32,
     pub sidebar_opacity: f32,
     pub composer_opacity: f32,
-    /// The system asks for no transparency inside the window.
-    pub reduced_transparency: bool,
     installed: bool,
     dark: Option<bool>,
     #[cfg(target_os = "macos")]
@@ -92,18 +89,11 @@ impl Appearance {
             surface_opacity: 1.,
             sidebar_opacity: 1.,
             composer_opacity: 1.,
-            reduced_transparency: false,
             installed: false,
             dark: None,
             #[cfg(target_os = "macos")]
             material: None,
         }
-    }
-
-    /// Reads what the system asks for again. Returns whether that is new.
-    pub fn follow_transparency(&mut self) -> bool {
-        let reduced = !cfg!(test) && transparency::is_reduced();
-        std::mem::replace(&mut self.reduced_transparency, reduced) != reduced
     }
 
     pub fn sync(

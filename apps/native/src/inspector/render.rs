@@ -358,7 +358,7 @@ impl Inspector {
         let enabled = self.screen.row_action(row).is_some();
         if enabled {
             let generation = self.generation;
-            line = line.cursor_pointer().hover(move |this| this.bg(p.hover));
+            line = line.cursor_default().hover(move |this| this.bg(p.hover));
             line = line.on_click(cx.listener(move |this, _, window, cx| {
                 if this.generation == generation {
                     this.activate(index, window, cx)

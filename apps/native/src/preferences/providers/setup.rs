@@ -243,7 +243,7 @@ impl Preferences {
             .rounded(px(8.))
             .when(action.is_some(), |row| {
                 row.tab_index(0)
-                    .cursor_pointer()
+                    .cursor_default()
                     .hover(move |row| row.bg(p.hover))
                     .active(move |row| row.bg(p.pressed))
                     .focus_visible(move |row| row.shadow(p.focus_ring()))

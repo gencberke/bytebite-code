@@ -42,6 +42,7 @@ today's marks at the left, the approved ones at the right. Use
 rows and tabs, and `providerStatus` for Settings.
 
 **Glass Session details ([D-105](../decisions.md#d-105-only-session-details-are-glass-over-the-scene)).**
+History: [D-112](../decisions.md#d-112-session-details-stand-on-the-main-frame) replaced this surface on 2027-01-01.
 On 2026-12-31 the owner approved a quiet glass for the Session details card
 alone. This approves the design; the native app has it. Pin `08f26ef6`,
 neutral, 2×, in [dark](../images/details-glass-dark.png) and
@@ -73,7 +74,7 @@ On 2026-12-31 the owner approved the card that stays open. This approves the
 design; the native app has it. Pin `154e74db`, neutral, 2×, in
 [dark](../images/open-details-dark.png) and [light](../images/open-details-light.png).
 Use `session-inspector/open-details:besideBusy`, `besideQuiet` and `narrow`. Take
-the surface from D-105.
+the surface from D-112.
 
 **Project rows ([D-108](../decisions.md#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits)).**
 On 2026-12-31 the owner approved rows without an indent. This approves the design;

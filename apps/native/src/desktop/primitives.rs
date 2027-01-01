@@ -62,7 +62,7 @@ pub(super) fn action<V: 'static>(
         .role(Role::Button)
         .aria_label(label.into())
         .tab_index(0)
-        .cursor_pointer()
+        .cursor_default()
         .rounded(px(7.))
         .gap(px(6.))
         .h(px(28.))

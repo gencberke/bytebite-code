@@ -278,7 +278,7 @@ impl PeerView {
                 if self.can_close(cx) {
                     entry =
                         entry
-                            .cursor_pointer()
+                            .cursor_default()
                             .hover(move |d| d.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.disconnected
@@ -365,7 +365,7 @@ impl PeerView {
                 let hit = hit.cloned();
                 let hover = self.palette.hover;
                 entry = entry
-                    .cursor_pointer()
+                    .cursor_default()
                     .hover(move |d| d.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.can_close(cx)

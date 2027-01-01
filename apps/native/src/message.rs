@@ -753,7 +753,7 @@ fn copy_button(
                 .focus(|style| style.opacity(1.))
         })
         .when(words.icon, |button| button.rounded(px(6.)))
-        .cursor_pointer()
+        .cursor_default()
         .text_size(px((palette.ui_size - 2.0).max(10.0)))
         .line_height(relative(CODE_LINE_HEIGHT))
         .text_color(text_color)

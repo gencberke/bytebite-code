@@ -415,7 +415,6 @@ impl Inspector {
             collapse
                 .opacity(0.5)
                 .tab_stop(false)
-                .cursor_default()
                 .hover(|collapse| collapse.bg(gpui::transparent_black()))
         });
         bar.child(refresh).child(collapse)
@@ -482,7 +481,7 @@ impl Inspector {
                     }))
                     .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
                     .when(search.task.is_none(), |row| {
-                        row.cursor_pointer()
+                        row.cursor_default()
                             .hover(move |el| el.bg(p.hover))
                             .active(move |el| el.bg(p.pressed))
                             .on_click(cx.listener(move |this, _, w, cx| {

@@ -321,7 +321,7 @@ impl Effort {
             .w_full()
             .pl(px(current::LEFT))
             .pr(px(16.))
-            .cursor_pointer()
+            .cursor_default()
             .child(bar);
         Slider::new(&self.slider)
             .w_full()

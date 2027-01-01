@@ -141,12 +141,7 @@ impl Desktop {
             || tab.archive.is_some()
             || tab.sending.is_some()
             || tab.uncertain
-            || self
-                .submissions
-                .read(cx)
-                .configuration
-                .blocked(None)
-                .is_some()
+            || self.submissions.read(cx).configuration.moving_draft()
             || !self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
         {
             return None;

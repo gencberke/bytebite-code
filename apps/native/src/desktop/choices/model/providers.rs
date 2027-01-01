@@ -247,7 +247,7 @@ impl Picker {
                 .w(px(TAB.width + REACH))
                 .h(px(TAB.height + 16.))
                 .occlude()
-                .cursor_pointer()
+                .cursor_default()
                 // A press beside the tab, where a finger lands.
                 .on_click(cx.listener(|this, _, window, cx| this.show_column(true, window, cx)))
                 .child(

@@ -255,7 +255,6 @@ impl Sidebar {
                 menu = menu.child(
                     self.project_action(glyph, label, glyph, within_row(p), cx, |_, _, _| {})
                         .tab_stop(false)
-                        .cursor_default()
                         .opacity(0.5),
                 );
                 continue;

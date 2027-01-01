@@ -35,24 +35,15 @@ pub(super) fn trigger_label(tasks: usize, children: usize) -> String {
     label
 }
 
-/// The card and the space on both sides of it.
-const ROOM: f32 = 320.;
+/// The details and the space on both sides of them. The conversation moves
+/// that far to the left and is centered in what remains.
+pub(super) const ROOM: f32 = 320.;
 const WIDTH: f32 = 288.;
 
-/// Whether a pane is too narrow for the card beside its conversation.
-pub(super) fn over_conversation(width: f32) -> bool {
-    width < ROOM + 512.
-}
-
-/// How far the conversation moves aside for the card. The native title bar
-/// owns the platform controls separately, so a pane never subtracts the
-/// caption buttons twice.
-pub(super) fn margin(width: f32) -> f32 {
-    if over_conversation(width) {
-        0.
-    } else {
-        (ROOM * 2. + conversation::COLUMN - width).clamp(0., ROOM)
-    }
+/// Whether a pane has room for the details beside its conversation. In a
+/// narrower one they lie over it.
+pub(super) fn stands_beside(width: f32) -> bool {
+    width >= ROOM + 512.
 }
 
 /// What the pane around the card passes in.
@@ -61,13 +52,10 @@ pub(super) struct Card {
     pub key: TabId,
     pub width: f32,
     pub height: f32,
-    /// The scene shows through (D-105). Nothing else may lie under the card
-    /// then: only the scene can be blurred, and text on text is not readable.
-    pub glass: bool,
+    /// Nothing lies under the details, so they stand on the main frame itself
+    /// (D-112). Over the conversation they need a surface of their own.
+    pub beside: bool,
 }
-
-/// How much of the card is the panel's own tone. The rest is the scene.
-const TONE: f32 = 0.64;
 
 #[derive(Default)]
 struct Files {
@@ -444,10 +432,10 @@ impl Desktop {
         let style = cx.global::<Appearance>();
         let mut p = style.palette;
         if p.dark {
-            // Quiet text is a step stronger on this card, as on the window's own glass.
-            let mut glass = style.preferences.clone();
-            glass.translucency = bytebite_code_contracts::Translucency::Low;
-            p.muted = Palette::from_preferences(&glass, true).muted;
+            // Quiet text is a step stronger here, as it is in a translucent window.
+            let mut preferences = style.preferences.clone();
+            preferences.translucency = bytebite_code_contracts::Translucency::Low;
+            p.muted = Palette::from_preferences(&preferences, true).muted;
         }
         let sections = self.details.clone().and_then(|view| {
             let side = self.side_detail(card.key, p, cx);
@@ -460,37 +448,32 @@ impl Desktop {
         let Some(sections) = sections else {
             return Empty.into_any_element();
         };
-        self.glass.set(card.glass.then(Instant::now));
-        let scene = self.scene.clone();
-        let glass = card.glass.then(|| {
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    let radii = Corners::all(px(15.));
-                    Scene::paint_soft(&scene, bounds, radii, 1. - TONE, window, cx);
-                },
-            )
-            .absolute()
-            .inset_0()
-        });
-        let mut shadow = p.floating_shadow();
-        let light = white().opacity(if p.dark { 0.1 } else { 0.9 });
-        shadow.push(BoxShadow::new(px(0.), px(1.), light).inset());
-        let surface = panel(p)
+        let surface = if card.beside {
+            // The rows stand where they do on the card, which has a border.
+            column()
+                .p(px(7.))
+                .text_color(p.foreground)
+                .text_size(px(p.ui_size))
+        } else {
+            let mut shadow = p.floating_shadow();
+            let light = white().opacity(if p.dark { 0.1 } else { 0.9 });
+            shadow.push(BoxShadow::new(px(0.), px(1.), light).inset());
+            panel(p)
+                .gap_0()
+                .rounded(px(16.))
+                .bg(p.background)
+                .shadow(shadow)
+        };
+        let surface = surface
             .id("session-details")
             .when_some(self.details.as_ref(), |d, view| {
                 d.track_focus(&view.read(cx).focus)
             })
             .role(Role::Group)
             .aria_label("Session details")
-            .rounded(px(16.))
             .w(px((card.width - 16.).clamp(96., WIDTH)))
             .max_h(px(card.height.max(40.)))
-            .gap_0()
-            .bg(p.background)
-            .shadow(shadow)
             .occlude()
-            .children(glass)
             .child(
                 column()
                     .id("details-list")

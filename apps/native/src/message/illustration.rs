@@ -270,7 +270,7 @@ pub(super) fn render(
         Kind::Diagram => {
             let keep = view.clone();
             body.justify_center()
-                .cursor_pointer()
+                .cursor_default()
                 .role(Role::Button)
                 .aria_label("Expand diagram")
                 .tab_index(0)

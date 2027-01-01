@@ -35,7 +35,7 @@ pub(in crate::inspector) fn control(
         .flex_none()
         .items_center()
         .justify_center()
-        .cursor_pointer()
+        .cursor_default()
         .rounded(px(8.))
         .hover(move |style| style.bg(p.hover))
         .focus_visible(move |style| style.shadow(p.focus_ring()))
@@ -242,7 +242,7 @@ impl Inspector {
                     // Room for the close button stays, so tabs do not shift when it shows.
                     .pr(px(24.))
                     .max_w(px(176.))
-                    .cursor_pointer()
+                    .cursor_default()
                     .aria_label(title.clone())
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
@@ -674,7 +674,7 @@ impl Inspector {
                         .h(px(32.))
                         .px(px(8.))
                         .rounded(px(8.))
-                        .cursor_pointer()
+                        .cursor_default()
                         .truncate()
                         .hover(move |el| el.bg(p.hover))
                         .child(glyph("file-document", 16., p.muted))
@@ -706,32 +706,26 @@ impl Inspector {
             .flex_col()
             .gap(px(4.))
             .min_h_0()
+            // As high as its rows, or the scroll area takes the space that centers them.
+            .h_auto()
             .overflow_y_scrollbar();
-        let overview = &self.tabs.overview;
-        let uncommitted = self.overview_label();
-        // Changes is Files with only what is not committed.
-        for (key, changes, summary) in [
-            (Key::Tool(Tab::Files), true, uncommitted.as_str()),
-            (Key::Tool(Tab::Files), false, workspace),
-            (Key::Tool(Tab::Session), false, overview.agents.as_str()),
-            (Key::SideChat, false, self.tabs.side_status),
+        // Files holds the uncommitted work too (D-109).
+        for (key, summary) in [
+            (Key::Tool(Tab::Files), workspace),
+            (Key::Tool(Tab::Session), self.tabs.overview.agents.as_str()),
+            (Key::SideChat, self.tabs.side_status),
         ] {
             if key == Key::SideChat && (!self.tabs.tools || session.archived) {
                 continue;
             }
-            let (label, icon) = if changes {
-                ("Changes".to_owned(), "compare")
-            } else {
-                (key.title().to_owned(), key.glyph().unwrap())
-            };
-            let lines = (self.listing().filter(|_| changes)).and_then(|listing| listing.totals());
-            let detail = if key == Key::Tool(Tab::Files) && !changes {
+            let (label, icon) = (key.title().to_owned(), key.glyph().unwrap());
+            let detail = if key == Key::Tool(Tab::Files) {
                 session.workspace.clone()
             } else {
                 summary.to_owned()
             };
             #[cfg(feature = "driver")]
-            let files_launcher = key == Key::Tool(Tab::Files) && !changes;
+            let files_launcher = key == Key::Tool(Tab::Files);
             let mut row = control(
                 label.clone(),
                 label.clone(),
@@ -745,7 +739,6 @@ impl Inspector {
                         Key::Tool(tab) => {
                             let keyboard = click.is_keyboard();
                             match tab {
-                                Tab::Files if changes => this.show_changes(w, cx),
                                 Tab::Files => this.browse_files(w, cx),
                                 _ => this.select(*tab, w, cx),
                             }
@@ -773,9 +766,6 @@ impl Inspector {
                     .text_color(p.muted)
                     .child(summary.to_owned()),
             );
-            if let Some((additions, deletions)) = lines.filter(|lines| *lines != (0, 0)) {
-                row = row.child(changes::change_counts(additions, deletions, p));
-            }
             if !detail.is_empty() {
                 row = row.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx));
             }

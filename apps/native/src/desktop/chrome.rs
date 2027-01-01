@@ -315,9 +315,7 @@ impl Desktop {
                     cx,
                     Self::navigate_back,
                 )
-                .when(!bar.back, |el| {
-                    el.tab_stop(false).cursor_default().opacity(0.5)
-                }),
+                .when(!bar.back, |el| el.tab_stop(false).opacity(0.5)),
             )
             .child(
                 icon_with_shortcut(
@@ -327,9 +325,7 @@ impl Desktop {
                     cx,
                     |s, w, cx| s.navigate(false, w, cx),
                 )
-                .when(!bar.forward, |el| {
-                    el.tab_stop(false).cursor_default().opacity(0.5)
-                }),
+                .when(!bar.forward, |el| el.tab_stop(false).opacity(0.5)),
             )
             .into_any_element()
     }
@@ -1021,14 +1017,11 @@ impl Desktop {
                 window.viewport_size().height.as_f32() - BAR
             };
             let width = width - right - rail;
-            let style = cx.global::<Appearance>();
             details::Card {
                 key,
                 width,
                 height: body - 10.,
-                glass: style.preferences.scene_in_sessions
-                    && !style.reduced_transparency
-                    && !details::over_conversation(width),
+                beside: details::stands_beside(width),
             }
         });
         let mut find = (self.search.clone())
@@ -1043,7 +1036,8 @@ impl Desktop {
             });
         if !replaces {
             let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
-            let inset = card.map_or(0., |card| details::margin(card.width));
+            let beside = card.is_some_and(|card| card.beside);
+            let inset = if beside { details::ROOM } else { 0. };
             let room = width - right - rail - inset;
             let scene = session && cx.global::<Appearance>().preferences.scene_in_sessions;
             let active_pane = key == self.state(cx).focused_tab();
@@ -1080,8 +1074,11 @@ impl Desktop {
                 .font_family(cx.global::<Appearance>().conversation.clone())
                 .when(scene, |el| {
                     el.child(
-                        SceneBackdrop::new(&self.scene, conversation::pane_scene_place(true, room))
-                            .in_use(active_pane),
+                        SceneBackdrop::new(
+                            &self.scene,
+                            conversation::pane_scene_place(true, room, beside),
+                        )
+                        .in_use(active_pane),
                     )
                 })
                 .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<TabDrag>, _, cx| {

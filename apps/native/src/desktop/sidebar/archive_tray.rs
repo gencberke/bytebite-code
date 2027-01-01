@@ -220,7 +220,7 @@ impl Sidebar {
             },
         )
         .tab_stop(readable)
-        .when(!readable, |d| d.cursor_default().opacity(0.6))
+        .when(!readable, |d| d.opacity(0.6))
         .w_full()
         .flex_col()
         .items_start()
@@ -251,7 +251,6 @@ impl Sidebar {
             .top(px(4.))
             .right(px(8.))
             .tab_stop(!restoring)
-            .when(restoring, |d| d.cursor_default())
             .opacity(if restoring { 0.5 } else { 0. })
             .group_hover("archive-card", move |s| {
                 s.opacity(if restoring { 0.5 } else { 1. })

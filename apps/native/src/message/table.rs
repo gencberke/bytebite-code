@@ -61,7 +61,7 @@ pub(super) fn actions(
         .h(px(ACTIONS))
         .px(px(8.))
         .rounded(px(8.))
-        .cursor_pointer()
+        .cursor_default()
         .font_weight(FontWeight::MEDIUM)
         .text_size(px((palette.ui_size - 2.).max(10.)))
         .text_color(palette.chat_faint())

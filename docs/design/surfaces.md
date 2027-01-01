@@ -20,14 +20,13 @@ The Session inspector names the environment for both local and remote work.
 It is a card in the corner of the pane that stays open until its button or
 Escape closes it, and follows the Session of the active pane
 ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).
-The conversation moves aside for it; in a pane too narrow for both it lies over
-the conversation. Workspace, Subagents, Background tasks, Side chat,
+The conversation moves left for it and is centered in the remaining width; in a
+pane too narrow for both it lies over the conversation as an opaque card. Workspace, Subagents, Background tasks, Side chat,
 Attachments and Model follow each other with one row shape, and an empty one is
 left out. Finished subagents and tasks and a long list of attachments fold to
-one row. A conversation scene shows through the card, blurred and under 64% of
-the main frame's tone ([D-105](../decisions.md#d-105-only-session-details-are-glass-over-the-scene)).
-It is solid without a scene there, with reduced transparency and over the
-conversation.
+one row. Beside the conversation it stands on the main frame without a surface
+of its own, and a conversation scene is as quiet behind it as behind the text
+([D-112](../decisions.md#d-112-session-details-stand-on-the-main-frame)).
 Reconnecting replaces the device mark with a spinner. A known offline host
 has a dimmed mark. After reconnecting, a green check appears for three seconds,
 then the device mark returns. A healthy connection needs no status text.
@@ -316,7 +315,7 @@ the composer (`session-timeline/compaction-notice`). Settings → Sessions has
 "Compact idle sessions", a select row with While you're away, When you return
 and Never (`settings/compaction-setting`).
 
-The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip follows A and New tab follows B (GEN-310). The panel shares the main frame's transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Changes, which opens Files narrowed, shows available line counts, Files the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens Files narrowed to [uncommitted work](../specs/workspace-changes.md), or hides the panel when it shows that already. Files lists the workspace in pages, and a file has its own read-only tab, shown [by its type](../specs/workspace-files.md#file-viewer). A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
+The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip follows A and New tab follows B (GEN-310). The panel shares the main frame's transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Files shows the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens Files narrowed to [uncommitted work](../specs/workspace-changes.md), or hides the panel when it shows that already. Files lists the workspace in pages, and a file has its own read-only tab, shown [by its type](../specs/workspace-files.md#file-viewer). A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
 [Side chat](../specs/side-chat.md) has one tab beside the main Session.
 The [approved layout](ui-implementation-checkpoint.md#surface-references)

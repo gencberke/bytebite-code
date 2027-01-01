@@ -300,7 +300,7 @@ pub(in crate::desktop) fn outlined(button: Stateful<Div>, p: Palette) -> Statefu
 
 /// A button whose action has to wait. Its handler checks the same again.
 pub(in crate::desktop) fn unavailable(button: Stateful<Div>) -> Stateful<Div> {
-    button.tab_stop(false).cursor_default().opacity(0.5)
+    button.tab_stop(false).opacity(0.5)
 }
 
 impl Conversation {

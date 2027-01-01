@@ -1625,7 +1625,7 @@ impl SearchView {
             button = button
                 .tab_index(0)
                 .focus_visible(move |s| s.shadow(palette.focus_ring()))
-                .cursor_pointer()
+                .cursor_default()
                 .text_color(palette.foreground)
                 .hover(|style| style.bg(palette.hover))
                 .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
@@ -1796,7 +1796,7 @@ fn base_row(
         .py(px(6.))
         .rounded(px(8.))
         .when(selected, |this| this.bg(palette.hover))
-        .cursor_pointer()
+        .cursor_default()
         .role(Role::ListBoxOption)
         .aria_selected(selected)
         // A redraw alone can put a different row beneath a stationary pointer.

@@ -341,7 +341,7 @@ impl Inspector {
                     .text_color(tone)
                     .child(file.letter()),
             )
-            .cursor_pointer()
+            .cursor_default()
             .hover(move |row| row.bg(p.hover))
             .active(move |row| row.bg(p.pressed))
             .on_click(cx.listener(move |this, _, window, cx| {

@@ -278,7 +278,7 @@ impl Commands {
                     .role(Role::Button)
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .cursor_default()
                     .h(px(24.))
                     .rounded(px(8.))
                     .px(px(8.))

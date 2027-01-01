@@ -420,9 +420,7 @@ impl Conversation {
         .px(px(12.))
         .when(answered, |b| b.bg(p.accent).text_color(p.accent_text))
         .when(!active, |b| b.tab_stop(false))
-        .when(!can_move, |b| {
-            b.tab_stop(false).cursor_default().opacity(0.5)
-        });
+        .when(!can_move, |b| b.tab_stop(false).opacity(0.5));
         #[cfg(feature = "driver")]
         let advance = advance.relative().child(question_target(
             key,

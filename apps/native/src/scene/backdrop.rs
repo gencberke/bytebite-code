@@ -22,9 +22,7 @@ use super::{
     Picture, Scene, Shown, Ticked,
     cells::Cells,
     frame::{self, CellMetrics, FONT_SIZE, Grid, Mark, QUIET_MARGIN, QuietRect, SceneQuiet},
-    shapes,
-    soft::Front,
-    worm_road,
+    shapes, worm_road,
 };
 
 /// What stands in front of a scene, and so where it stays quiet.
@@ -33,8 +31,9 @@ pub enum Place {
     /// New session: the greeting and the composer.
     Launch,
     /// A conversation: the text column, centered in the first `room` pixels of the view and taller
-    /// than it, so the scene fades toward the sides and never at the top or bottom.
-    Conversation { room: f32 },
+    /// than it, so the scene fades toward the sides and never at the top or bottom. With Session
+    /// details `beside` it, the quiet goes on to the right edge.
+    Conversation { room: f32, beside: bool },
     /// Nothing at all, as beside the first-run steps.
     Open,
     /// The picture of the app in Appearance: a window drawn at `zoom`, holding still.
@@ -149,8 +148,8 @@ struct Painted {
 
 pub struct Surface {
     scene: Entity<Scene>,
-    pub(super) place: Place,
-    pub(super) in_use: bool,
+    place: Place,
+    in_use: bool,
     /// Whether the scene moves here, shared with the scene's clock.
     moving: Rc<Cell<bool>>,
     /// Scene time here while it holds still, and how far this place runs behind the shared time
@@ -196,11 +195,8 @@ impl Surface {
             }
         });
         let moving = Rc::new(Cell::new(false));
-        let this = cx.weak_entity();
         let (held, visit) = scene.update(cx, |scene, _| {
             scene.places.push(Rc::downgrade(&moving));
-            scene.surfaces.retain(|surface| surface.upgrade().is_some());
-            scene.surfaces.push(this);
             (scene.time, scene.visit)
         });
         Self {
@@ -228,24 +224,6 @@ impl Surface {
             _scene_changed: changed,
             _ticked: ticked,
         }
-    }
-
-    /// The frame that stands under `bounds`.
-    pub(super) fn front(&self, bounds: Bounds<Pixels>) -> Option<Front<'_>> {
-        let (layout, (time, shown)) = (self.layout.as_ref()?, self.drawn.as_ref()?);
-        self.painted.as_ref()?;
-        let alphabet = match self.picture.as_ref()? {
-            Picture::WormRoad => worm_road::GLYPHS,
-            _ => frame::GLYPHS,
-        };
-        (!self.extent().intersect(&bounds).is_empty()).then(|| Front {
-            cells: &self.cells,
-            metrics: &layout.metrics,
-            faces: alphabet.chars().collect(),
-            origin: layout.origin,
-            time: *time,
-            shown,
-        })
     }
 
     fn draw_again(&mut self, cx: &mut Context<Self>) {
@@ -573,12 +551,21 @@ impl Surface {
     fn zone(&self, preview: Option<bool>, width: f32, height: f32) -> Option<QuietRect> {
         match self.place {
             Place::Open => None,
-            Place::Conversation { room } => Some(QuietRect {
-                center_x: room / 2.0,
-                center_y: height / 2.0,
-                half_width: room.clamp(0.0, TEXT_COLUMN) / 2.0 + QUIET_MARGIN,
-                half_height: 1.5 * height + QUIET_MARGIN,
-            }),
+            Place::Conversation { room, beside } => {
+                let half = room.clamp(0.0, TEXT_COLUMN) / 2.0 + QUIET_MARGIN;
+                let left = room / 2.0 - half;
+                let right = if beside {
+                    width + QUIET_MARGIN
+                } else {
+                    room / 2.0 + half
+                };
+                Some(QuietRect {
+                    center_x: (left + right) / 2.0,
+                    center_y: height / 2.0,
+                    half_width: (right - left) / 2.0,
+                    half_height: 1.5 * height + QUIET_MARGIN,
+                })
+            }
             Place::Picture { zoom } => Some(QuietRect {
                 center_x: width / 2.0,
                 center_y: height / 2.0,
@@ -834,7 +821,10 @@ mod tests {
     #[gpui::test]
     fn a_pane_without_room_does_not_hold_the_other_still(cx: &mut TestAppContext) {
         // The text column fills a pane this narrow.
-        let narrow = Place::Conversation { room: 300. };
+        let narrow = Place::Conversation {
+            room: 300.,
+            beside: false,
+        };
         let (split, scene, cx) = open(Some(narrow), Some(Place::Launch), cx);
         assert!(moves(&scene, cx));
         split.update(cx, |split, cx| {
@@ -1231,27 +1221,26 @@ mod tests {
     fn a_conversation_shows_nothing_behind_its_text(cx: &mut TestAppContext) {
         let (_split, scene, cx) = open(None, None, cx);
         let (room, width) = (1000.0, 1300.0);
-        let surface = cx.new(|cx| Surface::new(scene, Place::Conversation { room }, true, cx));
-        cx.draw(point(px(0.), px(0.)), size(px(width), px(700.)), |_, _| {
-            surface.clone().into_any_element()
-        });
-        let glyphs = cx.update(|_, cx| glyphs(&surface, cx));
-        assert!(!glyphs.is_empty());
-        // The text keeps to the middle of the room beside Session details, at any height.
-        let text = (room - TEXT_COLUMN) / 2.0..(room + TEXT_COLUMN) / 2.0;
-        assert!(glyphs.iter().all(|glyph| {
-            let x = f32::from(glyph.origin.x);
-            x > text.end || x + 4.0 < text.start
-        }));
-        assert!(
-            glyphs
-                .iter()
-                .any(|glyph| f32::from(glyph.origin.x) < text.start)
-        );
-        assert!(
-            glyphs
-                .iter()
-                .any(|glyph| f32::from(glyph.origin.x) > text.end)
-        );
+        for beside in [false, true] {
+            let place = Place::Conversation { room, beside };
+            let surface = cx.new(|cx| Surface::new(scene.clone(), place, true, cx));
+            cx.draw(point(px(0.), px(0.)), size(px(width), px(700.)), |_, _| {
+                surface.clone().into_any_element()
+            });
+            let glyphs = cx.update(|_, cx| glyphs(&surface, cx));
+            // The text keeps to the middle of the room, at any height. Session details stand
+            // in the rest.
+            let text = (room - TEXT_COLUMN) / 2.0..(room + TEXT_COLUMN) / 2.0;
+            let quiet = text.start..if beside { width } else { text.end };
+            let at = |glyph: &SceneGlyph| f32::from(glyph.origin.x);
+            // At the edges of the wider zone the characters are only nearly gone.
+            let seen = |glyph: &SceneGlyph| !beside || glyph.color.a > 0.02;
+            assert!(glyphs.iter().all(|glyph| {
+                !seen(glyph) || at(glyph) > quiet.end || at(glyph) + 4.0 < quiet.start
+            }));
+            assert!(glyphs.iter().any(|glyph| at(glyph) < quiet.start));
+            let right = (glyphs.iter()).any(|glyph| seen(glyph) && at(glyph) > text.end);
+            assert_eq!(right, !beside);
+        }
     }
 }

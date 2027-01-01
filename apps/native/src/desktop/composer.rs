@@ -398,11 +398,7 @@ pub(super) fn round_button<V: 'static>(
         .bg(p.accent)
         .justify_center()
         .child(mark(glyph, if glyph == "clock" { 16. } else { 20. }, ink))
-        .when(!ready, |el| {
-            el.bg(p.accent.opacity(0.5))
-                .cursor_default()
-                .tab_stop(false)
-        })
+        .when(!ready, |el| el.bg(p.accent.opacity(0.5)).tab_stop(false))
 }
 
 impl Conversation {
@@ -565,6 +561,16 @@ impl Conversation {
         submissions.configuration.blocked(self.session.as_deref())
     }
 
+    /// Only a model, an effort or a permission on its way keeps the draft, which
+    /// ends by itself in a moment.
+    fn settling(&self, cx: &App) -> bool {
+        let configuration = &self.services.submissions.read(cx).configuration;
+        configuration.sending(self.session.as_deref())
+            && (self.session.is_some() || !configuration.moving_draft())
+            && self.intake.block().is_none()
+            && self.setup_block(cx).is_none()
+    }
+
     /// The engine refuses a first message until its provider is checked. The
     /// draft waits here instead, as that refusal would outlive its cause.
     pub(super) fn setup_block(&self, cx: &App) -> Option<String> {
@@ -698,7 +704,7 @@ impl Conversation {
                     .role(Role::Button)
                     .aria_label(format!("Inspect {label}"))
                     .tab_index(0)
-                    .cursor_pointer()
+                    .cursor_default()
                     .group("draft-file")
                     .relative()
                     .child(
@@ -939,9 +945,7 @@ impl Conversation {
                     .justify_center()
                     .child(mark("plus", 20., p.foreground))
                     .tooltip(|w, cx| Tooltip::new("Attach file").build(w, cx))
-                    .when(read_only, |v| {
-                        v.tab_stop(false).cursor_default().opacity(0.5)
-                    }),
+                    .when(read_only, |v| v.tab_stop(false).opacity(0.5)),
                 )
             })
             .when_some(permission, |tools, (permission, glyph, ink, note)| {
@@ -1049,11 +1053,7 @@ impl Conversation {
         } else {
             mark("stop", 20., p.accent_text)
         })
-        .when(stopping, |el| {
-            el.bg(p.accent.opacity(0.5))
-                .cursor_default()
-                .tab_stop(false)
-        });
+        .when(stopping, |el| el.bg(p.accent.opacity(0.5)).tab_stop(false));
         #[cfg(feature = "driver")]
         let stop = stop.relative().child(acceptance::stop_target(key));
         if self.editing_queue() {
@@ -1100,15 +1100,17 @@ impl Conversation {
         let primary_check = keys.primary.checking;
         let blocked = self.send_block(cx);
         let reason = self.send_reason(cx);
-        let ready = self.services.submissions.read(cx).online
+        let able = self.services.submissions.read(cx).online
             && !read_only
             && !self.closing(cx)
-            && blocked.is_none()
             && self.has_message()
             && self.sending.is_none()
             && !self.intake.waiting()
             && (!self.intake.busy() || self.intake.preparing())
             && self.opening.is_none();
+        let ready = able && blocked.is_none();
+        // Dimmed for that moment, the button would flash at each choice.
+        let settling = able && !ready && self.settling(cx);
         let label = if self.checking_delivery {
             "Checking…"
         } else if self.sending.is_some() {
@@ -1146,12 +1148,14 @@ impl Conversation {
             format!("send-{key}"),
             label,
             glyph,
-            ready,
+            ready || settling,
             p,
             cx,
-            move |_, _, cx| {
+            move |this, _, cx| {
                 if ready {
                     cx.emit(Event::Submit);
+                } else if settling {
+                    this.hold_reason(cx);
                 }
             },
         )

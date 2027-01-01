@@ -324,7 +324,7 @@ impl Inspector {
                     .justify_center()
                     .rounded(px(6.))
                     .bg(p.panel)
-                    .cursor_pointer()
+                    .cursor_default()
                     .when(!open, |button| {
                         button
                             .invisible()

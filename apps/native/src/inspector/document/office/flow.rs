@@ -179,7 +179,7 @@ impl Inspector {
                         el.bg(p.selected).border_b_2().border_color(p.accent)
                     })
                     .when(i != doc.index, |el| {
-                        el.cursor_pointer().hover(move |el| el.bg(p.hover))
+                        el.cursor_default().hover(move |el| el.bg(p.hover))
                     })
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {

@@ -125,6 +125,15 @@ impl Configuration {
                 .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
     }
 
+    /// Whether the draft is on its way to another place, or failed to get there. A provider, a
+    /// model or a permission on its way leaves the place as it is.
+    pub fn moving_draft(&self) -> bool {
+        self.holding
+            || self.changes.iter().any(|change| {
+                change.session.is_none() && matches!(change.kind, Kind::Workspace | Kind::Checkout)
+            })
+    }
+
     /// Whether a choice for this session, or the draft, still waits for its answer.
     pub fn sending(&self, session: Option<&str>) -> bool {
         self.changes
@@ -458,6 +467,42 @@ mod tests {
             },
         );
         (state, old, next)
+    }
+
+    #[test]
+    fn only_another_place_moves_the_draft() {
+        let mut state = Configuration::default();
+        let Command::Configure {
+            command_id,
+            workspace,
+            project_id,
+            modes,
+            provider_instance,
+            ..
+        } = choose("effort")
+        else {
+            unreachable!()
+        };
+        state
+            .begin(&Command::Configure {
+                command_id,
+                workspace,
+                project_id,
+                model: Some("large".into()),
+                effort: Some("high".into()),
+                modes,
+                provider_instance,
+            })
+            .unwrap();
+        assert!(state.blocked(None).is_some() && !state.moving_draft());
+        state.rejected("effort");
+        assert!(!state.moving_draft());
+
+        let mut state = Configuration::default();
+        state.begin(&choose("project")).unwrap();
+        assert!(state.moving_draft());
+        state.rejected("project");
+        assert!(state.moving_draft());
     }
 
     #[test]

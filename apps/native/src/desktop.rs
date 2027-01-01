@@ -73,7 +73,7 @@ use crate::{
     preferences::{Preferences, PreferencesEvent, SharedViews},
     preview,
     remote::Remote,
-    scene::{SOFT_REST, Scene, Ticked},
+    scene::Scene,
     search::{SearchEvent, SearchView},
     theme::{self, Palette},
     usage,
@@ -354,8 +354,6 @@ pub struct Desktop {
     composer_renders: std::rc::Rc<std::cell::Cell<u64>>,
     details: Option<Entity<details::Details>>,
     details_card: Entity<Region<Self, details::Card>>,
-    /// When the card last drew the scene that shows through it.
-    glass: std::cell::Cell<Option<Instant>>,
     sidebar_toggle: FocusHandle,
     escape_press: chrome::EscapePress,
     _stop_keys: gpui::Subscription,
@@ -489,14 +487,6 @@ impl Desktop {
         let responses = cx.new(|_| requests::Responses::default());
         cx.observe(&responses, |this, _, cx| this.redraw(cx))
             .detach();
-        // The card's glass follows the scene a few times less often than it moves.
-        cx.subscribe(&scene, |this, _, _: &Ticked, cx| {
-            if this.glass.get().is_some_and(|at| at.elapsed() >= SOFT_REST) {
-                this.glass.set(None);
-                App::notify(cx, this.details_card.entity_id());
-            }
-        })
-        .detach();
         let status_requests =
             cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
         cx.observe(&status_requests, |this, _, cx| {
@@ -703,7 +693,6 @@ impl Desktop {
             composer_renders: Default::default(),
             details: None,
             details_card: Region::fitted(cx, Self::draw_details),
-            glass: Default::default(),
             sidebar_toggle,
             escape_press: chrome::EscapePress::Up,
             _stop_keys: Self::watch_stop_keys(window, cx),
@@ -907,9 +896,6 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
-                if cx.update_global::<Appearance, _>(|style, _| style.follow_transparency()) {
-                    cx.notify();
-                }
                 if let Some(details) = &this.details {
                     details.update(cx, |view, cx| view.refresh_changes(true, cx));
                 }

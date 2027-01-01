@@ -677,7 +677,6 @@ impl Conversation {
             )
             .size(px(24.))
             .justify_center()
-            .when(busy, |b| b.cursor_default())
             .when(!busy && !revealed, |b| {
                 b.opacity(0.).group_hover("reply", |s| s.opacity(1.))
             })

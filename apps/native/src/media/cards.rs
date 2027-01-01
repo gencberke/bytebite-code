@@ -98,7 +98,7 @@ impl Media {
                 .h(px(height))
                 .rounded_lg()
                 .overflow_hidden()
-                .cursor_pointer()
+                .cursor_default()
                 .bg(p.code)
                 .hover(|el| el.opacity(0.9))
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -768,7 +768,7 @@ fn round_control(
         .justify_center()
         .size(px(28.))
         .rounded_full()
-        .cursor_pointer()
+        .cursor_default()
         .hover(move |s| s.bg(p.hover))
         .active(move |s| s.bg(p.pressed))
         .focus_visible(move |s| s.shadow(p.focus_ring()))

@@ -953,7 +953,7 @@ impl ProposalCard {
             .when(index + 1 < scoped.len(), |row| {
                 row.border_b_1().border_color(p.border)
             })
-            .when(installed, |row| row.tab_stop(false).cursor_default())
+            .when(installed, |row| row.tab_stop(false))
             .child(checkbox(checked, installed, p))
             .children(marks(target, p, cx))
             .child(target.names.clone())

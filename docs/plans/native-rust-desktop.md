@@ -570,6 +570,12 @@ Not verified: no journey ran on this version on macOS, because the owner
 needed the Mac. Fast and Ultracode had no live turn, and Persistent was not
 tried because it spends much allowance.
 
+The owner's first use of this version led to [D-112](../decisions.md#d-112-session-details-stand-on-the-main-frame)
+and steadier menus: a model, effort or permission on its way to the engine no
+longer hides Import session or the project default, dims Send or moves the model
+card. This was changed from reading the source alone. It has not been compiled,
+tested or seen in the app; the next package has to do that first.
+
 **Work that goes on without the Mac.** Codex continues on the Linux laptop
 (user unit `gen410-agent`) and on the Windows PC (task `GEN410-agent`). Each
 keeps `STATUS.md`, `REPORT.md` and `changes.patch` in `gen-410/agent` in the

@@ -448,7 +448,6 @@ impl Controls {
         .rounded(px(6.))
         .justify_center()
         .map(|el| if words { el.px(px(8.)) } else { el.w(px(24.)) })
-        .when(!open, |el| el.cursor_default())
         .child(
             row()
                 .gap(px(4.))

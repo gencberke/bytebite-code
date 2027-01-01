@@ -235,7 +235,7 @@ impl Inspector {
                     .when(right(column), |cell| cell.text_right())
                     .child(tip.clone())
                     .when(!value.is_empty(), |cell| {
-                        cell.cursor_pointer()
+                        cell.cursor_default()
                             .active(move |cell| cell.bg(p.pressed))
                             .tooltip(move |w, cx| {
                                 Tooltip::new(format!("{tip}\nClick to copy")).build(w, cx)

@@ -83,8 +83,8 @@ while opening the resolved path.
 ## In Files
 
 - **Changed N** beside the search narrows Files to this list, and back. It shows
-  once Git has answered, and not in a folder without Git. The Changes shortcut,
-  New tab's Changes row and Session details open Files narrowed.
+  once Git has answered, and not in a folder without Git. The Changes shortcut
+  and Session details open Files narrowed.
 - Files stand under their folder, the workspace root last. A row has its name,
   known line counts and **A**, **M** or **D**; a deleted name is struck through.
   Its tooltip has the path and the staged state. Untracked files are **A**.

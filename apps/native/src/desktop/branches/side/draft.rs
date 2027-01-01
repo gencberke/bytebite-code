@@ -387,7 +387,7 @@ impl Desktop {
                     .aria_label(format!("Edit quote {}", index + 1))
                     .tab_index(0)
                     .rounded(px(8.))
-                    .cursor_pointer()
+                    .cursor_default()
                     .hover(move |face| face.bg(p.hover))
                     .focus_visible(move |face| face.shadow(p.focus_halo()))
                     .into_any_element()

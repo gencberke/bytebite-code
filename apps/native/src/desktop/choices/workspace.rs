@@ -437,13 +437,13 @@ impl Launch {
         p: Palette,
         cx: &Context<Self>,
     ) -> Option<Div> {
+        // It stays while a model or an effort is on its way, so the card keeps its size.
         if self
             .services
             .submissions
             .read(cx)
             .configuration
-            .blocked(None)
-            .is_some()
+            .moving_draft()
         {
             return None;
         }
@@ -476,13 +476,9 @@ impl Launch {
             let glyph = if choice.is_some() { "pin" } else { "unpin" };
             body = body.child(
                 action(label, label, p, cx, move |this, _, cx| {
-                    if this
-                        .services
-                        .submissions
-                        .read(cx)
-                        .configuration
-                        .blocked(None)
-                        .is_some()
+                    let configuration = &this.services.submissions.read(cx).configuration;
+                    if configuration.moving_draft()
+                        || configuration.changing_draft()
                         || this.saved.project_default(&project) != previous.as_ref()
                         || this
                             .services

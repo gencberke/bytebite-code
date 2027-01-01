@@ -81,7 +81,7 @@ fn icon_button(
         button = button
             .tab_index(0)
             .focus_visible(move |s| s.shadow(p.focus_ring()))
-            .cursor_pointer()
+            .cursor_default()
             .hover(|style| style.bg(p.hover))
             .on_click(on_click);
     }
@@ -124,10 +124,10 @@ fn text_button(
     } else {
         button = (match kind {
             ButtonKind::Default => button
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|style| style.bg(p.accent.opacity(0.9))),
             ButtonKind::Outline | ButtonKind::Ghost => {
-                button.cursor_pointer().hover(|style| style.bg(p.hover))
+                button.cursor_default().hover(|style| style.bg(p.hover))
             }
         })
         .on_click(on_click);
@@ -390,7 +390,7 @@ fn provider_balance(balance: ProviderBalance, open: gpui::Entity<bool>, cx: &App
         .px(px(12.))
         .py(px(12.))
         .rounded_lg()
-        .cursor_pointer()
+        .cursor_default()
         .hover(|style| style.bg(p.hover))
         .child(top);
     if !expanded {

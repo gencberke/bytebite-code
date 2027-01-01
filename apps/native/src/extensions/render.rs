@@ -266,7 +266,7 @@ impl Extensions {
             .flex()
             .items_center()
             .flex_shrink_0()
-            .cursor_pointer()
+            .cursor_default()
             .focus_visible(move |style| style.shadow(p.focus_ring()))
             .on_click(cx.listener(move |view, _, window, cx| {
                 if view.visible {

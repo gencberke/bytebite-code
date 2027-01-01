@@ -242,7 +242,7 @@ impl Preferences {
             .flex()
             .items_center()
             .min_w_0()
-            .cursor_pointer()
+            .cursor_default()
             .focus_visible(move |el| el.shadow(p.focus_ring()))
             .on_click(cx.listener(move |this, _, window, cx| handler(this, window, cx)))
     }
