@@ -2259,7 +2259,7 @@ separate pages ahead of new areas such as remote access.
   out: a page short enough to scan does not need its own table of contents, and
   a list that grows and shrinks moves the pages below the pointer.
 
-The owner has not yet accepted the drawings. See [Settings](design/surfaces.md).
+The owner accepted the drawings on 2027-01-01. See [Settings](design/surfaces.md).
 
 ## D-101: Remove Dashboard
 

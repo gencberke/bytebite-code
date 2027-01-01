@@ -44,7 +44,8 @@ picker in [dark](../images/model-picker-dark.png) and [light](../images/model-pi
 the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 [light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
 `composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
-the preview; the app needs one. `composer/shown-models-draft` is not approved.
+the preview; the app needs one. `composer/shown-models-draft` is not approved;
+the owner rejected a switch per model, which does not read at forty models.
 
 **Edits in the chat and changes in Files ([D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)).**
 Proposed on 2027-01-01, not approved and not in the app. Use
@@ -203,7 +204,7 @@ fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
 `groupedSaveFailed` at that revision. [D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)
 removes the section links and gives every choice one control. Its drawings in the
 same fixtures, with `groupedScene`, `groupedNotifications`, `groupedProviders` and
-`groupedSessionsNarrow`, are provisional until the owner accepts them. The setup references are `settings/provider-management:setup`
+`groupedSessionsNarrow`, were accepted by the owner on 2027-01-01 at `6aea5a9d`. The setup references are `settings/provider-management:setup`
 and `setupNarrow`.
 
 **CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**

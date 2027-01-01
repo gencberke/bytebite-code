@@ -542,7 +542,7 @@ expand the implementation scope above.
   Session titles. Transcript offers three detail choices. Archive groups automatic
   archiving, deletion and the archived list. Providers keeps the check for updates in a
   group below the list. In a narrow window one menu, with the same groups, replaces the list.
-  These drawings (`settings/settings-directions`) await the owner's acceptance.
+  The owner accepted these drawings (`settings/settings-directions`) on 2027-01-01.
   Providers distinguishes missing tools from sign-in problems. A missing tool
   offers Install for automatic discovery and a guide for manual setup or recovery.
   Each eligible row can be rechecked individually. Details include
