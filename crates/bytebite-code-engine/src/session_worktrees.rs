@@ -8,7 +8,9 @@
 //! start waits here, parked with its admission, until Git has made the
 //! worktree and the binding is saved `ready`.
 use super::command_decision::{Decision, Refused};
-use super::{Effect, Engine, PreparedVersion, State, folder_reads::FolderReads, id, now};
+use super::{
+    Effect, Engine, PreparedVersion, State, folder_reads::FolderReads, id, now, profile_copy,
+};
 use bytebite_code_checkpoint::worktrees::{
     self, CreateFailure, Discard, LinkedWorktree, NewWorktree, RepositoryLocation,
 };
@@ -30,6 +32,7 @@ use tokio::sync::watch;
 
 const UNAVAILABLE: &str = "Worktrees need a Git project and the app's data folder.";
 const SHARED: &str = "Another session uses this worktree, so it was kept.";
+const OTHER_APP: &str = "the other ByteBite Code app";
 /// Startup cleanup of a launch cut off by restart owns the Session until it
 /// has said what it left, so nothing that could drop that word or race its
 /// Git runs meanwhile.
@@ -241,7 +244,14 @@ fn folder_name(path: &Path) -> String {
 }
 
 /// Other Sessions working in this worktree: bound to it or with a folder in it.
-fn sharing(state: &State, own: &str, path: &str) -> Vec<String> {
+/// In a copy used beside its original, a worktree that is not under `root`, the
+/// copy's own folder, may be at work in the other app.
+fn sharing(state: &State, own: &str, path: &str, root: Option<&Path>) -> Vec<String> {
+    let other_app = (state
+        .settings
+        .contains_key(profile_copy::BESIDE_SETTING_KEY)
+        && !root.is_some_and(|root| Path::new(path).starts_with(root)))
+    .then(|| OTHER_APP.to_owned());
     state
         .order
         .iter()
@@ -256,6 +266,7 @@ fn sharing(state: &State, own: &str, path: &str) -> Vec<String> {
                 || Path::new(&session.summary.workspace).starts_with(path)
         })
         .map(|session| session.summary.title.clone())
+        .chain(other_app)
         .collect()
 }
 
@@ -1056,7 +1067,10 @@ impl Engine {
             let binding = session.summary.worktree.as_deref().cloned();
             let shared = binding
                 .as_ref()
-                .map(|binding| sharing(&state, &session_id, &binding.path))
+                .map(|binding| {
+                    let root = self.0.worktree_root.as_deref();
+                    sharing(&state, &session_id, &binding.path, root)
+                })
                 .unwrap_or_default();
             (binding, shared)
         };
@@ -1145,7 +1159,8 @@ impl Engine {
         {
             return;
         }
-        if !sharing(state, session_id, &binding.path).is_empty() {
+        let root = self.0.worktree_root.as_deref();
+        if !sharing(state, session_id, &binding.path, root).is_empty() {
             self.publish_projection(
                 state,
                 EngineUpdate::WorktreeRemoval {

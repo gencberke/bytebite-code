@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     BranchSwitchOutcome, BranchTarget, Command, CommandReceipt, EngineUpdate, ModelInfo,
-    ProviderAvailability, SessionSummary, SessionWorktreeState, SwitchBranchRequest, TurnChanges,
-    TurnStatus, WorkspaceChoice, WorktreeProvenance,
+    ProviderAvailability, SessionSummary, SessionWorktreeState, Setting, SwitchBranchRequest,
+    TurnChanges, TurnStatus, WorkspaceChoice, WorktreeProvenance,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
@@ -1215,10 +1215,64 @@ async fn an_existing_worktree_is_listed_used_and_left_as_it_is() {
     engine.shutdown().await;
 }
 
+fn copied_beside_its_original(engine: &Engine) {
+    let saved = engine.dispatch(Command::SaveSetting {
+        command_id: "beside".into(),
+        setting: Setting {
+            key: "bytebite-code.copiedBeside".into(),
+            value: true.into(),
+        },
+    });
+    assert!(saved.accepted, "{:?}", saved.error);
+}
+
+/// The other app may run an agent in a worktree that was there before the copy.
+#[tokio::test]
+async fn a_copy_beside_its_original_keeps_worktrees_it_did_not_make() {
+    let fixture = Fixture::new();
+    let path = fixture.repo.with_file_name("older");
+    let folder = path.to_str().unwrap();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "older", folder],
+    );
+    let engine = fixture.engine();
+    copied_beside_its_original(&engine);
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    let choice = WorkspaceChoice::ExistingWorktree {
+        path: folder.into(),
+    };
+    assert!(choose(&engine, "choose", choice).accepted);
+    let session = accepted(&first(&engine, "first", "Older work"));
+    wait(|| fixture.input_cwd("Older work").is_some()).await;
+    complete(&fixture, &engine, &session, "Older work").await;
+    let preview = engine.preview_session_deletion(session.clone()).unwrap();
+    assert_eq!(preview.worktree.unwrap().shared_with.len(), 1);
+    let mut events = engine.subscribe().events;
+    let deleted = engine.dispatch_delete("delete".into(), session, true).await;
+    assert!(deleted.accepted);
+    let outcome = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(event) = events.recv().await
+                && let EngineUpdate::WorktreeRemoval { outcome } = event.update
+            {
+                return outcome;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!outcome.removed);
+    assert!(path.join("apps/file.txt").exists());
+}
+
 #[tokio::test]
 async fn deletion_previews_and_removes_only_when_chosen_and_unshared() {
     let fixture = Fixture::new();
     let engine = fixture.engine();
+    // A copy still removes the worktrees it made itself.
+    copied_beside_its_original(&engine);
     let mut events = engine.subscribe().events;
     open_project(&engine, &fixture.repo);
     ready(&engine).await;

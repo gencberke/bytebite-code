@@ -1,5 +1,7 @@
-//! Copy a beta profile into a new native one. The beta's files are only read,
-//! so going back means deleting the copy. No engine, provider or Git runs here.
+//! Copy a beta profile into a new native one. The beta's files are only read, so
+//! it can be used again as it was. What is done in the copy stays there,
+//! including its worktrees, Skills and sign-ins, so move it aside instead of
+//! deleting it. No engine, provider or Git runs here.
 use super::store;
 use crate::{
     app_updates::CHANNEL,
@@ -41,8 +43,15 @@ pub struct Source<'a> {
 pub struct Copied {
     pub sessions: u32,
     pub turns: u32,
+    /// Unsent drafts and messages whose delivery was never confirmed.
+    pub drafts: usize,
+    pub pending: usize,
     /// Interface records of paired computers. They need a new pairing.
     pub left_remote: usize,
+    /// Those among them that hold a draft or an unconfirmed message.
+    pub left_remote_drafts: usize,
+    /// Attachments whose file the beta no longer has.
+    pub missing_attachments: usize,
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -234,21 +243,53 @@ fn copy_scenes(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The export that the composer import reads, without paired computers.
-fn interface(path: &Path, stage: &Path) -> Result<(Value, usize), String> {
-    let copy = copy_database(path, &stage.join("interface.sqlite3"))?;
+/// What the beta's web view kept.
+#[derive(Default)]
+struct Interface {
+    /// The export that the composer import reads, without paired computers.
+    items: Map<String, Value>,
+    drafts: usize,
+    pending: usize,
+    left_remote: usize,
+    left_remote_drafts: usize,
+}
+
+fn interface(path: &Path, stage: &Path) -> Result<Interface, String> {
+    let file = stage.join("interface.sqlite3");
+    let read = read_interface(path, &file);
+    // It holds everything the web view kept, also what is left out.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(beside(&file, suffix));
+    }
+    let read = read?;
+    // The beta saves this at every start. Another origin has its own file.
+    if !read.items.contains_key("sphyrna.windowLayout.v1.sidebar") {
+        return Err(format!(
+            "{} does not belong to ByteBite Code. Nothing was copied.",
+            path.display()
+        ));
+    }
+    Ok(read)
+}
+
+fn read_interface(path: &Path, file: &Path) -> Result<Interface, String> {
+    let copy = copy_database(path, file)?;
     let mut rows = copy
         .prepare("SELECT key,value FROM ItemTable")
         .map_err(text)?;
-    let mut items = Map::new();
-    let mut left = 0;
+    let mut found = Interface::default();
     let mut rows = rows.query([]).map_err(text)?;
     while let Some(row) = rows.next().map_err(text)? {
         let key: String = row.get(0).map_err(text)?;
+        let draft = key.contains("composerDraft.v");
+        let pending = key.contains("composerPending.v");
         if key.starts_with("bytebite.remote.") {
-            left += 1;
+            found.left_remote += 1;
+            found.left_remote_drafts += usize::from(draft || pending);
             continue;
         }
+        found.drafts += usize::from(draft);
+        found.pending += usize::from(pending);
         let value: Vec<u8> = row.get(1).map_err(text)?;
         let units: Vec<u16> = value
             .as_chunks::<2>()
@@ -256,9 +297,33 @@ fn interface(path: &Path, stage: &Path) -> Result<(Value, usize), String> {
             .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
-        items.insert(key, String::from_utf16(&units).map_err(text)?.into());
+        let value = String::from_utf16(&units).map_err(text)?;
+        found.items.insert(key, value.into());
     }
-    Ok((Value::Object(items), left))
+    Ok(found)
+}
+
+/// Saved attachments without a file. Each file is named after its attachment.
+fn missing_attachments(history: &Connection, folder: &Path) -> Result<usize, String> {
+    let mut names = Vec::new();
+    if folder.is_dir() {
+        for entry in fs::read_dir(folder).map_err(at(folder))? {
+            names.push(entry.map_err(at(folder))?.file_name());
+        }
+    }
+    let mut ids = history
+        .prepare("SELECT id FROM message_attachments")
+        .map_err(text)?;
+    let mut missing = 0;
+    for id in ids
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(text)?
+    {
+        let id = id.map_err(text)?;
+        let saved = |name: &OsString| name.as_encoded_bytes().starts_with(id.as_bytes());
+        missing += usize::from(!names.iter().any(saved));
+    }
+    Ok(missing)
 }
 
 /// Write the copy out before its name appears, so a power loss cannot leave a
@@ -339,11 +404,13 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
         }
         Ok(())
     };
+    // Claimed first, so a run also removes what a killed one left behind after
+    // it had published its copy.
+    let stage = Stage::claim(&parent)?;
     free()?;
     // From here on the beta cannot start, so all its files are from one moment.
     let _source = profile_copy::lock_source(&profile)?;
     let interface_files = database_files(source.interface)?;
-    let stage = Stage::claim(&parent)?;
     let staged = stage.path.join(store::NAME);
     let copied = {
         let (directory, _owner) = store::acquire(&staged)?;
@@ -368,11 +435,12 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
         for name in FOLDERS {
             copy_folder(&profile.join(name), &directory.join(name))?;
         }
+        let missing_attachments = missing_attachments(&history, &directory.join("attachments"))?;
         copy_scenes(&profile.join("scenes"), &directory.join("scenes"))?;
         profile_copy::link_skills(&profile, &directory)?;
-        let (items, left_remote) = interface(source.interface, &stage.path)?;
+        let interface = interface(source.interface, &stage.path)?;
         // The beta keeps this choice in its web view, this app in the history.
-        if let Some(channel) = items.get(CHANNEL) {
+        if let Some(channel) = interface.items.get(CHANNEL) {
             history
                 .execute(
                     "INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)",
@@ -381,7 +449,8 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
                 .map_err(text)?;
         }
         drop(history);
-        let export = json!({"version":1,"transferId":"beta-profile","localStorage":items});
+        let export =
+            json!({"version":1,"transferId":"beta-profile","localStorage":interface.items});
         let drafts = DraftStore::open(&directory)?;
         drafts.import_beta_profile(&export.to_string(), &[])?;
         drafts.seed_local_preferences(&directory)?;
@@ -404,7 +473,11 @@ pub fn copy(source: &Source, destination: &Path, beside: bool) -> Result<Copied,
         Copied {
             sessions: opened.0,
             turns: opened.1,
-            left_remote,
+            drafts: interface.drafts,
+            pending: interface.pending,
+            left_remote: interface.left_remote,
+            left_remote_drafts: interface.left_remote_drafts,
+            missing_attachments,
         }
     };
     // The web view is a separate process and has no lock to hold.
@@ -589,9 +662,10 @@ mod tests {
             fs::create_dir(destination.parent().unwrap()).unwrap();
             let copied = copy(&source(&beta), &destination, beside).unwrap();
             assert_eq!(
-                (copied.sessions, copied.turns, copied.left_remote),
-                (2, 2, 1)
+                (copied.sessions, copied.turns, copied.drafts, copied.pending),
+                (2, 2, 1, 0)
             );
+            assert_eq!((copied.left_remote, copied.left_remote_drafts), (1, 0));
             let read = |file: &str| fs::read(destination.join(file)).unwrap();
             assert_eq!(read("attachments/one/file"), b"kept");
             assert_eq!(read("scenes/mine.json"), b"{}");
@@ -619,6 +693,11 @@ mod tests {
                     ),
                 )
             };
+            let compaction = one(
+                &history,
+                "SELECT (SELECT value FROM settings WHERE key='general.idleCompaction')",
+            );
+            assert_eq!(compaction.as_deref(), beside.then_some(r#""off""#));
             assert_eq!(limit("autoResumeAtMs").is_none(), beside);
             assert!(limit("resetsAtMs").is_some(), "the limit itself stays");
             let worktree = one(
@@ -700,6 +779,20 @@ mod tests {
             .unwrap();
         drop((history, web));
         copy(&source(&beta), &destination, true).unwrap();
+    }
+
+    #[test]
+    fn the_web_storage_of_another_app_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let beta = beta(root.path());
+        let web = Connection::open(&beta.1).unwrap();
+        web.execute("DELETE FROM ItemTable WHERE key LIKE 'sphyrna.window%'", [])
+            .unwrap();
+        drop(web);
+        let destination = root.path().join(store::NAME);
+        let error = copy(&source(&beta), &destination, true).unwrap_err();
+        assert!(error.contains("does not belong"), "{error}");
+        assert!(!destination.exists());
     }
 
     #[test]

@@ -114,7 +114,7 @@ pub(super) fn write(tx: &Transaction<'_>, items: &storage::Items) -> Result<usiz
             _ => continue,
         };
         if !valid {
-            return Err("Invalid beta preference.".into());
+            return Err(format!("Invalid beta preference: {name}"));
         }
         count += tx
             .execute(

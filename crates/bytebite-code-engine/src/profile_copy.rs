@@ -6,8 +6,8 @@ use super::{
 };
 use bytebite_code_checkpoint::folder_link;
 use bytebite_code_contracts::{
-    ARCHIVE_RETENTION_SETTING_KEY, AUTO_RESUME_LIMITED_SETTING_KEY, INACTIVITY_ARCHIVE_SETTING_KEY,
-    path_spelling,
+    ARCHIVE_RETENTION_SETTING_KEY, AUTO_RESUME_LIMITED_SETTING_KEY, IDLE_COMPACTION_SETTING_KEY,
+    INACTIVITY_ARCHIVE_SETTING_KEY, path_spelling,
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -16,6 +16,10 @@ use std::{
     io::ErrorKind,
     path::Path,
 };
+
+/// Saved in a copy whose original stays in use. Each app only knows its own
+/// Sessions, so neither can tell that the other works in a shared worktree.
+pub(super) const BESIDE_SETTING_KEY: &str = "bytebite-code.copiedBeside";
 
 /// Held while a profile is copied. No engine can open its history meanwhile.
 pub struct SourceLock {
@@ -89,6 +93,17 @@ fn leave_shared_work(history: &Connection) -> rusqlite::Result<()> {
         AUTO_RESUME_LIMITED_SETTING_KEY,
     ] {
         tx.execute("DELETE FROM settings WHERE key=?1", params![key])?;
+    }
+    // Compacting a conversation that the other app continues would surprise it.
+    // Without a saved choice it is on.
+    for (key, value) in [
+        (IDLE_COMPACTION_SETTING_KEY, r#""off""#),
+        (BESIDE_SETTING_KEY, "true"),
+    ] {
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES(?1,?2)",
+            params![key, value],
+        )?;
     }
     // An armed resume no longer reads its setting. The limit and its manual
     // Resume stay.
