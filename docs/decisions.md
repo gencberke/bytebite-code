@@ -2389,8 +2389,16 @@ pointer. A pufferfish and a hammerhead as the handle hid the stops.
 
 Owner, 2027-01-01: a model can be hidden on the Providers page. A hidden model
 leaves the picker, and agents cannot start Sessions with it. New models show by
-themselves. Ultracode, Fast and Persistent start off in every new Session. What the
-list shows in a started Session is still open on the issue. The
+themselves. Ultracode, Fast and Persistent start off in every new Session.
+
+- The Providers page says how many models each provider shows and leads to that
+  provider's own page. There each source lists its models by name with a checkbox,
+  in columns, with search and All, Shown or Hidden.
+- Long lists start with their sources folded. Show all and Hide all act only on the
+  models listed at that moment.
+
+A switch per model and a drawing that grouped versions by family were rejected. What
+the list shows in a started Session is still open on the issue. The
 [checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
 approved preview.
 
@@ -2434,8 +2442,7 @@ the approved preview.
 
 Status: accepted
 
-Owner, 2027-01-01 (GEN-417). The behavior is settled. The drawings are not approved
-yet and nothing is built. It replaces D-43's separate Changes view.
+Owner, 2027-01-01 (GEN-417). The design is locked and not yet built. It replaces D-43's separate Changes view.
 
 - A file edit folds into the run's sentence like other tool calls, with its line
   counts. It opens to its own lines. The box of changed files under a reply goes.
@@ -2446,7 +2453,9 @@ yet and nothing is built. It replaces D-43's separate Changes view.
 - The per-Turn change capture goes once nothing reads it.
 
 Why: a change is read where it happened or in the file itself, so a third place that
-tracks it is not needed.
+tracks it is not needed. The
+[checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
+approved previews.
 
 ## D-110: Window capture leaves the scope
 

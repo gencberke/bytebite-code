@@ -44,12 +44,18 @@ picker in [dark](../images/model-picker-dark.png) and [light](../images/model-pi
 the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 [light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
 `composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
-the preview; the app needs one. `composer/shown-models-draft` is not approved;
-the owner rejected a switch per model, which does not read at forty models.
+the preview; the app needs one.
+On 2027-01-01 the owner approved choosing a provider's shown models. Pin `49a91f81`,
+neutral, 2×, in [dark](../images/shown-models-dark.png) and
+[light](../images/shown-models-light.png). Use `composer/shown-models-draft:providersPage`,
+`openCodeModels`, `onlyShown`, `search`, `hundredsOfModels` and `narrow`.
 
 **Edits in the chat and changes in Files ([D-109](../decisions.md#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work)).**
-Proposed on 2027-01-01, not approved and not in the app. Use
-`session-timeline/edit-run-draft` and `files-panel/file-reader-draft`. The PDF pages
+On 2027-01-01 the owner approved both. This approves the design; the app does not
+have it yet. Pin `49a91f81`, neutral, 2×: Files in [dark](../images/files-reader-dark.png)
+and [light](../images/files-reader-light.png), the folded edits in
+[dark](../images/edit-run-dark.png) and [light](../images/edit-run-light.png). Use
+`files-panel/file-reader-draft` and `session-timeline/edit-run-draft`. The PDF pages
 there are drawn samples, not a rendered PDF.
 
 **App icon trials ([GEN-271](https://linear.app/gencberke/issue/GEN-271)).**
