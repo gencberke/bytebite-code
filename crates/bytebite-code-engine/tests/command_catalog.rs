@@ -130,6 +130,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -842,6 +844,8 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
         project_id: project.project_id,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
     until("the draft", || {

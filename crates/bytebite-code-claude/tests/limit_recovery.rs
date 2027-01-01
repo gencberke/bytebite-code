@@ -58,6 +58,8 @@ impl Fixture {
             model: Some("haiku".into()),
             effort: Some("medium".into()),
             project_id: None,
+            modes: vec![],
+            provider_instance: None,
         });
         assert!(configured.accepted, "{configured:?}");
         engine

@@ -849,6 +849,7 @@ mod tests {
                     provider: "selected".into(),
                     model: "chosen".into(),
                     effort: None,
+                    modes: vec![],
                 },
             }
             .encode(),

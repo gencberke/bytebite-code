@@ -19,6 +19,10 @@ pub enum ProviderEvent {
     /// Only its matching ModelResolved ends this interval.
     #[serde(skip)]
     AwaitingPrompt,
+    /// Setup refused this input before it was written, so the provider never
+    /// had it. Sent only when that is certain, just before the failure.
+    #[serde(skip)]
+    PromptWithheld,
     /// The current run could be the prompt or an autonomous continuation.
     /// Retain evidence until ModelResolved accepts it or AwaitingPrompt discards it.
     #[serde(skip)]

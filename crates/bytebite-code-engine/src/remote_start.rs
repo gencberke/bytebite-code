@@ -146,6 +146,8 @@ impl Engine {
                 provider_instance: s.provider_instance.clone(),
                 provider: provider.for_turn(),
                 selection,
+                // The user's own choice runs, hidden meanwhile or not.
+                listed: None,
                 modes,
                 project_id: s.project_id.clone(),
                 workspace: s.workspace.clone(),

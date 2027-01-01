@@ -134,6 +134,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -264,6 +266,8 @@ impl Fixture {
             model: None,
             effort: None,
             project_id: Some(project_id.clone()),
+            modes: vec![],
+            provider_instance: None,
         });
         project_id
     }
@@ -334,6 +338,8 @@ impl Fixture {
             model: None,
             effort: None,
             project_id: None,
+            modes: vec![],
+            provider_instance: None,
         });
     }
 

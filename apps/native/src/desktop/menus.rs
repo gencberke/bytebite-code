@@ -109,12 +109,28 @@ impl Desktop {
             Some(
                 Popover::Activity
                 | Popover::PeerSession(_)
+                | Popover::ReaderSession(..)
                 | Popover::ArchiveIds(_)
                 | Popover::Environment
                 | Popover::Awake,
             ) => true,
             _ => false,
         }
+    }
+
+    pub(super) fn leave_filter(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
+        if self.state(cx).popover != Some(Popover::Activity)
+            || !self.sidebar.update(cx, |rail, cx| rail.close_filter(cx))
+        {
+            return false;
+        }
+        if let Some((parent, _)) = self
+            .window_state
+            .update(cx, |state, _| state.filter_focus.take())
+        {
+            parent.focus(window, cx);
+        }
+        true
     }
 
     /// The arrow keys walk the rows of such a menu, from wherever the keyboard
@@ -219,6 +235,38 @@ impl Desktop {
                 attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
                 self.environment_menu(p, cx)
             }
+            Popover::ReaderSession(key, _, id) => {
+                attachment = Some((Anchor::BottomRight, Anchor::TopRight, 4.));
+                let (key, target, id) = (*key, which.clone(), id.clone());
+                panel(p).w(px(214.)).child(
+                    menu_item(
+                        "copy-reader-id",
+                        "Copy session ID",
+                        "copy",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            if this.reader_actions(key).as_ref() != Some(&target)
+                                || this.preferences.read(cx).signing_out()
+                            {
+                                this.notices.show(
+                                    "Session unavailable. Reopen the menu to try again.".into(),
+                                    cx,
+                                );
+                            } else if crate::clipboard::CopyIntent::begin(cx)
+                                .write(id.clone(), cx)
+                                .is_err()
+                            {
+                                this.notices.show(
+                                    format!("Could not copy the ID to the clipboard. ID: {id}"),
+                                    cx,
+                                );
+                            }
+                        },
+                    )
+                    .track_focus(&self.sidebar.read(cx).session_menu_rename),
+                )
+            }
             Popover::PeerSession(row) => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 4.));
                 self.sidebar
@@ -239,19 +287,25 @@ impl Desktop {
                     .update(cx, |rail, cx| rail.activity_menu(p, cx))
             }
             Popover::Session(target) if self.sidebar.read(cx).editing_session() => {
-                let top = ((height - 360.) / 2.).max(40.);
-                slot = slot.left(px(((width - 420.) / 2.).max(8.))).top(px(top));
+                slot = column()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center();
                 column().child(
                     column()
                         .id("session-dialog")
-                        .max_h(px((height - top - 12.).max(80.)))
+                        .max_h(px(height - 24.))
                         .overflow_y_scroll()
                         .child(self.session_menu(target, p, window, cx).flex_shrink_0()),
                 )
             }
             Popover::Project(project) if self.sidebar.read(cx).editing_project() => {
-                let top = ((height - 300.) / 2.).max(40.);
-                slot = slot.left(px(((width - 420.) / 2.).max(8.))).top(px(top));
+                slot = column()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center();
                 self.sidebar
                     .update(cx, |rail, cx| rail.project_menu(project, p, cx))
             }
@@ -282,7 +336,10 @@ impl Desktop {
                 }
             }
             Popover::Checkout
-                if self.state(cx).menu_trigger.as_deref() == Some("select-branch") =>
+                if matches!(
+                    self.state(cx).menu_trigger.as_deref(),
+                    Some("select-branch" | "details-branch")
+                ) =>
             {
                 let center = target.center().x.as_f32();
                 let margin = 320. / 2. + 8.;
@@ -295,10 +352,6 @@ impl Desktop {
                 column().w(px(344.)).child(self.checkout.clone()?)
             }
             Popover::Shortcuts => return Some(shortcuts::overview(p, window, cx)),
-            Popover::Detail => {
-                attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
-                self.detail_menu(p, width, height, window, cx)
-            }
             Popover::Model(key) | Popover::Permissions(key) | Popover::Workspace(key) => {
                 self.tab(*key, cx)?;
                 attachment = Some(if matches!(which, Popover::Workspace(_)) {
@@ -325,9 +378,10 @@ impl Desktop {
                 }
             }
         };
-        let body = body.when(self.menu_has_rows(cx), |menu| {
-            menu.track_focus(&self.menu_focus)
-        });
+        let body = body.when(
+            self.menu_has_rows(cx) || matches!(which, Popover::Usage),
+            |menu| menu.track_focus(&self.menu_focus),
+        );
         // Another menu, or the dialog that follows one, arrives on its own.
         let arrival = ElementId::Name(
             format!(
@@ -357,7 +411,7 @@ impl Desktop {
             )
         } else {
             let body = if self.menu_is_dialog(cx) {
-                motion::dialog(arrival, body, p.motion, cx)
+                motion::dialog(arrival, body.occlude(), p.motion, cx)
             } else {
                 motion::floating(arrival, body, true, p.motion, cx)
             };

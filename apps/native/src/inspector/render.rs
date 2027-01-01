@@ -8,13 +8,12 @@ use super::{
 use crate::tooltip::Tooltip;
 use crate::{
     media::viewer::{PictureView, Source},
-    message::syntax::Token,
     theme::Palette,
 };
 use bytebite_code_contracts::HistoryWindow;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, HighlightStyle, ListHorizontalSizingBehavior, ObjectFit,
-    SharedString, StyledImage, Window, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, FontWeight, ListHorizontalSizingBehavior, ObjectFit, SharedString,
+    StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
 use gpui_base::FocusTrapElement;
 use gpui_component::scroll::{ScrollableElement, ScrollbarAxis};
@@ -180,6 +179,21 @@ impl Inspector {
         header.child(open)
     }
 
+    fn git_mark(&self, row: &Row) -> Option<&'static str> {
+        let listing = self.listing();
+        match &row.action {
+            _ if matches!(row.style, Style::Deleted) => Some("D"),
+            // The tree lists what is in the folder. A path that is there again
+            // after its deletion is not a deleted one.
+            Some(Action::Open(Location::File { path, .. })) => {
+                let letter = listing?.file(path)?.letter();
+                Some(if letter == "D" { "M" } else { letter })
+            }
+            Some(Action::Folder { path, .. }) => listing?.below(path).then_some("•"),
+            _ => None,
+        }
+    }
+
     /// A row of the file tree, in the shape of the beta's.
     fn tree_row(&self, index: usize, row: &Row, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let folder = match &row.action {
@@ -190,10 +204,9 @@ impl Inspector {
         let entry = folder.is_some() || matches!(row.style, Style::File | Style::Deleted);
         let unavailable = row.action.is_none() && !row.note.is_empty();
         let ignored = row.ignored;
-        let mark = self.screen.page.git_marks.mark(row);
+        let mark = self.git_mark(row);
         let spoken = match mark {
             Some("A") => ", Added",
-            Some("U") => ", Untracked",
             Some("M") => ", Modified",
             Some("D") => ", Deleted",
             Some(_) => ", contains changes",
@@ -328,10 +341,7 @@ impl Inspector {
             return self.tree_row(index, row, p, cx);
         }
         let is_code = self.screen.page.code;
-        let wrap = self.screen.wrapped.is_some();
-        let height = if row.cells.is_some() {
-            29.
-        } else if is_code {
+        let height = if is_code {
             (p.code_size * 16. / 12.).round()
         } else {
             (p.ui_size + 16.).max(28.)
@@ -342,20 +352,10 @@ impl Inspector {
             .gap_2()
             .pl(px(12. + row.depth.min(20) as f32 * 14.))
             .pr_3()
-            .when(wrap, |line| {
-                line.w_full()
-                    .min_h(px(height))
-                    .line_height(px(height))
-                    .items_start()
-                    .whitespace_normal()
-            })
-            .when(!wrap, |line| {
-                line.h(px(height)).items_center().whitespace_nowrap()
-            });
-        let selectable = is_code
-            && matches!(self.screen.location, Location::File { .. })
-            && matches!(row.action, Some(Action::Copy));
-        let enabled = !selectable && self.screen.row_action(row).is_some();
+            .h(px(height))
+            .items_center()
+            .whitespace_nowrap();
+        let enabled = self.screen.row_action(row).is_some();
         if enabled {
             let generation = self.generation;
             line = line.cursor_pointer().hover(move |this| this.bg(p.hover));
@@ -377,87 +377,15 @@ impl Inspector {
                 .font_family(crate::scene::mono_font_family(cx))
                 .text_size(px(p.code_size))
                 .text_color(p.code_text());
-            let linked = self
-                .screen
-                .page
-                .highlight
-                .as_ref()
-                .is_some_and(|range| range.contains(&index));
             if !row.note.is_empty() {
-                let gutter = div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_color(if linked { p.foreground } else { p.chat_faint() })
-                    .min_w(px(38.))
-                    .text_right()
-                    .child(row.note.clone());
-                if selectable {
-                    let generation = self.generation;
-                    line = line.child(
-                        gutter
-                            .id("copy-source-row")
-                            .cursor_pointer()
-                            .tooltip(|w, cx| Tooltip::new("Copy text").build(w, cx))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                if this.generation == generation {
-                                    this.activate(index, w, cx);
-                                }
-                            })),
-                    );
-                } else {
-                    line = line.child(gutter);
-                }
-            }
-            if linked {
-                line = line.bg(p.hover);
-            }
-            if let Some(cells) = &row.cells {
-                line = line.gap_0().border_b_1().border_color(p.border);
-                if index == 0 && self.screen.page.document.is_some() {
-                    line = line
-                        .bg(p.code)
-                        .text_color(p.muted)
-                        .font_weight(FontWeight::MEDIUM);
-                }
-                // A sheet load can paint the previous grid under the new
-                // generation. Only resolve clicks from a settled page.
-                let generation = (!self.loading).then_some(self.generation);
-                for (column, value) in cells.iter().enumerate() {
-                    line = line.child(
-                        div()
-                            .id(("grid-cell", column))
-                            .w(px(148.))
-                            .flex_none()
-                            .truncate()
-                            .px_2()
-                            .border_l_1()
-                            .border_color(p.border)
-                            .cursor_pointer()
-                            .hover(move |el| el.bg(p.hover))
-                            .tooltip({
-                                let label = value.chars().take(512).collect::<String>();
-                                move |window, cx| Tooltip::new(label.clone()).build(window, cx)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if generation == Some(this.generation)
-                                    && !this.loading
-                                    && let Some(value) = this
-                                        .screen
-                                        .page
-                                        .rows
-                                        .get(index)
-                                        .and_then(|row| row.cells.as_ref())
-                                        .and_then(|cells| cells.get(column))
-                                {
-                                    crate::clipboard::write(value.clone(), cx);
-                                }
-                            }))
-                            .child(
-                                value[..value.floor_char_boundary(4096)].replace(['\n', '\r'], " "),
-                            ),
-                    );
-                }
-                return line.into_any_element();
+                line = line.child(
+                    div()
+                        .flex_none()
+                        .text_color(p.chat_faint())
+                        .min_w(px(38.))
+                        .text_right()
+                        .child(row.note.clone()),
+                );
             }
         } else {
             line = line.w_full().overflow_hidden();
@@ -473,35 +401,9 @@ impl Inspector {
             Style::Agent => line = line.child(glyph("robot", 14., p.muted)),
             Style::Code | Style::Normal | Style::File | Style::Folder | Style::Deleted => (),
         }
-        if selectable {
-            let id = SharedString::from(format!("source-{}-{index}", self.generation));
-            let tokens = row.tokens.iter().map(|(span, token)| {
-                let color = match token {
-                    Token::Comment => p.chat_faint(),
-                    token => token.color(p.dark),
-                };
-                (
-                    span.clone(),
-                    HighlightStyle {
-                        color: Some(color),
-                        ..Default::default()
-                    },
-                )
-            });
-            let text = gpui_base::SelectableText::new(id, row.text.clone())
-                .in_paint_order()
-                .highlights(tokens);
-            if wrap {
-                return line
-                    .child(div().flex_1().min_w_0().child(text))
-                    .into_any_element();
-            }
-            return line.child(text).into_any_element();
-        }
         line = line.child(
             div()
                 .when(!is_code, |this| this.flex_1().min_w_0().truncate())
-                .when(wrap, |this| this.flex_1().min_w_0())
                 .child(row.text.clone()),
         );
         if !is_code {
@@ -529,8 +431,6 @@ impl Inspector {
         let generation = self.generation;
         let (width, height) = (page.image_size.0 as f32, page.image_size.1 as f32);
         let name = super::names::split_path(&page.title).1.to_owned();
-        // The whole picture at its own size, or as large as 384 px allows.
-        let scale = (384. / height.max(1.)).min(1.);
         let open = control(
             "open-picture",
             format!("Open image: {name}"),
@@ -548,9 +448,10 @@ impl Inspector {
         .child(
             img(pixels)
                 .object_fit(ObjectFit::Contain)
-                .w(px((width * scale).max(1.)))
+                .w(px(width.max(1.)))
+                .h(px(height.max(1.)))
                 .max_w_full()
-                .h(px((height * scale).max(1.)))
+                .max_h_full()
                 .rounded(px(8.)),
         );
         Some(
@@ -560,18 +461,30 @@ impl Inspector {
                 .w_full()
                 .flex()
                 .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .p(px(16.))
-                .child(open)
+                .bg(p.code)
                 .child(
                     div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(24.))
+                        .child(open),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .text_center()
                         .text_size(px((p.ui_size - 2.).max(10.)))
                         .line_height(px(16.))
                         .text_color(p.muted)
                         .child(page.subtitle.clone()),
                 )
-                .overflow_y_scrollbar()
                 .into_any_element(),
         )
     }
@@ -752,11 +665,6 @@ impl Render for Inspector {
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             return root.child(self.open_page(cx)).into_any_element();
         }
-        if matches!(self.screen.location, Location::Root(Tab::Changes)) {
-            return root
-                .child(self.changes_panel(window, cx))
-                .into_any_element();
-        }
         self.mount_document(cx);
         self.mount_office(cx);
         if let Some(picture) = &mut self.screen.page.image {
@@ -771,6 +679,10 @@ impl Render for Inspector {
             let root = root.child(self.file_toolbar(cx));
             return match self.file_results(cx) {
                 Some(results) => root.child(results),
+                None if self.tabs.only_changed() => {
+                    self.tabs.show_changed();
+                    root.child(self.changed_body(p, cx))
+                }
                 None => root.child(self.files_body(p, cx)),
             }
             .into_any_element();
@@ -881,27 +793,27 @@ impl Render for Inspector {
                 )
             });
             root = root.child(div().p_3().child(card));
-        } else if let Some(markdown) = self.markdown_view() {
+        } else if let Some(markdown) = self.markdown_view(cx) {
             root = root.child(markdown);
         } else if let Some((reader, _)) = &self.screen.document_view {
-            root = root.child(reader.clone());
+            let reader = reader.clone();
+            root = root.child(
+                self.desk(p, cx)
+                    .child(reader)
+                    .children(self.page_pill(p, cx)),
+            );
         } else if let Some(body) = self.office_body(cx) {
-            root = root.children(body);
+            root = root.child(
+                self.desk(p, cx)
+                    .children(body)
+                    .children(self.page_pill(p, cx)),
+            );
         } else if let Some(picture) = self.picture(p, cx) {
             root = root.child(picture);
-        } else if let Some(state) = &self.screen.wrapped {
-            let rows = gpui::list(
-                state.clone(),
-                cx.processor(|this, index: usize, _, cx| {
-                    this.screen
-                        .page
-                        .rows
-                        .get(index)
-                        .map(|row| this.row(index, row, cx))
-                        .unwrap_or_else(|| div().into_any_element())
-                }),
-            );
-            root = root.child(scroll_area(rows.size_full(), state));
+        } else if page.source.is_some() {
+            root = root.child(self.code_body(window, cx));
+        } else if let Some(table) = self.table_body(window, cx) {
+            root = root.child(table);
         } else if !page.rows.is_empty() {
             let code = page.code;
             let widest = page.widest;

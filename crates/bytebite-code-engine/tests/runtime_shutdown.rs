@@ -436,6 +436,7 @@ async fn queue_waits_for_cleanup_and_a_settled_turn_releases_its_workspace() {
             provider: "Provider".into(),
             model: "captured".into(),
             effort: None,
+            modes: vec![],
         },
     });
     let other_settled = timeout(Duration::from_secs(5), async {

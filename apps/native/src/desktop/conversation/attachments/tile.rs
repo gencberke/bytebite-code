@@ -163,10 +163,14 @@ impl Conversation {
 
         let scope = match &request {
             Request::Draft { session, id } => format!("draft/{session:?}/{id:?}"),
-            Request::Message(target) | Request::Detail(target) | Request::Queued(target) => {
+            Request::Message(target)
+            | Request::Detail(target)
+            | Request::Editing(target)
+            | Request::Queued(target) => {
                 let surface = match &request {
                     Request::Detail(_) => "detail",
                     Request::Queued(_) => "queued",
+                    Request::Editing(_) => "editing",
                     _ => "message",
                 };
                 format!(
@@ -177,11 +181,11 @@ impl Conversation {
             Request::Viewer(_) => unreachable!("The viewer owns its sample"),
         };
         let fit = match &request {
-            Request::Draft { .. } | Request::Queued(_) => ObjectFit::Cover,
+            Request::Draft { .. } | Request::Queued(_) | Request::Editing(_) => ObjectFit::Cover,
             _ => ObjectFit::Contain,
         };
         let corner = px(match &request {
-            Request::Draft { .. } => 8.,
+            Request::Draft { .. } | Request::Editing(_) => 8.,
             Request::Queued(_) => 4.,
             _ => 0.,
         });
@@ -253,6 +257,38 @@ impl Conversation {
             }),
             fallback,
             None,
+            cx,
+        ))
+    }
+
+    pub(in crate::desktop) fn editing_tile(
+        &self,
+        session: &str,
+        message: &str,
+        file: &MessageAttachment,
+        index: usize,
+        p: Palette,
+        cx: &App,
+    ) -> Div {
+        let fallback = tile_face(&file.name, index, p, cx);
+        let picture = file.kind == Kind::Image;
+        let frame = tile_frame(p).when(!picture, |tile| tile.w(px(96.)));
+        if !picture
+            || !self.local_attachment_session(session, cx)
+            || self.state(cx).attachment
+            || file.id.is_empty()
+        {
+            return frame.child(fallback);
+        }
+        frame.child(self.image_tile(
+            Request::Editing(Target {
+                session: session.into(),
+                item: message.into(),
+                place: Place::Queue,
+                file: file.clone(),
+            }),
+            fallback,
+            Some(index),
             cx,
         ))
     }

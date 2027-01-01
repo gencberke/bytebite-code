@@ -475,6 +475,13 @@ fn position(value: &str) -> Option<u32> {
     value.parse().ok().filter(|n| *n > 0)
 }
 
+/// Adapter paths are literal filesystem names, even when they look like links.
+pub fn tool_reference(path: &str, workspace: &str) -> Option<FileReference> {
+    Workspace::new(workspace)?
+        .relative(path)
+        .map(FileReference::at_path)
+}
+
 /// Split literal position syntax before decoding. An encoded colon or hash
 /// is part of the filename, even if digits follow it.
 pub fn reference(href: &str, workspace: &str) -> Option<FileReference> {
@@ -820,6 +827,18 @@ pub fn file_glyph(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_paths_keep_literal_escapes_and_anchors_inside_the_workspace() {
+        for path in ["src/100%25.rs", "src/file#L12", "src/file:42"] {
+            assert_eq!(
+                tool_reference(path, "/repo"),
+                Some(FileReference::at_path(path.into()))
+            );
+        }
+        assert!(tool_reference("../outside", "/repo").is_none());
+        assert!(tool_reference(r"D:\outside", r"C:\repo").is_none());
+    }
 
     fn markdown(text: &str) -> Block {
         Block::Markdown(text.to_owned())

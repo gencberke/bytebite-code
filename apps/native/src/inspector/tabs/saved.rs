@@ -3,12 +3,14 @@ use super::*;
 use bytebite_code_native_client::local_settings::panels::{Entry, PanelTool, SIDE};
 pub use bytebite_code_native_client::local_settings::panels::{PanelStore, SETTING, SavedPanel};
 
+const CHANGES: &str = "changes";
+
 fn entry_key(entry: &Entry) -> Option<Key> {
     match entry.kind() {
         SIDE => Some(Key::SideChat),
         "new" => Some(NEW),
-        "files" => Some(Key::Tool(Tab::Files)),
-        "changes" => Some(Key::Tool(Tab::Changes)),
+        // Changes was a tab of its own. Files holds it now, narrowed.
+        "files" | CHANGES => Some(Key::Tool(Tab::Files)),
         "subagents" => Some(Key::Tool(Tab::Session)),
         "file" => Some(Key::file(entry.path()?)),
         _ => None,
@@ -48,6 +50,7 @@ impl PanelDeck for SavedPanel {
                 });
                 screen.reveal = true;
                 screen.table_source = true;
+                screen.read_markdown = false;
                 deck.positions.insert(
                     key.clone(),
                     Position {
@@ -56,7 +59,11 @@ impl PanelDeck for SavedPanel {
                     },
                 );
             }
-            deck.order.push(key);
+            // A panel from before can hold both.
+            deck.only_changed |= entry.kind() == CHANGES;
+            if !deck.order.contains(&key) {
+                deck.order.push(key);
+            }
         }
         if deck.order.is_empty() {
             deck.order.push(NEW);
@@ -65,6 +72,9 @@ impl PanelDeck for SavedPanel {
             .active()
             .and_then(entry_key)
             .unwrap_or_else(|| deck.order[0].clone());
+        if self.active().is_some_and(|entry| entry.kind() == "files") {
+            deck.only_changed = false;
+        }
         deck
     }
 
@@ -75,8 +85,8 @@ impl PanelDeck for SavedPanel {
             let entry = match key {
                 Key::SideChat => Entry::for_tool(PanelTool::SideChat),
                 Key::Tool(Tab::New) => Entry::for_tool(PanelTool::New),
+                Key::Tool(Tab::Files) if deck.only_changed => Entry::for_tool(PanelTool::Changes),
                 Key::Tool(Tab::Files) => Entry::for_tool(PanelTool::Files),
-                Key::Tool(Tab::Changes) => Entry::for_tool(PanelTool::Changes),
                 Key::Tool(Tab::Session) => Entry::for_tool(PanelTool::Subagents),
                 Key::File(path) => {
                     let link = deck.links.get(key);
@@ -186,6 +196,7 @@ impl Inspector {
             .eq(restored.order.iter());
         if same
             && deck.links == restored.links
+            && deck.only_changed == restored.only_changed
             && (deck.current == restored.current || deck.current.temporary())
         {
             return;
@@ -203,7 +214,18 @@ mod tests {
     fn legacy_changes_and_new_tab_restore_without_exposing_unknown_tools() {
         let changes = SavedPanel::parse(&json!({"open":true,"tool":"changes"})).unwrap();
         assert!(changes.open);
-        assert_eq!(changes.deck().order, [Key::Tool(Tab::Changes)]);
+        let deck = changes.deck();
+        assert_eq!(deck.order, [Key::Tool(Tab::Files)]);
+        assert!(deck.only_changed);
+        // It is saved as it was, and an older app still opens its own Changes.
+        let saved = SavedPanel::from_deck(&deck, "/root");
+        assert_eq!(saved.tabs()[0].kind(), "changes");
+        let both = SavedPanel::parse(&json!({"open":true,"activeTabId":"files","tabs":[
+            {"kind":"changes"},{"kind":"files"},{"kind":"file","path":"a"}]}))
+        .unwrap()
+        .deck();
+        assert_eq!(both.order, [Key::Tool(Tab::Files), Key::file("a")]);
+        assert!(!both.only_changed);
         let unknown = SavedPanel::parse(&json!({"open":false,"tool":"console"})).unwrap();
         assert!(!unknown.open);
         assert_eq!(unknown.deck().current, NEW);

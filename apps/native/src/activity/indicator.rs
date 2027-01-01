@@ -1,4 +1,5 @@
-//! Tabs and session rows share the beta ActivityMark glyphs and accessible labels.
+//! Rows, cards and tabs mark a state with one filled glyph and accessible label (D-104). Inside
+//! the conversation the same state keeps its line.
 use super::state::{ReadTimes, SessionState, session_state};
 use crate::theme::Palette;
 use bytebite_code_contracts::SessionSummary;
@@ -55,9 +56,22 @@ impl Indicator {
         })
     }
 
+    /// The mark in rows, cards and tabs. A ring is the same in both forms.
     pub fn render(self) -> Svg {
+        if self.glyph == "record" {
+            return self.line();
+        }
+        self.draw(format!("icons/{}-filled.svg", self.glyph))
+    }
+
+    /// The mark inside a conversation.
+    pub fn line(self) -> Svg {
+        self.draw(format!("icons/{}.svg", self.glyph))
+    }
+
+    fn draw(self, path: String) -> Svg {
         svg()
-            .path(format!("icons/{}.svg", self.glyph))
+            .path(path)
             .size(px(16.))
             .flex_shrink_0()
             .text_color(self.color)

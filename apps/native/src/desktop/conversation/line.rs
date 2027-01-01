@@ -7,6 +7,19 @@ pub(super) fn faint(p: Palette) -> Hsla {
     p.chat_faint()
 }
 
+pub(super) fn automatic_resume(turn: &TurnOverview, p: Palette) -> Option<Div> {
+    turn.limit_continuation
+        .as_ref()
+        .filter(|c| c.automatic)
+        .map(|_| {
+            notices::plain(
+                None,
+                "Resumed automatically after the usage limit reset.",
+                p,
+            )
+        })
+}
+
 pub(super) fn timestamp(ms: f64) -> String {
     chrono::DateTime::from_timestamp_millis(ms as i64)
         .map(|date| {
@@ -537,7 +550,7 @@ impl Conversation {
                 known.is_some_and(|u| u.coverage == TurnUsageCoverage::Complete),
             );
             text.push_str(" · ");
-            reported = Some((text.clone(), usage.clone()));
+            reported = usage.1.map(|parts| (text.len(), parts));
             text.push_str(&usage.0);
         }
         let color = match turn.status {
@@ -550,18 +563,15 @@ impl Conversation {
             .map(|el| match (counting, reported) {
                 (Some(line), _) => el.w_full().child(line),
                 (None, None) => el.child(text.clone()),
-                (None, Some((words, (tokens, parts)))) => el
-                    .flex()
-                    .child(div().min_w_0().truncate().child(words))
-                    .child(
-                        div()
-                            .id(format!("turn-tokens-{key}-{}", turn.id))
-                            .flex_shrink_0()
-                            .when_some(parts, |el, parts| {
-                                el.tooltip(move |w, cx| breakdown(parts.clone(), w, cx))
-                            })
-                            .child(tokens),
-                    ),
+                (None, Some((start, parts))) => el.child(
+                    InteractiveText::new(
+                        format!("turn-tokens-{key}-{}", turn.id),
+                        StyledText::new(text.clone()),
+                    )
+                    .tooltip(move |index, w, cx| {
+                        (index >= start).then(|| breakdown(parts.clone(), w, cx))
+                    }),
+                ),
             });
         #[cfg(feature = "driver")]
         let content = content.relative().children(acceptance::visible::status(
@@ -632,7 +642,7 @@ impl Conversation {
                 } else {
                     "record"
                 },
-                14.,
+                16.,
                 if turn.limit.is_some() {
                     p.warning
                 } else {
@@ -641,15 +651,18 @@ impl Conversation {
             ))
         })
         .child(content.group_hover("turn-line", move |s| s.text_color(p.foreground)))
-        .child(mark(
-            if expanded {
-                "chevron-down-md"
-            } else {
-                "chevron-right-md"
-            },
-            14.,
-            color,
-        ))
+        .child(
+            mark(
+                if expanded {
+                    "chevron-down-md"
+                } else {
+                    "chevron-right-md"
+                },
+                14.,
+                color,
+            )
+            .group_hover("turn-line", move |s| s.text_color(p.foreground)),
+        )
         .into_any_element()
     }
 }

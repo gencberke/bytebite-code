@@ -81,6 +81,7 @@ pub(super) struct ConversationState {
     media_source: Option<(String, String)>,
     pub(super) navigator: navigator::State,
     live_turn: Option<String>,
+    pub(super) forking: Option<(String, String)>,
     pub(super) queue: queue::Tray,
     retry: retry::State,
     recall: Option<recall::Copying>,
@@ -157,14 +158,25 @@ impl GalleryOrder {
 
     fn paths(&mut self, history: &History, workspace: &str) -> (&[String], bool) {
         let replies = || {
-            history.turns.iter().filter_map(|turn| {
+            history.turns.iter().flat_map(|turn| {
                 let items = history
                     .items
                     .get(&turn.id)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                answer(turn, items)
-                    .filter(|item| can_enhance(&history.control.session_id, turn, item))
+                let session = &history.control.session_id;
+                let last = answer(turn, items).filter(|item| can_enhance(session, turn, item));
+                items
+                    .iter()
+                    .filter(move |item| {
+                        item.kind == ItemKind::AssistantMessage
+                            && item.completed
+                            && item.text.complete
+                            && &item.session_id == session
+                            && item.turn_id == turn.id
+                            && last.is_none_or(|final_item| item.id != final_item.id)
+                    })
+                    .chain(last)
                     .map(|item| &item.text)
             })
         };
@@ -200,7 +212,11 @@ impl GalleryOrder {
                 .unwrap_or_else(|| Pictures {
                     field: reference.id.clone(),
                     revision: reference.revision.clone(),
-                    paths: links::cards(&text.preview, workspace)
+                    paths: text
+                        .preview
+                        .contains("![")
+                        .then(|| links::cards(&text.preview, workspace))
+                        .flatten()
                         .into_iter()
                         .flatten()
                         .filter_map(|block| match block {
@@ -317,6 +333,13 @@ impl Conversation {
     }
 }
 
+fn plain_user_message(text: &str) -> bool {
+    text.starts_with(char::is_alphabetic)
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || " ,!?'’\"".contains(c))
+}
+
 /// The way back to the end shows beyond this distance from it.
 const FAR: Pixels = px(48.);
 
@@ -421,7 +444,7 @@ pub(super) use events::Event;
 pub(super) struct Controls {
     hit: Option<std::rc::Weak<message::Find>>,
     read_only: bool,
-    pub(super) fork_pending: bool,
+    pub(super) fork_pending: Option<String>,
     pub(super) deleted_forks: HashSet<String>,
     pub(super) side_retry: Option<String>,
     quotes: Vec<String>,
@@ -462,7 +485,9 @@ impl Desktop {
         Controls {
             hit,
             read_only: self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx)),
-            fork_pending: summary.is_some_and(|s| self.branches.pending(&s.id, true).is_some()),
+            fork_pending: summary
+                .and_then(|s| self.branches.pending(&s.id, true))
+                .map(|op| op.token().to_owned()),
             deleted_forks: self
                 .branches
                 .deleted_forks
@@ -621,7 +646,207 @@ impl Conversation {
         } else {
             area = area.child(timeline);
         }
-        area
+        area.children(self.history_scrollbar(history, window, cx))
+    }
+
+    fn history_scrollbar(
+        &self,
+        h: &History,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<Stateful<Div>> {
+        let last = h.control.latest_turn.as_ref()?.position;
+        if last < 3 {
+            return None;
+        }
+        let first = h.turns.first()?.position;
+        let generation = self.generation;
+        let name = format!("history-scroll-{}-{generation}", self.key);
+        let state = window.use_keyed_state(name.clone(), cx, |_, cx| {
+            (
+                cx.focus_handle().tab_index(0).tab_stop(true),
+                std::rc::Rc::new(Seek::default()),
+            )
+        });
+        let (focus, seek) = state.read(cx).clone();
+        if let Some(ratio) = seek.released() {
+            let weak = cx.weak_entity();
+            window.defer(cx, move |w, cx| {
+                let _ = weak.update(cx, |tab, cx| tab.seek_history(generation, ratio, w, cx));
+            });
+        }
+        let handle = HistoryScroll {
+            list: self.list.clone(),
+            first,
+            last,
+            newer: h.has_newer,
+            seek: seek.clone(),
+        };
+        Some(
+            div()
+                .id(name)
+                .absolute()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .w(px(12.))
+                .role(Role::ScrollBar)
+                .aria_label("Conversation position")
+                .track_focus(&focus)
+                .capture_any_mouse_down(move |e, w, cx| {
+                    if e.button == MouseButton::Left {
+                        focus.focus(w, cx);
+                    }
+                })
+                .on_scroll(cx.listener(move |tab, e: &ScrollEvent, w, cx| {
+                    cx.stop_propagation();
+                    tab.scroll_marks(generation, -e.delta.pixel_delta(px(16.)).y, w, cx);
+                }))
+                .on_key_down(cx.listener(move |tab, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    match e.keystroke.key.as_str() {
+                        "home" => tab.seek_history(generation, 0., w, cx),
+                        "end" => tab.seek_history(generation, 1., w, cx),
+                        "escape" if seek.start.get().is_some() => {
+                            seek.cancelled.set(true);
+                            seek.preview.set(None);
+                            App::notify(cx, tab.body.entity_id());
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    w.prevent_default();
+                }))
+                .child(handle.bar()),
+        )
+    }
+
+    fn seek_history(&mut self, generation: u64, ratio: f32, w: &mut Window, cx: &mut ViewCx) {
+        let Some(h) = &self.history else { return };
+        let Some(last) = &h.control.latest_turn else {
+            return;
+        };
+        let position = ((ratio * (last.position as f32 + 1.)) as u32).min(last.position);
+        let target = navigator::Destination::at(h, position);
+        if ratio < 1. {
+            self.navigate_turn(generation, target, w, cx);
+        } else if target.valid(self, generation, cx) && self.can_leave_selection(cx) {
+            self.dismiss_selection(cx);
+            self.jump_latest(w, cx);
+        }
+    }
+
+    fn jump_latest(&mut self, w: &Window, cx: &mut ViewCx) {
+        let Some(h) = &self.history else { return };
+        if h.needs_latest_read(self.services.submissions.read(cx).online) {
+            self.load(w, cx);
+        } else {
+            self.cancel_turn_jump();
+            self.conversation.navigator.begin(false);
+            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.scroll_to_end();
+            cx.notify();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Seek {
+    start: std::cell::Cell<Option<f32>>,
+    cancelled: std::cell::Cell<bool>,
+    preview: std::cell::Cell<Option<f32>>,
+}
+
+impl Seek {
+    fn released(&self) -> Option<f32> {
+        if self.start.get().is_some() {
+            None
+        } else {
+            self.preview.take()
+        }
+    }
+}
+
+// A sibling of the list. Row layout holds the list's mutable borrow.
+#[derive(Clone)]
+struct HistoryScroll {
+    list: ListState,
+    first: u32,
+    last: u32,
+    newer: bool,
+    seek: std::rc::Rc<Seek>,
+}
+
+impl HistoryScroll {
+    fn bar(&self) -> gpui_base::Scrollbar {
+        gpui_base::Scrollbar::vertical(self)
+            .mode(gpui_base::ScrollbarMode::Always)
+            .viewport_from_layout()
+            .styles(|s| {
+                s.track(|t| t.width(px(12.)))
+                    .thumb(|t| t.min_length(px(28.)))
+            })
+    }
+}
+
+impl gpui_base::ScrollbarHandle for HistoryScroll {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let mut size = self.viewport_bounds().size;
+        if self.list.max_offset_for_scrollbar().y > px(0.) {
+            size.height *= self.last as f32 + 1.;
+        }
+        size
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let height = self.viewport_bounds().size.height;
+        let ratio = self.seek.preview.get().unwrap_or_else(|| {
+            if !self.newer
+                && (self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true))
+            {
+                return 1.;
+            }
+            let top = self.list.logical_scroll_top();
+            let fraction = self
+                .list
+                .bounds_for_item(top.item_ix)
+                .map_or(0., |b| top.offset_in_item / b.size.height.max(px(1.)));
+            ((self.first as f32 + top.item_ix as f32 + fraction) / (self.last as f32 + 1.))
+                .clamp(0., 1.)
+        });
+        point(px(0.), -height * self.last as f32 * ratio)
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let range = self.viewport_bounds().size.height * self.last as f32;
+        if !self.seek.cancelled.get() && range > px(0.) {
+            self.seek
+                .preview
+                .set(Some((-offset.y / range).clamp(0., 1.)));
+        }
+    }
+
+    fn start_drag(&self) {
+        let range = self.viewport_bounds().size.height * self.last as f32;
+        self.seek
+            .start
+            .set(Some(-self.offset().y / range.max(px(1.))));
+        self.seek.cancelled.set(false);
+    }
+
+    fn end_drag(&self) {
+        if let (Some(start), Some(end)) = (self.seek.start.take(), self.seek.preview.get())
+            && (start - end).abs() < f32::EPSILON
+        {
+            self.seek.preview.set(None);
+        }
+        self.seek.cancelled.set(false);
     }
 }
 
@@ -740,18 +965,7 @@ impl Desktop {
                                         return;
                                     }
                                     this.release_find(key, cx);
-                                    if reload {
-                                        this.tabs[&key].update(cx, |tab, cx| tab.load(w, cx));
-                                    } else if let Some(view) = this.tabs.get(&key) {
-                                        view.update(cx, |tab, _| {
-                                            tab.cancel_turn_jump();
-                                            tab.conversation.navigator.begin(false);
-                                            tab.list.set_follow_mode(FollowMode::Tail);
-                                            tab.list.scroll_to_end();
-                                        });
-
-                                        cx.notify();
-                                    }
+                                    this.tabs[&key].update(cx, |tab, cx| tab.jump_latest(w, cx));
                                 },
                             )
                             .px(px(12.))
@@ -991,7 +1205,9 @@ impl Conversation {
             // The end of a child that woke the agent names the child.
             let child = task
                 .and_then(|task| task.item_id.as_deref())
-                .and_then(|id| self.child_event(h, &turn.id, id, children::Told::Ended, cx));
+                .and_then(|id| {
+                    self.child_event(h, &turn.id, id, children::Told::Ended, window, cx)
+                });
             if child.is_some() {
                 end_told = true;
                 body = body.children(child);
@@ -1034,7 +1250,7 @@ impl Conversation {
             .as_ref()
             .map(|first| items.iter().find(|i| i.id == first.id).unwrap_or(first))
             .or_else(|| items.iter().find(|i| i.kind == ItemKind::UserMessage));
-        let asked = user.and_then(|message| self.child_asked(h, message, cx));
+        let asked = user.and_then(|message| self.child_asked(h, message, window, cx));
         if asked.is_some() {
             body = body.children(asked);
         } else if let Some(message) = user {
@@ -1043,7 +1259,7 @@ impl Conversation {
         if user.is_none()
             && turn.origin == bytebite_code_contracts::TurnOrigin::Provider
             && let Some(tasks) = turn.delegated_task_ids.as_deref()
-            && let Some(lines) = self.child_delivery(h, &turn.id, tasks, cx)
+            && let Some(lines) = self.child_delivery(h, &turn.id, tasks, window, cx)
         {
             body = body.child(lines);
         } else if let Some(notice) = &turn.opening_notice
@@ -1071,7 +1287,9 @@ impl Conversation {
         let automatic =
             turn.compaction.is_some_and(|c| c.is_automatic()) && turn.opening_notice.is_some();
         if !automatic {
-            body = body.child(self.turn_line(turn, fold, expanded, window, cx));
+            body = body
+                .children(line::automatic_resume(turn, p))
+                .child(self.turn_line(turn, fold, expanded, window, cx));
         }
         let (last_tasks, work_tasks) = match task_list::place(h, turn) {
             Some((task_list::Place::Last, tasks)) => (Some(tasks), None),
@@ -1142,6 +1360,12 @@ impl Conversation {
             if !early.is_empty() {
                 work = work.children(self.receipts_at(turn, &early, all, window, cx));
             }
+            let mut boundaries = items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| placed.contains_key(item.id.as_str()))
+                .map(|(at, _)| at + 1);
+            let mut end = 0;
             let (mut offset, mut told) = (0, 0);
             loop {
                 for item in &items[told..offset] {
@@ -1156,7 +1380,7 @@ impl Conversation {
                 let item = &items[offset];
                 if let Some(tasks) = jobs
                     .get(item.id.as_str())
-                    .filter(|_| background::standalone(item))
+                    .filter(|tasks| background::apart(item, tasks))
                 {
                     // Below the work a task that still runs has its own row.
                     for task in tasks.iter().filter(|task| live || !task.state.is_live()) {
@@ -1165,36 +1389,27 @@ impl Conversation {
                     offset += 1;
                     continue;
                 }
-                if item.kind == ItemKind::FileChange
-                    && item.work.is_some()
-                    && item.child_item_id.is_none()
-                {
-                    offset += 1;
-                    work = work.children(self.row(
-                        h,
-                        index,
-                        offset - 1..offset,
-                        pref,
-                        seen,
-                        window,
-                        cx,
-                    ));
-                    continue;
-                }
                 if represented(item) || work::passed(item, pref) {
                     offset += 1;
                     continue;
                 }
                 // A receipt ends the run that asked.
-                let end = (offset..items.len())
-                    .find(|at| placed.contains_key(items[*at].id.as_str()))
-                    .map_or(items.len(), |at| at + 1);
+                if offset >= end {
+                    end = if placed.is_empty() {
+                        items.len()
+                    } else {
+                        boundaries.find(|at| *at > offset).unwrap_or(items.len())
+                    };
+                }
                 let run = work::run(&items[..end], offset, pref, |item| {
-                    represented(item) || jobs.contains_key(item.id.as_str())
+                    represented(item)
+                        || jobs
+                            .get(item.id.as_str())
+                            .is_some_and(|tasks| background::apart(item, tasks))
                 });
                 if work::headed(&items[run.clone()]) {
                     offset = run.end;
-                    work = work.children(self.row(h, index, run, pref, seen, window, cx));
+                    work = work.children(self.row(h, index, run, pref, seen, &jobs, window, cx));
                     continue;
                 }
                 offset += 1;
@@ -1208,14 +1423,14 @@ impl Conversation {
                 if delivers(item) {
                     let tasks = item.delegated_task_ids.as_deref().unwrap_or_default();
                     work = work.children(
-                        self.child_delivery(h, &item.id, tasks, cx)
+                        self.child_delivery(h, &item.id, tasks, window, cx)
                             .map(IntoElement::into_any_element)
                             .or_else(|| self.item(item, pref, window, cx)),
                     );
                     continue;
                 }
                 if item.kind == ItemKind::Notice
-                    && let Some(lines) = self.child_report(h, item, cx)
+                    && let Some(lines) = self.child_report(h, item, window, cx)
                 {
                     work = work.child(lines);
                     continue;
@@ -1253,7 +1468,7 @@ impl Conversation {
                     | ItemKind::Reasoning
                     | ItemKind::WebSearch
                     | ItemKind::CommandExecution => {
-                        self.row(h, index, offset - 1..offset, pref, seen, window, cx)
+                        self.row(h, index, offset - 1..offset, pref, seen, &jobs, window, cx)
                     }
                     _ => self.item(item, pref, window, cx),
                 };
@@ -1280,24 +1495,6 @@ impl Conversation {
                 );
             }
             work = work.children(work_tasks.map(|tasks| self.task_list(h, turn, tasks, cx)));
-            if !live
-                && turn.changes.is_some()
-                && !matches!(
-                    &turn.changes,
-                    Some(bytebite_code_contracts::TurnChanges::Measured { .. })
-                )
-            {
-                work = work.child(
-                    button(
-                        format!("show-changes-{key}-{}", turn.id),
-                        "View changes",
-                        p,
-                        cx,
-                        move |_, _, cx| cx.emit(Event::Changes),
-                    )
-                    .self_start(),
-                );
-            }
             body = body.child(work);
         }
         if !live {
@@ -1333,25 +1530,25 @@ impl Conversation {
             let actions = self.reply_footer(last, window, cx);
             let actions =
                 actions.when_some(self.quote_reply(last, cx), |row, button| row.child(button));
+            let name = format!("reply-focus-{key}-{}", turn.id);
+            let focus = window.use_keyed_state(name.clone(), cx, |_, cx| cx.focus_handle());
+            let focus = focus.read(cx);
+            let revealed = focus.contains_focused(window, cx);
             body = body.child(
                 column()
+                    .id(name)
+                    .track_focus(focus)
                     .group("reply")
                     .w_full()
                     .gap(px(4.))
                     .child(reply)
-                    .child(
-                        actions.child(
-                            self.turn_branches(turn, p, cx)
-                                .opacity(0.)
-                                .group_hover("reply", |s| s.opacity(1.)),
-                        ),
-                    ),
+                    .child(actions.children(self.reply_fork(turn, revealed, p, cx))),
             );
         } else if !live {
-            body = body.child(self.turn_branches(turn, p, cx));
+            body = body.children(self.reply_fork(turn, true, p, cx));
         }
         if !live {
-            body = self.append_turn_changes(body, turn, width, cx);
+            body = self.append_turn_files(body, turn, width, cx);
         }
         column()
             .id(self.turn_name(&turn.id))
@@ -1363,7 +1560,8 @@ impl Conversation {
             .child(
                 body.children(self.standalone_task_ends(turn, window, cx))
                     .children(last_tasks.map(|tasks| self.task_list(h, turn, tasks, cx)))
-                    .children(self.archive_wait_line(Some(index), cx)),
+                    .children(self.archive_wait_line(Some(index), cx))
+                    .children(self.fork_lines(turn, p, cx)),
             )
             .into_any_element()
     }
@@ -1449,6 +1647,114 @@ impl Conversation {
         )
     }
 
+    fn sent_references<'a>(
+        &self,
+        uid: &str,
+        text: &'a str,
+        complete: bool,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> (&'a str, Option<Div>) {
+        if !complete {
+            return (text, None);
+        }
+        let (text, ids) = crate::commands::split_session_references(text);
+        if ids.is_empty() {
+            return (text, None);
+        }
+        let mut tray = row().flex_wrap().gap(px(6.)).py(px(4.));
+        for (index, id) in ids.into_iter().enumerate() {
+            tray = tray.child(self.sent_reference(
+                format!("{uid}-reference-{index}"),
+                id,
+                p,
+                window,
+                cx,
+            ));
+        }
+        (text, Some(tray))
+    }
+
+    fn sent_reference(
+        &self,
+        name: String,
+        id: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Div {
+        let model = self.services.model.read(cx);
+        let title = if let Some(session) = model.session(id) {
+            Some(session.title.clone())
+        } else {
+            let epoch = model.snapshot.epoch.clone();
+            let key = format!("{name}-{epoch}-{id}");
+            let workspace = self.workspace.clone();
+            let target = id.to_owned();
+            let saved = window.use_keyed_state(key, cx, |_, cx| {
+                let job = tokio::task::spawn_blocking(move || {
+                    let control = workspace.read_session_activity(&target).ok()?;
+                    let row = control.summary;
+                    (control.epoch == epoch
+                        && control.session_id == target
+                        && row.id == target
+                        && row.archive.is_some()
+                        && row.remote_fork.is_none()
+                        && row.side_chat_parent_id.is_none())
+                    .then_some(row.title)
+                });
+                cx.spawn(async move |state, cx| {
+                    let title = job.await.ok().flatten();
+                    let _ = state.update(cx, |saved, cx| {
+                        *saved = Some(title);
+                        cx.notify();
+                    });
+                })
+                .detach();
+                None::<Option<String>>
+            });
+            let Some(title) = saved.read(cx) else {
+                return composer::pill(p).px(px(6.)).child("Loading session…");
+            };
+            title.clone()
+        };
+        let chip = composer::pill(p).font_weight(FontWeight::MEDIUM);
+        let Some(title) = title else {
+            return chip.opacity(0.5).px(px(6.)).child(
+                div()
+                    .truncate()
+                    .child(format!("Unavailable session ({id})")),
+            );
+        };
+        let target = id.to_owned();
+        let name = SharedString::from(name);
+        chip.child(
+            action(
+                name.clone(),
+                format!("Open session {title}"),
+                within_row(p),
+                cx,
+                move |_, _, cx| {
+                    cx.emit(Event::OpenReference(target.clone()));
+                },
+            )
+            .group(name.clone())
+            .flex_shrink(1.)
+            .min_w_0()
+            .h(px(24.))
+            .px(px(6.))
+            .gap(px(4.))
+            .child(mark("chat", 14., p.foreground))
+            .child(
+                div()
+                    .truncate()
+                    .group_hover(name, |s| s.underline())
+                    .child(title),
+            ),
+        )
+    }
+
     fn user_bubble(&self, item: &HistoryItem, window: &mut Window, cx: &mut ViewCx) -> AnyElement {
         let key = self.key;
         let p = transcript(Palette::current(cx));
@@ -1457,6 +1763,9 @@ impl Conversation {
         let text = steer
             .as_ref()
             .map_or(item.text.preview.as_str(), |steer| steer.words);
+        let has_text = !text.is_empty() || !item.text.complete;
+        let (text, references) =
+            self.sent_references(&uid, text, item.text.complete, p, window, cx);
         let guess = text.lines().nth(7).is_some() || text.chars().take(601).count() > 600;
         let long = self.overflows(&uid, guess);
         let hit = self.find_message(item, cx);
@@ -1487,18 +1796,29 @@ impl Conversation {
                     .font_family(crate::scene::mono_font_family(cx)),
             );
         }
+        let referenced = references.is_some();
+        inner = inner.children(references);
         if !item.text.complete {
             let preview = column().child(text.to_owned());
             inner = inner.child(self.more_text(item, &item.text, preview, window, cx));
         } else if !text.is_empty() {
             let content = div();
             let content = if let Some(hit) = &hit {
+                let mut visible;
+                let item = if !referenced {
+                    item
+                } else {
+                    visible = item.clone();
+                    visible.text.preview = text.to_owned();
+                    &visible
+                };
                 content.child(message::found(&uid, item, p, hit, window, cx))
-            } else if text.contains(['*', '`', '[', '\n', '_']) {
+            } else if !plain_user_message(text) {
                 let document = self.document(&uid, &item.turn_id, text, cx);
-                let text = match &steer {
-                    Some(steer) => steer.words.into(),
-                    None => message::Text::of(&item.text, None),
+                let text = if steer.is_some() || referenced {
+                    text.into()
+                } else {
+                    message::Text::of(&item.text, None)
                 };
                 let files = self.text_files(item, cx);
                 content.child(message::owned(
@@ -1535,7 +1855,7 @@ impl Conversation {
             }
         }
         let sent = item.sender_session_id.is_some();
-        if sent || !skills.is_empty() || !text.is_empty() || !item.text.complete {
+        if sent || !skills.is_empty() || has_text {
             root = root.child(inner);
         }
         if let Some(line) = steer.and_then(|steer| self.steer_delivery(item, steer.status, p, cx)) {
@@ -1547,7 +1867,7 @@ impl Conversation {
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(faint(p));
         let mut shown = false;
-        if !skills.is_empty() || !text.is_empty() || !item.text.complete {
+        if !skills.is_empty() || has_text {
             let name = format!("copy-focus-{}", item.id);
             let focus = window.use_keyed_state(name, cx, |_, cx| cx.focus_handle());
             let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
@@ -1853,9 +2173,10 @@ impl Conversation {
                     trailing: None,
                     inline: false,
                 };
-                body = body
-                    .gap(px(4.))
-                    .child(line.opens(id.clone(), title, fold, p, cx).h(px(28.)));
+                body = body.gap(px(4.)).child(
+                    line.opens(id.clone(), title, fold, p, window, cx)
+                        .h(px(28.)),
+                );
                 if open && reasoning && item.text.complete {
                     let text = &item.text.preview;
                     let document = self.document(&id, &item.turn_id, text, cx);
@@ -2033,6 +2354,69 @@ impl Conversation {
         scope.message(self, value, item.completed, preview, window, cx)
     }
 }
+#[cfg(test)]
+mod scrollbar_tests {
+    use super::*;
+    use ::core::prelude::v1::test;
+
+    struct Transcript(HistoryScroll);
+
+    impl Render for Transcript {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .size(px(200.))
+                .child(
+                    list(self.0.list.clone(), |_, _, _| {
+                        div().h(px(60.)).into_any_element()
+                    })
+                    .size_full(),
+                )
+                // Its own box, as in the conversation: beside a full-height list
+                // the bar would otherwise lie below it.
+                .child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(12.))
+                        .child(self.0.bar()),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn dragging_across_unloaded_turns_seeks_only_on_release(cx: &mut TestAppContext) {
+        let list = ListState::new(10, ListAlignment::Top, px(0.)).measure_all();
+        let seek = std::rc::Rc::new(Seek::default());
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Transcript(HistoryScroll {
+                list: list.clone(),
+                first: 0,
+                last: 99,
+                newer: true,
+                seek: seek.clone(),
+            })
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let end = point(px(195.), px(199.));
+        cx.simulate_mouse_down(
+            point(px(195.), px(12.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert!(seek.start.get().is_some(), "the press takes the thumb");
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(seek.released(), None);
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        assert_eq!(seek.released(), Some(1.));
+        assert_eq!(seek.released(), None);
+    }
+}
+
 #[cfg(test)]
 mod final_reply_tests {
     use super::{HistoryItem, TurnOverview, TurnStatus, answer, can_enhance};

@@ -22,7 +22,9 @@ use super::{
     Picture, Scene, Shown, Ticked,
     cells::Cells,
     frame::{self, CellMetrics, FONT_SIZE, Grid, Mark, QUIET_MARGIN, QuietRect, SceneQuiet},
-    shapes, worm_road,
+    shapes,
+    soft::Front,
+    worm_road,
 };
 
 /// What stands in front of a scene, and so where it stays quiet.
@@ -147,8 +149,8 @@ struct Painted {
 
 pub struct Surface {
     scene: Entity<Scene>,
-    place: Place,
-    in_use: bool,
+    pub(super) place: Place,
+    pub(super) in_use: bool,
     /// Whether the scene moves here, shared with the scene's clock.
     moving: Rc<Cell<bool>>,
     /// Scene time here while it holds still, and how far this place runs behind the shared time
@@ -194,8 +196,11 @@ impl Surface {
             }
         });
         let moving = Rc::new(Cell::new(false));
+        let this = cx.weak_entity();
         let (held, visit) = scene.update(cx, |scene, _| {
             scene.places.push(Rc::downgrade(&moving));
+            scene.surfaces.retain(|surface| surface.upgrade().is_some());
+            scene.surfaces.push(this);
             (scene.time, scene.visit)
         });
         Self {
@@ -223,6 +228,24 @@ impl Surface {
             _scene_changed: changed,
             _ticked: ticked,
         }
+    }
+
+    /// The frame that stands under `bounds`.
+    pub(super) fn front(&self, bounds: Bounds<Pixels>) -> Option<Front<'_>> {
+        let (layout, (time, shown)) = (self.layout.as_ref()?, self.drawn.as_ref()?);
+        self.painted.as_ref()?;
+        let alphabet = match self.picture.as_ref()? {
+            Picture::WormRoad => worm_road::GLYPHS,
+            _ => frame::GLYPHS,
+        };
+        (!self.extent().intersect(&bounds).is_empty()).then(|| Front {
+            cells: &self.cells,
+            metrics: &layout.metrics,
+            faces: alphabet.chars().collect(),
+            origin: layout.origin,
+            time: *time,
+            shown,
+        })
     }
 
     fn draw_again(&mut self, cx: &mut Context<Self>) {

@@ -79,6 +79,8 @@ impl Fixture {
             model: Some(model.into()),
             effort: effort.map(str::to_owned),
             project_id: None,
+            modes: vec![],
+            provider_instance: None,
         });
         assert!(receipt.accepted, "{receipt:?}");
     }

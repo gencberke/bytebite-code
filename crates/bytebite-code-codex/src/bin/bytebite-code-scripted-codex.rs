@@ -931,6 +931,9 @@ async fn serve() {
                         if dir.join("extended-model-catalog").exists() {
                             models.push(json!({"id":"alternate","model":"alternate","displayName":"Alternate","description":"Fixture model","hidden":false,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"},{"reasoningEffort":"high","description":"Fixture effort"}]}));
                         }
+                        if dir.join("fast-tier").exists() {
+                            models[0]["serviceTiers"] = json!([{"id":"priority","name":"Fast","description":"Fixture tier"}]);
+                        }
                         send(json!({"id":id,"result":{"data":models,"nextCursor":null}})).await;
                     },
                     // GEN-75: the slash menu's Skills, one repo Skill per listed folder.
@@ -1135,7 +1138,7 @@ async fn serve() {
                         let suppress_echo = warm && thread_state.prompt_count > 1
                             && !(scenario == "modes-warm-switch-back" && thread_state.prompt_count == 2)
                             && scenario != "modes-warm-conflict";
-                        let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":thread_state.workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"],"sandboxPolicy":p["sandboxPolicy"]});
+                        let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"serviceTier":p["serviceTier"],"cwd":thread_state.workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"],"sandboxPolicy":p["sandboxPolicy"]});
                         if !suppress_echo {
                             if scenario=="modes-settings-conflict" { settings["collaborationMode"]["mode"]=json!("default"); }
                             if scenario == "modes-warm-drift" {

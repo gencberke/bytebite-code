@@ -20,6 +20,7 @@ pub(super) fn history_changes(
         provider: provider.clone(),
         model: history.model.take().unwrap_or_else(|| "Unknown".into()),
         effort: None,
+        modes: vec![],
     };
     let first = history.messages.first().ok_or(STALE)?.timestamp_ms as f64;
     let mut detail = Session {

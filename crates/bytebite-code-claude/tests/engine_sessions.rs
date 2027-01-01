@@ -1,6 +1,6 @@
 use bytebite_code_claude::ClaudeProvider;
 use bytebite_code_contracts::{
-    Command, InteractionMode, ItemKind, ModelSelection, TurnStatus, WorkModes,
+    Command, InteractionMode, ItemKind, ModelMode, ModelSelection, TurnStatus, WorkModes,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider_test_support::{
@@ -113,6 +113,8 @@ async fn ready(engine: &Engine, workspace: &Path) {
         model: Some("haiku".into()),
         effort: Some("medium".into()),
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
 }
@@ -182,9 +184,53 @@ fn select_model(engine: &Engine, session: &str, id: &str, model: &str, effort: &
             provider: "Claude".into(),
             model: model.into(),
             effort: Some(effort.into()),
+            modes: vec![],
         },
     });
     assert!(adjusted.accepted, "{adjusted:?}");
+}
+
+/// The setup fails before the prompt is written, so the Session takes the next
+/// message; once a prompt was written and its conversation is not confirmed, it
+/// does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_prompt_held_back_by_ultracode_can_be_sent_again_without_it() {
+    let fixture = Fixture::new();
+    let available = fixture.control.join("ultracode-available");
+    fs::write(&available, "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let chosen = engine.dispatch(Command::Configure {
+        command_id: "ultracode".into(),
+        workspace: fixture.workspace.to_string_lossy().into_owned(),
+        model: Some("scripted-model".into()),
+        effort: Some("medium".into()),
+        project_id: None,
+        modes: vec![ModelMode::Ultracode],
+        provider_instance: None,
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    fs::remove_file(&available).unwrap();
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let summary = || engine.read_session_control(&session).unwrap().summary;
+    assert_eq!(summary().latest_turn_status, TurnStatus::Failed);
+    assert!(summary().prompt_unsent);
+    assert_eq!(summary().continuation_unavailable_reason, None);
+    assert!(!fixture.control.join("prompts.jsonl").exists());
+
+    select_model(&engine, &session, "plain", "scripted-model", "medium");
+    let sent = engine.dispatch(Command::SendMessage {
+        command_id: "again".into(),
+        session_id: session.clone(),
+        text: "first message".into(),
+    });
+    assert!(sent.accepted, "{sent:?}");
+    assert!(!summary().prompt_unsent);
+    wait_turn(&engine, &session, 2).await;
+    assert_eq!(summary().latest_turn_status, TurnStatus::Completed);
+    assert!(summary().provider_conversation_reference.is_some());
+    engine.shutdown().await;
 }
 
 fn select_mode(
@@ -911,6 +957,7 @@ async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection()
         provider: original_catalog.provider.clone(),
         model: model.into(),
         effort: Some(effort.into()),
+        modes: vec![],
     };
     let configure = |command_id: &str, instance: &str, revision: String, model_selection| {
         engine.dispatch(Command::ConfigureSessionModel {

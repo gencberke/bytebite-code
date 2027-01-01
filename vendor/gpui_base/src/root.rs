@@ -135,6 +135,7 @@ pub struct Root {
     view: AnyView,
     style: StyleRefinement,
     plugins: Vec<Plugin>,
+    decorated: bool,
     /// Runs Tab and Shift-Tab while nothing in the window is focused. GPUI
     /// dispatches a keystroke from the focused element, or from the window's
     /// root element when nothing is focused, which is above the root's key
@@ -227,6 +228,7 @@ impl Root {
         });
         Self {
             view: view.into(),
+            decorated: true,
             style: StyleRefinement::default(),
             plugins: factories
                 .into_iter()
@@ -235,6 +237,13 @@ impl Root {
             _unfocused_tab: unfocused_tab,
             _keyboard_focus: crate::reveal_tab_focus::observe_navigation(window, cx),
         }
+    }
+
+    /// Leaves out what the plugins draw around the surface, for an application that draws its own
+    /// window frame.
+    pub fn undecorated(mut self) -> Self {
+        self.decorated = false;
+        self
     }
 
     /// The original application content entity.
@@ -328,7 +337,7 @@ impl Render for Root {
             (plugin.style)(&mut content, window, cx);
         }
         let mut content = content.refine_style(&self.style).into_any_element();
-        for plugin in &self.plugins {
+        for plugin in self.plugins.iter().filter(|_| self.decorated) {
             content = (plugin.decorate)(content, self, window, cx);
         }
         content

@@ -42,13 +42,13 @@ const resize = (width, height) => {
   wait({ width, height })
 }
 const captureMenu = (id, name = 'menu-' + id) => {
-  const state = id === 'search' ? { search: true, search_field: true } : { menu: id }
-  if (id === 'detail') state.details_ready = true
+  const state = id === 'search' ? { search: true, search_field: true } : id === 'detail' ? {} : { menu: id }
+  if (id === 'detail') Object.assign(state, { details: true, details_ready: true })
   if (id === 'checkout') state.workspace_ready = true
   wait(state)
   shot(name)
   key('escape')
-  wait({ menu: null, search: false })
+  wait({ menu: null, search: false, details: false })
 }
 
 wait({ online: true, onboarding: false, model_ready: true, editor: true, sessions: 0 })

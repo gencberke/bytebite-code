@@ -102,16 +102,10 @@ impl Extensions {
             )
     }
 
-    pub(super) fn installed(&self, listed: Vec<usize>, cx: &Context<Self>) -> Div {
+    fn installed_header(&self, count: usize, cx: &Context<Self>) -> Div {
         let p = Palette::current(cx);
         let search = self.installed_search.read(cx).value();
-        let query = search.trim().to_lowercase();
         let mut body = column().gap(px(16.)).child(self.filters(cx));
-        let count = listed.len();
-        let mut totals = [0usize; 3];
-        for &index in &listed {
-            totals[kind_order(self.products[index].kind)] += 1;
-        }
         if let Some(opening) = &self.opening {
             let same_project = self.filter.project.as_ref() == Some(&opening.project);
             if same_project && opening.project.is_empty() {
@@ -140,33 +134,92 @@ impl Extensions {
                 ))
                 .child(self.ask(cx));
         }
-        let shown = self.on_page(count, listed.into_iter()).collect::<Vec<_>>();
-        let mut list = column().gap(px(24.));
-        for group in shown.chunk_by(|a, b| self.products[*a].kind == self.products[*b].kind) {
-            let kind = self.products[group[0]].kind;
-            let mut section = column().gap(px(4.)).child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(8.))
-                    .line_height(px(24.))
-                    .child(title(format!("{}s", kind_name(kind))).text_size(px(p.ui_size + 1.)))
-                    .child(
-                        div()
-                            .text_size(px((p.ui_size - 2.).max(10.)))
-                            .text_color(p.muted)
-                            .child(totals[kind_order(kind)].to_string()),
-                    ),
-            );
-            for (at, &index) in group.iter().enumerate() {
-                section =
-                    section.child(self.installed_row(index, at + 1 == group.len(), &query, cx));
-            }
-            list = list.child(section);
+        body
+    }
+
+    pub(super) fn installed(
+        &self,
+        listed: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui_component::scroll::ScrollableElement as _;
+        let width = px(self.content_width());
+        let query = self.installed_query(cx);
+        let count = listed.len();
+        let length = if count == 0 { 1 } else { count + 2 };
+        let state = window
+            .use_keyed_state("installed-rows", cx, |_, _| {
+                gpui::ListState::new(length, gpui::ListAlignment::Top, px(200.))
+                    .with_uniform_item_height(px(73.))
+            })
+            .read(cx)
+            .clone();
+        if state.item_count() != length {
+            state.reset_with_uniform_height(length, px(73.));
         }
-        body.child(list)
-            .child(self.pager(count, cx))
-            .child(self.ask(cx))
+        let mut totals = [0usize; 3];
+        for &index in &listed {
+            totals[kind_order(self.products[index].kind)] += 1;
+        }
+        let owner = cx.weak_entity();
+        let rows = gpui::list(state.clone(), move |at, _, cx| {
+            owner
+                .update(cx, |view, cx| {
+                    let body = if at == 0 {
+                        view.page_header(true, width, cx)
+                            .pb(px(16.))
+                            .child(view.installed_header(count, cx))
+                    } else if at > count {
+                        column()
+                            .w(width)
+                            .pt(px(16.))
+                            .pb(px(32.))
+                            .child(view.ask(cx))
+                    } else {
+                        let index = listed[at - 1];
+                        let kind = view.products[index].kind;
+                        let first = at == 1 || view.products[listed[at - 2]].kind != kind;
+                        let last = at == count || view.products[listed[at]].kind != kind;
+                        let mut row = column().gap(px(4.)).w(width);
+                        if first {
+                            let p = Palette::current(cx);
+                            row = row.pt(px(if at == 1 { 0. } else { 24. })).child(
+                                div()
+                                    .flex()
+                                    .items_end()
+                                    .gap(px(8.))
+                                    .line_height(px(24.))
+                                    .child(
+                                        title(format!("{}s", kind_name(kind)))
+                                            .text_size(px(p.ui_size + 1.)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px((p.ui_size - 2.).max(10.)))
+                                            .text_color(p.muted)
+                                            .child(totals[kind_order(kind)].to_string()),
+                                    ),
+                            );
+                        }
+                        row.child(view.installed_row(index, last, &query, cx))
+                    };
+                    div()
+                        .flex()
+                        .justify_center()
+                        .w_full()
+                        .child(body)
+                        .into_any_element()
+                })
+                .unwrap_or_else(|_| div().into_any_element())
+        });
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows.size_full())
+            .vertical_scrollbar(&state)
+            .into_any_element()
     }
 
     fn installed_row(&self, index: usize, last: bool, query: &str, cx: &Context<Self>) -> Div {

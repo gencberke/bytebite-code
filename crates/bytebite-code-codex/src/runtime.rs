@@ -320,7 +320,7 @@ impl Runtime {
                 let settings = &message["params"]["threadSettings"];
                 message = json!({"method":method,"params":{
                     "threadId":message["params"]["threadId"],
-                    "threadSettings": {"collaborationMode":{"mode":settings["collaborationMode"]["mode"],"settings":{"model":settings["collaborationMode"]["settings"]["model"],"reasoning_effort":settings["collaborationMode"]["settings"]["reasoning_effort"]}},"model":settings["model"],"effort":settings["effort"],"cwd":settings["cwd"],"approvalPolicy":settings["approvalPolicy"],"approvalsReviewer":settings["approvalsReviewer"],"sandboxPolicy":settings["sandboxPolicy"]}
+                    "threadSettings": {"collaborationMode":{"mode":settings["collaborationMode"]["mode"],"settings":{"model":settings["collaborationMode"]["settings"]["model"],"reasoning_effort":settings["collaborationMode"]["settings"]["reasoning_effort"]}},"model":settings["model"],"effort":settings["effort"],"serviceTier":settings["serviceTier"],"cwd":settings["cwd"],"approvalPolicy":settings["approvalPolicy"],"approvalsReviewer":settings["approvalsReviewer"],"sandboxPolicy":settings["sandboxPolicy"]}
                 }});
             } else if !method.starts_with("item/")
                 && !method.starts_with("turn/")
@@ -404,7 +404,7 @@ impl Runtime {
                 || id.starts_with(crate::turn_run::SETTINGS_READ_PREFIX)
             {
                 let r = &message["result"];
-                let mut result = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
+                let mut result = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"serviceTier":r["serviceTier"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
                 if let Some(effort) = r.get("reasoningEffort") {
                     result["reasoningEffort"] = effort.clone();
                 }

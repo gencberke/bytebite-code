@@ -22,6 +22,8 @@ pub(super) enum FollowUp<'a> {
     },
 }
 
+pub(super) const NOT_CONFIRMED: &str =
+    "This Session cannot be continued because its provider conversation was not confirmed";
 const STILL_WORKING: &str = "This session is still working or cleaning up";
 
 impl Engine {
@@ -54,6 +56,7 @@ impl Engine {
         if revision != expected_catalog_revision {
             return Err("The provider model catalog changed; choose the model again".into());
         }
+        let modes = selection.modes;
         let (model, effort) = model_memory::recall(
             state,
             expected_provider_instance,
@@ -61,7 +64,8 @@ impl Engine {
             Some(selection.model),
             selection.effort,
         );
-        let selection = draft::select(availability, &session.summary.provider, model, effort)?;
+        let selection = draft::select(availability, &session.summary.provider, model, effort)
+            .and_then(|selection| draft::with_modes(selection, modes, availability))?;
         let mut changes = vec![];
         model_memory::remember(state, &mut changes, expected_provider_instance, &selection);
         if session.summary.next_model_selection.as_ref() != Some(&selection) {
@@ -286,6 +290,8 @@ impl Engine {
                 None
             }
             None if Self::not_created(&session.summary).is_some() => None,
+            // The provider never had the earlier input, so nothing can repeat.
+            None if session.summary.prompt_unsent => None,
             None => {
                 return Err("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
             }
@@ -444,6 +450,10 @@ impl Engine {
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = turn.compaction;
+        // This input may reach the provider, so the evidence ends with it.
+        if std::mem::take(&mut summary.prompt_unsent) {
+            summary.continuation_unavailable_reason = Some(NOT_CONFIRMED.into());
+        }
         summary.latest_turn_started_at_ms = Some(turn.started_at_ms);
         // A newer Turn ends any usage limit and its arm (GEN-72).
         summary.limit = None;

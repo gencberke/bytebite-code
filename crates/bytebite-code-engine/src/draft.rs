@@ -1,15 +1,20 @@
 use super::command_decision::{Decision, Refused};
 use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
-use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
+use super::{
+    Effect, Engine, State, default_runtime_mode, hidden_models, id, model_memory, model_modes,
+};
 use bytebite_code_contracts::{
-    DraftState, EntityUpdate, ModelSelection, ProviderCheckFailure, WorkspaceCheckout,
+    DraftState, EntityUpdate, ModelMode, ModelSelection, ProviderAvailability,
+    ProviderCheckFailure, WorkspaceCheckout, automatic_effort,
 };
 use std::path::Path;
 
 pub(super) struct DraftTarget<'a> {
     pub workspace: String,
     pub project_id: Option<String>,
+    /// Another provider for the draft; `None` keeps its own.
+    pub provider_instance: Option<String>,
     /// What the chosen folder resolved to, read before the engine lock.
     pub reads: &'a FolderReads,
 }
@@ -94,7 +99,8 @@ fn apply_cached_check(
             recalled_model,
             recalled_effort,
         ) {
-            Ok(selection) => {
+            Ok(mut selection) => {
+                keep_modes(state, &availability, &mut selection);
                 state.draft_model = Some(selection.model.clone());
                 state.draft_effort = selection.effort.clone();
                 draft.selection = Some(selection);
@@ -146,6 +152,7 @@ impl Engine {
         state.draft_generation += 1;
         state.draft_model = None;
         state.draft_effort = None;
+        state.draft_modes.clear();
         let previous = state.draft.as_ref();
         let workspace = previous
             .map(|s| s.workspace.clone())
@@ -197,10 +204,12 @@ impl Engine {
         target: DraftTarget<'_>,
         model: Option<String>,
         effort: Option<String>,
+        modes: Vec<ModelMode>,
     ) -> Result<Decision, Refused> {
         let DraftTarget {
             workspace,
             project_id,
+            provider_instance,
             reads,
         } = target;
         if let Some(error) = &state.runtime_recovery_error {
@@ -209,12 +218,16 @@ impl Engine {
         let Some(current_draft) = &state.draft else {
             return Err("This provider does not require setup".into());
         };
-        if state
-            .providers
-            .descriptor(&current_draft.provider_instance)
-            .is_none()
-        {
+        let moved_to =
+            provider_instance.filter(|instance| *instance != current_draft.provider_instance);
+        let instance = moved_to
+            .as_ref()
+            .unwrap_or(&current_draft.provider_instance);
+        let Some(descriptor) = state.providers.descriptor(instance) else {
             return Err(super::provider_profiles::CHOOSE_PROVIDER.into());
+        };
+        if moved_to.is_some() && !descriptor.requires_setup {
+            return Err("This provider does not require setup".into());
         }
         let target = if let Some(project_id) = &project_id {
             match state.projects.get(project_id) {
@@ -255,6 +268,18 @@ impl Engine {
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Some(instance) = &moved_to {
+            draft.provider_instance = instance.clone();
+            draft.provider = descriptor.name;
+            draft.runtime_mode = descriptor.runtime_mode;
+            draft.work_mode_revision = id();
+            draft.work_modes = None;
+            draft.checking = false;
+            draft.availability = None;
+            draft.selection = None;
+            draft.error = None;
+            default_runtime_mode::start(&mut draft, &state.providers, &state.settings);
+        }
         let target_changed = workspace != draft.workspace || project_id != draft.project_id;
         if target_changed {
             draft.work_mode_revision = id();
@@ -285,7 +310,8 @@ impl Engine {
                 model,
                 effort,
             );
-            let selected = select(&availability, &draft.provider, model, effort);
+            let selected = select(&availability, &draft.provider, model, effort)
+                .and_then(|selection| with_modes(selection, modes, &availability));
             let refusal = match selected {
                 Ok(selection) => {
                     // A model that comes with another Project or folder is its default or a
@@ -300,11 +326,18 @@ impl Engine {
                     }
                     state.draft_model = Some(selection.model.clone());
                     state.draft_effort = selection.effort.clone();
+                    state.draft_modes = selection.modes.clone();
+                    if moved_to.is_some() {
+                        // A check of the provider it left must not fill this draft.
+                        state.draft_generation += 1;
+                    }
                     draft.selection = Some(selection);
                     draft.availability = Some(availability);
                     draft.error = None;
                     None
                 }
+                // The draft stays with the provider it has.
+                Err(error) if moved_to.is_some() => return Err(error.into()),
                 Err(error) => Some(error),
             };
             changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
@@ -325,23 +358,27 @@ impl Engine {
         // Switching projects/workspaces reuses the cached provider check so composer changes
         // never re-spawn the provider CLI. An explicit no-model Configure on the same target
         // still acts as a manual refresh.
-        if target_changed || state.installing(&draft.provider_instance) {
-            let preserved_model = model.clone().or_else(|| {
-                draft
-                    .selection
-                    .as_ref()
-                    .map(|selection| selection.model.clone())
+        if moved_to.is_some() {
+            state.draft_generation += 1;
+        }
+        if model.is_some() || moved_to.is_some() {
+            state.draft_model = model.clone();
+            state.draft_modes = modes;
+        }
+        if target_changed || moved_to.is_some() || state.installing(&draft.provider_instance) {
+            // A model that was hidden since does not come along to another place.
+            let kept = draft.selection.as_ref().filter(|selection| {
+                let hidden = hidden_models::of(state, &draft.provider_instance);
+                let listed = draft.availability.as_ref().map(|a| a.models.as_slice());
+                model.is_none()
+                    && !hidden_models::hides(&hidden, listed.unwrap_or_default(), &selection.model)
             });
-            let preserved_effort = effort.clone().or_else(|| {
-                if model.is_none() {
-                    draft
-                        .selection
-                        .as_ref()
-                        .and_then(|selection| selection.effort.clone())
-                } else {
-                    None
-                }
-            });
+            let preserved_model = model
+                .clone()
+                .or_else(|| kept.map(|selection| selection.model.clone()));
+            let preserved_effort = effort
+                .clone()
+                .or_else(|| kept.and_then(|selection| selection.effort.clone()));
             if apply_cached_check(state, &mut draft, preserved_model, preserved_effort) {
                 return Ok(Decision {
                     changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
@@ -415,6 +452,53 @@ impl Engine {
     }
 }
 
+/// The draft once its message started a Session, when it must change: modes and
+/// Persistent belong to that Session alone. `AfterCommit::draft_reset` follows it.
+pub(super) fn after_start(state: &State) -> Option<DraftState> {
+    let mut draft = state.draft.clone()?;
+    let selection = draft.selection.as_mut()?;
+    let listed = draft
+        .availability
+        .as_ref()
+        .and_then(|availability| availability.models.iter().find(|m| m.id == selection.model));
+    let next = model_modes::for_new_session(selection, listed);
+    if *selection == next {
+        return None;
+    }
+    *selection = next;
+    Some(draft)
+}
+
+/// `selection` with the modes chosen for it, each of which its model must offer.
+pub(super) fn with_modes(
+    mut selection: ModelSelection,
+    modes: Vec<ModelMode>,
+    availability: &ProviderAvailability,
+) -> Result<ModelSelection, String> {
+    selection.modes = modes;
+    if !selection.matches_catalog(&availability.models) {
+        return Err("Choose a mode this model offers".into());
+    }
+    Ok(selection)
+}
+
+/// The draft's modes stay on while its model stays and still offers them. A
+/// mode spends more, so it never follows the draft to another model.
+pub(super) fn keep_modes(
+    state: &mut State,
+    availability: &ProviderAvailability,
+    selection: &mut ModelSelection,
+) {
+    let offered = availability
+        .models
+        .iter()
+        .find(|model| model.id == selection.model && state.draft_model.as_ref() == Some(&model.id))
+        .map(|model| model.modes.as_slice())
+        .unwrap_or_default();
+    state.draft_modes.retain(|mode| offered.contains(mode));
+    selection.modes = state.draft_modes.clone();
+}
+
 pub(super) fn select(
     availability: &bytebite_code_contracts::ProviderAvailability,
     provider: &str,
@@ -437,7 +521,12 @@ pub(super) fn select(
     // Session reports its efforts); an effort named for it is refused.
     let effort = match effort {
         None if choice.efforts.is_empty() => None,
-        effort => Some(effort.unwrap_or_else(|| choice.default_effort.clone())),
+        Some(effort) => Some(effort),
+        None => Some(
+            automatic_effort(Some(&choice.default_effort), &choice.efforts)
+                .ok_or("Choose a reasoning effort for this model")?
+                .to_owned(),
+        ),
     };
     if effort
         .as_ref()
@@ -449,5 +538,6 @@ pub(super) fn select(
         provider: provider.into(),
         model: choice.id.clone(),
         effort,
+        modes: vec![],
     })
 }

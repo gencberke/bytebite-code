@@ -28,7 +28,7 @@ pub(in crate::desktop) fn add(
     append(draft, text, comment)
 }
 
-fn checked_comment(comment: &str) -> Result<&str, &'static str> {
+pub(in crate::desktop) fn checked_comment(comment: &str) -> Result<&str, &'static str> {
     let comment = comment.trim();
     if comment.encode_utf16().take(16_001).count() > 16_000 {
         return Err("Shorten the comment to 16,000 characters.");

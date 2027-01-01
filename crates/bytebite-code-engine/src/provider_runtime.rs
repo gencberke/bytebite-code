@@ -527,7 +527,7 @@ impl Engine {
         };
         let mut turn = (
             first.id,
-            RuntimeTurnInput::Prompt(first.request),
+            RuntimeTurnInput::Prompt(Box::new(first.request)),
             first.controls,
         );
         let mut attach = true;
@@ -761,7 +761,7 @@ impl Engine {
                             match settings {
                                 Ok(FollowupSettings::Ready) => {
                                     match engine.attachment_prompt_readiness(&session_id, generation, &next.id) {
-                                        PromptReadiness::Ready => break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls),
+                                        PromptReadiness::Ready => break 'idle_result (next.id, RuntimeTurnInput::Prompt(Box::new(next.request)), next.controls),
                                         // Stop came after the settings: the runtime ends what its
                                         // Stop must end without a prompt (GEN-302, fifth outside review).
                                         PromptReadiness::Stopped => {

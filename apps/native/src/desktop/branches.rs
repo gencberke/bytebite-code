@@ -131,6 +131,20 @@ impl Conversation {
     }
 }
 impl Desktop {
+    fn fork_source<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a SessionSummary> {
+        self.tab(key, cx)?.marker_source(cx)
+    }
+
+    pub(super) fn open_reference(&mut self, session: &str, w: &mut Window, cx: &mut Cx) {
+        if self.model.read(cx).session(session).is_some() {
+            self.open(Some(session.to_owned()), false, w, cx);
+        } else {
+            self.read_branch(session.to_owned(), w, cx, |this, control, w, cx| {
+                this.open_archived_relative(&control, w, cx);
+            });
+        }
+    }
+
     pub(super) fn create_fork(
         &mut self,
         key: TabId,
@@ -172,6 +186,12 @@ impl Desktop {
             },
             cx,
         );
+        if from_turn && let Some(op) = self.branches.pending(source, true) {
+            let token = op.token().to_owned();
+            self.tabs[&key].update(cx, |tab, _| {
+                tab.conversation.forking = Some((token, point.to_owned()));
+            });
+        }
     }
 
     fn launch(&mut self, key: TabId, parent: &str, intent: Intent, cx: &mut Cx) {
@@ -476,20 +496,28 @@ impl Desktop {
         }
     }
 
-    pub(super) fn branch_actions(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
-        let mut buttons = row().gap(px(2.));
+    /// The rows of Session details that lead to where a Session came from, or fork it.
+    pub(super) fn branch_actions(&self, key: TabId, p: Palette, cx: &Cx) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
         let Some(source) = self.summary(key, cx) else {
-            return buttons;
+            return rows;
+        };
+        let line = |control: Stateful<Div>, glyph: &'static str, name: &'static str| {
+            let glyph = mark(glyph, 16., p.muted).into_any_element();
+            details::filled(control, Some(glyph), name, None).into_any_element()
         };
         if let Some(parent) = &source.side_chat_parent_id {
             let parent = parent.clone();
-            return buttons.child(button(
+            let label = "Main session";
+            let control = action(
                 format!("side-parent-{key}"),
-                "Main session",
+                label,
                 p,
                 cx,
                 move |this, w, cx| this.open(Some(parent.clone()), true, w, cx),
-            ));
+            );
+            rows.push(line(control, "chat", label));
+            return rows;
         }
         if let Some(fork) = &source.fork
             && self
@@ -499,9 +527,10 @@ impl Desktop {
                 .is_some_and(|s| relatives::child_of(s, source))
         {
             let parent = fork.source_id.clone();
-            buttons = buttons.child(button(
+            let label = "Source session";
+            let control = action(
                 format!("fork-parent-{key}"),
-                "Source",
+                label,
                 p,
                 cx,
                 move |this, w, cx| {
@@ -514,33 +543,41 @@ impl Desktop {
                         this.open(Some(parent.clone()), true, w, cx);
                     }
                 },
-            ));
+            );
+            rows.push(line(control, "chat", label));
         }
         if let Some(op) = self.branches.pending(&source.id, true) {
             if op.sending() || op.destination().is_some() {
-                buttons = buttons.child(caption("Opening fork…", p));
+                let glyph = mark("branch-alt", 16., p.muted).into_any_element();
+                let quiet = row().text_color(p.muted);
+                rows.push(
+                    details::filled(quiet, Some(glyph), "Opening fork…", None).into_any_element(),
+                );
             } else {
                 let token = op.token().to_owned();
-                buttons = buttons.child(button(
+                let label = "Check fork";
+                let control = action(
                     format!("retry-fork-{key}"),
-                    "Check fork",
+                    label,
                     p,
                     cx,
                     move |this, _, cx| this.check_launch(key, &token, cx),
-                ));
+                );
+                rows.push(line(control, "branch-alt", label));
             }
         } else if let Some(point) = self.tabs[&key].read(cx).fork_point(None, cx) {
             let source = source.id.clone();
-            buttons = buttons.child(icon(
+            let label = "Fork session";
+            let control = action(
                 format!("fork-session-{key}"),
-                "Fork session",
-                "branch-alt",
+                label,
                 p,
                 cx,
                 move |this, _, cx| this.create_fork(key, &source, &point, false, cx),
-            ));
+            );
+            rows.push(line(control, "branch-alt", label));
         }
-        buttons
+        rows
     }
 
     pub(super) fn side_undo_toast(&self, key: TabId, p: Palette, cx: &Cx) -> Option<Div> {
@@ -575,37 +612,78 @@ impl Desktop {
     }
 }
 impl Conversation {
-    pub(super) fn turn_branches(&self, turn: &TurnOverview, p: Palette, cx: &ViewCx) -> Div {
-        let key = self.key;
-        let mut buttons = row().gap(px(4.)).flex_wrap();
+    fn marker_source<'a>(&'a self, cx: &'a App) -> Option<&'a SessionSummary> {
+        if let Some(entry) = &self.archive {
+            let control = &self.history.as_ref()?.control;
+            return (control.epoch == self.services.model.read(cx).snapshot.epoch
+                && control.summary.id == entry.details.session_id
+                && control.summary.archive.is_some())
+            .then_some(&control.summary);
+        }
+        self.summary(cx)
+    }
+
+    pub(super) fn fork_lines(&self, turn: &TurnOverview, p: Palette, cx: &ViewCx) -> Vec<Div> {
         let Some(source) = self
-            .summary(cx)
+            .marker_source(cx)
             .filter(|s| s.id == turn.session_id && s.side_chat_parent_id.is_none())
         else {
-            return buttons;
+            return vec![];
         };
-        if !self.controls.fork_pending
-            && let Some(point) = self.fork_point(Some(turn), cx)
-        {
-            let source = source.id.clone();
-            buttons = buttons.child(icon(
-                format!("fork-turn-{key}-{point}"),
-                "Fork from this response",
-                "branch-alt",
-                p,
-                cx,
-                move |_, _, cx| cx.emit(conversation::Event::Fork(source.clone(), point.clone())),
-            ));
-        }
-        for marker in source
+        source
             .fork_markers
             .iter()
             .flatten()
             .filter(|m| m.after_position == turn.position)
-        {
-            buttons = buttons.child(self.fork_marker(source, marker, p, cx));
+            .map(|marker| self.fork_marker(source, marker, p, cx))
+            .collect()
+    }
+
+    pub(super) fn reply_fork(
+        &self,
+        turn: &TurnOverview,
+        revealed: bool,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Option<Stateful<Div>> {
+        let point = self.fork_point(Some(turn), cx)?;
+        let busy = self.controls.fork_pending.as_ref().is_some_and(|pending| {
+            self.conversation
+                .forking
+                .as_ref()
+                .is_some_and(|(token, id)| token == pending && id == &point)
+        });
+        if self.controls.fork_pending.is_some() && !busy {
+            return None;
         }
-        buttons
+        let source = turn.session_id.clone();
+        let label = if busy {
+            "Creating fork…"
+        } else {
+            "Fork from this response"
+        };
+        let icon = if busy { "clock" } else { "branch-alt" };
+        Some(
+            action(
+                format!("fork-turn-{}-{point}", self.key),
+                label,
+                p,
+                cx,
+                move |_, _, cx| {
+                    if !busy {
+                        cx.emit(conversation::Event::Fork(source.clone(), point.clone()));
+                    }
+                },
+            )
+            .size(px(24.))
+            .justify_center()
+            .when(busy, |b| b.cursor_default())
+            .when(!busy && !revealed, |b| {
+                b.opacity(0.).group_hover("reply", |s| s.opacity(1.))
+            })
+            .child(mark(icon, 14., p.chat_faint()))
+            .tooltip(move |w, cx| bytebite_code_native::tooltip::Tooltip::new(label).build(w, cx)),
+        )
     }
 }
 #[cfg(test)]

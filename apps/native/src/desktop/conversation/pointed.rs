@@ -265,7 +265,6 @@ fn the_desktop_draws_only_approved_glyphs() {
             Popover::Activity,
             Popover::Session("one".into()),
             Popover::Shortcuts,
-            Popover::Detail,
         ]
         .into_iter()
         .enumerate()
@@ -274,6 +273,10 @@ fn the_desktop_draws_only_approved_glyphs() {
             shown.act(move |this, window, cx| this.toggle(menu, window, cx));
             picture(shown, &format!("glyphs-menu-{at}"));
             shown.act(move |this, window, cx| this.toggle(close, window, cx));
+        }
+        for _ in 0..2 {
+            shown.act(|this, window, cx| this.toggle_details(window, cx));
+            picture(shown, "glyphs-details");
         }
         shown
             .window

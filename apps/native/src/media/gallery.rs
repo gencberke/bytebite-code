@@ -6,6 +6,8 @@ use gpui_base::FocusTrapElement;
 pub(super) struct Selection {
     pub path: String,
     original: String,
+    original_label: String,
+    label: String,
     opener: gpui::WeakEntity<gpui::FocusHandle>,
     view: Entity<PictureView>,
 }
@@ -13,6 +15,7 @@ pub(super) struct Selection {
 impl Selection {
     pub fn new(
         path: String,
+        label: String,
         opener: gpui::WeakEntity<gpui::FocusHandle>,
         cx: &mut Context<Media>,
     ) -> Self {
@@ -22,6 +25,8 @@ impl Selection {
         };
         Self {
             original: path.clone(),
+            original_label: label.clone(),
+            label,
             path,
             opener,
             view: cx.new(|_| PictureView::new(close)),
@@ -88,6 +93,11 @@ impl Media {
                     };
                     let path = available[next].clone();
                     if let Some(selection) = self.selection.as_mut() {
+                        selection.label = if path == selection.original {
+                            selection.original_label.clone()
+                        } else {
+                            self.pictures[&path].label.clone()
+                        };
                         selection.path = path;
                         selection.view.update(cx, |view, cx| view.turn(cx));
                     }
@@ -130,8 +140,11 @@ impl Media {
         let selected = self.selection.as_ref()?;
         let picture = self.pictures.get(&selected.path)?;
         let file = selected.path.rsplit('/').next().unwrap_or(&selected.path);
-        let label = self.labels.get(&selected.path).map(String::as_str);
-        let title = label.unwrap_or(file).to_owned();
+        let title = if selected.label.is_empty() {
+            file.to_owned()
+        } else {
+            selected.label.clone()
+        };
         let mut detail = format!("{file} · {} × {}", picture.width, picture.height);
         if picture.animated {
             detail.push_str(" · Still frame");

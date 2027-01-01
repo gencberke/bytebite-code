@@ -215,26 +215,35 @@ impl Preferences {
                         cx,
                     ),
                 )
-                .child(self.row(
-                    "Work completes",
-                    "A turn finishes or fails.",
-                    switch("Work completes", options.work_completes, categories_off).on_change(
-                        cx.listener(|this, value: &bool, _, cx| {
-                            this.save_notification(|options| options.work_completes = *value, cx)
-                        }),
-                    ),
-                    cx,
-                ))
-                .child(self.row(
-                    "Input is needed",
-                    "An agent asks for approval or an answer.",
-                    switch("Input is needed", options.input_needed, categories_off).on_change(
-                        cx.listener(|this, value: &bool, _, cx| {
-                            this.save_notification(|options| options.input_needed = *value, cx)
-                        }),
-                    ),
-                    cx,
-                ))
+                .child(
+                    self.row(
+                        "Work completes",
+                        "A turn finishes or fails.",
+                        switch("Work completes", options.work_completes, categories_off).on_change(
+                            cx.listener(|this, value: &bool, _, cx| {
+                                this.save_notification(
+                                    |options| options.work_completes = *value,
+                                    cx,
+                                )
+                            }),
+                        ),
+                        cx,
+                    )
+                    .when(categories_off, |row| row.opacity(0.5)),
+                )
+                .child(
+                    self.row(
+                        "Input is needed",
+                        "An agent asks for approval or an answer.",
+                        switch("Input is needed", options.input_needed, categories_off).on_change(
+                            cx.listener(|this, value: &bool, _, cx| {
+                                this.save_notification(|options| options.input_needed = *value, cx)
+                            }),
+                        ),
+                        cx,
+                    )
+                    .when(categories_off, |row| row.opacity(0.5)),
+                )
         };
         self.described_section(
             "Desktop notifications",

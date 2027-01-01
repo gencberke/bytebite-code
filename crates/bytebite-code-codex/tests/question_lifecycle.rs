@@ -57,7 +57,9 @@ impl Harness {
                     command_id: "setup".into(),
                     workspace: self.dir.path().to_string_lossy().into(),
                     model: None,
-                    effort: None
+                    effort: None,
+                    modes: vec![],
+                    provider_instance: None,
                 })
                 .accepted
         );

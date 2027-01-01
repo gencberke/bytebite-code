@@ -249,6 +249,22 @@ pub(super) fn button<V: 'static>(
         .child(text)
 }
 
+pub(super) fn confirmation(p: Palette) -> Div {
+    panel(p)
+        .w(px(448.))
+        .p(px(24.))
+        .rounded(px(16.))
+        .gap(px(16.))
+}
+
+pub(super) fn destructive(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
+    button
+        .bg(p.danger)
+        .text_color(gpui::rgb(if p.dark { 0x450a0a } else { 0xffffff }))
+        .hover(move |s| s.bg(p.danger.opacity(0.9)))
+        .active(move |s| s.bg(p.danger.opacity(0.8)))
+}
+
 pub(super) fn panel(p: Palette) -> Div {
     column()
         .p(px(6.))

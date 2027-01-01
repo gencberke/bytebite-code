@@ -13,7 +13,7 @@ pub(in crate::desktop) struct ChoiceRow {
 }
 
 impl ChoiceRow {
-    fn content(self, p: Palette) -> Div {
+    pub(in crate::desktop) fn content(self, p: Palette) -> Div {
         row()
             .w_full()
             .px(px(8.))
@@ -73,49 +73,66 @@ pub(in crate::desktop) fn choice_menu(
     let count = rows.len();
     let offset = usize::from(header.is_some());
     let state = window.use_keyed_state(format!("radio-{label}-{count}"), cx, |w, cx| {
-        let handles: Vec<_> = (0..count).map(|_| cx.focus_handle()).collect();
-        if rows.first().is_some_and(|row| row.checked.is_some()) {
-            handles[0].focus(w, cx);
+        let menu = cx.focus_handle();
+        let handles: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.checked.is_some())
+            .map(|(index, _)| (index, cx.focus_handle()))
+            .collect();
+        if w.last_input_was_keyboard()
+            && let Some((_, first)) = handles.first()
+        {
+            first.focus(w, cx);
+        } else {
+            menu.focus(w, cx);
         }
-        (handles, ScrollHandle::new())
+        (menu, handles, ScrollHandle::new())
     });
-    let (handles, scroll) = state.read(cx);
+    let (menu, handles, scroll) = state.read(cx);
     let navigate = state.clone();
     let mut list = column()
         .id(format!("choices-{label}"))
         .px(px(4.))
         .role(Role::Menu)
+        .track_focus(menu)
         .aria_label(label)
         .max_h(px((window.viewport_size().height.as_f32() - 64.).max(48.)))
         .overflow_y_scroll()
         .track_scroll(scroll)
         .on_key_down(move |event, w, cx| {
-            let (handles, scroll) = navigate.read(cx);
-            let Some(current) = handles.iter().position(|h| h.is_focused(w)) else {
+            let (_, handles, scroll) = navigate.read(cx);
+            let count = handles.len();
+            if count == 0 {
                 return;
-            };
+            }
+            let current = handles.iter().position(|(_, h)| h.is_focused(w));
             let next = match event.keystroke.key.as_str() {
-                "down" => (current + 1) % count,
-                "up" => (current + count - 1) % count,
+                "down" => current.map_or(0, |i| (i + 1) % count),
+                "up" => (current.unwrap_or(0) + count - 1) % count,
                 "home" => 0,
                 "end" => count - 1,
                 "tab" => return cx.stop_propagation(),
                 _ => return,
             };
-            scroll.scroll_to_item(next + offset);
-            let handle = handles[next].clone();
+            scroll.scroll_to_item(handles[next].0 + offset);
+            let handle = handles[next].1.clone();
             cx.stop_propagation();
             handle.focus(w, cx);
         })
         .children(header);
     let choose = Rc::new(choose);
+    let mut enabled = handles.iter();
     for (index, item) in rows.into_iter().enumerate() {
         let Some(checked) = item.checked else {
             list = list.child(item.content(p).flex_none());
             continue;
         };
         let select = choose.clone();
-        let handle = handles[index].clone();
+        let Some((_, handle)) = enabled.next() else {
+            continue;
+        };
+        let handle = handle.clone();
         let button = action(
             item.id.clone(),
             item.label.clone(),

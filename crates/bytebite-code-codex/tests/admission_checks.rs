@@ -1,5 +1,5 @@
 use bytebite_code_codex::CodexProvider;
-use bytebite_code_contracts::{Command, ModelSelection, TurnStatus};
+use bytebite_code_contracts::{Command, ModelMode, ModelSelection, TurnStatus};
 use bytebite_code_engine::{Engine, ErrorLog, ProviderRegistry};
 use bytebite_code_provider_test_support::liveness::{
     Bystander, kill_process, process_alive as alive, process_birth, process_state,
@@ -613,6 +613,7 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
                     provider: "Codex".into(),
                     model: "scripted-model".into(),
                     effort: Some("low".into()),
+                    modes: vec![],
                 },
             })
             .accepted
@@ -754,6 +755,7 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
         provider: "Codex".into(),
         model: model.into(),
         effort: Some(effort.into()),
+        modes: vec![],
     };
     let catalog_revision = || {
         engine.subscribe().snapshot.provider_checks[0]
@@ -909,6 +911,110 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
     engine.shutdown().await;
 }
 
+/// D-106: Fast reaches Codex with the Turn that chose it, a queued message keeps
+/// what it was sent with, and off names the standard tier: Codex's own default
+/// for some models is Fast.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_runs_each_turn_at_the_speed_it_was_sent_with() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    std::fs::write(control.join("fast-tier"), "").unwrap();
+    ready(&engine).await;
+    let draft = || engine.subscribe().snapshot.draft.unwrap();
+    let chosen = engine.dispatch(Command::Configure {
+        command_id: "fast".into(),
+        workspace: draft().workspace,
+        project_id: draft().project_id,
+        model: Some("scripted-model".into()),
+        effort: None,
+        modes: vec![ModelMode::Fast],
+        provider_instance: None,
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    // A refused start gives nothing away: the next check still finds the mode.
+    std::fs::write(control.join("bad-exit"), "").unwrap();
+    let refused = engine.dispatch(Command::StartSession {
+        command_id: "refused".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(!refused.accepted);
+    std::fs::remove_file(control.join("bad-exit")).unwrap();
+    ready(&engine).await;
+    assert_eq!(draft().selection.unwrap().modes, [ModelMode::Fast]);
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(first.accepted, "{first:?}");
+    let session = first.session_id.unwrap();
+    assert!(draft().selection.unwrap().modes.is_empty());
+    let selection = |modes: &[ModelMode]| ModelSelection {
+        provider: "Codex".into(),
+        model: "scripted-model".into(),
+        effort: Some("low".into()),
+        modes: modes.to_vec(),
+    };
+    let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
+        command_id: "queue".into(),
+        session_id: session.clone(),
+        text: "queued at Fast".into(),
+        model_selection: selection(&[ModelMode::Fast]),
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let configure = |command: &str, modes: &[ModelMode]| {
+        let revision = engine.subscribe().snapshot.provider_checks[0]
+            .catalog_revision
+            .clone()
+            .unwrap();
+        engine.dispatch(Command::ConfigureSessionModel {
+            command_id: command.into(),
+            session_id: session.clone(),
+            expected_provider_instance: "default".into(),
+            expected_catalog_revision: revision,
+            model_selection: selection(modes),
+        })
+    };
+    assert!(!configure("not-offered", &[ModelMode::Ultracode]).accepted);
+    assert!(configure("off", &[]).accepted);
+    let settled = |count: u32| {
+        let control = engine.read_session_control(&session).unwrap();
+        control
+            .latest_turn
+            .is_some_and(|turn| turn.position + 1 == count && !turn.status.is_active())
+    };
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| settled(2)).await;
+    let direct = engine.dispatch(Command::SendMessage {
+        command_id: "direct".into(),
+        session_id: session.clone(),
+        text: "standard".into(),
+    });
+    assert!(direct.accepted, "{direct:?}");
+    wait(|| settled(3)).await;
+    let tiers = |method: &str| -> Vec<serde_json::Value> {
+        peer_requests(&control, method)
+            .iter()
+            .map(|request| request["params"]["serviceTier"].clone())
+            .collect()
+    };
+    assert_eq!(tiers("thread/start"), ["priority"]);
+    assert_eq!(tiers("turn/start"), ["priority", "priority", "default"]);
+    // The saved Turns tell which speed they ran at.
+    let turns = engine.detail(&session).unwrap().session.turns;
+    let saved: Vec<_> = turns
+        .iter()
+        .map(|t| t.model_selection.modes.len())
+        .collect();
+    assert_eq!(saved, [1, 1, 0]);
+    for turn in turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
+    engine.shutdown().await;
+}
+
 fn steer_summary(engine: &Engine, session: &str) -> bytebite_code_contracts::SessionSummary {
     engine.read_session_control(session).unwrap().summary
 }
@@ -944,6 +1050,7 @@ fn queue_for_steer(engine: &Engine, session: &str, label: &str) -> String {
             provider: "Codex".into(),
             model: "scripted-model".into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
     });
     assert!(queued.accepted, "{queued:?}");
@@ -1132,6 +1239,7 @@ async fn codex_steers_with_the_skills_of_typed_and_queued_guidance() {
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
                 effort: Some("low".into()),
+                modes: vec![],
             },
         },
         text: String::new(),

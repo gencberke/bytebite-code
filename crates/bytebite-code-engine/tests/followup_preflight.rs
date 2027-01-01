@@ -57,6 +57,8 @@ impl Provider for Probe {
                 efforts: vec!["medium".into(), "high".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -253,6 +255,8 @@ async fn stale_setup_after_failed_followup_probe_refuses_without_a_turn() {
         model: None,
         effort: None,
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     provider.release.notify_one();
     let receipt = pending.await.unwrap();

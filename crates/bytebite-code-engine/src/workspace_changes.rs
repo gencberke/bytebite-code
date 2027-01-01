@@ -1,11 +1,10 @@
 use super::Engine;
 use bytebite_code_contracts::{WorkspaceChangesData, WorkspaceChangesSnapshot};
 use std::{
+    collections::HashSet,
     path::Path,
     time::{Duration, Instant},
 };
-
-type Read = fn(&Path, Instant) -> bytebite_code_checkpoint::Result<WorkspaceChangesData>;
 
 impl Engine {
     /// How long one Workspace Changes read may take from its admission.
@@ -44,30 +43,49 @@ impl Engine {
         deadline: Instant,
         counts_only: bool,
     ) -> Result<WorkspaceChangesSnapshot, String> {
-        let read: Read = if counts_only {
+        let read = if counts_only {
             bytebite_code_checkpoint::read_saved_session_workspace_change_counts_until
         } else {
             bytebite_code_checkpoint::read_saved_session_workspace_changes_until
         };
-        self.workspace_changes_snapshot(session_id, deadline, read)
+        let read = |workspace: &Path| Ok((read(workspace, deadline)?, ()));
+        let (snapshot, ()) = self.workspace_changes_snapshot(session_id, deadline, read)?;
+        Ok(snapshot)
     }
 
-    /// Both projections resolve the same Session binding and perform Git I/O outside the lock.
-    fn workspace_changes_snapshot(
+    /// What is not committed, with each path once: every path with its counts,
+    /// or only `path` and then its patch. The second value names the files of
+    /// which only a part is staged.
+    pub fn read_uncommitted_changes_until(
+        &self,
+        session_id: &str,
+        path: Option<&str>,
+        deadline: Instant,
+    ) -> Result<(WorkspaceChangesSnapshot, HashSet<String>), String> {
+        self.workspace_changes_snapshot(session_id, deadline, |workspace| {
+            let read = bytebite_code_checkpoint::read_saved_session_uncommitted_until;
+            let changes = read(workspace, path, deadline)?;
+            Ok((changes.data, changes.partly_staged))
+        })
+    }
+
+    /// Every projection resolves the same Session binding and performs Git I/O outside the lock.
+    fn workspace_changes_snapshot<T: Default>(
         &self,
         session_id: &str,
         deadline: Instant,
-        read: Read,
-    ) -> Result<WorkspaceChangesSnapshot, String> {
+        read: impl FnOnce(&Path) -> bytebite_code_checkpoint::Result<(WorkspaceChangesData, T)>,
+    ) -> Result<(WorkspaceChangesSnapshot, T), String> {
         let (epoch, workspace) = {
             let state = self.0.lock_state()?;
             let session = state.sessions.get(session_id).ok_or("Session not found")?;
             (state.epoch.clone(), session.summary.workspace.clone())
         };
-        let data = if workspace.is_empty() {
-            WorkspaceChangesData::Unavailable {
+        let (data, more) = if workspace.is_empty() {
+            let data = WorkspaceChangesData::Unavailable {
                 message: "This session has no workspace folder.".into(),
-            }
+            };
+            (data, T::default())
         } else {
             if Instant::now() >= deadline {
                 return Err(Self::WORKSPACE_CHANGES_TIMED_OUT.into());
@@ -77,7 +95,7 @@ impl Engine {
             let _read = self
                 .begin_workspace_read(&workspace)
                 .map_err(|_| WORKSPACE_CHANGED)?;
-            read(Path::new(&workspace), deadline).map_err(|error| error.to_string())?
+            read(Path::new(&workspace)).map_err(|error| error.to_string())?
         };
         let state = self.0.lock_state()?;
         if state.epoch != epoch
@@ -89,12 +107,13 @@ impl Engine {
         {
             return Err(WORKSPACE_CHANGED.into());
         }
-        Ok(WorkspaceChangesSnapshot {
+        let snapshot = WorkspaceChangesSnapshot {
             epoch,
             session_id: session_id.into(),
             workspace,
             data,
-        })
+        };
+        Ok((snapshot, more))
     }
 }
 

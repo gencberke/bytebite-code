@@ -321,6 +321,8 @@ impl Provider for Peer {
             efforts: vec!["medium".into()],
             default_effort: "medium".into(),
             is_default: true,
+            modes: vec![],
+            source: None,
         }];
         if self.installed.models_for_version.load(SeqCst) && version == "1.0.2" {
             models.push(ModelInfo {
@@ -329,6 +331,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into(), "high".into()],
                 default_effort: "medium".into(),
                 is_default: false,
+                modes: vec![],
+                source: None,
             });
         }
         Ok(ProviderAvailability {
@@ -709,6 +713,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
         provider: "Codex".into(),
         model: "test-model".into(),
         effort: Some("medium".into()),
+        modes: vec![],
     };
     let queued = engine.dispatch(Command::QueueMessage {
         stopping_turn_id: None,
@@ -1920,6 +1925,8 @@ impl HeldCheckout {
             project_id: project.project_id,
             model: None,
             effort: None,
+            modes: vec![],
+            provider_instance: None,
         });
         assert!(configured.accepted, "{configured:?}");
         let selected = engine.dispatch(Command::SelectProvider {

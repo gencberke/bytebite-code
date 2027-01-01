@@ -377,6 +377,7 @@ mod tests {
         let mut h = History::from_page(
             serde_json::from_value(control).unwrap(),
             Older {
+                size: Default::default(),
                 cursor: None,
                 turns: serde_json::from_value(page(None, 10, json!([turn]))).unwrap(),
                 children: vec![(

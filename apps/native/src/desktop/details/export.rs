@@ -234,20 +234,27 @@ impl Details {
                 cx,
                 move |s, _, cx| s.copy_export(&expected, label, &text, cx),
             )
-            .px(px(8.))
-            .child(mark("copy", 16., p.muted))
-            .child(title)
+            .map(|row| filled(row, glyph("copy", p), title, None))
         };
+        let label = "Continue in a terminal";
+        let fold = self.fold(Fold::Terminal, label, glyph("terminal", p), p, cx);
+        let mut view = column().flex_shrink_0().child(fold);
+        // Needed rarely, and only while nothing runs.
+        if !self.is_open(Fold::Terminal) {
+            #[cfg(feature = "driver")]
+            let view = view.relative().child(acceptance::control_target(
+                self.key,
+                acceptance::Control::ExportCommand,
+            ));
+            return Some(view);
+        }
         let command = copy("resume command", &target.command);
         #[cfg(feature = "driver")]
         let command = command.relative().child(acceptance::control_target(
             self.key,
             acceptance::Control::ExportCommand,
         ));
-        let mut view = column()
-            .flex_shrink_0()
-            .child(heading("Export session", p))
-            .child(command);
+        view = view.child(command);
         if !target.automatic {
             view = view.child(copy("working folder", &target.folder));
             if let Some(home) = &target.home {
@@ -286,16 +293,15 @@ impl Details {
         }
         if target.refresh {
             if feedback.checking.is_some() {
-                view = view.child(line().text_color(p.muted).child("Checking history…"));
+                let quiet = row().text_color(p.muted);
+                view = view.child(filled(quiet, None, "Checking history…", None));
             } else {
                 let expected = target.clone();
                 let label = "Check for new messages";
                 let check = action("export-check", label, p, cx, move |s, _, cx| {
                     s.check_messages(&expected, cx)
                 })
-                .px(px(8.))
-                .child(mark("rotate-cw", 16., p.muted))
-                .child(label);
+                .map(|row| filled(row, glyph("rotate-cw", p), label, None));
                 #[cfg(feature = "driver")]
                 let check = check.relative().child(acceptance::control_target(
                     self.key,

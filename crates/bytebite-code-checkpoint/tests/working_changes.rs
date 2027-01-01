@@ -3,7 +3,8 @@
 // star, quote or colon have Windows stand-ins. Windows-only cases are in
 // `windows_working_changes.rs`.
 use bytebite_code_checkpoint::{
-    read_saved_session_workspace_change_counts, read_workspace_changes,
+    read_saved_session_uncommitted_until, read_saved_session_workspace_change_counts,
+    read_workspace_changes,
 };
 use bytebite_code_contracts::path_spelling::canonical;
 use bytebite_code_contracts::{
@@ -1007,5 +1008,91 @@ fn oversized_status_keeps_complete_rows_and_marks_the_list_partial() {
         assert_eq!(file.layer, Layer::Untracked);
         assert_eq!(file.additions, 1);
         assert!(file.patch.as_ref().unwrap().ends_with("+added\n"));
+    }
+}
+
+#[test]
+fn uncommitted_changes_name_each_path_once_and_compare_it_with_the_last_commit() {
+    let temp = repo();
+    let root = canonical(temp.path()).unwrap();
+    for path in ["both", "gone", "replaced", "staged", "plain"] {
+        fs::write(root.join(path), "one\ntwo\n").unwrap();
+    }
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "baseline"]);
+    for path in ["both", "staged", "plain"] {
+        fs::write(root.join(path), "one\nstaged\n").unwrap();
+    }
+    fs::write(root.join("undone"), "new\n").unwrap();
+    git(&root, &["add", "both", "staged", "undone"]);
+    git(&root, &["rm", "-q", "replaced", "gone"]);
+    // The second edit of this line replaces the staged one.
+    fs::write(root.join("both"), "one\nlater\n").unwrap();
+    fs::write(root.join("replaced"), "other\n").unwrap();
+    fs::remove_file(root.join("undone")).unwrap();
+
+    let read = |path: Option<&str>| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let read = read_saved_session_uncommitted_until(&root, path, deadline).unwrap();
+        let WorkspaceChangesData::Ready { files, .. } = read.data else {
+            panic!("no list");
+        };
+        (files, read.partly_staged)
+    };
+    let (listed, partly) = read(None);
+    let rows: Vec<_> = listed
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.layer.clone(),
+                file.additions,
+                file.deletions,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("both", Layer::Unstaged, 1, 1),
+            ("gone", Layer::Staged, 0, 2),
+            ("plain", Layer::Unstaged, 1, 1),
+            ("replaced", Layer::Unstaged, 1, 2),
+            ("staged", Layer::Staged, 1, 1),
+        ]
+    );
+    assert!(listed.iter().all(|file| file.patch.is_none()));
+    assert_eq!(partly, ["both", "replaced"].map(String::from).into());
+
+    let (one, _) = read(Some("both"));
+    assert_eq!(one.len(), 1);
+    let patch = one[0].patch.as_ref().unwrap();
+    assert!(patch.ends_with(" one\n-two\n+later\n"), "{patch}");
+    assert!(read(Some("missing")).0.is_empty());
+    let replaced = read(Some("replaced")).0;
+    let patch = replaced[0].patch.as_ref().unwrap();
+    assert!(patch.ends_with("-one\n-two\n+other\n"), "{patch}");
+    // Made again as it was, it is no change.
+    fs::write(root.join("replaced"), "one\ntwo\n").unwrap();
+    assert!(read(Some("replaced")).0.is_empty());
+}
+
+#[test]
+fn a_partly_staged_file_reads_before_the_first_commit() {
+    for format in ["sha1", "sha256"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = canonical(temp.path()).unwrap();
+        git(&root, &["init", "-q", "--object-format", format]);
+        fs::write(root.join("new"), "one\n").unwrap();
+        git(&root, &["add", "new"]);
+        fs::write(root.join("new"), "one\ntwo\n").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let read = read_saved_session_uncommitted_until(&root, None, deadline).unwrap();
+        let WorkspaceChangesData::Ready { files, .. } = read.data else {
+            panic!("no list for {format}");
+        };
+        assert_eq!(files.len(), 1, "{format}");
+        assert_eq!((files[0].additions, files[0].deletions), (2, 0), "{format}");
+        assert!(read.partly_staged.contains("new"));
     }
 }

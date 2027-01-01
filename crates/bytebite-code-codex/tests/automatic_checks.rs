@@ -604,7 +604,9 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
                 workspace: workspace.to_string_lossy().into(),
                 model: None,
                 effort: None,
-                project_id: None
+                project_id: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );

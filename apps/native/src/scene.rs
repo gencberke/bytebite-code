@@ -32,8 +32,8 @@ use std::{
 
 use bytebite_code_contracts::SettingsSnapshot;
 use gpui::{
-    App, Context, EventEmitter, IntoElement, Render, SharedString, Subscription, Task, Window,
-    WindowVisibility,
+    App, Context, EventEmitter, IntoElement, Render, SharedString, Subscription, Task, WeakEntity,
+    Window, WindowVisibility,
 };
 
 use definition::SceneId;
@@ -53,6 +53,7 @@ mod fields;
 mod figures;
 mod frame;
 mod shapes;
+mod soft;
 pub mod theme;
 mod worm_road;
 
@@ -64,13 +65,14 @@ pub use art::{
 pub use backdrop::{Place, SceneBackdrop};
 pub use definition::SceneId as BuiltInScene;
 pub use frame::FONT_SIZE;
+pub use soft::REST as SOFT_REST;
 
 pub struct SceneCatalogChanged;
 impl EventEmitter<SceneCatalogChanged> for Scene {}
 
 /// The clock moved on. Each place then shows its next frame without a notification, which would
 /// draw the whole window again.
-struct Ticked;
+pub struct Ticked;
 impl EventEmitter<Ticked> for Scene {}
 
 #[derive(Clone)]
@@ -141,6 +143,8 @@ pub struct Scene {
     visit: u64,
     /// Whether the scene moves in each place that draws it. A place that is gone has dropped its.
     places: Vec<Weak<Cell<bool>>>,
+    surfaces: Vec<WeakEntity<backdrop::Surface>>,
+    soft: soft::Soft,
     pace: f64,
     kept: f32,
     allow_motion: bool,
@@ -194,6 +198,8 @@ impl Scene {
             time,
             visit: 0,
             places: Vec::new(),
+            surfaces: Vec::new(),
+            soft: Default::default(),
             pace: resolved.pace,
             kept: resolved.kept,
             allow_motion: false,

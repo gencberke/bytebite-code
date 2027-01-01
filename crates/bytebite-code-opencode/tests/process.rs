@@ -182,6 +182,7 @@ impl Fixture {
             provider: "opencode".into(),
             model: FREE_MODEL.into(),
             effort: None,
+            modes: vec![],
         });
         let launch = RuntimeLaunch {
             fork: None,
@@ -436,6 +437,7 @@ async fn manual_and_full_access_require_different_launches() {
                 provider: "opencode".into(),
                 model: FREE_MODEL.into(),
                 effort: None,
+                modes: vec![],
             },
             work_modes: Some(modes(runtime_mode, interaction_mode)),
             workspace: fixture.workspace(),
@@ -815,6 +817,7 @@ async fn settings_acknowledged_only_by_the_following_update_are_applied() {
             provider: "opencode".into(),
             model: FREE_MODEL.into(),
             effort: Some("low".into()),
+            modes: vec![],
         }),
     );
     let (events, result) = finish(events, task).await;
@@ -836,6 +839,7 @@ async fn a_launch_the_agent_cannot_serve_writes_no_prompt() {
         provider: "opencode".into(),
         model: "opencode/big-pickle".into(),
         effort: Some("low".into()),
+        modes: vec![],
     };
     for (scenario, selection, problem) in [
         (
@@ -1831,7 +1835,7 @@ async fn a_late_steer_retires_the_attachment_only_when_its_outcome_is_uncertain(
             drive_runtime_turn(
                 runtime.as_mut(),
                 true,
-                RuntimeTurnInput::Prompt(request),
+                RuntimeTurnInput::Prompt(Box::new(request)),
                 receiver,
                 std::future::pending(),
                 &sender,

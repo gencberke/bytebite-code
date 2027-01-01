@@ -38,6 +38,8 @@ impl Provider for SetupProvider {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -247,6 +249,8 @@ async fn choosing_a_stalled_draft_folder_holds_only_that_command() {
             model: None,
             effort: None,
             project_id: None,
+            modes: vec![],
+            provider_instance: None,
         },
     )
     .await;
@@ -726,6 +730,8 @@ async fn a_draft_waiting_on_a_check_gets_its_answer_after_moving_to_another_fold
         model: None,
         effort: None,
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configure.accepted, "{configure:?}");
     unstall(&canonical(&workspace));

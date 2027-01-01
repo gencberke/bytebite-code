@@ -2,13 +2,13 @@ use super::access::Access;
 use super::*;
 use gpui::{Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Svg, div, px, svg};
 use gpui_component::{
-    Icon, Sizable,
+    Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     input::Input,
     scroll::ScrollableElement,
 };
 
-const PAGE: usize = 24;
+pub(super) const PAGE: usize = 24;
 
 enum OpenList {
     Products(Vec<usize>),
@@ -90,7 +90,7 @@ impl Extensions {
         }
         Some(match self.tab {
             Tab::Discover => 0,
-            Tab::Installed => self.listed(&self.installed_query(cx)).len(),
+            Tab::Installed => 0,
             Tab::Updates => {
                 let query = self.query(cx);
                 self.inventory
@@ -99,16 +99,6 @@ impl Extensions {
                     .filter(|record| record.name.to_lowercase().contains(&query))
                     .count()
             }
-            Tab::Market => match &self.results {
-                Some(Results::Plugins(_, entries)) => {
-                    let query = self.query(cx);
-                    entries
-                        .iter()
-                        .filter(|plugin| plugin.selector.to_lowercase().contains(&query))
-                        .count()
-                }
-                _ => 0,
-            },
         })
     }
 
@@ -120,7 +110,7 @@ impl Extensions {
         }
     }
 
-    fn installed_query(&self, cx: &Context<Self>) -> String {
+    pub(super) fn installed_query(&self, cx: &Context<Self>) -> String {
         let search = self.installed_search.read(cx).value();
         search.trim().to_lowercase()
     }
@@ -144,12 +134,21 @@ impl Extensions {
     }
 
     pub(super) fn pager(&self, count: usize, cx: &Context<Self>) -> Div {
+        self.page_controls(count, self.shown_page(count), |v, n| v.page = n, cx)
+    }
+
+    pub(super) fn page_controls(
+        &self,
+        count: usize,
+        page: usize,
+        set: fn(&mut Self, usize),
+        cx: &Context<Self>,
+    ) -> Div {
         let mut bar = row();
-        let page = self.shown_page(count);
         if count > PAGE {
             if page > 0 {
                 bar = bar.child(button("previous", "Previous", cx, move |v, _, cx| {
-                    v.page = page - 1;
+                    set(v, page - 1);
                     cx.notify();
                 }));
             }
@@ -163,7 +162,7 @@ impl Extensions {
             ));
             if (page + 1) * PAGE < count {
                 bar = bar.child(button("next", "Next", cx, move |v, _, cx| {
-                    v.page = page + 1;
+                    set(v, page + 1);
                     cx.notify();
                 }));
             }
@@ -392,33 +391,24 @@ impl Extensions {
                 )
                 .filter(|n| *n > 0),
             ),
-            (Tab::Market, "Plugin marketplaces", None),
         ] {
             let selected = self.tab == tab;
-            let market = tab == Tab::Market;
             let mut item = self
                 .control(name, name, cx, move |view, window, cx| {
                     view.switch_tab(tab, window, cx)
                 })
                 .rounded_full()
                 .hover(move |style| style.bg(p.hover))
-                .h(px(if market { 28. } else { 32. }))
+                .h(px(32.))
                 .px(px(12.))
                 .gap(px(6.))
-                .text_color(if selected || market {
-                    p.foreground
-                } else {
-                    p.muted
-                })
-                .font_weight(if selected || market {
+                .text_color(if selected { p.foreground } else { p.muted })
+                .font_weight(if selected {
                     FontWeight::MEDIUM
                 } else {
                     FontWeight::NORMAL
                 })
                 .child(name);
-            if market {
-                item = item.ml_auto().bg(p.code).border_1().border_color(p.input);
-            }
             if selected {
                 item = item.bg(p.hover);
             }
@@ -432,7 +422,33 @@ impl Extensions {
             }
             tabs = tabs.child(item);
         }
-        tabs
+        tabs.when(!self.inventory.markets.is_empty(), |tabs| {
+            tabs.child(
+                button(
+                    "marketplaces",
+                    "Plugin marketplaces",
+                    cx,
+                    |view, window, cx| {
+                        if view.loading
+                            || view.writing
+                            || view.waiting.is_some()
+                            || view.inventory.markets.is_empty()
+                        {
+                            return;
+                        }
+                        view.marketplace = true;
+                        view.market_page = 0;
+                        view.market_search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        cx.notify();
+                    },
+                )
+                .outline()
+                .rounded_full()
+                .ml_auto()
+                .disabled(self.loading || self.writing || self.waiting.is_some()),
+            )
+        })
     }
 
     pub(super) fn matches(
@@ -555,32 +571,17 @@ impl Extensions {
     }
 }
 
-impl Render for Extensions {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (mut listed, mut access) = (Vec::new(), Vec::new());
-        match self.open_list(cx) {
-            Some(OpenList::Products(rows)) => {
-                self.page = self.shown_page(rows.len());
-                listed = rows;
-            }
-            Some(OpenList::Access(rows)) => {
-                self.page = self.shown_page(rows.len());
-                access = rows;
-            }
-            None => self.clamp_page(cx),
-        }
+impl Extensions {
+    pub(super) fn page_header(
+        &self,
+        browsing: bool,
+        width: gpui::Pixels,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = Palette::current(cx);
-        self.sync_dialog(window, cx);
-        // Later reads keep what is on the page until they are done.
-        let browsing = !self.loading || !self.products.is_empty();
         let detail = self.detail.and_then(|i| self.products.get(i));
         let footer = browsing && self.tab == Tab::Discover && detail.is_none();
         let asking = self.dialog.is_some();
-        let width = px(if detail.is_some() {
-            self.content_width().min(720.)
-        } else {
-            self.content_width()
-        });
         let mut body = column()
             .gap(px(24.))
             .w(width)
@@ -618,7 +619,7 @@ impl Render for Extensions {
             if detail.is_none() {
                 body = body.child(self.tabs(cx));
             }
-            if let Some(waiting) = self.waiting.filter(|_| !self.adding) {
+            if let Some(waiting) = self.waiting.filter(|_| !self.adding && !self.marketplace) {
                 body = body.child(row().child(waiting).child(button(
                     "cancel-read",
                     "Cancel",
@@ -633,17 +634,34 @@ impl Render for Extensions {
             if let Some(proposal) = &self.proposal {
                 body = body.child(self.request_card(proposal, cx));
             }
-            body = body.child(if let Some(product) = detail {
-                self.details(product, access, cx)
-            } else {
-                match self.tab {
-                    Tab::Discover => self.discover(cx),
-                    Tab::Installed => self.installed(listed, cx),
-                    Tab::Updates => self.updates(cx),
-                    Tab::Market => self.market(cx),
-                }
-            });
         }
+        body
+    }
+}
+
+impl Render for Extensions {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (mut listed, mut access) = (Vec::new(), Vec::new());
+        match self.open_list(cx) {
+            Some(OpenList::Products(rows)) => listed = rows,
+            Some(OpenList::Access(rows)) => {
+                self.page = self.shown_page(rows.len());
+                access = rows;
+            }
+            None => self.clamp_page(cx),
+        }
+        let p = Palette::current(cx);
+        self.sync_dialog(window, cx);
+        // Later reads keep what is on the page until they are done.
+        let browsing = !self.loading || !self.products.is_empty();
+        let detail = self.detail.and_then(|i| self.products.get(i));
+        let footer = browsing && self.tab == Tab::Discover && detail.is_none();
+        let width = px(if detail.is_some() {
+            self.content_width().min(720.)
+        } else {
+            self.content_width()
+        });
+        let installed = browsing && detail.is_none() && self.tab == Tab::Installed;
         let scroll_id = format!(
             "extensions-{}-{}-{:?}",
             self.tab as u8, self.page, self.detail
@@ -658,14 +676,27 @@ impl Render for Extensions {
             .text_color(p.foreground)
             .text_size(px(p.ui_size))
             .font_weight(FontWeight::NORMAL)
-            .child(
+            .child(if installed {
+                self.installed(listed, window, cx)
+            } else {
+                let mut body = self.page_header(browsing, width, cx);
+                if browsing {
+                    body = body.child(if let Some(product) = detail {
+                        self.details(product, access, cx)
+                    } else if self.tab == Tab::Discover {
+                        self.discover(cx)
+                    } else {
+                        self.updates(cx)
+                    });
+                }
                 div()
                     .flex_1()
                     .min_h_0()
                     .child(div().flex().justify_center().w_full().child(body))
                     .overflow_y_scrollbar()
-                    .id(scroll_id),
-            )
+                    .id(scroll_id)
+                    .into_any_element()
+            })
             .when(footer, |root| {
                 root.child(
                     div()

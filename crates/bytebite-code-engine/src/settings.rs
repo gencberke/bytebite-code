@@ -2,8 +2,8 @@
 
 use super::command_decision::{Decision, Refused};
 use super::{
-    State, default_runtime_mode, history_output_retention, provider_maintenance, provider_profiles,
-    restart_continuation, session_archive, session_title,
+    State, default_runtime_mode, hidden_models, history_output_retention, provider_maintenance,
+    provider_profiles, restart_continuation, session_archive, session_title,
 };
 use bytebite_code_contracts::{
     ARCHIVE_RETENTION_SETTING_KEY, EntityUpdate, INACTIVITY_ARCHIVE_SETTING_KEY, Setting,
@@ -40,6 +40,7 @@ impl State {
             {
                 return Err("Choose 7, 14, 30 or 90 days".into());
             }
+            key if hidden_models::owns_setting(key) => hidden_models::validate(&setting)?,
             TITLE_MODEL_SETTING_KEY if changed => {
                 session_title::validate_title_setting(self, &setting)?;
             }

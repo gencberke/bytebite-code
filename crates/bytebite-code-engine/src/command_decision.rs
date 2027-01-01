@@ -73,6 +73,8 @@ pub(super) struct AfterCommit {
     /// The Side chat this command closed.
     pub expire_side_chat: Option<String>,
     pub selection: Option<Option<String>>,
+    /// The draft's modes and effort were given to the Session it started.
+    pub draft_reset: bool,
     /// The Session this command archived; one already archived is not named.
     pub archived: Option<String>,
     /// The children whose tasks were cancelled with that archive.
@@ -347,15 +349,18 @@ impl Engine {
                 workspace,
                 model,
                 effort,
+                modes,
+                provider_instance,
                 project_id,
                 ..
             } => {
                 let target = DraftTarget {
                     workspace,
                     project_id,
+                    provider_instance,
                     reads,
                 };
-                self.configure(state, target, model, effort)
+                self.configure(state, target, model, effort, modes)
             }
 
             Command::RenameSession {
@@ -584,6 +589,13 @@ impl Engine {
             .and_then(|session_id| state.sessions.get(session_id))
         {
             self.expire_side_chat(&session.summary);
+        }
+        if after.draft_reset {
+            state.draft_modes.clear();
+            state.draft_effort = state
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.selection.as_ref()?.effort.clone());
         }
         if let Some(selected) = after.selection {
             if selected != state.selected_session

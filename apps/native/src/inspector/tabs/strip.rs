@@ -49,7 +49,6 @@ impl Key {
     fn glyph(&self) -> Option<&'static str> {
         Some(match self {
             Self::Tool(Tab::New) => return None,
-            Self::Tool(Tab::Changes) => "compare",
             Self::Tool(Tab::Files) => "folders",
             Self::Tool(Tab::Session) => "robot",
             Self::SideChat => "chats",
@@ -209,19 +208,6 @@ impl Inspector {
                     .map(str::to_owned);
                 let label = label.to_owned();
                 let hover = gpui::SharedString::from(format!("panel-tab-{i}"));
-                // A read that failed vouches for no count.
-                let changed = deck
-                    .changed
-                    .filter(|(count, _)| {
-                        key == &Key::Tool(Tab::Changes)
-                            && *count > 0
-                            && !(active && self.error.is_some())
-                    })
-                    .map(|(count, cut)| format!("{count}{}", if cut { "+" } else { "" }));
-                let spoken = match (&changed, &deck.summary) {
-                    (Some(_), Some(summary)) => format!("{title}, {summary}"),
-                    _ => title.clone(),
-                };
                 let close_tip = if key == &Key::SideChat {
                     "Discard side chat"
                 } else {
@@ -257,7 +243,7 @@ impl Inspector {
                     .pr(px(24.))
                     .max_w(px(176.))
                     .cursor_pointer()
-                    .aria_label(spoken)
+                    .aria_label(title.clone())
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
                     .focus_visible(move |style| style.shadow(p.focus_ring()))
@@ -280,13 +266,6 @@ impl Inspector {
                             .text_size(px((p.ui_size - 2.).max(10.)))
                             .text_color(p.muted)
                             .child(parent)
-                    }))
-                    .children(changed.map(|count| {
-                        div()
-                            .flex_none()
-                            .text_size(px((p.ui_size - 2.).max(10.)))
-                            .text_color(p.muted)
-                            .child(count)
                     }))
                     .child(
                         control(
@@ -462,7 +441,7 @@ impl Inspector {
             .line_height(px(20.))
             .flex_none()
             .pl(px(4.))
-            .pr(px(6.))
+            .pr(px(6. + self.header_room))
             .gap(px(4.))
             .child(strip);
         if self.visible {
@@ -531,30 +510,6 @@ impl Inspector {
                 );
             }
             header = header.child(blank(&self.blank_header));
-            if deck.current == Key::Tool(Tab::Changes) {
-                // A busy refresh keeps its place and ignores another press.
-                let busy = self.loading;
-                header = header.child(
-                    control(
-                        "refresh",
-                        "Refresh changes",
-                        p,
-                        cx,
-                        move |_, this, w, cx| {
-                            if this.generation == generation && !this.loading {
-                                this.reload(w, cx)
-                            }
-                        },
-                    )
-                    .size(px(28.))
-                    .child(glyph(
-                        if busy { "clock" } else { "arrow-rotate-cw" },
-                        16.,
-                        p.muted,
-                    ))
-                    .tooltip(|w, cx| Tooltip::new("Refresh changes").build(w, cx)),
-                );
-            }
         }
         header
             .when(!self.visible, |header| {
@@ -615,7 +570,12 @@ impl Inspector {
                 Key::File(path) if !key.temporary() => Some(path),
                 _ => None,
             })
-            .chain(deck.changed_paths.iter().map(|(path, _)| path))
+            .chain(
+                deck.changes
+                    .iter()
+                    .flat_map(|c| &c.files)
+                    .map(|file| &file.path),
+            )
             .chain(deck.tree.files.iter().map(|(path, _)| path))
             .filter(|path| {
                 path.replace('\\', "/").to_lowercase().contains(&needle)
@@ -748,25 +708,30 @@ impl Inspector {
             .min_h_0()
             .overflow_y_scrollbar();
         let overview = &self.tabs.overview;
-        for (key, summary) in [
-            (Key::Tool(Tab::Changes), self.overview_label()),
-            (Key::Tool(Tab::Files), workspace),
-            (Key::Tool(Tab::Session), overview.agents.as_str()),
-            (Key::SideChat, self.tabs.side_status),
+        let uncommitted = self.overview_label();
+        // Changes is Files with only what is not committed.
+        for (key, changes, summary) in [
+            (Key::Tool(Tab::Files), true, uncommitted.as_str()),
+            (Key::Tool(Tab::Files), false, workspace),
+            (Key::Tool(Tab::Session), false, overview.agents.as_str()),
+            (Key::SideChat, false, self.tabs.side_status),
         ] {
             if key == Key::SideChat && (!self.tabs.tools || session.archived) {
                 continue;
             }
-            let label = key.title().to_owned();
-            let icon = key.glyph().unwrap();
-            let changes = key == Key::Tool(Tab::Changes);
-            let detail = if key == Key::Tool(Tab::Files) {
+            let (label, icon) = if changes {
+                ("Changes".to_owned(), "compare")
+            } else {
+                (key.title().to_owned(), key.glyph().unwrap())
+            };
+            let lines = (self.listing().filter(|_| changes)).and_then(|listing| listing.totals());
+            let detail = if key == Key::Tool(Tab::Files) && !changes {
                 session.workspace.clone()
             } else {
                 summary.to_owned()
             };
             #[cfg(feature = "driver")]
-            let files_launcher = key == Key::Tool(Tab::Files);
+            let files_launcher = key == Key::Tool(Tab::Files) && !changes;
             let mut row = control(
                 label.clone(),
                 label.clone(),
@@ -779,7 +744,11 @@ impl Inspector {
                     match &key {
                         Key::Tool(tab) => {
                             let keyboard = click.is_keyboard();
-                            this.select(*tab, w, cx);
+                            match tab {
+                                Tab::Files if changes => this.show_changes(w, cx),
+                                Tab::Files => this.browse_files(w, cx),
+                                _ => this.select(*tab, w, cx),
+                            }
                             if keyboard {
                                 this.focus_current_tab(w, cx);
                             }
@@ -804,12 +773,8 @@ impl Inspector {
                     .text_color(p.muted)
                     .child(summary.to_owned()),
             );
-            if changes && (overview.additions > 0 || overview.deletions > 0) {
-                row = row.child(changes::change_counts(
-                    overview.additions,
-                    overview.deletions,
-                    p,
-                ));
+            if let Some((additions, deletions)) = lines.filter(|lines| *lines != (0, 0)) {
+                row = row.child(changes::change_counts(additions, deletions, p));
             }
             if !detail.is_empty() {
                 row = row.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx));

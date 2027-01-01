@@ -281,6 +281,8 @@ impl Provider for Peer {
             efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
             default_effort: efforts.first().unwrap_or(&"").to_string(),
             is_default: id == "model-a",
+            modes: vec![],
+            source: None,
         };
         Ok(ProviderAvailability {
             executable: "peer".into(),
@@ -2659,3 +2661,75 @@ async fn eight_streaming_children_do_not_block_the_scheduler_behind_storage() {
 
 #[path = "remote_agent_tests.rs"]
 mod remote_agent_tests;
+
+/// D-106: an agent can neither see nor start a Session with a model the user
+/// hid, named or inherited, and never chooses or passes on Persistent.
+#[tokio::test]
+async fn an_agent_starts_no_session_with_a_hidden_model_or_the_persistent_effort() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session_in("edits", "hold:caller").await;
+    let hide = |models: &[&str]| {
+        let hidden = bytebite_code_contracts::HiddenModels {
+            models: models.iter().map(|id| id.to_string()).collect(),
+            ..Default::default()
+        };
+        let saved = fixture.engine.dispatch(Command::SaveSetting {
+            command_id: id(),
+            setting: hidden.setting("default"),
+        });
+        assert!(saved.accepted, "{saved:?}");
+    };
+    hide(&["model-a"]);
+    let before = fixture.session_count();
+    for start in [
+        start_call("inherited"),
+        StartSessionCall {
+            model: Some("model-a".into()),
+            ..start_call("named")
+        },
+    ] {
+        assert_eq!(
+            code(fixture.start_session(&token, start).await),
+            AgentErrorCode::ModelUnavailable
+        );
+    }
+    assert_eq!(fixture.session_count(), before);
+    let listed = fixture.capabilities(&token).await;
+    let shown = |instance: &str| -> Vec<String> {
+        let provider = listed
+            .providers
+            .iter()
+            .find(|provider| provider.provider_instance == instance)
+            .unwrap();
+        provider.models.iter().map(|m| m.id.clone()).collect()
+    };
+    assert_eq!(shown("default"), ["model-b"]);
+    assert_eq!(shown("second"), ["model-a", "model-b"]);
+
+    hide(&[]);
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let check = state.provider_checks.get_mut("default").unwrap();
+        let model = &mut check.availability.as_mut().unwrap().models[0];
+        model.efforts.push("persistent".into());
+        for session in state.sessions.values_mut() {
+            for turn in &mut session.detail.turns {
+                turn.model_selection.effort = Some("persistent".into());
+            }
+        }
+    }
+    let asked = StartSessionCall {
+        effort: Some("persistent".into()),
+        ..start_call("asked")
+    };
+    assert_eq!(
+        code(fixture.start_session(&token, asked).await),
+        AgentErrorCode::ModelUnavailable
+    );
+    let started = fixture
+        .start_session(&token, start_call("inherited effort"))
+        .await
+        .unwrap();
+    assert_eq!(started.effort.as_deref(), Some("low"));
+    fixture.script.release("hold:caller");
+}

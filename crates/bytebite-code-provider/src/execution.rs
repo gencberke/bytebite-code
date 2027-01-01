@@ -165,7 +165,7 @@ pub enum RuntimeActivity {
 }
 
 pub enum RuntimeTurnInput {
-    Prompt(TurnRequest),
+    Prompt(Box<TurnRequest>),
     Continuation,
 }
 
@@ -320,7 +320,7 @@ pub async fn run_runtime_turn(
     let (result, _) = drive_runtime_turn(
         runtime.as_mut(),
         true,
-        RuntimeTurnInput::Prompt(request),
+        RuntimeTurnInput::Prompt(Box::new(request)),
         controls,
         close,
         &events,
@@ -380,7 +380,7 @@ pub async fn drive_runtime_turn(
                     attached_ready = true;
                     match input {
                         RuntimeTurnInput::Prompt(request) => {
-                            runtime.send_turn(request, &mut turn_rx, events).await
+                            runtime.send_turn(*request, &mut turn_rx, events).await
                         }
                         RuntimeTurnInput::Continuation => {
                             runtime.continue_turn(&mut turn_rx, events).await

@@ -111,7 +111,11 @@ impl Sidebar {
 
     pub(in crate::desktop) fn project_menu(&self, project_id: &str, p: Palette, cx: &Cx) -> Div {
         let editing = self.sidebar_state.edit.is_some();
-        let menu = panel(p).w(px(if editing { 420. } else { 208. }));
+        let menu = if editing {
+            confirmation(p)
+        } else {
+            panel(p).w(px(208.))
+        };
         let Some(item) = self
             .services
             .model
@@ -138,7 +142,7 @@ impl Sidebar {
                     ))
                     .child(cancel);
             }
-            let mut content = menu.p_3().gap_2();
+            let content = menu;
             match edit {
                 Edit::Rename { field, .. } => {
                     return content
@@ -155,43 +159,38 @@ impl Sidebar {
                         );
                 }
                 Edit::Remove { project } => {
-                    let active = self
-                        .services
-                        .model
-                        .read(cx)
-                        .snapshot
-                        .sessions
-                        .iter()
-                        .filter(|s| {
-                            s.project_id.as_deref() == Some(project_id)
-                                && (s.latest_turn_status.is_active()
-                                    || s.running_delegated_tasks.unwrap_or(0) > 0
-                                    || !s.queue.entries.is_empty()
-                                    || self
-                                        .services
-                                        .model
-                                        .read(cx)
-                                        .snapshot
-                                        .background_task_sessions
-                                        .as_ref()
-                                        .is_some_and(|ids| ids.contains(&s.id)))
-                        })
-                        .count();
-                    content=content.child(div().font_weight(FontWeight::MEDIUM).child(format!("Remove “{}”?",project.name)))
-                        .child(caption(project.root.clone(),p))
-                        .child("The project is removed from the sidebar. Its sessions stay in their folder. No workspace files are removed.");
-                    if active > 0 {
-                        content=content.child(caption(format!("Sessions with active or queued work: {active}. Their work will continue."),p).text_color(p.warning));
-                    }
+                    let title = format!("Remove “{}”?", project.name);
+                    let description = "The project is removed from the sidebar. Its sessions stay, listed under their folder. No workspace files are removed.";
                     let project = project.clone();
-                    // RemoveProject unlinks project metadata. No stop, delete
-                    // session or worktree command belongs to this operation.
-                    return content.child(row().justify_end().gap_1().child(cancel)
-                        .child(button("confirm-project-removal","Remove",p,cx,move|this,_,cx|{
-                            if matches!(&this.sidebar_state.edit, Some(Edit::Remove{project:reviewed}) if reviewed==&project){
-                                this.apply_project(&project,Command::RemoveProject{command_id:id(),project_id:project.id.clone()},cx);
+                    let remove = button(
+                        "confirm-project-removal",
+                        "Remove",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            if matches!(&this.sidebar_state.edit, Some(Edit::Remove { project: reviewed }) if reviewed == &project)
+                            {
+                                this.apply_project(
+                                    &project,
+                                    Command::RemoveProject {
+                                        command_id: id(),
+                                        project_id: project.id.clone(),
+                                    },
+                                    cx,
+                                );
                             }
-                        }).text_color(p.danger)));
+                        },
+                    );
+                    return content
+                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(caption(description, p))
+                        .child(
+                            row()
+                                .justify_end()
+                                .gap_2()
+                                .child(cancel)
+                                .child(destructive(remove, p)),
+                        );
                 }
             }
         }

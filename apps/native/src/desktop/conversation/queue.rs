@@ -11,6 +11,7 @@ use bytebite_code_native_client::workspace_access::LocalTarget;
 
 #[derive(Default)]
 pub(in crate::desktop) struct Tray {
+    pub(in crate::desktop) request_scroll: ScrollHandle,
     edit: Option<Edit>,
     pending: Option<Command>,
     resume: Option<Resume>,
@@ -120,7 +121,7 @@ impl Edit {
     fn changed(&self, cx: &App) -> bool {
         self.text(cx) != self.original.text
             || self.attachments.len() != self.original.attachments.as_ref().map_or(0, Vec::len)
-            || self.skills.len() != self.original.skills.as_ref().map_or(0, Vec::len)
+            || self.skills != self.original.skills.as_deref().unwrap_or_default()
     }
 }
 
@@ -285,10 +286,7 @@ fn settings_label(message: &QueuedMessage, check: Option<&ProviderCheck>) -> Str
     let model = models
         .and_then(|models| models.iter().find(|m| m.id == choice.model))
         .map_or(&choice.model, |model| &model.label);
-    let mut parts = vec![model.clone()];
-    if let Some(effort) = choice.effort.as_deref().filter(|e| !e.is_empty()) {
-        parts.push(choices::model::effort_label(effort));
-    }
+    let mut parts = vec![choices::model::selection_label(model, choice)];
     let catalog = check.and_then(|check| check.work_mode_catalog.as_ref());
     let plan = message
         .work_modes
@@ -315,6 +313,24 @@ fn settings_label(message: &QueuedMessage, check: Option<&ProviderCheck>) -> Str
     parts.join(" · ")
 }
 
+#[derive(IntoElement)]
+struct QueueReference {
+    tab: WeakEntity<Conversation>,
+    name: String,
+    id: String,
+    palette: Palette,
+}
+
+impl RenderOnce for QueueReference {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.tab
+            .update(cx, |tab, cx| {
+                tab.sent_reference(self.name, &self.id, self.palette, window, cx)
+            })
+            .unwrap_or_else(|_| div())
+    }
+}
+
 fn pill(text: String, p: Palette) -> Div {
     caption(text, p)
         .max_w_full()
@@ -328,7 +344,7 @@ fn pill(text: String, p: Palette) -> Div {
 const TRAY_INSET: f32 = 23.;
 const SAVING: &str = "Saving the queued message…";
 const PENDING: &str = "Wait for the last change to the queue.";
-const EDIT_FIRST: &str = "Save or cancel the edit first.";
+const EDIT_FIRST: &str = "Save or cancel the queued edit first.";
 
 /// The raised tone of a card. Light themes tell it apart by its border.
 fn card(p: Palette) -> Hsla {
@@ -567,12 +583,12 @@ impl Conversation {
         false
     }
 
-    /// Whatever starts the queue now would send the old words of this edit.
-    fn next_under_edit(&self, session: &SessionSummary, cx: &App) -> bool {
+    /// Both actions send the stored first entry, bypassing the editor.
+    fn next_has_unsaved_edits(&self, session: &SessionSummary, cx: &App) -> bool {
         self.conversation.queue.edit.as_ref().is_some_and(|edit| {
             let next = session.queue.entries.first();
             next.is_some_and(|next| next.id == edit.original.id)
-                && (edit.changed(cx) || edit.input.read(cx).is_composing())
+                && (edit.input.read(cx).is_composing() || edit.changed(cx))
         })
     }
 
@@ -591,7 +607,7 @@ impl Conversation {
             &command,
             Command::ResumeQueue { .. } | Command::StopAllBackgroundTasks { .. }
         );
-        if sends_next && self.next_under_edit(session, cx) {
+        if sends_next && self.next_has_unsaved_edits(session, cx) {
             self.services.notices.show(EDIT_FIRST.into(), cx);
             cx.emit(Event::QueueChanged);
             return;
@@ -874,7 +890,9 @@ impl Conversation {
                     && input.focus_handle(cx).is_focused(window)
                     && !input.read(cx).is_composing()
                 {
-                    this.save_queue_edit(cx);
+                    if !this.suggestion_key("enter", window, cx) {
+                        this.save_queue_edit(cx);
+                    }
                 } else if matches!(event, InputEvent::Focus) {
                     cx.emit(Event::QueueFocused);
                 }
@@ -913,6 +931,7 @@ impl Conversation {
             return;
         };
         edit.source = edit.text(cx);
+        cx.emit(Event::QueueTyped);
         let visible = navigation::editor_text(&edit.source);
         if visible != input.read(cx).value().as_ref() {
             let end = visible.len();
@@ -921,6 +940,8 @@ impl Conversation {
                 input.set_selected_range(end..end, cx);
             });
             self.changed(cx);
+        } else {
+            App::notify(cx, self.foot.entity_id());
         }
     }
 
@@ -947,7 +968,7 @@ impl Conversation {
         else {
             return false;
         };
-        if edit.input.read(cx).is_composing() {
+        if edit.input.read(cx).is_composing() || self.suggestion_key("escape", window, cx) {
             return true;
         }
         let editing = edit.save == EditSave::Editing;
@@ -968,8 +989,15 @@ impl Conversation {
             return;
         }
         if tray.edit.take().is_some() {
+            self.hide_edit_menu(cx);
             cx.emit(Event::FocusInput);
             self.changed(cx);
+        }
+    }
+
+    fn hide_edit_menu(&self, cx: &mut ViewCx) {
+        if self.state(cx).active == self.key {
+            self.suggestions.update(cx, |list, cx| list.hide(cx));
         }
     }
 
@@ -1000,6 +1028,7 @@ impl Conversation {
             self.changed(cx);
             return;
         };
+        self.hide_edit_menu(cx);
         let changed = edit.original.skills.as_deref().unwrap_or_default() != edit.skills.as_slice();
         self.queue_command(
             Command::EditQueuedMessage {
@@ -1061,6 +1090,7 @@ impl Conversation {
         let Some(edit) = self.conversation.queue.edit.take() else {
             return;
         };
+        self.hide_edit_menu(cx);
         // The draft returns to the same place, and the caret with it.
         if edit.input.focus_handle(cx).is_focused(window) {
             cx.emit(Event::FocusInput);
@@ -1207,7 +1237,8 @@ impl Conversation {
                 .map(|tray| {
                     // A lone queue keeps its header and scrolls its messages.
                     if asks {
-                        tray.overflow_y_scroll()
+                        tray.track_scroll(&self.conversation.queue.request_scroll)
+                            .overflow_y_scroll()
                     } else {
                         tray.overflow_hidden()
                     }
@@ -1376,7 +1407,7 @@ impl Conversation {
             Some("Resume after current work ends.".into())
         } else if resuming {
             Some("Resuming the queue.".into())
-        } else if self.next_under_edit(session, cx) {
+        } else if self.next_has_unsaved_edits(session, cx) {
             Some(EDIT_FIRST.into())
         } else {
             None
@@ -1412,7 +1443,7 @@ impl Conversation {
             Some(Command::StopAllBackgroundTasks { .. })
         );
         let blocked = self
-            .next_under_edit(session, cx)
+            .next_has_unsaved_edits(session, cx)
             .then(|| EDIT_FIRST.to_owned());
         let session = session.id.clone();
         line.child(control.command(
@@ -1478,7 +1509,6 @@ impl Conversation {
                 .map(|obstacle| obstacle.text(&steer.provider));
             line = line.child(self.card_actions(session, entry, target, reason, control, cx));
         }
-        let model = self.services.model.read(cx);
         let mut body = column()
             .w_full()
             .flex_shrink_0()
@@ -1497,13 +1527,17 @@ impl Conversation {
             body = body.child(self.sender_line(sender, &uid, p, cx).h(px(20.)));
         }
         let (_, refs) = crate::commands::split_session_references(&entry.text);
-        let refs: Vec<_> = refs
-            .into_iter()
-            .filter_map(|id| model.session(id))
-            .map(|s| pill(format!("@{}", s.title), p))
-            .collect();
         if !refs.is_empty() {
-            body = body.child(row().flex_wrap().gap(px(4.)).children(refs));
+            let links = refs
+                .into_iter()
+                .enumerate()
+                .map(|(index, id)| QueueReference {
+                    tab: cx.weak_entity(),
+                    name: format!("queued-reference-{uid}-{index}"),
+                    id: id.to_owned(),
+                    palette: p,
+                });
+            body = body.child(row().flex_wrap().gap(px(6.)).children(links));
         }
         body = body.child(line);
         // A message that is only Skills already names them in its line.
@@ -1743,6 +1777,44 @@ impl Conversation {
             || (edit.changed(cx) && self.edit_cut_off(cx).is_some())
     }
 
+    pub(in crate::desktop) fn edit_hint(&self, cx: &App) -> Option<&'static str> {
+        let edit = self.conversation.queue.edit.as_ref()?;
+        if edit.source.trim().is_empty() && edit.attachments.is_empty() && edit.skills.is_empty() {
+            return None;
+        }
+        Some(self.edit_block(edit, cx).unwrap_or("Enter to save"))
+    }
+
+    pub(in crate::desktop) fn suggestion_text(&self, cx: &App) -> Option<&str> {
+        let tray = &self.conversation.queue;
+        if let Some(edit) = &tray.edit {
+            return (!matches!(tray.pending, Some(Command::EditQueuedMessage { .. })))
+                .then_some(&edit.source);
+        }
+        (!self.composer_read_only(cx)).then_some(&self.draft.text)
+    }
+
+    pub(in crate::desktop) fn complete_text(
+        &mut self,
+        text: &str,
+        skill: Option<&SkillSelection>,
+        cx: &mut ViewCx,
+    ) {
+        let (source, skills) = match &mut self.conversation.queue.edit {
+            Some(edit) => (&mut edit.source, &mut edit.skills),
+            None => (&mut self.draft.text, &mut self.draft.skills),
+        };
+        text.clone_into(source);
+        if let Some(skill) = skill {
+            skills.retain(|s| s.name != skill.name);
+            skills.push(skill.clone());
+        }
+        if !self.editing_queue() {
+            self.persist(cx);
+        }
+        App::notify(cx, self.foot.entity_id());
+    }
+
     /// The field that takes the keys: the edit, or else the Session's draft.
     pub(in crate::desktop) fn writing_field(&self) -> &Entity<TextareaState> {
         let edit = self.conversation.queue.edit.as_ref();
@@ -1848,7 +1920,22 @@ impl Conversation {
 
     fn edit_field(&self, edit: &Edit, busy: bool, p: Palette, cx: &ViewCx) -> Div {
         let weak = cx.weak_entity();
+        use gpui_component::input::{Enter, IndentInline, MoveDown, MoveUp};
         composer::field_frame(p)
+            .capture_action(cx.listener(|this, _: &MoveUp, w, cx| {
+                this.suggestion_key("up", w, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, w, cx| {
+                this.suggestion_key("down", w, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, w, cx| {
+                this.suggestion_key("tab", w, cx);
+            }))
+            .capture_action(cx.listener(|this, event: &Enter, w, cx| {
+                if !event.shift {
+                    this.suggestion_key("enter", w, cx);
+                }
+            }))
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
             .map(|field| {
                 #[cfg(feature = "driver")]
@@ -1901,12 +1988,27 @@ impl Conversation {
         let mut chips = Vec::new();
         for file in edit.original.attachments.iter().flatten() {
             if edit.attachments.contains(&file.id) {
-                let tile = self.queued_file(&edit.session, &edit.original, file, p, cx);
-                chips.push(chip(
-                    tile.into_any_element(),
-                    format!("Remove {}", file.name),
-                    format!("edit-file-{}", file.id),
-                    Dropped::File(file.id.clone()),
+                let tile = self.editing_tile(
+                    &edit.session,
+                    &edit.original.id,
+                    file,
+                    chips.len() + 1,
+                    p,
+                    cx,
+                );
+                let open = (edit.session.clone(), edit.original.id.clone(), file.clone());
+                let dropped = Dropped::File(file.id.clone());
+                chips.push(self.composer_tile(
+                    &file.id,
+                    file.name.clone(),
+                    tile,
+                    p,
+                    cx,
+                    move |_, _, cx| {
+                        let (session, message, file) = open.clone();
+                        cx.emit(Event::Attachment(session, message, file));
+                    },
+                    move |this, w, cx| this.drop_from_edit(&dropped, w, cx),
                 ));
             }
         }
@@ -1927,7 +2029,13 @@ impl Conversation {
                 .session(id)
                 .map_or("Unavailable session", |s| s.title.as_str());
             chips.push(chip(
-                pill(format!("@{title}"), p).into_any_element(),
+                QueueReference {
+                    tab: cx.weak_entity(),
+                    name: format!("edit-link-{key}-{index}"),
+                    id: id.to_owned(),
+                    palette: p,
+                }
+                .into_any_element(),
                 format!("Remove session reference {title}"),
                 format!("edit-reference-{index}"),
                 Dropped::Reference(index, id.to_owned()),
@@ -1939,9 +2047,10 @@ impl Conversation {
                 .max_h(px(184.))
                 .overflow_y_scroll()
                 .flex_wrap()
-                .gap(px(4.))
+                .gap(px(8.))
                 .px(px(8.))
-                .pt(px(6.))
+                .pt(px(8.))
+                .pb(px(4.))
                 .children(chips)
         })
     }
@@ -2360,6 +2469,39 @@ mod window {
     }
 
     #[test]
+    fn undoing_a_queue_completion_preserves_the_draft_and_earlier_typing() {
+        let name = "desktop::conversation::queue::window::undoing_a_queue_completion_preserves_the_draft_and_earlier_typing";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            queue(shown, json!([message("a", "Read @")]));
+            write(shown, "Mine");
+            with_tab(shown, |tab, w, cx| tab.start_queue_edit("a", w, cx));
+            keys(shown, &["f"]);
+            shown.act(|this, w, cx| {
+                this.command_event(
+                    &crate::commands::CommandsEvent::Replace {
+                        expected: "Read @f".into(),
+                        range: 5..7,
+                        text: "Read [f](f) ".into(),
+                        cursor_byte: 12,
+                        skill: None,
+                    },
+                    w,
+                    cx,
+                );
+            });
+            assert_eq!(drafts(shown).2, "Read [f](f) ");
+            keys(shown, &["cmd-z"]);
+            assert_eq!(drafts(shown).2, "Read @f");
+            keys(shown, &["cmd-z"]);
+            assert_eq!(
+                drafts(shown),
+                ("Mine".into(), "Mine".into(), "Read @".into())
+            );
+        });
+    }
+
+    #[test]
     fn the_own_draft_returns_after_a_queued_message_took_the_composer() {
         let name = "desktop::conversation::queue::window::the_own_draft_returns_after_a_queued_message_took_the_composer";
         on_a_window(name, |shown| {
@@ -2525,8 +2667,63 @@ mod window {
     }
 
     #[test]
-    fn resume_never_sends_the_old_words_of_an_open_edit() {
-        let name = "desktop::conversation::queue::window::resume_never_sends_the_old_words_of_an_open_edit";
+    fn removing_a_file_blocks_both_ways_to_send_the_stored_entry() {
+        let name = "desktop::conversation::queue::window::removing_a_file_blocks_both_ways_to_send_the_stored_entry";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            let mut first = message("a", "First");
+            first["attachments"] = json!([{"id":"f","name":"notes.txt","mimeType":"text/plain",
+                "sizeBytes":4,"kind":"text"}]);
+            for paused in [true, false] {
+                shown.event(summary(
+                    "interrupted",
+                    json!({"paused":paused,"entries":[first]}),
+                ));
+                with_tab(shown, |tab, window, cx| {
+                    let control = &mut tab.history.as_mut().unwrap().control;
+                    control.latest_turn.as_mut().unwrap().status = TurnStatus::Interrupted;
+                    control.waiting_for_background_tasks = Some(!paused);
+                    if paused {
+                        tab.start_queue_edit("a", window, cx);
+                        tab.drop_from_edit(&super::Dropped::File("f".into()), window, cx);
+                    }
+                    let observed = tab
+                        .services
+                        .model
+                        .read(cx)
+                        .queue_target("one")
+                        .unwrap()
+                        .clone();
+                    let command = if paused {
+                        Command::ResumeQueue {
+                            command_id: "resume".into(),
+                            session_id: "one".into(),
+                        }
+                    } else {
+                        Command::StopAllBackgroundTasks {
+                            command_id: "stop".into(),
+                            session_id: "one".into(),
+                        }
+                    };
+                    tab.queue_command(command, &observed, cx);
+                    assert!(tab.conversation.queue.pending.is_none());
+                    assert!(
+                        tab.conversation
+                            .queue
+                            .edit
+                            .as_ref()
+                            .unwrap()
+                            .attachments
+                            .is_empty()
+                    );
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn resume_preserves_changes_to_the_first_queued_message() {
+        let name = "desktop::conversation::queue::window::resume_preserves_changes_to_the_first_queued_message";
         on_a_window(name, |shown| {
             shown.work(4_000_000_000_000);
             let paused = json!({"paused":true,"pauseReason":"Stopped by the user","entries":[
@@ -2559,8 +2756,6 @@ mod window {
             keys(shown, &["!"]);
             with_tab(shown, |tab, _, cx| {
                 assert!(!resume(tab, cx));
-                tab.cancel_queue_edit(cx);
-                assert!(resume(tab, cx));
             });
             // One batch brings the run and the new pause.
             shown.act(|this, window, cx| {
@@ -2582,6 +2777,8 @@ mod window {
                 let resume = tab.conversation.queue.resume.clone();
                 assert_eq!(resume, Some(super::Resume::PausedAgain(again)));
             });
+            queue(shown, json!([message("b", "Second")]));
+            assert_eq!(drafts(shown).0, "First!");
         });
     }
 }

@@ -19,9 +19,7 @@ impl Conversation {
         let text = &item.text.preview;
         let fold = format!("plan-{}-{}", self.key, item.id);
         let hit = self.find_message(item, cx);
-        // Many short lines can still fit, and then there is nothing to unfold.
-        let many = item.text.complete && text.split('\n').nth(LONG).is_some();
-        let long = many && self.overflows(&fold, true);
+        let long = item.text.complete && text.split('\n').nth(LONG).is_some();
         let open = hit.is_some() || self.expanded.contains(&fold);
         let header = row()
             .h(px(32.))
@@ -73,16 +71,14 @@ impl Conversation {
             )
         };
         let content = div().px(px(12.)).py(px(8.)).child(content);
-        let card = card.child(if many {
+        let card = card.child(if long {
             let foot = fold::Foot {
                 height: FOLDED,
                 shown: !open,
-                // The well is a wash, so its color is known only where the
-                // window behind it is opaque. Elsewhere a patch would show.
                 fade: (cx.global::<Appearance>().surface_opacity >= 1.)
                     .then(|| (px(24.), p.background.blend(p.code))),
             };
-            self.foldable(&fold, long, content, foot, cx)
+            self.foldable(&fold, self.overflows(&fold, true), content, foot, cx)
         } else {
             div().w_full().child(content)
         });

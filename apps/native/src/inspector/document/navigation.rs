@@ -98,7 +98,7 @@ impl Inspector {
         if self.document_expanded {
             self.preview_focus.focus(window, cx);
         } else {
-            self.expand_button.focus(window, cx);
+            self.focus_current_tab(window, cx);
         }
         if let Some((_, list)) = &self.screen.document_view {
             list.remeasure();

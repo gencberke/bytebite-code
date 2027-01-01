@@ -112,7 +112,9 @@ impl Extensions {
         self.notice = None;
         self.error = None;
         self.results = None;
-        if !self.adding {
+        if self.marketplace {
+            self.market_page = 0;
+        } else if !self.adding {
             self.page = 0;
         }
         let generation = self.generation;
@@ -209,7 +211,9 @@ impl Extensions {
         if self.inventory.markets.is_empty() {
             return body.child(self.note("No marketplace is available for these profiles.", cx));
         }
-        body = body.child(markets);
+        body = body
+            .child(markets)
+            .children(self.waiting.map(|text| self.note(text, cx)));
         let Some(Results::Plugins(profile, entries)) = &self.results else {
             return body;
         };
@@ -251,14 +255,20 @@ impl Extensions {
                         ),
                 );
         }
-        let query = self.query(cx);
+        body = body.child(Input::new(&self.market_search).aria_label("Search plugins"));
+        let query = self.market_search.read(cx).value().trim().to_lowercase();
         let matches = entries
             .iter()
             .enumerate()
             .filter(|(_, p)| p.selector.to_lowercase().contains(&query))
             .collect::<Vec<_>>();
         let count = matches.len();
-        for (index, item) in self.on_page(count, matches.into_iter()) {
+        let page = self.market_page.min(count.saturating_sub(1) / render::PAGE);
+        for (index, item) in matches
+            .into_iter()
+            .skip(page * render::PAGE)
+            .take(render::PAGE)
+        {
             let info = format!(
                 "{} · {} · {}",
                 item.origin,
@@ -295,7 +305,7 @@ impl Extensions {
         if count == 0 {
             body = body.child(self.note("No matching plugins.", cx));
         }
-        body.child(self.pager(count, cx))
+        body.child(self.page_controls(count, page, |v, n| v.market_page = n, cx))
     }
 
     fn plugin(

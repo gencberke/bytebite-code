@@ -499,6 +499,9 @@ function disconnectedStop(alreadyPressed) {
   ]
 }
 
+// An item of the menu in the header of a file, counted from its first or last one.
+const fileAction = (focus, ...keys) => [{ op: focus }, press('space'), ...keys.map(press), press('popup_enter')]
+
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
 const crowdedTabs = ['bravo.txt', 'Files', 'baker.txt', 'alpha.txt', 'romero.txt']
 
@@ -558,9 +561,10 @@ function openSide(active) {
     ),
     { op: 'action', action: 'toggle_panel' },
     panel('changes'),
-    click(940, 18),
+    { op: 'focus_new_panel' },
+    press('space'),
     panel('new'),
-    click(906, 525),
+    click(880, 242),
     wait({ side_chat: true, side_editor: true, side_loaded: false }),
     capture
   ]
@@ -794,8 +798,8 @@ function reviewReceipt() {
     {
       ...outputPage(2, 2, receiptPages[1]),
       // Inspect the same painted frame as the second page. The new answer
-      // is still pending while both old answers appear under their prompts.
-      receipt: ['Codex question', 'Color', 'Which color?', '→ Violet', 'Shape', receiptPages[1], '→ Square'].map(
+      // is still pending while both old answers appear with their labels.
+      receipt: ['Codex question', '→ Color: Violet', '→ Shape: Square', receiptPages[1]].map(
         (text) => createHash('sha256').update(text).digest('hex')
       )
     },
@@ -1237,7 +1241,8 @@ export function windowCommandSteps(platform) {
     wait({ panes: 1, tabs: 1, session: true, turns: 1, editor: true }),
     { op: 'action', action: 'toggle_panel' },
     panel('changes'),
-    click(940, 18),
+    { op: 'focus_new_panel' },
+    press('space'),
     panel('new'),
     { op: 'focus_open_files' },
     press('space'),
@@ -1597,7 +1602,7 @@ function coveredQueue(saving) {
 function taskDetails(mode = 'normal') {
   const gap = mode === 'gap'
   const retry = mode === 'retry'
-  const both = { menu: 'detail', details_ready: true, both_running: true }
+  const both = { details: true, details_ready: true, both_running: true }
   return {
     taskDetails: true,
     steps: [
@@ -1622,11 +1627,11 @@ function taskDetails(mode = 'normal') {
       press('backspace'),
       press('backspace'),
       wait({ draft_bytes: 0, editor: true }),
-      click(1228, 18),
+      // The card is still open after all of this.
       wait({ ...both, status: 'working' }),
       capture,
       press('escape'),
-      wait({ menu: null, status: 'working' }),
+      wait({ details: false, status: 'working' }),
       { op: 'click_stop' },
       wait({ status: 'interrupted', stop_pending: false }),
       click(1228, 18),
@@ -1644,7 +1649,7 @@ function taskDetails(mode = 'normal') {
       ...(gap
         ? [
             { op: 'subscription_gaps' },
-            wait({ online: false, menu: 'detail' }),
+            wait({ online: false, details: true }),
             { op: 'hold_reconnect' },
             wait({ ...both, online: false }),
             { op: 'release_dispatch' },
@@ -1654,13 +1659,13 @@ function taskDetails(mode = 'normal') {
         : []),
       ...(retry
         ? [
-            wait({ menu: 'detail', first_stop_unconfirmed: true }),
+            wait({ details: true, first_stop_unconfirmed: true }),
             { op: 'mark', name: 'stop-unconfirmed' },
             { op: 'await_signal', name: 'retry-stop' },
             { op: 'task_row', control: 'stop' }
           ]
         : []),
-      wait({ online: true, menu: 'detail', details_ready: true, only_second_running: true }),
+      wait({ online: true, details: true, details_ready: true, only_second_running: true }),
       capture,
       { op: 'task_row', control: 'show' },
       wait({ menu: null, inspector: false, task_focused: true, active_window: true }),
@@ -1701,8 +1706,9 @@ const originalReview = {
   comment: 'Check this edit'
 }
 
-const savedReview = { path: 'review.txt', layer: 'unstaged', sectionIndex: 0, ...originalReview }
+const savedReview = { path: 'review.txt', layer: 'uncommitted', sectionIndex: 0, ...originalReview }
 const editedReview = { ...savedReview, comment: 'Keep the original range' }
+const openInEditor = fileAction('focus_preferred_editor', 'down')
 const discardedComment = 'Discard this'
 
 export const journeys = {
@@ -1760,12 +1766,12 @@ export const journeys = {
       { op: 'await_signal', name: 'reply-visible' },
       wait({ turns: 1, history: true }),
       click(1228, 18),
-      wait({ menu: 'detail', details_ready: true, detail_changes: 'No changes', inspector: false }),
+      wait({ details: true, details_ready: true, detail_changes: 'No changes', inspector: false }),
       capture,
       { op: 'mark', name: 'details-open' },
       wait({ status: 'completed', turns: 1 }),
       capture,
-      { ...wait({ menu: 'detail', detail_changes: '1 file   +1   −0', inspector: false }), timeout_ms: 3500 },
+      { ...wait({ details: true, detail_changes: '1 file   +1   −0', inspector: false }), timeout_ms: 3500 },
       capture
     ]
   },
@@ -1813,11 +1819,10 @@ export const journeys = {
       click(475, 203),
       { ...wait({ panel_loaded: true, file_open: 'review.txt', file_first_line: 'initial' }), timeout_ms: 2000 },
       wait({ editor_calls: 0, editor_pending: false, editor_opening: false, editor_failure: false }),
-      { op: 'focus_preferred_editor' },
-      press('space'),
+      ...openInEditor,
       wait({ editor_calls: 1, editor_pending: true, editor_opening: true, editor_failure: false }),
       // A second activation while the same target is opening cannot launch it twice.
-      press('space'),
+      ...openInEditor,
       wait({ editor_calls: 1, editor_pending: true, editor_opening: true }),
       capture,
       // The same file in the same workspace must not inherit the parked Session's feedback.
@@ -1853,14 +1858,17 @@ export const journeys = {
       wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
       { op: 'text', text: 'keep' },
       { op: 'action', action: 'toggle_panel' },
-      wait({
-        panel_loaded: true,
-        panel_changes: [['review.txt', 1, 1]],
-        panel_diffs: [['review.txt', ['-initial', '+before']]]
-      }),
+      panel('changes'),
+      wait({ panel_changes: [['review.txt', 1, 1]] }),
       capture,
-      { op: 'focus_review_lines' },
+      { op: 'focus_file_tree' },
+      press('down'),
       press('space'),
+      panel('file'),
+      // A file opened from the list shows what changed in it.
+      wait({ file_open: 'review.txt', panel_diffs: [['review.txt', ['-initial', '+before']]] }),
+      { op: 'focus_review_lines' },
+      press('home'),
       press('shift_down'),
       press('review_enter'),
       { op: 'input', target: 'review', text: originalReview.comment },
@@ -1871,20 +1879,17 @@ export const journeys = {
       // A notification leads to the other Session in this workspace. The open
       // comment stays with its owner and waits there.
       { op: 'open_notification', missing: false },
-      wait({ draft_bytes: 5, inspector: false, dialog: false }),
+      wait({ draft_bytes: 5, inspector: false }),
       { op: 'action', action: 'toggle_panel' },
       wait({ panel_kind: 'changes', panel_loaded: true, panel_review: null }),
       { op: 'check_draft', text: 'other' },
       { op: 'action', action: 'next_tab' },
+      // One diff from the last commit, staged or not.
       wait({
         draft_bytes: 4,
-        dialog: true,
+        file_open: 'review.txt',
         panel_loaded: true,
-        panel_diffs: [
-          ['review.txt', ['-initial', '+before']],
-          ['review.txt', ['-before', '+after', '+second line']],
-          ['added.txt', ['+new file']]
-        ],
+        panel_diffs: [['review.txt', ['-initial', '+after', '+second line']]],
         panel_review: originalReview
       }),
       capture,
@@ -1893,43 +1898,18 @@ export const journeys = {
       press('space'),
       wait({ panel_review: null, editor: true, queued: 0, sending: false }),
       { op: 'check_draft', text: 'keep', review: savedReview },
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
       wait({
         panel_changes: [
-          ['review.txt', 1, 1],
-          ['review.txt', 2, 1],
-          ['added.txt', 1, 0]
-        ]
-      }),
-      // Fold the staged change only. The same path in another layer stays open.
-      click(969, 150),
-      wait({
-        panel_diffs: [
-          ['review.txt', ['-before', '+after', '+second line']],
-          ['added.txt', ['+new file']]
+          ['added.txt', 1, 0],
+          ['review.txt', 2, 1]
         ]
       }),
       capture,
-      // The unstaged layer disappears. The staged one keeps its fold with a new patch.
+      // Staging moves nothing out of the list. The saved comment keeps its lines.
       { op: 'mark', name: 'stage-workspace' },
       { op: 'await_signal', name: 'workspace-staged' },
-      click(1230, 18),
-      wait({
-        panel_loaded: true,
-        panel_changes: [
-          ['review.txt', 2, 1],
-          ['added.txt', 1, 0]
-        ],
-        panel_diffs: [['added.txt', ['+new file']]]
-      }),
-      click(969, 150),
-      wait({
-        panel_diffs: [
-          ['review.txt', ['-initial', '+after', '+second line']],
-          ['added.txt', ['+new file']]
-        ]
-      }),
-      capture,
-      // The displayed patch is now staged. The saved comment still owns its original unstaged range.
       { op: 'click_edit_review' },
       wait({ saved_review_bytes: Buffer.byteLength(savedReview.comment) }),
       { op: 'input', target: 'replace_saved_review', text: editedReview.comment, submit: true },
@@ -1996,10 +1976,8 @@ export const journeys = {
       { op: 'await_signal', name: 'children-started' },
       wait({ ...heldChildren, archive_wait: null }),
       click(1228, 18),
-      wait({ menu: 'detail', details_ready: true }),
+      wait({ details: true, details_ready: true }),
       childButton('agents'),
-      wait(childList),
-      childButton('select'),
       wait(childReport),
       capture,
       childButton('open'),
@@ -2041,8 +2019,10 @@ export const journeys = {
       { op: 'text', text: parentNote },
       { op: 'check_draft', text: parentNote },
       click(1228, 18),
-      wait({ menu: 'detail', details_ready: true }),
+      wait({ details: true, details_ready: true }),
       childButton('agents'),
+      wait(childReport),
+      childButton('back'),
       wait(childList),
       capture,
       childButton('select'),
@@ -2559,8 +2539,7 @@ export const journeys = {
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
       ...readTwoPages('Report.pdf'),
-      { op: 'focus_expand_file' },
-      press('space'),
+      ...fileAction('focus_expand_file', 'up'),
       documentPage('Report.pdf', 2, true),
       ...cancelPageNumber(true),
       press('page_up'),
@@ -2605,7 +2584,8 @@ export const journeys = {
       ...completedSession(),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(940, 18),
+      { op: 'focus_new_panel' },
+      press('space'),
       panel('new'),
       { op: 'focus_open_files' },
       press('space'),
@@ -2724,7 +2704,8 @@ export const journeys = {
       ...completedSession().slice(0, -1),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(940, 18),
+      { op: 'focus_new_panel' },
+      press('space'),
       panel('new'),
       // The launcher only has Git and the initial directory, no parked file tab.
       { op: 'focus_panel_search' },
@@ -2755,7 +2736,7 @@ export const journeys = {
       panel('files'),
       { op: 'mark', name: 'restore-file' },
       { op: 'await_signal', name: 'file-restored' },
-      click(1230, 18),
+      click(1258, 54),
       panel('files'),
       { op: 'focus_file_tree' },
       press('home'),
@@ -2772,7 +2753,8 @@ export const journeys = {
       ...completedSession(),
       { op: 'action', action: 'toggle_panel' },
       panel('changes'),
-      click(940, 18),
+      { op: 'focus_new_panel' },
+      press('space'),
       panel('new'),
       { op: 'focus_open_files' },
       press('space'),
@@ -2791,7 +2773,7 @@ export const journeys = {
       press('down'),
       { op: 'mark', name: 'rename-selection' },
       { op: 'await_signal', name: 'selection-renamed' },
-      click(1230, 18),
+      click(1258, 54),
       panel('files'),
       { op: 'focus_panel_search' },
       capture,
@@ -2810,11 +2792,12 @@ export const journeys = {
       wait({ file_open: 'bravo.txt' }),
       panel('file'),
       wait({ panel_tab_focused: true }),
-      press('home'),
-      press('right'),
-      // Move the inactive Files tab. The file stays selected until Enter.
+      // Move the file before Files and back. Files opens only on Enter.
       press('move_panel_left'),
-      wait({ panel_kind: 'file', panel_tab_focused: true }),
+      wait({ panel_kind: 'file', panel_tab_focused: true, panel_tabs: ['bravo.txt', 'Files'] }),
+      press('end'),
+      press('move_panel_left'),
+      wait({ panel_kind: 'file', panel_tab_focused: true, panel_tabs: ['Files', 'bravo.txt'] }),
       press('panel_enter'),
       panel('files'),
       capture,
@@ -2823,8 +2806,6 @@ export const journeys = {
       panel('file'),
       // A held key must not close the next tab as it inherits focus.
       press('hold_panel_delete'),
-      panel('changes'),
-      press('panel_delete'),
       panel('files'),
       wait({ panel_tab_focused: true, turns: 1, draft_bytes: 0 }),
       { op: 'focus_panel_search' },
@@ -2833,13 +2814,11 @@ export const journeys = {
       capture,
       { op: 'input', target: 'panel_search', text: '', submit: true },
       panel('file'),
-      wait({ file_open: 'bravo.txt', file_wrap: false }),
-      { op: 'focus_wrap_lines' },
-      press('space'),
       wait({ file_open: 'bravo.txt', file_wrap: true }),
-      { op: 'focus_expand_file' },
-      press('space'),
-      wait({ file_expanded: true, file_wrap: true }),
+      ...fileAction('focus_wrap_lines', 'up'),
+      wait({ file_open: 'bravo.txt', file_wrap: false }),
+      ...fileAction('focus_expand_file', 'up', 'up'),
+      wait({ file_expanded: true, file_wrap: false }),
       { op: 'action', action: 'new_tab' },
       { op: 'action', action: 'keyboard_shortcuts' },
       { op: 'action', action: 'find' },
@@ -2849,7 +2828,7 @@ export const journeys = {
       wait({ file_expanded: true, draft_bytes: 0, preparing_files: false, draft_files: 0, file_drag: false }),
       capture,
       press('escape'),
-      wait({ file_expanded: false, file_open: 'bravo.txt', file_wrap: true, turns: 1 }),
+      wait({ file_expanded: false, file_open: 'bravo.txt', file_wrap: false, turns: 1 }),
       capture,
       { op: 'focus_new_panel' },
       press('space'),
@@ -3875,8 +3854,10 @@ export const journeys = {
       { op: 'mark', name: 'imported' },
       { op: 'extend_sample_history' },
       click(1228, 18),
-      wait({ menu: 'detail', details_ready: true, export: [true, false, null], turns: 1, sample_exchanges: 1 }),
+      wait({ details: true, details_ready: true, export: [true, false, null], turns: 1, sample_exchanges: 1 }),
       capture,
+      // Opens "Continue in a terminal", and copies its command once it is open.
+      { op: 'click_export' },
       { op: 'click_refresh' },
       wait({ export: [true, false, 2], sessions: 1, turns: 2, sample_exchanges: 2 }),
       { op: 'mark', name: 'appended' },
@@ -3890,7 +3871,7 @@ export const journeys = {
       { op: 'mark', name: 'handoff' },
       capture,
       { op: 'key', key: 'escape' },
-      wait({ menu: null, export: null, sessions: 1, turns: 2, sample_exchanges: 2, fault: false }),
+      wait({ details: false, export: null, sessions: 1, turns: 2, sample_exchanges: 2, fault: false }),
       { op: 'check_draft', text: 'Keep this local draft' }
     ]
   },
@@ -4123,7 +4104,7 @@ export const journeys = {
       wait({ status: 'completed', reply: true, turns: 1, draft_files: 0, editor: true }),
       { op: 'text', text: 'keep' },
       click(1226, 18),
-      wait({ menu: 'detail', details_ready: true, details_files: 4 }),
+      wait({ details: true, details_ready: true, details_files: 4 }),
       capture,
       { op: 'click_detail_image' },
       wait({ attachment_content: 'image', saved_image_bgr: [227, 172, 78], editor: false }),
@@ -4222,7 +4203,7 @@ export const journeys = {
       press('escape'),
       wait({ attachment_open: false, focus_rendered: true, stop_armed: false, turns: 1, draft_bytes: 0 }),
       click(1226, 18),
-      wait({ menu: 'detail', details_ready: true, details_files: 3 }),
+      wait({ details: true, details_ready: true, details_files: 3 }),
       capture
     ]
   },
@@ -4803,6 +4784,7 @@ export const journeys = {
       return [
         ...completedSession().slice(0, -1),
         hitOutput('activity'),
+        hitOutput('run'),
         wait({ ...saved, copy_sha256: null }),
         capture,
         hitOutput('diff'),
@@ -4939,12 +4921,13 @@ export const journeys = {
       wait({ search: true, search_field: true }),
       ...copyReply([replyHead, outputPages[1], ...Array(126).fill(outputPages[2]), '🦈']),
       capture,
-      // A menu flag alone does not prove that any menu was painted. Its
-      // outside click layer must receive the click and keep Find open.
+      // The card stands beside Find. A press in the conversation closes neither.
       click(1228, 18),
-      wait({ search: true, menu: 'detail', details_ready: true }),
+      wait({ search: true, details: true, details_ready: true }),
       click(370, 415),
-      wait({ search: true, menu: null }),
+      wait({ search: true, details: true, menu: null }),
+      click(1228, 18),
+      wait({ search: true, details: false }),
       click(999, 813),
       wait({ search: true, menu: 'model', search_field: false }),
       press('escape_repeat'),
@@ -5254,7 +5237,8 @@ export const journeys = {
       close,
       wait({ side_confirm: true }),
       capture,
-      click(951, 813),
+      press('tab'),
+      press('space'),
       wait({ status: 'working', side_chat: false, side_undo: true }),
       capture,
       undo,
@@ -5675,7 +5659,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     const [working, interrupted, stopped, jumped] = frames
     assert.equal(jumped.focused_task_id, working.task_ids[1])
     assert.ok(working.session_id && working.turn_id && working.both_running && interrupted.both_running)
-    assert.ok(stopped.only_second_running && stopped.menu === 'detail')
+    assert.ok(stopped.only_second_running && stopped.details)
     for (const frame of frames) {
       assert.equal(frame.session_id, working.session_id)
       assert.equal(frame.turn_id, working.turn_id)

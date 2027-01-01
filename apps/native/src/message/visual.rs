@@ -205,6 +205,7 @@ pub(super) fn render(
             Button::new("expand")
                 .xsmall()
                 .ghost()
+                .text_color(palette.chat_faint())
                 .label("Expand")
                 .accessibility_label("Expand visual")
                 .on_click(move |_, window, cx| {

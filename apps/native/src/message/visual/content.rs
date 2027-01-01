@@ -70,52 +70,10 @@ impl Visual {
             .line_height(relative(1.6))
             .child(content.parts(&self.model.content));
         if let Some((_, active)) = self.model.tabs.get(self.tab) {
-            let tabs = self.model.tabs.iter().enumerate().map(|(i, (title, _))| {
-                let (active, fence, focus) = (i == self.tab, fence.clone(), palette.focus_ring());
-                div()
-                    .id(("tab", i))
-                    .h(px(20.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .cursor_pointer()
-                    .role(Role::RadioButton)
-                    .aria_label(title.clone())
-                    .aria_selected(active)
-                    .tab_index(0)
-                    .focus_visible(move |style| style.shadow(focus.clone()))
-                    .hover(move |style| style.text_color(palette.foreground))
-                    .when(active, |tab| {
-                        tab.border_color(palette.border)
-                            .text_color(palette.foreground)
-                            .bg(if palette.dark {
-                                palette.input
-                            } else {
-                                palette.background
-                            })
-                    })
-                    .child(title.clone())
-                    .on_click(move |_, _, cx| change(&fence, cx, |view, _| view.tab = i))
-            });
-            let tabs = div()
-                .id("views")
-                .role(Role::RadioGroup)
-                .aria_label("Views")
-                .flex()
-                .flex_shrink_0()
-                .gap(px(2.))
-                .p(px(2.))
-                .rounded(px(8.))
-                .bg(palette.code)
-                .text_size(px(12.))
-                .line_height(relative(16. / 12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.muted)
-                .children(tabs);
+            let tabs = Views {
+                fence: fence.clone(),
+                palette,
+            };
             body = body
                 .child(
                     div()
@@ -128,6 +86,99 @@ impl Visual {
                 .child(content.parts(active));
         }
         body
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct Views {
+    fence: Entity<Fence>,
+    palette: Palette,
+}
+
+impl RenderOnce for Views {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { fence, palette } = self;
+        let count = fence
+            .read(cx)
+            .visual
+            .as_ref()
+            .map_or(0, |view| view.model.tabs.len());
+        let keys = window.use_keyed_state(("visual-views", count), cx, |_, cx| {
+            (0..count).map(|_| cx.focus_handle()).collect::<Vec<_>>()
+        });
+        let handles = keys.read(cx);
+        let select = fence.clone();
+        let Some(view) = fence.read(cx).visual.as_ref() else {
+            return div();
+        };
+        let navigation = keys.clone();
+        let tabs = view.model.tabs.iter().enumerate().map(|(i, (title, _))| {
+            let (active, fence, focus) = (i == view.tab, fence.clone(), palette.focus_ring());
+            div()
+                .id(("tab", i))
+                .h(px(20.))
+                .px(px(8.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .cursor_pointer()
+                .role(Role::RadioButton)
+                .aria_label(title.clone())
+                .aria_toggled(active.into())
+                .track_focus(&handles[i].clone().tab_stop(active))
+                .focus_visible(move |style| style.shadow(focus.clone()))
+                .hover(move |style| style.text_color(palette.foreground))
+                .when(active, |tab| {
+                    tab.border_color(palette.border)
+                        .text_color(palette.foreground)
+                        .bg(if palette.dark {
+                            palette.input
+                        } else {
+                            palette.background
+                        })
+                })
+                .child(title.clone())
+                .on_click(move |_, _, cx| change(&fence, cx, |view, _| view.tab = i))
+        });
+        let tabs = div()
+            .id("views")
+            .role(Role::RadioGroup)
+            .aria_label("Views")
+            .flex()
+            .flex_shrink_0()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(palette.code)
+            .text_size(px(12.))
+            .line_height(relative(16. / 12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.muted)
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let handles = navigation.read(cx);
+                let Some(index) = handles.iter().position(|h| h.is_focused(window)) else {
+                    return;
+                };
+                let next = match event.keystroke.key.as_str() {
+                    "left" | "up" => (index + count - 1) % count,
+                    "right" | "down" => (index + 1) % count,
+                    "home" => 0,
+                    "end" => count - 1,
+                    _ => return,
+                };
+                let focus = handles[next].clone();
+                cx.stop_propagation();
+                change(&select, cx, |view, _| view.tab = next);
+                focus.focus(window, cx);
+            })
+            .children(tabs);
+        div().flex().child(tabs)
     }
 }
 

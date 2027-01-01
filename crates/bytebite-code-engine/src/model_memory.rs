@@ -1,5 +1,7 @@
-use super::State;
-use bytebite_code_contracts::{EntityUpdate, ModelSelection, ProviderAvailability, Setting};
+use super::{State, hidden_models};
+use bytebite_code_contracts::{
+    EntityUpdate, HiddenModels, ModelSelection, PERSISTENT_EFFORT, ProviderAvailability, Setting,
+};
 use std::collections::BTreeMap;
 
 /// The model and effort the user last chose, so a new draft starts where they left off: per
@@ -25,7 +27,8 @@ fn read(state: &State) -> Memory {
 
 /// Fills a missing model with the instance's last model and a missing effort with the last
 /// effort used with the chosen model, when the catalog still offers them. Without a usable
-/// model it falls back to the catalog's default model, as `draft::select` would.
+/// model it falls back to the catalog's default model, as `draft::select` would. A hidden
+/// model is passed over while the provider shows another: the user chose not to see it.
 pub(super) fn recall(
     state: &State,
     instance: &str,
@@ -33,28 +36,41 @@ pub(super) fn recall(
     model: Option<String>,
     effort: Option<String>,
 ) -> (Option<String>, Option<String>) {
+    let hidden = hidden_models::of(state, instance);
+    recall_shown(state, instance, availability, &hidden, model, effort)
+}
+
+pub(super) fn recall_shown(
+    state: &State,
+    instance: &str,
+    availability: &ProviderAvailability,
+    hidden: &HiddenModels,
+    model: Option<String>,
+    effort: Option<String>,
+) -> (Option<String>, Option<String>) {
     let memory = read(state);
-    let Some(remembered) = memory.get(instance) else {
-        return (model, effort);
-    };
+    let remembered = memory.get(instance);
     let offered = |id: &str| availability.models.iter().find(|choice| choice.id == id);
-    let model = model
-        .or_else(|| offered(&remembered.model).map(|choice| choice.id.clone()))
-        .or_else(|| {
-            availability
-                .models
-                .iter()
-                .find(|choice| choice.is_default)
-                .or_else(|| availability.models.first())
-                .map(|choice| choice.id.clone())
-        });
+    let model = model.or_else(|| {
+        let last = remembered.and_then(|remembered| offered(&remembered.model));
+        let models = &availability.models;
+        let choices = || {
+            last.into_iter()
+                .chain(models.iter().filter(|choice| choice.is_default))
+                .chain(models)
+        };
+        choices()
+            .find(|choice| !hidden.hides(choice))
+            .or_else(|| choices().next())
+            .map(|choice| choice.id.clone())
+    });
     let effort = effort.or_else(|| {
         let model = model.as_ref()?;
         let choice = offered(model)?;
-        remembered
+        remembered?
             .efforts
             .get(model)
-            .filter(|effort| choice.efforts.contains(effort))
+            .filter(|effort| choice.efforts.contains(effort) && *effort != PERSISTENT_EFFORT)
             .cloned()
     });
     (model, effort)
@@ -71,7 +87,9 @@ pub(super) fn remember(
     let entry = memory.entry(instance.to_owned()).or_default();
     let before = entry.clone();
     entry.model = selection.model.clone();
-    if let Some(effort) = &selection.effort {
+    if let Some(effort) = &selection.effort
+        && effort != PERSISTENT_EFFORT
+    {
         entry
             .efforts
             .insert(selection.model.clone(), effort.clone());

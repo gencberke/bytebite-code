@@ -14,6 +14,7 @@ mod attachments;
 mod background_task_store;
 mod background_tasks;
 mod branches;
+mod changed_lines;
 mod child_request_notices;
 mod command_catalog;
 mod command_decision;
@@ -30,6 +31,7 @@ mod extensions;
 pub use extensions::NewSkillFile;
 pub mod external_sessions;
 mod folder_reads;
+mod hidden_models;
 mod history_canonical;
 mod history_index;
 mod history_live;
@@ -55,6 +57,7 @@ pub mod measurement;
 mod measurement_store;
 mod message_input;
 mod model_memory;
+mod model_modes;
 mod organization;
 mod prepared_statements;
 pub mod profile_copy;
@@ -261,6 +264,8 @@ struct State {
     draft: Option<DraftState>,
     draft_model: Option<String>,
     draft_effort: Option<String>,
+    /// The modes on with `draft_model`, kept while a check replaces the selection.
+    draft_modes: Vec<ModelMode>,
     selected_session: Option<String>,
     /// Answers to the last commands that saved nothing. A repeated selection
     /// must not select again or clear a newer unread mark.
@@ -1015,6 +1020,7 @@ fn session_changed_only_activity(previous: &SessionSummary, next: &SessionSummar
         && previous.provider_instance == next.provider_instance
         && previous.provider_conversation_reference == next.provider_conversation_reference
         && previous.created_at_ms == next.created_at_ms
+        && previous.prompt_unsent == next.prompt_unsent
         && previous.continuation_unavailable_reason == next.continuation_unavailable_reason
         && previous.latest_turn_status == next.latest_turn_status
         && previous.latest_turn_started_at_ms == next.latest_turn_started_at_ms
@@ -1106,6 +1112,7 @@ fn wait_session_summary(summary: &SessionSummary) -> SessionSummary {
             provider: String::new(),
             model: String::new(),
             effort: None,
+            modes: vec![],
         },
         pending_requests: summary.pending_requests,
         pending_questions: summary.pending_questions,
@@ -1117,6 +1124,7 @@ fn wait_session_summary(summary: &SessionSummary) -> SessionSummary {
         delegated_by: None,
         child_requests: None,
         archive_wait: None,
+        prompt_unsent: false,
         running_delegated_tasks: None,
     }
 }
@@ -1153,6 +1161,7 @@ fn wait_turn_overview(turn: &TurnOverview) -> TurnOverview {
         model_provider: wait_history_text(),
         model_id: wait_history_text(),
         model_effort: None,
+        model_modes: turn.model_modes.clone(),
         resolved_model: None,
         runtime_mode: wait_history_text(),
         work_modes: None,
@@ -1400,6 +1409,7 @@ impl Engine {
             draft,
             draft_model: None,
             draft_effort: None,
+            draft_modes: vec![],
             storage: path.as_ref().map(|p| StorageState {
                 path: p.clone(),
                 error: None,
@@ -4003,6 +4013,7 @@ mod tests {
                         provider: "Provider".into(),
                         model: "model".into(),
                         effort: None,
+                        modes: vec![],
                     },
                     runtime_mode: "Provider-defined".into(),
                 }],
@@ -4029,6 +4040,7 @@ mod tests {
                 provider: "Provider".into(),
                 model: "model".into(),
                 effort: None,
+                modes: vec![],
             },
             pending_requests: 0,
             pending_questions: 0,
@@ -4040,6 +4052,7 @@ mod tests {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            prompt_unsent: false,
             running_delegated_tasks: None,
         }
     }

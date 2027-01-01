@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
+    Command, HiddenModels, ModelInfo, ModelMode, ModelSelection, ProviderAvailability,
+    ProviderCapabilities,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
@@ -24,6 +25,8 @@ fn model(id: &str, efforts: &[&str], default_effort: &str, is_default: bool) -> 
         efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
         default_effort: default_effort.into(),
         is_default,
+        modes: vec![],
+        source: None,
     }
 }
 
@@ -55,7 +58,9 @@ impl Provider for Peer {
             models.insert(0, model("plain", &[], "", true));
         }
         if self.deep {
-            models.push(model("deep", &["medium", "high"], "high", false));
+            let mut deep = model("deep", &["medium", "high", "persistent"], "high", false);
+            deep.modes = vec![ModelMode::Fast];
+            models.push(deep);
         }
         Ok(ProviderAvailability {
             executable: self.name.into(),
@@ -153,6 +158,8 @@ fn configure(
         project_id: None,
         model: model.map(Into::into),
         effort: effort.map(Into::into),
+        modes: vec![],
+        provider_instance: None,
     })
 }
 
@@ -278,5 +285,98 @@ async fn a_model_without_efforts_is_chosen_without_one_and_remembered() {
     assert_eq!(settled(&engine).await, ("plain".into(), None));
     choose(&engine, workspace.path(), Some("fast"), None);
     assert_eq!(settled(&engine).await, pair("fast", "high"));
+    engine.shutdown().await;
+}
+
+/// D-106: a mode and Persistent spend more, so a new draft never starts with them.
+#[tokio::test]
+async fn a_mode_and_the_persistent_effort_last_while_their_model_does_and_are_not_remembered() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let engine = open(directory.path(), workspace.path(), true);
+    choose(&engine, workspace.path(), None, None);
+    settled(&engine).await;
+    let with_fast = |model: &str, effort: Option<&str>, provider: Option<&str>| {
+        engine.dispatch(Command::Configure {
+            command_id: uuid(),
+            workspace: workspace.path().to_string_lossy().into(),
+            project_id: None,
+            model: Some(model.into()),
+            effort: effort.map(Into::into),
+            modes: vec![ModelMode::Fast],
+            provider_instance: provider.map(Into::into),
+        })
+    };
+    let modes = || {
+        let draft = engine.subscribe().snapshot.draft.unwrap();
+        draft.selection.unwrap().modes
+    };
+    choose(&engine, workspace.path(), Some("deep"), Some("medium"));
+    assert!(with_fast("deep", Some("persistent"), None).accepted);
+    assert_eq!(settled(&engine).await, pair("deep", "persistent"));
+    assert_eq!(modes(), [ModelMode::Fast]);
+    // The same draft in another folder is still the same choice.
+    choose(&engine, other.path(), None, None);
+    assert_eq!(settled(&engine).await, pair("deep", "persistent"));
+    assert_eq!(modes(), [ModelMode::Fast]);
+
+    choose(&engine, other.path(), Some("fast"), None);
+    assert!(modes().is_empty());
+    choose(&engine, other.path(), Some("deep"), None);
+    assert_eq!(settled(&engine).await, pair("deep", "medium"));
+    assert!(modes().is_empty());
+
+    // Another provider's model and mode arrive in one step; one it cannot run
+    // leaves the draft where it is.
+    select_provider(&engine, "beta-id");
+    settled(&engine).await;
+    select_provider(&engine, "alpha-id");
+    assert!(!with_fast("fast", None, Some("beta-id")).accepted);
+    assert_eq!(settled(&engine).await, pair("deep", "medium"));
+    assert!(with_fast("deep", None, Some("beta-id")).accepted);
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!((draft.provider.as_str(), draft.checking), ("beta", false));
+    assert_eq!(modes(), [ModelMode::Fast]);
+    engine.shutdown().await;
+}
+
+/// D-106: hiding takes a model out of what the app picks by itself, while a
+/// Project's default or a draft that names it goes on.
+#[tokio::test]
+async fn a_hidden_model_is_not_picked_by_itself_but_still_runs_when_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = open(directory.path(), workspace.path(), true);
+    choose(&engine, workspace.path(), None, None);
+    settled(&engine).await;
+    choose(&engine, workspace.path(), Some("deep"), None);
+    let hide = |ids: &[&str]| {
+        let hidden = HiddenModels {
+            models: ids.iter().map(|id| id.to_string()).collect(),
+            ..Default::default()
+        };
+        let saved = engine.dispatch(Command::SaveSetting {
+            command_id: uuid(),
+            setting: hidden.setting("alpha-id"),
+        });
+        assert!(saved.accepted, "{saved:?}");
+    };
+    hide(&["deep"]);
+    assert_eq!(settled(&engine).await, pair("deep", "high"));
+    // The draft keeps it where it is, but does not take it to another folder.
+    let other = tempfile::tempdir().unwrap();
+    choose(&engine, other.path(), None, None);
+    assert_eq!(settled(&engine).await, pair("fast", "medium"));
+    select_provider(&engine, "beta-id");
+    select_provider(&engine, "alpha-id");
+    assert_eq!(settled(&engine).await, pair("fast", "medium"));
+    choose(&engine, workspace.path(), Some("deep"), None);
+    assert_eq!(settled(&engine).await, pair("deep", "high"));
+    // With nothing shown, the last choice is better than no model.
+    hide(&["deep", "fast"]);
+    select_provider(&engine, "beta-id");
+    select_provider(&engine, "alpha-id");
+    assert_eq!(settled(&engine).await, pair("deep", "high"));
     engine.shutdown().await;
 }

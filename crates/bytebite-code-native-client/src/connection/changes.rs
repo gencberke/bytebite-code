@@ -58,6 +58,7 @@ fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
         provider_conversation_reference,
         created_at_ms,
         continuation_unavailable_reason,
+        prompt_unsent,
         latest_turn_status,
         latest_turn_started_at_ms,
         latest_turn_compaction,
@@ -92,6 +93,7 @@ fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
         && *next_work_modes == old.next_work_modes
         && *provider_conversation_reference == old.provider_conversation_reference
         && *continuation_unavailable_reason == old.continuation_unavailable_reason
+        && *prompt_unsent == old.prompt_unsent
         && *queue == old.queue
         && *child_requests == old.child_requests
         && *archive_wait == old.archive_wait

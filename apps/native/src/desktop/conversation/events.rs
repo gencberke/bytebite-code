@@ -30,7 +30,6 @@ pub(in crate::desktop) enum Event {
     SideControlRead,
     Prune,
     ShowTask(String, String),
-    Changes,
     File(String, FileReference),
     Subagent(String, String),
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
@@ -46,10 +45,12 @@ pub(in crate::desktop) enum Event {
     FocusEditor,
     FocusInput,
     QueueFocused,
+    QueueTyped,
     // The tray alone draws again. The transcript shows none of this.
     QueueChanged,
     CommentSaved,
     Open(String),
+    OpenReference(String),
     Toggle(Popover),
     Anchor(Bounds<Pixels>, SharedString),
     Branch,
@@ -165,6 +166,7 @@ impl Desktop {
             Changed => cx.notify(),
             Edited => self.edit_in_place(key, cx),
             Typed => {
+                self.side_typed(key, cx);
                 self.edit_in_place(key, cx);
                 if self.state(cx).active == key {
                     self.suggest(w, cx);
@@ -242,13 +244,6 @@ impl Desktop {
                 self.inspector
                     .update(cx, |view, cx| view.show_task(session, task, w, cx));
             }
-            Changes => {
-                self.activate(key, w, cx);
-                self.show_inspector = true;
-                self.sync_surface(w, cx);
-                self.inspector
-                    .update(cx, |view, cx| view.show_changes(w, cx));
-            }
             File(session, reference) => self.file_link(key, session, reference.clone(), w, cx),
             Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
             CancelWait(request, generation) => {
@@ -280,14 +275,22 @@ impl Desktop {
             FocusEditor => self.focus_editor(w, cx),
             FocusInput => self.focus_conversation(key, w, cx),
             QueueChanged => self.redraw(cx),
+            QueueTyped => {
+                if self.state(cx).active == key {
+                    self.suggest(w, cx);
+                }
+            }
             QueueFocused => {
                 if self.state(cx).other_tab(&self.tabs) == Some(key) {
                     self.activate(key, w, cx);
                 }
-                self.suggestions.update(cx, |list, cx| list.hide(cx));
+                if self.state(cx).active == key {
+                    self.suggest(w, cx);
+                }
                 self.escape = None;
             }
             CommentSaved => self.focus_main_after_quote(key, w, cx),
+            OpenReference(session) => self.open_reference(session, w, cx),
             Open(session) => self.open(Some(session.clone()), false, w, cx),
             Toggle(menu) => self.toggle(menu.clone(), w, cx),
             Anchor(bounds, name) => self.anchor(*bounds, name.clone(), cx),

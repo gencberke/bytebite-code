@@ -920,6 +920,7 @@ impl SearchView {
     }
 
     fn move_find(&mut self, offset: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
         match &self.find_status {
             FindStatus::Error | FindStatus::Missing => {
                 self.find_selected = None;
@@ -1622,6 +1623,8 @@ impl SearchView {
             .text_size(px(palette.ui_size));
         if enabled {
             button = button
+                .tab_index(0)
+                .focus_visible(move |s| s.shadow(palette.focus_ring()))
                 .cursor_pointer()
                 .text_color(palette.foreground)
                 .hover(|style| style.bg(palette.hover))

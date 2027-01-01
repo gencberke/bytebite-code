@@ -89,7 +89,9 @@ impl State {
                 .work_mode_catalog()
                 .map(|c| c.default_modes)
         });
-        Ok((model.clone(), modes))
+        let listed = super::provider_checks::session_catalog(self, source)
+            .and_then(|(catalog, _)| catalog.models.iter().find(|m| m.id == model.model));
+        Ok((super::model_modes::for_new_session(model, listed), modes))
     }
 
     fn open_side_chat(&self, parent: &str) -> bool {
@@ -365,6 +367,7 @@ impl Engine {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            prompt_unsent: false,
             running_delegated_tasks: None,
             remote_fork: None,
             fork: None,

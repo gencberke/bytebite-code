@@ -872,7 +872,8 @@ impl Engine {
                     requested_effort,
                 );
                 match draft::select(availability, &draft.provider, model, effort) {
-                    Ok(selection) => {
+                    Ok(mut selection) => {
+                        draft::keep_modes(state, availability, &mut selection);
                         state.draft_model = Some(selection.model.clone());
                         state.draft_effort = selection.effort.clone();
                         draft.selection = Some(selection);

@@ -21,6 +21,8 @@ pub(super) struct ReaderFace {
     pub title: String,
     pub computer: String,
     pub laptop: bool,
+    pub offline: bool,
+    pub actions: Option<Popover>,
     pub provider: Option<String>,
 }
 
@@ -136,12 +138,67 @@ impl Desktop {
             },
             computer: tab.label.clone(),
             laptop: sidebar.on_laptop(&tab.peer),
+            offline: !self.remote.readable(&tab.peer)
+                || tab
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.read(cx).offline_for_tab()),
+            actions: self.reader_actions(key),
             provider: listed.map(|s| s.provider.clone()),
         })
     }
 
+    pub(super) fn reader_actions(&self, key: TabId) -> Option<Popover> {
+        let tab = self.readers.entries.get(&key)?;
+        let target = &tab.destination;
+        if target.starting || target.archived || !self.remote.readable(&tab.peer) {
+            return None;
+        }
+        Some(Popover::ReaderSession(
+            key,
+            target.epoch.clone()?,
+            target.session.clone()?,
+        ))
+    }
+
+    pub(super) fn can_add_tab(&self, key: TabId, cx: &App) -> bool {
+        let Some(tab) = self.readers.entries.get(&key) else {
+            return true;
+        };
+        tab.peer
+            .permits(bytebite_code_contracts::RemoteScope::Operate)
+            && self.remote.readable(&tab.peer)
+            && tab
+                .view
+                .as_ref()
+                .is_some_and(|v| v.read(cx).can_start_here())
+    }
+
+    pub(super) fn add_reader_draft(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if !self.can_select_tab(cx) || !self.can_add_tab(key, cx) || !self.dismiss(cx) {
+            return;
+        }
+        let Some(tab) = self.readers.entries.get(&key) else {
+            return;
+        };
+        let Some(view) = &tab.view else {
+            return;
+        };
+        let mut target = view.read(cx).destination();
+        target.starting = true;
+        if let Some(existing) = self.readers.existing(&tab.peer, &target, cx) {
+            self.focus_reader(existing, w, cx);
+        } else {
+            self.open_related_reader(tab.peer.clone(), tab.label.clone(), target, w, cx);
+        }
+    }
+
     pub(super) fn observe_reader(&mut self, key: TabId, view: &Entity<PeerView>, cx: &mut Cx) {
         let mut shown = view.read(cx).tab_title().map(str::to_owned);
+        let mut availability = (
+            view.read(cx).offline_for_tab(),
+            view.read(cx).can_start_here(),
+        );
         cx.observe(view, move |desktop, source, cx| {
             let Some(tab) = desktop
                 .readers
@@ -158,9 +215,16 @@ impl Desktop {
             }
             // The tab strip keeps its last frame while only the page changes.
             let title = source.read(cx).tab_title();
-            if shown.as_deref() != title {
+            let next_availability = (
+                source.read(cx).offline_for_tab(),
+                source.read(cx).can_start_here(),
+            );
+            if shown.as_deref() != title || availability != next_availability {
+                availability = next_availability;
                 shown = title.map(str::to_owned);
-                desktop.redraw(cx);
+                if let Some(slot) = desktop.state(cx).layout.pane(key).map(|p| p.slot) {
+                    App::notify(cx, desktop.strips[slot].region.entity_id());
+                }
             }
             if desktop.state(cx).focused_tab() == key {
                 if changed {

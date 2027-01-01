@@ -326,3 +326,66 @@ fn local_multi_select_keeps_the_selection_order_and_rejects_stale_or_duplicate_i
     answer.option_ids[0] = "removed".into();
     assert!(command(answer).is_none());
 }
+
+#[cfg(all(feature = "driver", target_os = "macos"))]
+#[test]
+fn a_new_question_only_takes_focus_from_its_empty_composer() {
+    use crate::desktop::test_window::on_a_window;
+    use gpui::Focusable as _;
+    let name = "desktop::requests::controls::tests::a_new_question_only_takes_focus_from_its_empty_composer";
+    on_a_window(name, |shown| {
+        shown.work(4_000_000_000_000);
+        for (id, text, own_focus) in [
+            ("filled", "writing", true),
+            ("elsewhere", "", false),
+            ("empty", "", true),
+        ] {
+            shown.act(|this, w, cx| {
+                let key = this.state(cx).active;
+                if !own_focus {
+                    let other = this.make_tab(None, w, cx).unwrap();
+                    this.tabs[&other]
+                        .read(cx)
+                        .input
+                        .focus_handle(cx)
+                        .focus(w, cx);
+                }
+                this.tabs[&key].update(cx, |tab, cx| {
+                    tab.draft.text = text.into();
+                    tab.input.update(cx, |input, cx| {
+                        input.set_value(text, w, cx);
+                        if own_focus {
+                            input.focus(w, cx);
+                        }
+                    });
+                    let mut request = control("one", None).pending_requests.remove(0);
+                    request.id = id.into();
+                    request.question = Some(
+                        serde_json::from_value(json!({"questions":[{
+                            "id":"q","prompt":"Which branch?","options":[],"multiSelect":false,
+                            "allowFreeText":true,"optional":false
+                        }]}))
+                        .unwrap(),
+                    );
+                    let control = &mut tab.history.as_mut().unwrap().control;
+                    control.summary.pending_requests = 1;
+                    control.pending_requests = vec![request];
+                    tab.changed(cx);
+                });
+            });
+            shown.act(|this, w, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                let card = tab.driver_question(w, cx).unwrap();
+                assert_eq!(
+                    card.focused_card.is_some(),
+                    own_focus && text.is_empty(),
+                    "{id}"
+                );
+                assert_eq!(
+                    tab.input.focus_handle(cx).is_focused(w),
+                    own_focus && !text.is_empty()
+                );
+            });
+        }
+    });
+}

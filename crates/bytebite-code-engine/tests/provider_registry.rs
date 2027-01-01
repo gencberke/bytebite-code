@@ -125,6 +125,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -189,6 +191,7 @@ fn enqueue(
             provider: provider.into(),
             model: "model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         },
     })
 }
@@ -584,6 +587,8 @@ async fn configure_ready(engine: &Engine, workspace: &std::path::Path, instance:
         model: None,
         effort: None,
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
     wait(|| {
@@ -689,6 +694,7 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
             provider: "beta".into(),
             model: "not-in-beta-catalog".into(),
             effort: None,
+            modes: vec![],
         },
     });
     assert!(!unsupported_queue.accepted);
@@ -730,7 +736,9 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
                 workspace: workspace.path().to_string_lossy().into(),
                 model: None,
                 effort: None,
-                project_id: None
+                project_id: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -1078,6 +1086,8 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
                 model: None,
                 effort: None,
                 project_id: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );

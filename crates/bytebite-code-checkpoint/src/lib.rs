@@ -55,6 +55,7 @@ pub use branches::{
 };
 pub use checkout::read_workspace_checkout;
 pub use working_changes::WorkspaceGitMarks;
+pub use working_changes::{UncommittedChanges, read_saved_session_uncommitted_until};
 pub use working_changes::{
     WORKSPACE_CHANGES_LIMIT, read_saved_session_workspace_change_counts,
     read_saved_session_workspace_change_counts_until, read_saved_session_workspace_changes,

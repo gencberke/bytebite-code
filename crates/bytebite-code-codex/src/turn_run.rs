@@ -7,7 +7,7 @@ use crate::{
     turn_connection::{TurnConnection, root_exited, task_item_frame},
     turn_progress,
 };
-use bytebite_code_contracts::{InteractionMode, TokenCounts, WorkModes};
+use bytebite_code_contracts::{InteractionMode, ModelMode, ModelSelection, TokenCounts, WorkModes};
 use bytebite_code_provider::{
     ProviderControl, RuntimeLaunch, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
@@ -247,6 +247,7 @@ pub(crate) async fn attach(
     let mut params = json!({
         "cwd": request.workspace,
         "model": request.model_selection.model,
+        "serviceTier": service_tier(&request.model_selection),
         "sandbox": policy.sandbox,
         "approvalPolicy": policy.approval,
         "approvalsReviewer": policy.reviewer,
@@ -399,6 +400,7 @@ async fn start_turn(
         "cwd": thread.workspace,
         "model": request.model_selection.model,
         "effort": request.model_selection.effort,
+        "serviceTier": service_tier(&request.model_selection),
         "approvalPolicy": policy.approval,
         "approvalsReviewer": policy.reviewer,
         "sandboxPolicy": sandbox,
@@ -492,6 +494,26 @@ async fn start_turn(
     }))
 }
 
+/// Codex's id of the tier it names Fast.
+pub(crate) const FAST_TIER: &str = "priority";
+/// Its name for standard speed. Leaving the tier out means the model's own
+/// default or the user's Codex setting, either of which can be Fast.
+const STANDARD_TIER: &str = "default";
+
+fn service_tier(selection: &ModelSelection) -> &'static str {
+    if selection.modes.contains(&ModelMode::Fast) {
+        FAST_TIER
+    } else {
+        STANDARD_TIER
+    }
+}
+
+/// Fast needs its tier reported. Standard only refuses another tier, as a
+/// Codex that reports none has none in effect.
+fn confirms_tier(requested: &Value, effective: &Value) -> bool {
+    requested == effective || requested != FAST_TIER && effective.is_null()
+}
+
 pub(crate) fn confirms_settings(
     policy: ModePolicy,
     requested: &Value,
@@ -509,6 +531,7 @@ pub(crate) fn confirms_settings(
         && mode["settings"]["model"] == expected_mode["settings"]["model"]
         && mode["settings"].get("reasoning_effort")
             == Some(&expected_mode["settings"]["reasoning_effort"])
+        && confirms_tier(&requested["serviceTier"], &effective["serviceTier"])
         && policy.verify_sandbox(&effective[sandbox_field])
 }
 

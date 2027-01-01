@@ -121,6 +121,10 @@ fn user_words(item: &HistoryItem) -> bool {
 }
 
 impl Conversation {
+    fn saved_attachment_session(&self, session: &str, cx: &App) -> bool {
+        self.local_attachment_session(session, cx) || self.archived_attachment_session(session, cx)
+    }
+
     fn local_attachment_session(&self, session: &str, cx: &App) -> bool {
         self.services.submissions.read(cx).online
             && !self.closing(cx)
@@ -193,7 +197,7 @@ impl Conversation {
             .max_w_full()
             .gap(px(8.));
         let local = user_words(item)
-            && self.local_attachment_session(&item.session_id, cx)
+            && self.saved_attachment_session(&item.session_id, cx)
             && self.history.as_ref().is_some_and(|h| {
                 h.control.session_id == item.session_id
                     && h.control.epoch == self.services.model.read(cx).snapshot.epoch
@@ -314,7 +318,7 @@ impl Conversation {
             && self.services.model.read(cx).snapshot.epoch == view.epoch
             && self.generation == view.generation
             && match view.target.place {
-                Place::Message => self.local_attachment_session(&view.target.session, cx),
+                Place::Message => self.saved_attachment_session(&view.target.session, cx),
                 // A queued message takes its files along when it is sent or removed.
                 Place::Queue => {
                     self.local_attachment_session(&view.target.session, cx)
@@ -450,7 +454,8 @@ impl Desktop {
         let readable = |this: &Self, cx: &App| {
             this.tab(key, cx).is_some_and(|tab| match target.place {
                 Place::Draft => tab.local_draft_file(&target.file.id, cx),
-                _ => tab.local_attachment_session(&target.session, cx),
+                Place::Message => tab.saved_attachment_session(&target.session, cx),
+                Place::Queue => tab.local_attachment_session(&target.session, cx),
             })
         };
         if w.visibility() != WindowVisibility::Visible || !readable(self, cx) || !self.dismiss(cx) {

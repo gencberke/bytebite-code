@@ -1,9 +1,17 @@
 use super::super::worker;
 use super::LocalWorkspace;
-use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin};
+use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin, SubagentState};
 
 /// The task and subagent sections share a single bounded read. One provider
 /// task can be the carrier of a child and must not be offered as a second job.
+#[derive(Clone)]
+pub struct AgentLine {
+    pub item: String,
+    pub title: String,
+    pub state: SubagentState,
+    pub started_at_ms: f64,
+}
+
 #[derive(Default)]
 pub struct AgentSummary {
     pub changes: AgentChanges,
@@ -11,8 +19,8 @@ pub struct AgentSummary {
     pub label: String,
     pub active: bool,
     pub items: std::collections::HashSet<String>,
-    /// Of the first children, in launch order. None is the Session's own.
-    pub providers: Vec<Option<String>>,
+    /// The children in launch order.
+    pub children: Vec<AgentLine>,
 }
 
 /// Launch order covers every entry, including superseded ones with no
@@ -97,7 +105,16 @@ pub(in crate::inspector) async fn read(
                 continue;
             }
             visit(&summary.epoch, item);
-            summary.providers.push(child.provider.clone());
+            summary.children.push(AgentLine {
+                item: item.id.clone(),
+                title: if child.origin == Some(SubagentOrigin::Delegated) {
+                    child.title.clone()
+                } else {
+                    super::list::title(&child.title, child.brief.as_deref())
+                },
+                state: child.state,
+                started_at_ms: child.started_at_ms,
+            });
             if child.state.is_terminal() {
                 done += 1
             } else {
@@ -112,8 +129,7 @@ pub(in crate::inspector) async fn read(
         let cursor = items.before_cursor.ok_or("Subagents unavailable")?;
         items = page(HistoryWindow::Before { cursor }).await?;
     }
-    summary.providers.reverse();
-    summary.providers.truncate(5);
+    summary.children.reverse();
     let counts = match (active, done) {
         (0, 0) => return Ok(summary),
         (0, done) => format!("{done} done"),

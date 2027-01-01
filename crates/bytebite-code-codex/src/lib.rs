@@ -29,8 +29,9 @@ mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    FileChange, InteractionMode, ItemKind, ModelInfo, PermissionLevel, ProviderAvailability,
-    ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog, WorkModes, WorkStatus,
+    FileChange, InteractionMode, ItemKind, ModelInfo, ModelMode, PermissionLevel,
+    ProviderAvailability, ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog,
+    WorkModes, WorkStatus, automatic_effort,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -366,24 +367,22 @@ async fn list_models(runtime: &mut Runtime, id_prefix: &str) -> Result<Vec<Model
             if efforts.is_empty() {
                 continue;
             }
-            let default_effort = m
-                .get("defaultReasoningEffort")
-                .and_then(Value::as_str)
-                .filter(|effort| !effort.is_empty())
-                .map(String::from)
-                .unwrap_or_else(|| {
-                    if efforts.iter().any(|effort| effort == "medium") {
-                        "medium".into()
-                    } else {
-                        efforts[0].clone()
-                    }
-                });
+            let default_effort = automatic_effort(m["defaultReasoningEffort"].as_str(), &efforts)
+                .unwrap_or(&efforts[0])
+                .to_owned();
             models.push(ModelInfo {
                 id: str_field(m, "model")?.into(),
                 label: model_name::model_name(str_field(m, "displayName")?),
                 efforts,
                 default_effort,
                 is_default: m["isDefault"] == true,
+                modes: m["serviceTiers"]
+                    .as_array()
+                    .is_some_and(|tiers| tiers.iter().any(|tier| tier["id"] == turn_run::FAST_TIER))
+                    .then_some(ModelMode::Fast)
+                    .into_iter()
+                    .collect(),
+                source: None,
             });
         }
         cursor = list["nextCursor"].clone();

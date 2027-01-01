@@ -125,7 +125,7 @@ fn ending(state: SubagentState, ran: Option<String>) -> (&'static str, String) {
 /// What a line says about a child at one place of the conversation.
 pub(super) enum Told<'a> {
     Ended,
-    Asked(ChildRequestKind),
+    Asked(ChildRequestKind, &'a str),
     Reported { verb: &'static str, words: &'a str },
 }
 
@@ -162,6 +162,7 @@ impl Conversation {
         let generation = self.generation;
         let selected = self.child_selected(id);
         let item = id.to_owned();
+        let current = h.current_child(id);
         let washes = match selected {
             // The pointer does not take the fill away.
             true => Palette {
@@ -182,6 +183,7 @@ impl Conversation {
                         h.control.epoch == epoch
                             && h.control.session_id == session
                             && h.carries_child(&item)
+                            && (!current || h.current_child(&item))
                     }))
             {
                 return;
@@ -215,8 +217,8 @@ impl Conversation {
         self.conversation.child_shown.as_deref() == Some(id)
     }
 
-    fn child_chevron(&self, id: &str, p: Palette) -> Svg {
-        let shown = self.child_selected(id);
+    fn child_chevron(&self, id: &str, focused: bool, p: Palette) -> Svg {
+        let shown = focused || self.child_selected(id);
         mark("chevron-right-md", 14., faint(p))
             .when(!shown, |el| el.opacity(0.))
             .when(shown, |el| el.text_color(fold_row::reading(p)))
@@ -304,7 +306,11 @@ impl Conversation {
             .child(row().gap(px(8.)).child(name).child(meta))
             .children(preview);
         let label = format!("{title} {}", now.word);
-        let button = self.child_button(h, id, format!("child-{key}-work-{id}"), label, p, cx);
+        let name = format!("child-{key}-work-{id}");
+        let (handle, visible) = fold_row::focus(&name, window, cx);
+        let button = self
+            .child_button(h, id, name, label, p, cx)
+            .track_focus(&handle);
         Some(
             button
                 .child(
@@ -313,7 +319,7 @@ impl Conversation {
                         .mt(px(2.)),
                 )
                 .child(summary)
-                .child(self.child_chevron(id, p)),
+                .child(self.child_chevron(id, visible, p)),
         )
     }
 
@@ -370,7 +376,9 @@ impl Conversation {
             None => name.clone(),
         };
         let colors = cx.global::<Appearance>().preferences.provider_colors;
+        let (handle, visible) = fold_row::focus(&id, window, cx);
         let header = fold_row::bare(id, label, open, p, cx, toggle)
+            .track_focus(&handle)
             .h(px(32.))
             .max_w_full()
             .self_start()
@@ -388,7 +396,7 @@ impl Conversation {
                     .flex_shrink(1.)
                     .min_w_0()
             }))
-            .child(fold_row::chevron(open, p));
+            .child(fold_row::chevron(open, p).when(visible, |el| el.opacity(1.)));
         let mut group = column().w_full().child(header);
         if open {
             let rows: Vec<_> = ids
@@ -433,14 +441,16 @@ impl Conversation {
         anchor: &str,
         id: &str,
         told: Told<'_>,
+        window: &mut Window,
         cx: &ViewCx,
     ) -> Option<Stateful<Div>> {
         let child = h.child_line(id)?;
         let p = transcript(Palette::current(cx));
         let reading = fold_row::reading(p);
-        let title = match child.title.as_str() {
-            "" => "Subagent",
-            title => title,
+        let title = match &told {
+            Told::Asked(_, title) => *title,
+            _ if child.title.is_empty() => "Subagent",
+            _ => child.title.as_str(),
         };
         let reported = matches!(told, Told::Reported { .. });
         let (verb, after, badge) = match told {
@@ -449,7 +459,7 @@ impl Conversation {
                 let (verb, after) = ending(child.state, ran);
                 (verb, after, standing(h, id).map(|now| now.badge))
             }
-            Told::Asked(kind) => (asked(kind), String::new(), None),
+            Told::Asked(kind, _) => (asked(kind), String::new(), None),
             Told::Reported { verb, words } => {
                 (verb, format!(": {}", child_words::plain_line(words)), None)
             }
@@ -508,12 +518,15 @@ impl Conversation {
             )
             .child(phrase);
         let name = format!("child-{}-{anchor}-{id}", self.key);
-        let button = self.child_button(h, id, name, format!("{title} {verb}"), p, cx);
+        let (handle, visible) = fold_row::focus(&name, window, cx);
+        let button = self
+            .child_button(h, id, name, format!("{title} {verb}"), p, cx)
+            .track_focus(&handle);
         Some(
             button
                 .child(glyph)
                 .child(words)
-                .child(self.child_chevron(id, p)),
+                .child(self.child_chevron(id, visible, p)),
         )
     }
 
@@ -522,6 +535,7 @@ impl Conversation {
         h: &History,
         anchor: &str,
         tasks: &[String],
+        window: &mut Window,
         cx: &ViewCx,
     ) -> Option<Div> {
         let ids = h.delivered_children(tasks);
@@ -529,18 +543,33 @@ impl Conversation {
         (!ids.is_empty()).then(|| {
             column().w_full().children(
                 ids.into_iter()
-                    .filter_map(|id| self.child_event(h, anchor, id, Told::Ended, cx)),
+                    .filter_map(|id| self.child_event(h, anchor, id, Told::Ended, window, cx)),
             )
         })
     }
 
     /// A child's Request that began a Turn is not a message of the user.
-    pub(super) fn child_asked(&self, h: &History, item: &HistoryItem, cx: &ViewCx) -> Option<Div> {
+    pub(super) fn child_asked(
+        &self,
+        h: &History,
+        item: &HistoryItem,
+        window: &mut Window,
+        cx: &ViewCx,
+    ) -> Option<Div> {
         let notice = item.child_request.as_ref()?;
         let sender = item.sender_session_id.as_deref()?;
         let line = h
-            .latest_child(sender)
-            .and_then(|id| self.child_event(h, &item.id, id, Told::Asked(notice.kind), cx));
+            .request_child(sender, item.position, &notice.task_title)
+            .and_then(|id| {
+                self.child_event(
+                    h,
+                    &item.id,
+                    id,
+                    Told::Asked(notice.kind, &notice.task_title),
+                    window,
+                    cx,
+                )
+            });
         Some(match line {
             Some(line) => column().w_full().child(line),
             None => caption(
@@ -550,7 +579,13 @@ impl Conversation {
         })
     }
 
-    pub(super) fn child_report(&self, h: &History, item: &HistoryItem, cx: &ViewCx) -> Option<Div> {
+    pub(super) fn child_report(
+        &self,
+        h: &History,
+        item: &HistoryItem,
+        window: &mut Window,
+        cx: &ViewCx,
+    ) -> Option<Div> {
         if item.kind != ItemKind::Notice || item.child_request.is_some() || !item.text.complete {
             return None;
         }
@@ -563,7 +598,7 @@ impl Conversation {
             _ => return None,
         };
         let told = Told::Reported { verb, words };
-        let line = self.child_event(h, &item.id, id, told, cx)?;
+        let line = self.child_event(h, &item.id, id, told, window, cx)?;
         Some(column().w_full().child(line))
     }
 }

@@ -230,8 +230,9 @@ impl History {
         self.bytes = budget.bytes;
     }
 
-    pub(super) fn has_space(&mut self, entries: usize, bytes: usize) -> bool {
-        !self.budget(entries, bytes).full()
+    pub(super) fn has_space(&self, entries: usize, bytes: usize) -> bool {
+        // An automatic read may pause early. Only an explicit read reconciles the budget.
+        self.entries() + entries <= ENTRY_LIMIT && self.bytes + bytes <= BYTE_LIMIT
     }
 
     // Plan before mutating: a rejected page must not discard visible work.

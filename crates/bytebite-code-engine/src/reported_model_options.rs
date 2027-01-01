@@ -344,7 +344,8 @@ impl Engine {
                 .is_none_or(|choice| choice.efforts.contains(effort))
         });
         match draft::select(&availability, &setup.provider, model, effort) {
-            Ok(selection) => {
+            Ok(mut selection) => {
+                draft::keep_modes(state, &availability, &mut selection);
                 state.draft_model = Some(selection.model.clone());
                 state.draft_effort = selection.effort.clone();
                 setup.selection = Some(selection);

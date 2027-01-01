@@ -345,7 +345,14 @@ impl Conversation {
         draft.selection.as_ref()
     }
 
-    fn selection_command(&self, selection: ModelSelection, cx: &App) -> Option<Command> {
+    /// `instance` moves a draft to another provider with the model. A started
+    /// Session keeps its own.
+    fn selection_command(
+        &self,
+        selection: ModelSelection,
+        instance: Option<&str>,
+        cx: &App,
+    ) -> Option<Command> {
         if let Some(session_id) = self.session.clone() {
             let check = self.check(cx)?;
             Some(Command::ConfigureSessionModel {
@@ -363,6 +370,8 @@ impl Conversation {
                 project_id: d.project_id.clone(),
                 model: Some(selection.model),
                 effort: selection.effort,
+                modes: selection.modes,
+                provider_instance: instance.map(str::to_owned),
             })
         }
     }

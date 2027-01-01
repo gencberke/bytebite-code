@@ -44,7 +44,6 @@ enum Tab {
     Discover,
     Installed,
     Updates,
-    Market,
 }
 
 #[derive(Default, PartialEq)]
@@ -100,6 +99,9 @@ pub struct Extensions {
     scope: Scope,
     visible: bool,
     tab: Tab,
+    marketplace: bool,
+    market_search: Entity<InputState>,
+    market_page: usize,
     panel_width: f32,
     collection: Option<catalog::Collection>,
     inventory: ExtensionInventory,
@@ -115,7 +117,7 @@ pub struct Extensions {
     source: Entity<InputState>,
     name: Entity<InputState>,
     selector: Entity<InputState>,
-    _subscriptions: [gpui::Subscription; 2],
+    _subscriptions: [gpui::Subscription; 3],
     _typing: [gpui::Subscription; 2],
     proposal: Option<ExtensionProposal>,
     proposal_generation: u64,
@@ -145,13 +147,18 @@ impl Extensions {
             |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
         let search = input("Search extensions");
         let installed_search = input("Search installed");
+        let market_search = input("Search plugins");
         let source = input("ElevenLabs, https://… or owner/repository");
         let name = input("Server ID");
         let selector = input("Exact plugin or package ID");
-        let subscriptions = [&search, &installed_search].map(|field| {
-            cx.subscribe(field, |view, _, event, cx| {
+        let subscriptions = [&search, &installed_search, &market_search].map(|field| {
+            cx.subscribe(field, |view, source, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    view.page = 0;
+                    if source == view.market_search {
+                        view.market_page = 0;
+                    } else {
+                        view.page = 0;
+                    }
                     cx.notify();
                 }
             })
@@ -170,6 +177,9 @@ impl Extensions {
             scope: Scope::default(),
             visible: false,
             tab: Tab::Discover,
+            marketplace: false,
+            market_search,
+            market_page: 0,
             panel_width: 0.,
             collection: None,
             inventory: ExtensionInventory::default(),
@@ -389,6 +399,7 @@ impl Extensions {
     pub fn can_leave(&self) -> bool {
         !self.writing
             && !self.adding
+            && !self.marketplace
             && self.review.is_none()
             && self.setup.is_none()
             && self.waiting.is_none()
@@ -434,6 +445,7 @@ impl Extensions {
     }
 
     fn clear_page(&mut self) {
+        self.marketplace = false;
         self.collection = None;
         self.generation += 1;
         self.lookup = None;

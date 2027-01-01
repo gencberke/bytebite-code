@@ -1,8 +1,9 @@
 //! Host model catalog and next-turn selection through the public Remote API.
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
-    RemoteAgentCall, RemoteAgentReply, RemoteModelCatalog, RemoteSendStatus, TurnStatus,
+    Command, HiddenModels, ModelInfo, ModelMode, ModelSelection, ProviderAvailability,
+    ProviderCapabilities, RemoteAgentCall, RemoteAgentReply, RemoteModelCatalog, RemoteSendStatus,
+    TurnStatus,
 };
 use bytebite_code_engine::Engine;
 use bytebite_code_provider::{
@@ -58,6 +59,8 @@ fn model(
         efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
         default_effort: default_effort.into(),
         is_default,
+        modes: vec![],
+        source: None,
     }
 }
 
@@ -222,6 +225,13 @@ async fn fixture_with(large: bool) -> Fixture {
     }
 }
 
+impl Fixture {
+    fn instance(&self) -> String {
+        let control = self.engine.read_session_control(&self.session).unwrap();
+        control.summary.provider_instance
+    }
+}
+
 async fn fixture() -> Fixture {
     fixture_with(false).await
 }
@@ -269,6 +279,7 @@ fn pick(provider: &str, model: &str, effort: Option<&str>) -> ModelSelection {
         provider: provider.into(),
         model: model.into(),
         effort: effort.map(str::to_owned),
+        modes: vec![],
     }
 }
 
@@ -388,6 +399,34 @@ async fn launch_choices_bind_the_new_session_only_and_require_explicit_managemen
             }
         ));
     }
+    // Hiding a model takes it from the offer, never from a choice already made.
+    let hidden = HiddenModels {
+        models: ["model-b".to_owned()].into(),
+        ..Default::default()
+    };
+    let hide = f.engine.dispatch(Command::SaveSetting {
+        command_id: "hide".into(),
+        setting: hidden.setting(&f.instance()),
+    });
+    assert!(hide.accepted, "{hide:?}");
+    let offer = read_catalog(&f.engine, &f.session).await;
+    assert_eq!(offer.revision, source.revision);
+    assert!(offer.models.iter().all(|model| model.id != "model-b"));
+    assert_eq!(offer.hidden_models[0].id, "model-b");
+    // A mode sent along is a copy of the source's, which stays there.
+    let copied = ModelSelection {
+        modes: vec![ModelMode::Fast],
+        ..pick("Test provider", "model-a", Some("low"))
+    };
+    let RemoteAgentReply::Receipt {
+        session_id: Some(id),
+        ..
+    } = launch("copied", copied).await.unwrap()
+    else {
+        panic!("a copied mode refused the launch");
+    };
+    let started = f.engine.read_session_control(&id).unwrap().summary;
+    assert!(started.latest_model_selection.modes.is_empty());
     let selected = pick("Test provider", "model-b", None);
     assert!(command("chosen", Some(selected.clone())).requires_session_controls());
     let first = launch("chosen", selected.clone()).await.unwrap();
@@ -423,7 +462,7 @@ async fn launch_choices_bind_the_new_session_only_and_require_explicit_managemen
             ..
         }
     ));
-    assert_eq!(f.engine.subscribe().snapshot.sessions.len(), 2);
+    assert_eq!(f.engine.subscribe().snapshot.sessions.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

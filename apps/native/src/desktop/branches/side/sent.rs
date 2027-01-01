@@ -12,19 +12,44 @@ pub(super) struct Request {
     pub(super) retry: Option<String>,
 }
 
+// Replacing the entire message with identical words is a fresh draft.
+pub(super) fn remaining_draft(current: &Draft, sent: &Draft, edited: bool) -> Option<Draft> {
+    if edited && current == sent {
+        return None;
+    }
+    current.after_acceptance(sent)
+}
+
+pub(super) fn show_remaining_text(
+    input: &Entity<TextareaState>,
+    draft: &Draft,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    let text = navigation::editor_text(&draft.text);
+    input.update(cx, |field, cx| {
+        let end = text.len();
+        field.set_value(text, w, cx);
+        field.set_selected_range(end..end, cx);
+    });
+}
+
 impl Cards {
     pub(in crate::desktop::branches) fn accepted(
         &mut self,
         parent: &str,
         receipt: Option<&CommandReceipt>,
     ) {
-        let editor = self.drafts.remove(parent);
         self.undo.remove(parent);
-        if let (Some(editor), Some(receipt)) = (editor, receipt)
-            && editor.submitted.as_deref() == Some(receipt.command_id.as_str())
+        if let (Some(editor), Some(receipt)) = (self.drafts.get_mut(parent), receipt)
             && let Some(session) = receipt.session_id.as_deref()
+            && receipt.accepted
+            && let Some((token, draft)) = editor.submitted.as_ref()
+            && token == &receipt.command_id
         {
-            self.remember(parent, session, receipt, editor.draft);
+            editor.accepted = Some(session.to_owned());
+            let sent = draft.clone();
+            self.remember(parent, session, receipt, sent);
         }
     }
 
@@ -54,17 +79,34 @@ impl Cards {
         receipt: &CommandReceipt,
         sent: Draft,
         current: &Draft,
-    ) -> bool {
+    ) -> Option<Draft> {
         let repeated = self.sent.get_mut(session).is_some_and(|request| {
             request.retry.take().as_deref() == Some(receipt.command_id.as_str())
         });
-        let preserve = repeated || *current != sent;
+        let edited = self.edited.remove(session);
+        let rest = if repeated || !receipt.accepted {
+            None
+        } else {
+            remaining_draft(current, &sent, edited)
+        };
         self.remember(parent, session, receipt, sent);
-        preserve
+        rest
     }
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn side_typed(&mut self, key: TabId, cx: &App) {
+        let Some(tab) = self.tabs.get(&key).map(|tab| tab.read(cx)) else {
+            return;
+        };
+        if (tab.sending.is_some() || tab.uncertain)
+            && tab.is_side(cx)
+            && let Some(session) = &tab.session
+        {
+            self.branches.cards.edited.insert(session.clone());
+        }
+    }
+
     /// Called only after the client verified and settled the exact Side ID.
     /// A late acceptance cannot consume a replacement or even an identical
     /// draft typed independently before Try again.
@@ -73,7 +115,7 @@ impl Desktop {
         key: TabId,
         receipt: &CommandReceipt,
         sent: Draft,
-        cx: &App,
+        cx: &mut Cx,
     ) -> bool {
         let tab = self.tabs[&key].read(cx);
         let Some(session) = tab.session.as_deref() else {
@@ -87,9 +129,35 @@ impl Desktop {
         else {
             return true;
         };
-        self.branches
+        let Some(rest) = self
+            .branches
             .cards
             .settled(parent, session, receipt, sent, &tab.draft)
+        else {
+            return true;
+        };
+        // The Side journal returns an empty draft. Let normal delivery install
+        // it only when nothing remains in the window-local editor.
+        if rest == Draft::default() {
+            return false;
+        }
+        let view = self.tabs[&key].downgrade();
+        let input = tab.input.clone();
+        let before = tab.draft.clone();
+        let owner = cx.entity_id();
+        cx.defer(move |cx| {
+            cx.with_window(owner, |w, cx| {
+                let _ = view.update(cx, |tab, cx| {
+                    if tab.input != input || tab.draft != before || input.read(cx).is_composing() {
+                        return;
+                    }
+                    tab.draft = rest;
+                    show_remaining_text(&input, &tab.draft, w, cx);
+                    tab.changed(cx);
+                });
+            });
+        });
+        true
     }
 
     fn side_request(
@@ -304,29 +372,54 @@ mod tests {
             }))
             .unwrap()
         };
-        assert!(!cards.settled(
-            "parent",
-            "side",
-            &receipt("first", "t1"),
-            original.clone(),
-            &original
-        ));
+        assert!(
+            cards
+                .settled(
+                    "parent",
+                    "side",
+                    &receipt("first", "t1"),
+                    original.clone(),
+                    &original
+                )
+                .is_some()
+        );
+        // Replacing the draft with identical words still starts a new revision.
+        cards.edited.insert("side".into());
+        assert!(
+            cards
+                .settled(
+                    "parent",
+                    "side",
+                    &receipt("typed", "t1"),
+                    original.clone(),
+                    &original
+                )
+                .is_none()
+        );
         cards.sent.get_mut("side").unwrap().retry = Some("again".into());
-        assert!(cards.settled(
-            "parent",
-            "side",
-            &receipt("again", "t2"),
-            original.clone(),
-            &original
-        ));
+        assert!(
+            cards
+                .settled(
+                    "parent",
+                    "side",
+                    &receipt("again", "t2"),
+                    original.clone(),
+                    &original
+                )
+                .is_none()
+        );
         assert_eq!(cards.sent["side"].turn, "t2");
         assert_eq!(cards.sent["side"].draft, original);
-        assert!(cards.settled(
-            "parent",
-            "side",
-            &receipt("later", "t3"),
-            original,
-            &Draft::default()
-        ));
+        assert!(
+            cards
+                .settled(
+                    "parent",
+                    "side",
+                    &receipt("later", "t3"),
+                    original,
+                    &Draft::default()
+                )
+                .is_none()
+        );
     }
 }

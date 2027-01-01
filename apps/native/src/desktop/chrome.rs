@@ -8,6 +8,7 @@ use crate::{
     Split, TogglePanel, ToggleSidebar, Waiting,
 };
 
+use bytebite_code_native::window_frame;
 use fading_line::fading_line;
 use gpui_component::WindowExt;
 use navigation::{Pane, Placement, TabDrag};
@@ -113,9 +114,12 @@ impl StopConfirmation {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Resize {
-    Sidebar,
-    Panel { slot: usize, start: f32, width: f32 },
+pub(super) struct Resize {
+    slot: Option<usize>,
+    start: f32,
+    width: f32,
+    max: f32,
+    last: f32,
 }
 
 pub(super) fn tab_drag(
@@ -131,8 +135,8 @@ pub(super) fn tab_drag(
 fn insert_mark(p: Palette) -> Div {
     div()
         .absolute()
-        .top(px(4.))
-        .bottom(px(4.))
+        .top_0()
+        .bottom_0()
         .w(px(2.))
         .bg(p.foreground)
 }
@@ -210,7 +214,7 @@ const MIN_CHAT: f32 = 240.;
 pub(super) const MIN_PANEL: f32 = 320.;
 
 impl Desktop {
-    fn close_settings(&mut self, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn close_settings(&mut self, w: &mut Window, cx: &mut Cx) {
         if !self.preferences.read(cx).can_close() {
             return;
         }
@@ -351,7 +355,11 @@ impl Desktop {
             .map_or_else(Vec::new, |pane| pane.tabs.clone());
         let hovered: Vec<_> = keys
             .iter()
-            .map(|key| window.use_keyed_state(format!("tab-hover-{key}"), cx, |_, _| false))
+            .map(|key| {
+                window.use_keyed_state(format!("tab-hover-{key}"), cx, |_, cx| {
+                    (false, cx.focus_handle())
+                })
+            })
             .collect();
         // A reused strip keeps the deadline of its marks.
         let refresh = &self.strips[slot].refresh;
@@ -407,22 +415,45 @@ impl Desktop {
             .gap(px(4.))
             .max_w(px(limit));
         let now = chrono::Utc::now().timestamp_millis();
-        for (&key, hover) in keys.iter().zip(hovered) {
+        let local = self.sidebar.read(cx).sidebar_state.this_computer().0;
+        let has_remote = keys.iter().any(|key| self.readers.contains(*key));
+        let mut owners = HashMap::new();
+        let faces = keys
+            .iter()
+            .map(|&key| {
+                let session = self.summary(key, cx);
+                let remote = self.reader_face(key, cx);
+                let title = remote
+                    .as_ref()
+                    .map(|face| face.title.clone())
+                    .or_else(|| session.map(|s| s.title.clone()))
+                    .or_else(|| {
+                        self.tab(key, cx)?
+                            .archive
+                            .as_ref()
+                            .map(|a| a.details.title.clone())
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "New session".into());
+                let owner = remote
+                    .as_ref()
+                    .map(|r| r.computer.as_str())
+                    .or(local.as_deref());
+                if has_remote {
+                    owners
+                        .entry(title.clone())
+                        .and_modify(|prior: &mut Option<String>| {
+                            if prior.as_deref() != Some(owner.unwrap_or_default()) {
+                                *prior = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(owner.unwrap_or_default().to_owned()));
+                }
+                (key, session, remote, title)
+            })
+            .collect::<Vec<_>>();
+        for ((key, session, remote, title), hover) in faces.into_iter().zip(hovered) {
             let selected = key == current && !self.state(cx).library && !self.state(cx).settings;
-            let session = self.summary(key, cx);
-            let remote = self.reader_face(key, cx);
-            let title = remote
-                .as_ref()
-                .map(|face| face.title.clone())
-                .or_else(|| session.map(|s| s.title.clone()))
-                .or_else(|| {
-                    self.tab(key, cx)?
-                        .archive
-                        .as_ref()
-                        .map(|a| a.details.title.clone())
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "New session".into());
             let status = session.and_then(|s| {
                 let background = self
                     .model
@@ -437,13 +468,21 @@ impl Desktop {
                 refresh.set(refresh.get().min(at));
             }
             let trigger = format!("tab-actions-{key}");
+            let menu = session
+                .map(|s| Popover::Session(s.id.clone()))
+                .or_else(|| remote.as_ref()?.actions.clone());
             let menu_open = self.state(cx).menu_trigger.as_deref() == Some(trigger.as_str())
-                && matches!(&self.state(cx).popover, Some(Popover::Session(id)) if session.is_some_and(|s| &s.id == id));
+                && menu.is_some()
+                && self.state(cx).popover == menu;
             let dragged = self.strips[slot].dragged.clone();
             if !cx.has_active_drag() {
                 dragged.set(None);
             }
             let moving = dragged.get() == Some(key);
+            let (pointed, focus) = hover.read(cx);
+            let actions = *pointed
+                || menu_open
+                || (window.last_input_was_keyboard() && focus.contains_focused(window, cx));
             let mut tab = action(
                 format!("tab-{key}"),
                 match &remote {
@@ -469,7 +508,7 @@ impl Desktop {
                 tab_drag(drag, at, window, cx)
             })
             .when(moving, |tab| tab.opacity(0.55))
-            .group("session-tab")
+            .track_focus(focus)
             .relative()
             .when_some(status, |tab, mark| tab.aria_description(mark.label))
             .w(px(tab_width))
@@ -478,21 +517,21 @@ impl Desktop {
             .gap(px(8.))
             .text_size(px(p.ui_size))
             .text_color(if selected { p.foreground } else { p.muted })
-            .when(selected, |el| el.bg(p.selected))
+            .when(selected || menu_open, |el| el.bg(p.selected))
             .when(marker == Some(Placement::Strip(Some(key))), |el| {
-                el.child(insert_mark(p).left(px(-3.)))
+                el.child(insert_mark(p).left(px(-2.)))
             })
             .when(
                 marker == Some(Placement::Strip(None)) && pane.tabs.last() == Some(&key),
-                |el| el.child(insert_mark(p).right(px(-3.))),
+                |el| el.child(insert_mark(p).right(px(-2.))),
             )
             .when(focused && selected, |el| {
                 el.child(
                     div()
                         .absolute()
                         .bottom_0()
-                        .left(px(8.))
-                        .right(px(8.))
+                        .left_0()
+                        .right_0()
                         .h(px(2.))
                         .bg(p.foreground),
                 )
@@ -515,13 +554,37 @@ impl Desktop {
             }
             if let Some(face) = &remote {
                 let glyph = if face.laptop { "laptop" } else { "desktop" };
-                tab = tab.child(mark(glyph, 14., p.muted));
+                let hint = if face.offline {
+                    format!("{} · Offline", face.computer)
+                } else {
+                    face.computer.clone()
+                };
+                tab = tab.child(
+                    div()
+                        .id(format!("computer-{key}"))
+                        .flex_none()
+                        .tooltip(move |w, cx| {
+                            bytebite_code_native::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                        })
+                        .child(mark(glyph, 14., p.muted).when(face.offline, |el| el.opacity(0.5))),
+                );
+            }
+            if matches!(owners.get(&title), Some(None))
+                && let Some(owner) = remote
+                    .as_ref()
+                    .map(|r| r.computer.as_str())
+                    .or(local.as_deref())
+            {
+                tab = tab.child(
+                    caption(owner.to_owned(), p)
+                        .max_w(px(tab_width * 0.4))
+                        .truncate(),
+                );
             }
             // The title makes room for the buttons only while they show.
-            let actions = *hover.read(cx) || menu_open;
-            let room = if actions {
+            let room = if actions && menu.is_some() {
                 44.
-            } else if status.is_some() {
+            } else if actions || status.is_some() {
                 28.
             } else {
                 4.
@@ -529,7 +592,7 @@ impl Desktop {
             tab = tab
                 .on_hover(move |hovered, _, cx| {
                     hover.update(cx, |state, cx| {
-                        *state = *hovered;
+                        state.0 = *hovered;
                         cx.notify();
                     });
                 })
@@ -540,31 +603,31 @@ impl Desktop {
                         .pr(px(room))
                         .child(fading_line(title.clone())),
                 );
-            if let Some(indicator) = status.filter(|_| !menu_open) {
+            if let Some(indicator) = status.filter(|_| !actions) {
                 tab = tab.child(
                     div()
                         .absolute()
                         .right(px(8.))
                         .top(px(6.))
                         .size(px(16.))
-                        .group_hover("session-tab", |style| style.opacity(0.))
                         .child(indicator.render()),
                 );
             }
-            if let Some(s) = session {
-                let target = s.id.clone();
+            if let Some(target) = menu {
                 let label = format!("Session actions: {title}");
                 tab = tab.child(
-                    menu_icon(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
-                        this.session_actions(Popover::Session(target.clone()), w, cx);
+                    menu_glyph(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
+                        this.session_actions(target.clone(), w, cx);
+                    })
+                    .tooltip(|w, cx| {
+                        bytebite_code_native::tooltip::Tooltip::new("Session actions").build(w, cx)
                     })
                     .absolute()
                     .right(px(28.))
                     .top(px(4.))
                     .size(px(20.))
                     .when(menu_open, |button| button.bg(p.hover))
-                    .opacity(if menu_open { 1. } else { 0. })
-                    .group_hover("session-tab", |s| s.opacity(1.))
+                    .opacity(if actions { 1. } else { 0. })
                     .focus_visible(|s| s.opacity(1.)),
                 );
             }
@@ -600,8 +663,7 @@ impl Desktop {
                         .right(px(4.))
                         .top(px(4.))
                         .size(px(20.))
-                        .opacity(if menu_open { 1. } else { 0. })
-                        .group_hover("session-tab", |s| s.opacity(1.))
+                        .opacity(if actions { 1. } else { 0. })
                         .focus_visible(|s| s.opacity(1.).bg(p.background).shadow(p.focus_ring())),
                     );
             }
@@ -612,6 +674,12 @@ impl Desktop {
                 action("section-Settings", "Settings", p, cx, |this, w, cx| {
                     this.show_settings(false, w, cx)
                 })
+                .on_aux_click(cx.listener(|this, event: &ClickEvent, w, cx| {
+                    if event.is_middle_click() {
+                        cx.stop_propagation();
+                        this.close_settings(w, cx);
+                    }
+                }))
                 // The tab opens a window page. Do not select its pane's
                 // editor on mouse-down before the Settings click runs.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -641,14 +709,16 @@ impl Desktop {
             .h_full()
             .gap(px(4.))
             .child(tabs)
-            .child(icon(
-                format!("add-tab-{slot}"),
-                "New session tab",
-                "plus",
-                p,
-                cx,
-                move |this, w, cx| this.draft_beside(current, w, cx),
-            ))
+            .when(self.can_add_tab(current, cx), |strip| {
+                strip.child(icon(
+                    format!("add-tab-{slot}"),
+                    "New session tab",
+                    "plus",
+                    p,
+                    cx,
+                    move |this, w, cx| this.draft_beside(current, w, cx),
+                ))
+            })
             .child(self.strips[slot].drag.place())
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<TabDrag>, _, cx| {
@@ -692,9 +762,10 @@ impl Desktop {
             }));
         let mut controls = row().size_full().px(px(8.)).gap(px(4.)).child(strip);
         if session_tools {
+            let details_open = self.state(cx).focused_tab() == current && self.state(cx).details;
             controls = controls
                 .child(
-                    menu_action(
+                    action(
                         format!("detail-{slot}"),
                         details::trigger_label(tasks, children),
                         p,
@@ -702,10 +773,15 @@ impl Desktop {
                         move |s, w, cx| {
                             if s.state(cx).focused_tab() != current {
                                 s.activate(current, w, cx);
+                                // An open card comes along.
+                                if s.state(cx).details {
+                                    return;
+                                }
                             }
-                            s.toggle(Popover::Detail, w, cx);
+                            s.toggle_details(w, cx);
                         },
                     )
+                    .aria_expanded(details_open)
                     .w(px(detail_width))
                     .justify_center()
                     .text_color(p.muted)
@@ -720,11 +796,7 @@ impl Desktop {
                                 .child(running.to_string())
                         }
                     })
-                    .when(
-                        self.state(cx).focused_tab() == current
-                            && self.state(cx).popover == Some(Popover::Detail),
-                        |el| el.bg(p.hover),
-                    ),
+                    .when(details_open, |el| el.bg(p.hover)),
                 )
                 .child({
                     let panel_open =
@@ -782,39 +854,94 @@ impl Desktop {
         controls.into_any_element()
     }
 
-    fn resize_bar(&self, slot: Option<usize>, width: f32, cx: &Cx) -> Div {
+    fn resize(&mut self, drag: Resize, x: f32, window: &Window, cx: &mut Cx) {
+        let split = self.state(cx).layout.split();
+        let (min, delta) = match drag.slot {
+            None => (220., x - drag.start),
+            Some(_) => (if split { 200. } else { MIN_PANEL }, drag.start - x),
+        };
+        let width = (drag.width + delta).clamp(min, drag.max.max(min));
+        if drag.last == width {
+            return;
+        }
+        if let Some(active) = &mut self.drag {
+            active.last = width;
+        }
+        match drag.slot {
+            None => self
+                .window_state
+                .update(cx, |state, _| state.sidebar_width = width),
+            Some(slot) if split => self.window_state.update(cx, |state, _| {
+                if let Some(pane) = state.layout.panes.iter_mut().find(|p| p.slot == slot) {
+                    pane.panel_width = Some(width);
+                }
+            }),
+            Some(_) => self.panel_width = width,
+        }
+        self.schedule_layout(window, cx);
+        cx.notify();
+    }
+
+    fn resize_bar(&self, slot: Option<usize>, width: f32, max: f32, cx: &Cx) -> Div {
         let p = Palette::current(cx);
+        let resizing = self.drag.is_some_and(|drag| drag.slot == slot);
+        let handle = Resize {
+            slot,
+            width,
+            max,
+            start: 0.,
+            last: width,
+        };
         div()
             .absolute()
             .top_0()
             .bottom_0()
-            .w(px(6.))
+            .w(px(8.))
             .group("resize")
             .cursor_col_resize()
-            // The line stands on the edge, so the edge itself lights up.
             .child(
                 div()
+                    .id(format!("resize-{slot:?}"))
+                    .role(Role::Splitter)
+                    .aria_label(if slot.is_some() {
+                        "Resize panel"
+                    } else {
+                        "Resize sidebar"
+                    })
+                    .tab_index(0)
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(px(3.))
+                    .left(px(4.))
                     .w(px(1.))
-                    .group_hover("resize", move |line| line.bg(p.ring.opacity(0.5))),
+                    .when(resizing, |line| line.bg(p.ring))
+                    .when(!resizing, |line| {
+                        line.group_hover("resize", move |line| line.bg(p.ring.opacity(0.5)))
+                    })
+                    .focus_visible(move |line| line.bg(p.ring))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                        let delta = match event.keystroke.key.as_str() {
+                            "left" => -16.,
+                            "right" => 16.,
+                            _ => return,
+                        };
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        this.resize(handle, delta, w, cx);
+                    })),
             )
-            .when(slot.is_some(), |el| el.right(px(width - 3.)))
-            .when(slot.is_none(), |el| el.left(px(width - 3.)).top(px(BAR)))
+            .when(slot.is_some(), |el| el.right(px(width - 4.)))
+            .when(slot.is_none(), |el| el.left(px(width - 4.)).top(px(BAR)))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.drag = Some(match slot {
-                        Some(slot) => Resize::Panel {
-                            slot,
-                            start: event.position.x.as_f32(),
-                            width,
-                        },
-                        None => Resize::Sidebar,
+                cx.listener(move |this, event: &MouseDownEvent, w, cx| {
+                    this.drag = Some(Resize {
+                        start: event.position.x.as_f32(),
+                        ..handle
                     });
+                    w.prevent_default();
+                    App::notify(cx, this.frame.entity_id());
                     cx.stop_propagation();
                 }),
             )
@@ -839,6 +966,7 @@ impl Desktop {
         if replaces && self.pages.read(cx).active() {
             self.pages.update(cx, |pages, _| pages.cover_replies(key));
         }
+        let panel_shown = panel.is_some();
         let right = if panel.is_none() && !side {
             0.
         } else if replaces {
@@ -880,6 +1008,29 @@ impl Desktop {
                     }),
                 )
             });
+        if key == self.state(cx).active {
+            let shown = !replaces && !self.state(cx).conversation_replaced();
+            self.follow_details(shown, window, cx);
+        }
+        let card = (self.details.is_some() && key == self.state(cx).active).then(|| {
+            // The body was measured with the last frame.
+            let body = pane.body.bounds().size.height.as_f32();
+            let body = if body > 0. {
+                body
+            } else {
+                window.viewport_size().height.as_f32() - BAR
+            };
+            let width = width - right - rail;
+            let style = cx.global::<Appearance>();
+            details::Card {
+                key,
+                width,
+                height: body - 10.,
+                glass: style.preferences.scene_in_sessions
+                    && !style.reduced_transparency
+                    && !details::over_conversation(width),
+            }
+        });
         let mut find = (self.search.clone())
             .filter(|_| key == self.state(cx).focused_tab() && self.visible_find(cx))
             .map(|find| {
@@ -892,14 +1043,7 @@ impl Desktop {
             });
         if !replaces {
             let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
-            let inset = if session
-                && key == self.state(cx).active
-                && self.state(cx).popover == Some(Popover::Detail)
-            {
-                details::margin(width - right - rail)
-            } else {
-                0.
-            };
+            let inset = card.map_or(0., |card| details::margin(card.width));
             let room = width - right - rail - inset;
             let scene = session && cx.global::<Appearance>().preferences.scene_in_sessions;
             let active_pane = key == self.state(cx).focused_tab();
@@ -986,25 +1130,48 @@ impl Desktop {
                         );
                     }
                 }))
-                .child(view);
-            // Panel tabs share the title bar. Only the conversation column
-            // owns the session strip, including its two trailing controls.
+                // The scene goes on behind the card. Only the conversation moves aside.
+                .child(column().flex_1().min_h_0().mr(px(inset)).child(view));
+            // Only a single pane shares its title bar with the panel.
             body = body.child(
                 column()
                     .h_full()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(header(self, width - right, window, cx))
+                    .when(!split, |el| {
+                        el.child(header(self, width - right, window, cx))
+                    })
                     .children(find.take())
-                    .child(self.status_body(
-                        chat.min_h_0().flex_1().mr(px(inset)),
-                        position,
-                        window,
-                        cx,
-                    )),
+                    .child(
+                        column()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.status_body(chat.min_h_0().flex_1(), position, window, cx))
+                            .children(card.map(|card| self.mount_details(card, window, cx))),
+                    ),
             );
         }
+        if let Some(panel) = self.strip_for(key, cx) {
+            let docked = (panel_shown || side) && !split && !replaces;
+            let online = self.submissions.read(cx).online;
+            let room = if docked && online {
+                window_frame::room(window)
+            } else {
+                0.
+            };
+            if panel.read(cx).header_room != room {
+                // A notice in the middle of a frame would be lost.
+                cx.defer(move |cx| {
+                    panel.update(cx, |panel, cx| {
+                        panel.header_room = room;
+                        cx.notify();
+                    });
+                });
+            }
+        }
+        let max_panel = (width - rail - if split { 200. } else { MIN_CHAT }).min(900.);
         if side {
             body = body.child(
                 div()
@@ -1021,7 +1188,7 @@ impl Desktop {
                 body = body.child(self.panel_drag(slot, &panel, cx));
             }
             if !replaces {
-                body = body.child(self.resize_bar(Some(slot), right, cx));
+                body = body.child(self.resize_bar(Some(slot), right, max_panel, cx));
             }
         } else if let Some(panel) = panel {
             let drag = self.panel_drag(slot, &panel, cx);
@@ -1030,7 +1197,7 @@ impl Desktop {
                 .child(div().h_full().flex_shrink_0().w(px(right)).child(panel))
                 .child(drag);
             if !replaces {
-                body = body.child(self.resize_bar(Some(slot), right, cx));
+                body = body.child(self.resize_bar(Some(slot), right, max_panel, cx));
             }
         }
         if let Some(toast) = self.side_undo_toast(key, p, cx) {
@@ -1043,6 +1210,11 @@ impl Desktop {
                 .child(header(self, width, window, cx))
                 .children(find)
                 .child(self.status_body(body, position, window, cx))
+        } else if split {
+            column()
+                .size_full()
+                .child(header(self, width, window, cx))
+                .child(body)
         } else {
             body
         }
@@ -1091,13 +1263,13 @@ impl Desktop {
             })
     }
 
-    fn connection_bar(&self, cx: &Cx) -> Div {
+    fn connection_bar(&self, window: &Window, cx: &Cx) -> Div {
         let p = Palette::current(cx);
         let bar = row()
             .w_full()
             .h(px(BAR))
             .flex_shrink_0()
-            .pr(px(8.))
+            .pr(px(8. + window_frame::room(window)))
             .gap(px(8.))
             .bg(p.panel)
             .border_b_1()
@@ -1130,7 +1302,7 @@ impl Desktop {
         }
     }
 
-    fn sidebar_extent(&self, total: f32, sessions: bool, split: bool, cx: &App) -> f32 {
+    fn sidebar_limit(&self, total: f32, sessions: bool, split: bool, cx: &App) -> f32 {
         let single_panel = !split
             && sessions
             && !self.state(cx).on_remote_tab()
@@ -1143,8 +1315,13 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        if self.state(cx).sidebar && (!single_panel || total >= 220. + min) {
-            self.state(cx).sidebar_width.min(total - min).max(0.)
+        (total - min).min(500.)
+    }
+
+    fn sidebar_extent(&self, total: f32, sessions: bool, split: bool, cx: &App) -> f32 {
+        let limit = self.sidebar_limit(total, sessions, split, cx);
+        if self.state(cx).sidebar && limit >= 220. {
+            self.state(cx).sidebar_width.min(limit)
         } else {
             0.
         }
@@ -1240,10 +1417,17 @@ impl Desktop {
             );
         }
         let frame_width = total - sidebar;
+        // Only the row at the very top meets the window's buttons.
+        let controls = if self.submissions.read(cx).online {
+            window_frame::room(window)
+        } else {
+            0.
+        };
         let mounted = std::cell::Cell::new([false; 2]);
         let header = |this: &Self,
                       pane: Option<&Pane>,
                       first: bool,
+                      end: f32,
                       width: f32,
                       window: &Window,
                       cx: &App| {
@@ -1262,7 +1446,7 @@ impl Desktop {
                     &strip.region,
                     Strip {
                         slot: pane.slot,
-                        width: width - room,
+                        width: width - room - end,
                         split,
                         focused: split && this.state(cx).focused_tab() == pane.current,
                     },
@@ -1273,6 +1457,10 @@ impl Desktop {
                 bar = bar.child(strip.drag.mount());
             } else {
                 bar = bar.child(fill().h_full().child(this.title_drag.empty.fixed()));
+            }
+            if end > 0. {
+                let beside = div().w(px(end)).h_full().flex_shrink_0();
+                bar = bar.child(beside.child(this.title_drag.controls.fixed()));
             }
             bar
         };
@@ -1292,6 +1480,7 @@ impl Desktop {
                 self,
                 pane,
                 true,
+                controls,
                 frame_width,
                 window,
                 cx,
@@ -1322,6 +1511,10 @@ impl Desktop {
         } else {
             let columns = if split && !stacked { 2. } else { 1. };
             let width = Self::pane_width(frame_width, split, stacked);
+            // Panes too narrow for the window's buttons start below them. Otherwise the row
+            // would scroll under the buttons, and a click on Close pane could close the window.
+            let below = split && controls > 0. && width < 320. + controls;
+            let corner = if stacked { 0. } else { columns - 1. } as usize;
             let mut groups = div()
                 .flex()
                 .relative()
@@ -1350,7 +1543,10 @@ impl Desktop {
                         window,
                         cx,
                         |this, available, window, cx| {
-                            header(this, Some(pane), i == 0, available, window, cx)
+                            // A panel beside the conversation has the corner then.
+                            let ends = i == corner && !below && available == width;
+                            let end = if ends { controls } else { 0. };
+                            header(this, Some(pane), i == 0, end, available, window, cx)
                         },
                     ));
                 groups = groups.child(frame);
@@ -1362,9 +1558,10 @@ impl Desktop {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(p.accent.opacity(0.12))
-                        .border_1()
-                        .border_color(p.accent)
+                        .bg(p.foreground.opacity(0.12))
+                        .rounded(px(12.))
+                        .border_2()
+                        .border_color(p.ring)
                         .when(landing == Placement::Left, |el| el.right(relative(0.5)))
                         .when(landing == Placement::Right, |el| el.left(relative(0.5)))
                         .when(landing == Placement::Top, |el| el.bottom(relative(0.5)))
@@ -1372,11 +1569,21 @@ impl Desktop {
                 );
             }
             main = main.child(
-                fill()
+                column()
+                    .flex_1()
                     .h_full()
-                    .id("pane-layout")
-                    .overflow_scroll()
-                    .child(groups),
+                    .when(below, |el| {
+                        let above = div().h(px(BAR)).flex_shrink_0().bg(surface);
+                        el.child(above.child(self.title_drag.above_panes.fixed()))
+                    })
+                    .child(
+                        fill()
+                            .w_full()
+                            .min_h_0()
+                            .id("pane-layout")
+                            .overflow_scroll()
+                            .child(groups),
+                    ),
             );
         }
         // The virtual list builds its rows during layout, and the strips draw
@@ -1412,13 +1619,18 @@ impl Desktop {
                 }
             }))
             .when(!self.submissions.read(cx).online, |el| {
-                el.child(self.connection_bar(cx))
+                el.child(self.connection_bar(window, cx))
             })
             .child(main);
         if sidebar > 0. {
             area = area.child(
-                self.resize_bar(None, sidebar, cx)
-                    .when(!self.submissions.read(cx).online, |el| el.top(px(2. * BAR))),
+                self.resize_bar(
+                    None,
+                    sidebar,
+                    self.sidebar_limit(total, sessions, split, cx),
+                    cx,
+                )
+                .when(!self.submissions.read(cx).online, |el| el.top(px(2. * BAR))),
             );
         }
         if self.upgrade_notice
@@ -1505,9 +1717,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, w, cx| {
-                                this.set_search(None, cx);
-                                this.sync_surface(w, cx);
-                                this.focus_editor(w, cx);
+                                this.close_search(w, cx);
                                 cx.stop_propagation();
                             }),
                         ),
@@ -1628,6 +1838,14 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if matches!(key, "left" | "escape")
+            && !event.keystroke.modifiers.modified()
+            && self.leave_filter(window, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.state(cx).popover.is_some()
             && !event.keystroke.modifiers.modified()
             && event.keystroke.key == "escape"
@@ -1725,6 +1943,11 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        // The card comes before Stop.
+        if self.details.is_some() && self.close_details(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(tab) = self.tab(target, cx)
             && tab.input.focus_handle(cx).is_focused(window)
             && let Some(turn) = (if tab.is_side(cx) {
@@ -1781,6 +2004,14 @@ impl Desktop {
             && !self.attachment_open(cx)
             && !self.expanded_preview(cx)
             && self.dismiss(cx)
+    }
+
+    fn ready_for_shell_shortcut(&mut self, cx: &mut Cx) -> bool {
+        if self.state(cx).settings {
+            self.can_select_tab(cx) && self.search.is_none()
+        } else {
+            self.ready_for_window_navigation(cx)
+        }
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
@@ -1882,7 +2113,10 @@ fn frame_action<A: gpui::Action>(
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |this, action, window, cx| {
         this.disarm_stop(cx);
-        if !this.modal_blocks_input(window, cx) {
+        if !this.modal_blocks_input(window, cx)
+            && this.state(cx).popover.is_none()
+            && (this.search.is_none() || this.visible_find(cx))
+        {
             handle(this, action, window, cx);
         }
     })
@@ -1935,6 +2169,17 @@ impl Render for Desktop {
 
 impl repaint::Framed for Desktop {
     fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        let content = self.window_content(window, cx);
+        let desktop = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = desktop.update(cx, |this, cx| this.request_close(false, window, cx));
+        };
+        window_frame::over(content, Palette::current(cx), close, window)
+    }
+}
+
+impl Desktop {
+    fn window_content(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
@@ -1958,6 +2203,10 @@ impl repaint::Framed for Desktop {
                 .into_any_element();
         }
         self.settle_frame(window, cx);
+        if self.state(cx).workspace_covered() {
+            // No pane is drawn that could show the card.
+            self.follow_details(false, window, cx);
+        }
         let p = Palette::current(cx);
         let mut root =
             crate::clipboard::capture_editor_copies(column())
@@ -2020,8 +2269,11 @@ impl repaint::Framed for Desktop {
                             .update(cx, |rail, cx| rail.sidebar_setting(true, None, cx));
                     }
                 }))
-                .on_action(frame_action(cx, |s, _: &CloseTab, w, cx| {
-                    s.close_surface(w, cx)
+                .on_action(cx.listener(|s, _: &CloseTab, w, cx| {
+                    s.disarm_stop(cx);
+                    if !s.modal_blocks_input(w, cx) && s.state(cx).popover.is_none() {
+                        s.close_surface(w, cx);
+                    }
                 }))
                 .on_action(frame_action(cx, |s, _: &Settings, w, cx| {
                     if s.ready_for_window_navigation(cx) {
@@ -2029,7 +2281,7 @@ impl repaint::Framed for Desktop {
                     }
                 }))
                 .on_action(frame_action(cx, |s, _: &ToggleSidebar, window, cx| {
-                    if s.ready_for_window_navigation(cx) {
+                    if !composing(window, cx) && s.ready_for_shell_shortcut(cx) {
                         s.toggle_sidebar(window, cx);
                     }
                 }))
@@ -2054,7 +2306,7 @@ impl repaint::Framed for Desktop {
                     }
                 }))
                 .on_action(frame_action(cx, |s, _: &Search, w, cx| {
-                    if !composing(w, cx) && s.ready_for_window_navigation(cx) {
+                    if !composing(w, cx) && s.ready_for_shell_shortcut(cx) {
                         s.show_search(false, w, cx);
                     }
                 }))
@@ -2089,35 +2341,21 @@ impl repaint::Framed for Desktop {
                 .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
                 .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, window, cx| {
                     if !event.dragging() {
-                        s.drag = None;
-                        return;
-                    }
-                    if let Some(drag) = s.drag {
-                        let x = event.position.x.as_f32();
-                        match drag {
-                            Resize::Sidebar => s
-                                .window_state
-                                .update(cx, |state, _| state.sidebar_width = x.clamp(220., 500.)),
-                            Resize::Panel { slot, start, width } => {
-                                if s.state(cx).layout.split() {
-                                    s.window_state.update(cx, |state, _| {
-                                        if let Some(pane) =
-                                            state.layout.panes.iter_mut().find(|p| p.slot == slot)
-                                        {
-                                            pane.panel_width =
-                                                Some((width + start - x).clamp(200., 900.));
-                                        }
-                                    });
-                                } else {
-                                    s.panel_width = (width + start - x).clamp(MIN_PANEL, 900.);
-                                }
-                            }
+                        if s.drag.take().is_some() {
+                            App::notify(cx, s.frame.entity_id());
                         }
-                        s.schedule_layout(window, cx);
-                        cx.notify();
+                    } else if let Some(drag) = s.drag {
+                        s.resize(drag, event.position.x.as_f32(), window, cx);
                     }
                 }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, cx| {
+                        if s.drag.take().is_some() {
+                            App::notify(cx, s.frame.entity_id());
+                        }
+                    }),
+                );
         let standalone = if self.state(cx).onboarding() {
             Some(
                 column()
@@ -2142,7 +2380,10 @@ impl repaint::Framed for Desktop {
                     ),
             )
         } else {
+            // Its own Close stays below the window's.
+            let drawn = window_frame::is_drawn(window);
             self.expanded_page(cx)
+                .map(|page| page.when(drawn, |page| page.pt(px(BAR + 8.))))
         };
         self.sync_updated_notice(window, cx);
         if let Some(view) = standalone {
@@ -2153,7 +2394,7 @@ impl repaint::Framed for Desktop {
             root = root.bg(p.background);
             if !self.submissions.read(cx).online {
                 root = root
-                    .child(self.connection_bar(cx))
+                    .child(self.connection_bar(window, cx))
                     .child(fill().relative().min_h_0().child(view));
             } else {
                 root = root.child(view);
@@ -2223,5 +2464,37 @@ impl repaint::Framed for Desktop {
             .children(self.restart_alert(window, cx))
             .children(self.question_overlay(cx))
             .into_any_element()
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod tests {
+    use super::*;
+    use ::core::prelude::v1::test;
+
+    #[test]
+    fn new_tab_leaves_a_rename_in_progress() {
+        test_window::on_a_window(
+            "desktop::chrome::tests::new_tab_leaves_a_rename_in_progress",
+            |shown| {
+                shown.work(1);
+                shown.act(|this, window, cx| {
+                    this.window_state
+                        .update(cx, |state, _| state.sidebar = false);
+                    this.toggle(Popover::Session("one".into()), window, cx);
+                    this.sidebar
+                        .update(cx, |rail, cx| rail.rename_session_input("one", window, cx));
+                });
+                shown
+                    .window
+                    .update(&mut shown.cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(NewTab), cx)
+                    })
+                    .unwrap();
+                shown.settle();
+                assert!(shown.read(|this, cx| this.sidebar.read(cx).renames_in_row(cx)));
+                assert_eq!(shown.read(|this, cx| this.state(cx).layout.keys().len()), 1);
+            },
+        );
     }
 }

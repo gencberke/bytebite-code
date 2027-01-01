@@ -79,6 +79,7 @@ impl PeerView {
                 } else {
                     None
                 },
+                modes: vec![],
             };
             let label = if m.label.is_empty() {
                 m.id.clone()
@@ -260,6 +261,7 @@ mod tests {
             provider: "host".into(),
             model: "last".into(),
             effort: Some("high".into()),
+            modes: vec![],
         };
         let next = ModelSelection {
             model: "next".into(),

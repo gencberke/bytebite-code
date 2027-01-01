@@ -95,6 +95,16 @@ impl DevicePreferences {
         self.replace(LAYOUT, &serde_json::to_vec(layout)?)
     }
 
+    pub fn audio_volume(&self) -> Option<u32> {
+        serde_json::from_slice::<u32>(&self.read("audio-volume.json")?)
+            .ok()
+            .filter(|level| *level <= 100)
+    }
+
+    pub fn save_audio_volume(&self, level: u32) -> io::Result<()> {
+        self.replace("audio-volume.json", &serde_json::to_vec(&level)?)
+    }
+
     pub fn filters(&self) -> ActivityFilters {
         self.read(FILTERS)
             .and_then(|bytes| String::from_utf8(bytes).ok())

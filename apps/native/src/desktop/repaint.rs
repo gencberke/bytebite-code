@@ -67,6 +67,7 @@ impl Desktop {
             self.frame.entity_id(),
             self.bar.entity_id(),
             self.status.entity_id(),
+            self.details_card.entity_id(),
             rail.head.entity_id(),
             rail.tray.entity_id(),
         ];

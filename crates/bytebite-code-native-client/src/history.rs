@@ -99,6 +99,7 @@ impl std::fmt::Display for PageError {
 }
 
 pub struct Older {
+    size: std::sync::OnceLock<(usize, usize)>,
     cursor: Option<Boundary>,
     turns: HistoryPage<TurnOverview>,
     children: Vec<(HistoryPage<HistoryItem>, HistoryPage<HistoryRequest>)>,
@@ -131,13 +132,15 @@ fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
 impl Older {
     /// Its entries and bytes in a history.
     fn size(&self) -> (usize, usize) {
-        let children = self.children.iter();
-        let entries = self.turns.entries.len()
-            + children
-                .map(|(i, r)| i.entries.len() + r.entries.len())
-                .sum::<usize>();
-        let bytes = encoded(&self.turns.entries) + encoded(&self.children);
-        (entries, bytes)
+        *self.size.get_or_init(|| {
+            let children = self.children.iter();
+            let entries = self.turns.entries.len()
+                + children
+                    .map(|(i, r)| i.entries.len() + r.entries.len())
+                    .sum::<usize>();
+            let bytes = encoded(&self.turns.entries) + encoded(&self.children);
+            (entries, bytes)
+        })
     }
 
     fn read(
@@ -194,11 +197,15 @@ impl Older {
             children.push((items, requests));
         }
         children.reverse();
-        Ok(Self {
+        let page = Self {
+            size: Default::default(),
             cursor,
             turns,
             children,
-        })
+        };
+        // Charge the page once, on the same worker that read it.
+        page.size();
+        Ok(page)
     }
 }
 
@@ -393,6 +400,7 @@ impl History {
             Self::page_fixture(&self.control, Some(&id), Vec::new()),
         )];
         Older {
+            size: Default::default(),
             cursor: self.before.clone(),
             turns: Self::page_fixture(&self.control, None, vec![turn]),
             children,
@@ -410,6 +418,7 @@ impl History {
         Self::from_page(
             control,
             Older {
+                size: Default::default(),
                 cursor: None,
                 turns,
                 children,
@@ -614,7 +623,7 @@ impl History {
     }
 
     /// Whether a page can be added without the release of anything loaded.
-    pub fn has_room(&mut self, page: &Older) -> bool {
+    pub fn has_room(&self, page: &Older) -> bool {
         let (entries, bytes) = page.size();
         self.has_space(entries, bytes)
     }

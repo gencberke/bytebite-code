@@ -1,6 +1,6 @@
 use bytebite_code_claude::{ClaudeProvider, ExecutableSearch};
 use bytebite_code_contracts::{
-    InteractionMode, ModelSelection, ToolActionKind, WorkModes, WorkStatus,
+    InteractionMode, ModelMode, ModelSelection, ToolActionKind, WorkModes, WorkStatus,
 };
 use bytebite_code_provider::{
     AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnRequest,
@@ -98,6 +98,7 @@ impl Fixture {
             provider: "claude".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,
@@ -148,6 +149,7 @@ impl Fixture {
             provider: "claude".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,
@@ -546,6 +548,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
         provider: "claude".into(),
         model: "scripted-model".into(),
         effort: Some("unavailable".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,
@@ -668,6 +671,7 @@ async fn newer_version_starts_without_confirmation() {
         provider: "claude".into(),
         model: "scripted-model".into(),
         effort: Some("medium".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,
@@ -1389,6 +1393,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         provider: "claude".into(),
         model: "scripted-model".into(),
         effort: Some("medium".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,
@@ -1797,6 +1802,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             provider: "claude".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,
@@ -1876,6 +1882,7 @@ fn settings_turn(model: &str, effort: &str, runtime_mode: &str) -> TurnRequest {
             provider: "claude".into(),
             model: model.into(),
             effort: Some(effort.into()),
+            modes: vec![],
         },
         work_modes: Some(WorkModes {
             runtime_mode: runtime_mode.into(),
@@ -1990,6 +1997,64 @@ async fn live_settings_wait_for_each_matching_acknowledgement_before_the_prompt(
     for index in [0, 7, 8] {
         assert_eq!(wire[index]["event"], "prompt");
     }
+}
+
+/// D-106: Ultracode follows each Turn's own choice at its effort, and a Claude
+/// that took the setting without it holding never receives the prompt.
+#[tokio::test]
+async fn ultracode_switches_with_the_turn_and_must_hold_before_the_prompt() {
+    let fixture = Fixture::new("text");
+    let (events, _received) = mpsc::unbounded_channel();
+    let (_commands, mut controls) = mpsc::unbounded_channel();
+    let mut runtime = first_settings_turn(&fixture, &mut controls, &events).await;
+    let request = |on: bool| {
+        let mut request = settings_turn("scripted-model", "medium", "manual");
+        if on {
+            request.model_selection.modes = vec![ModelMode::Ultracode];
+        }
+        request
+    };
+    let refused = runtime
+        .apply_followup_settings(&request(true), &mut controls, &events)
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, FollowupSettings::Rejected(message) if message.contains("Ultracode"))
+    );
+    std::fs::write(fixture.root.join("ultracode-available"), "").unwrap();
+    let stuck = fixture.root.join("ultracode-stuck");
+    for (on, held) in [(true, false), (false, true), (false, false)] {
+        if held {
+            std::fs::write(&stuck, "").unwrap();
+            let kept = runtime
+                .apply_followup_settings(&request(on), &mut controls, &events)
+                .await
+                .unwrap();
+            assert!(matches!(kept, FollowupSettings::Rejected(_)));
+            std::fs::remove_file(&stuck).unwrap();
+            continue;
+        }
+        let ready = runtime
+            .apply_followup_settings(&request(on), &mut controls, &events)
+            .await
+            .unwrap();
+        assert!(matches!(ready, FollowupSettings::Ready));
+    }
+    runtime.close().await.unwrap();
+    let sent: Vec<_> = turn_wire(&fixture.root)
+        .into_iter()
+        .filter(|entry| entry["event"] == "settings-request")
+        .map(|entry| entry["request"]["settings"].clone())
+        .collect();
+    let setting = |on: bool| serde_json::json!({"ultracode": on});
+    assert_eq!(sent, [true, true, false, false].map(setting));
+
+    let available = fixture
+        .provider
+        .inspect(fixture.root.join("workspace"), None)
+        .await
+        .unwrap();
+    assert_eq!(available.models[0].modes, [ModelMode::Ultracode]);
 }
 
 #[tokio::test]

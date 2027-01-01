@@ -337,6 +337,30 @@ impl Runtime {
         .await
         .map_err(|_| "Claude initialization timed out".to_string())?
     }
+    /// What holds for the next message, as Claude itself resolves it. The
+    /// whole reply is dropped here: it repeats the user's settings files.
+    pub async fn applied_settings(&mut self) -> Result<Value, String> {
+        let id = "bytebite-code:settings";
+        self.write(
+            &json!({"type":"control_request","request_id":id,"request":{"subtype":"get_settings"}}),
+        )
+        .await?;
+        timeout(CONTROL_TIMEOUT, async {
+            for _ in 0..1024 {
+                let mut frame = self.read().await?;
+                if frame["type"] == "result" {
+                    return Err("Claude ended while reporting its settings".into());
+                }
+                if frame["type"] == "control_response" && frame["response"]["request_id"] == id {
+                    return Ok(frame["response"]["response"]["applied"].take());
+                }
+                self.refuse_idle_request(&frame).await?;
+            }
+            Err("Claude sent excessive frames while reporting its settings".into())
+        })
+        .await
+        .map_err(|_| "Claude did not report its settings in time".to_string())?
+    }
     /// Hand Claude the app's agent endpoint with `mcp_set_servers`, before
     /// the first prompt, and wait for its reply (GEN-300). Claude connects to
     /// the server as it applies the request. A refusal leaves the attachment
@@ -376,6 +400,7 @@ impl Runtime {
         requested: &str,
         request: Value,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        confirms: impl Fn(&Value) -> bool,
     ) -> Result<SettingResponse, String> {
         let id = Uuid::new_v4().to_string();
         self.write(&json!({"type":"control_request","request_id":id,"request":request}))
@@ -402,7 +427,8 @@ impl Runtime {
                 self.refuse_idle_request(&frame).await?;
                 let response = &frame["response"];
                 if frame["type"] == "control_response" && response["request_id"] == id {
-                    return Ok(if response["subtype"] == "success" {
+                    return Ok(if response["subtype"] == "success" && confirms(&response["response"])
+                    {
                         SettingResponse::Ready
                     } else {
                         SettingResponse::Rejected(format!(

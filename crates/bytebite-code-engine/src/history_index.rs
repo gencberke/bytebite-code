@@ -128,6 +128,8 @@ pub(super) struct TurnHeader {
     pub model_provider: HistoryTextValue,
     pub model_id: HistoryTextValue,
     pub model_effort: Option<HistoryTextValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_modes: Vec<bytebite_code_contracts::ModelMode>,
     #[serde(default)]
     pub resolved_model: Option<String>,
     #[serde(
@@ -717,6 +719,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .as_ref()
             .map(|v| put_text(tx, session, owner, "modelEffort", v))
             .transpose()?,
+        model_modes: turn.model_selection.modes.clone(),
         resolved_model: turn.resolved_model.clone(),
         progress: turn.progress.clone(),
         failure_detail: turn.failure_detail.clone(),
@@ -872,6 +875,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
                 output_deleted_at_ms: None,
                 output_dropped_bytes: work.output_dropped_bytes,
                 change_count,
+                lines: super::changed_lines::of(&work.changes),
                 action: work.action.clone(),
             }),
             revision,

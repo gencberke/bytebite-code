@@ -205,6 +205,8 @@ async fn live(parent: Agent) -> Live {
         workspace: workspace.to_string_lossy().into(),
         model: Some(parent.model().into()),
         effort: Some(parent.effort().into()),
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
     draft_ready().await;

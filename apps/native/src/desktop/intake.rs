@@ -15,22 +15,20 @@ enum Step {
     Ready,
     Choosing,
     Preparing {
-        names: Vec<String>,
+        names: Vec<(String, String)>,
         send: Option<Box<Intent>>,
     },
 }
 
-/// A file that could not be read. Pasted bytes are gone and have no path.
 struct Failed {
     name: String,
-    path: Option<PathBuf>,
+    source: Option<Source>,
     error: String,
 }
 
 #[derive(Default)]
 pub(super) struct Intake {
     step: Step,
-    /// They show for as long as the composer's fault is about them.
     failed: Vec<Failed>,
 }
 
@@ -45,12 +43,17 @@ impl Intake {
         matches!(&self.step, Step::Preparing { .. })
     }
     /// The files that are being prepared.
-    pub(super) fn names(&self) -> &[String] {
+    pub(super) fn names(&self) -> &[(String, String)] {
         match &self.step {
             Step::Preparing { names, .. } => names,
             _ => &[],
         }
     }
+    pub(super) fn block(&self) -> Option<&'static str> {
+        (!self.failed.is_empty())
+            .then_some("Retry or remove attachments that could not be prepared.")
+    }
+
     /// Whether `fault` is what the lines of the failed files say.
     pub(super) fn explains(&self, fault: &str) -> bool {
         !self.failed.is_empty() && self.failure() == fault
@@ -206,57 +209,47 @@ impl Conversation {
             return;
         }
         cx.emit(Event::Edited);
-        if sources.len() + self.draft.attachment_ids.len() > 100 {
+        if sources.len() + self.draft.attachment_ids.len() + self.intake.failed.len() > 100 {
             self.fail("Attach up to 100 files per message.", cx);
             return;
         }
-        // A failure that no longer shows was settled by a send or its cross.
-        if !self.fault.as_ref().is_some_and(|f| self.intake.explains(f)) {
-            self.intake.failed.clear();
-        }
         self.fault = None;
+        let names: Vec<_> = sources.iter().map(|source| (id(), source.name())).collect();
         self.intake.step = Step::Preparing {
-            names: sources.iter().map(Source::name).collect(),
+            names: names.clone(),
             send: None,
         };
         self.changed(cx);
 
         let workspace = self.workspace.clone();
-        let mut ready = workspace.prepare_files(target.session.as_deref());
+        let session = target.session.clone();
         let job = tokio::task::spawn_blocking(move || {
-            let mut errors = vec![];
-            for file in sources {
-                let name = file.name();
-                let path = match &file {
-                    Source::File(path) => Some(path.clone()),
-                    Source::Clipboard(..) => None,
-                };
-                let result = match file {
-                    Source::File(path) => files::prepare(&mut ready, path),
-                    Source::Clipboard(name, bytes) => ready.clipboard(&name, bytes),
-                };
-                if let Err(error) = result {
-                    errors.push(Failed { name, path, error });
-                }
-            }
-            (ready, errors)
+            sources
+                .into_iter()
+                .zip(names)
+                .map(|(source, (id, name))| {
+                    // Each removed tile can release its own prepared handle.
+                    let mut ready = workspace.prepare_files(session.as_deref());
+                    let result = match &source {
+                        Source::File(path) => files::prepare(&mut ready, path.clone()),
+                        Source::Clipboard(name, bytes) => ready.clipboard(name, bytes.clone()),
+                    };
+                    (
+                        id,
+                        result.map(|_| ready).map_err(|error| Failed {
+                            name,
+                            source: Some(source),
+                            error,
+                        }),
+                    )
+                })
+                .collect::<Vec<_>>()
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (files, errors) = job.await.unwrap_or_else(|_| {
-                (
-                    workspace.prepare_files(target.session.as_deref()),
-                    vec![Failed {
-                        name: "Attachments".into(),
-                        path: None,
-                        error: "Could not finish preparing them.".into(),
-                    }],
-                )
-            });
+            let files = job.await.ok();
             #[cfg(feature = "driver")]
             let _permit = super::acceptance::INTAKE.acquire().await;
-            let _ = this.update_in(cx, |this, w, cx| {
-                this.finish_intake(target, files, errors, w, cx)
-            });
+            let _ = this.update_in(cx, |this, w, cx| this.finish_intake(target, files, w, cx));
         })
         .detach();
     }
@@ -324,18 +317,38 @@ impl Conversation {
         let Some(target) = self.intake_target(window, cx) else {
             return;
         };
-        if let Some(path) = self.intake.failed.get(index).and_then(|f| f.path.clone()) {
-            // The others stay listed until this one has been read again.
+        if self.draft.attachment_ids.len() >= 100 {
+            self.fail("Attach up to 100 files per message.", cx);
+            return;
+        }
+        if let Some(source) = self
+            .intake
+            .failed
+            .get_mut(index)
+            .and_then(|f| f.source.take())
+        {
             self.intake.failed.remove(index);
-            self.fault = Some(self.intake.failure());
-            self.prepare_files(target, vec![Source::File(path)], window, cx);
+            self.prepare_files(target, vec![source], window, cx);
+        }
+    }
+
+    pub(super) fn remove_preparing(&mut self, id: &str, cx: &mut ViewCx) {
+        if let Step::Preparing { names, send } = &mut self.intake.step
+            && let Some(index) = names.iter().position(|(key, _)| key == id)
+        {
+            names.remove(index);
+            *send = None;
+            App::notify(cx, self.foot.entity_id());
+            if self.session.is_none() {
+                cx.notify();
+            }
         }
     }
 
     /// The files on their way, and those that could not be read.
     pub(super) fn intake_feedback(&self, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
         let names = self.intake.names();
-        let failed = self.fault.as_ref().is_some_and(|f| self.intake.explains(f));
+        let failed = self.intake.block().is_some();
         if names.is_empty() && !failed {
             return None;
         }
@@ -348,7 +361,7 @@ impl Conversation {
             .py(px(4.));
         if !names.is_empty() {
             let what = match names {
-                [name] => name.clone(),
+                [(_, name)] => name.clone(),
                 names => format!("{} attachments", names.len()),
             };
             lines = lines.child(
@@ -367,7 +380,7 @@ impl Conversation {
                         .gap(px(8.))
                         .child(mark("exclamation-mark-circle", 14., p.danger))
                         .child(caption(words, p).text_color(p.danger).flex_1().min_w_0())
-                        .when(file.path.is_some(), |line| {
+                        .when(file.source.is_some() && !self.intake.busy(), |line| {
                             line.child(
                                 button(
                                     format!("retry-attachment-{key}-{index}"),
@@ -410,12 +423,15 @@ impl Conversation {
     fn finish_intake(
         &mut self,
         target: Target,
-        files: PreparedFiles,
-        errors: Vec<Failed>,
+        files: Option<Vec<(String, Result<PreparedFiles, Failed>)>>,
         w: &mut Window,
         cx: &mut ViewCx,
     ) {
-        let Step::Preparing { send: request, .. } = self.take_intake(cx) else {
+        let Step::Preparing {
+            send: request,
+            names,
+        } = self.take_intake(cx)
+        else {
             return;
         };
         if self.services.model.read(cx).snapshot.epoch != target.epoch
@@ -429,13 +445,30 @@ impl Conversation {
                 && self.intake_target(w, cx).as_ref() == Some(&target)
                 && self.file_intent(intent.alternate, cx) == *intent
         });
-        for file in files.adopt() {
-            let (id, file) = edits::DraftFile::prepared(file);
-            self.draft_files.insert(id.clone(), file);
-            self.draft.attachment_ids.push(id);
+        if let Some(files) = files {
+            let kept: HashSet<_> = names.iter().map(|(key, _)| key).collect();
+            for (key, result) in files {
+                if !kept.contains(&key) {
+                    continue;
+                }
+                match result {
+                    Ok(files) => {
+                        for file in files.adopt() {
+                            let (id, file) = edits::DraftFile::prepared(file);
+                            self.draft_files.insert(id.clone(), file);
+                            self.draft.attachment_ids.push(id);
+                        }
+                    }
+                    Err(error) => self.intake.failed.push(error),
+                }
+            }
+        } else if !names.is_empty() {
+            self.intake.failed.push(Failed {
+                name: "Attachments".into(),
+                source: None,
+                error: "Could not finish preparing them.".into(),
+            });
         }
-        // Also one that failed before this retry.
-        self.intake.failed.extend(errors);
         let failed = !self.intake.failed.is_empty();
         if failed {
             self.fault = Some(self.intake.failure());
@@ -625,5 +658,45 @@ impl Desktop {
                 cx.notify();
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod window {
+    use super::*;
+    use crate::desktop::test_window::on_a_window;
+
+    #[::core::prelude::v1::test]
+    fn an_earlier_failure_blocks_deferred_and_direct_submission() {
+        on_a_window(
+            "desktop::intake::window::an_earlier_failure_blocks_deferred_and_direct_submission",
+            |shown| {
+                shown.work(4_000_000_000_000);
+                shown.act(|this, w, cx| {
+                    let key = this.state(cx).active;
+                    this.tabs[&key].update(cx, |tab, cx| {
+                        tab.draft.text = "Keep both files".into();
+                        assert!(tab.ready_to_send(w, cx));
+                        let target = tab.intake_target(w, cx).unwrap();
+                        tab.intake.failed.push(Failed {
+                            name: "first.txt".into(),
+                            source: Some(Source::Clipboard("first.txt".into(), vec![1])),
+                            error: "Failed".into(),
+                        });
+                        tab.intake.step = Step::Preparing {
+                            names: vec![("retry".into(), "second.txt".into())],
+                            send: None,
+                        };
+                        tab.wait_for_intake(false, cx);
+                        let retry = tab.workspace.prepare_files(target.session.as_deref());
+                        tab.finish_intake(target, Some(vec![("retry".into(), Ok(retry))]), w, cx);
+                        tab.fault = None;
+                        assert!(!tab.ready_to_send(w, cx));
+                        tab.intake.failed.clear();
+                        assert!(tab.ready_to_send(w, cx));
+                    });
+                });
+            },
+        );
     }
 }

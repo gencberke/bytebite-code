@@ -3,7 +3,7 @@
 mod discovery;
 mod refresh;
 
-use super::{Engine, directory_identity, now};
+use super::{Engine, directory_identity, model_modes, now};
 use bytebite_code_checkpoint::workspace_tree::{OpenWorkspace, WorkspaceEntryError};
 use bytebite_code_provider::external_history::{Author, HistoryReader, Transcript};
 use discovery::Candidate;
@@ -547,13 +547,7 @@ impl Engine {
                 if let Some(review) = review {
                     let source = &state.sessions.get(review.session_id).ok_or(STALE)?.summary;
                     session.next_work_modes = source.next_work_modes.clone();
-                    session.next_model_selection = Some(
-                        source
-                            .next_model_selection
-                            .as_ref()
-                            .unwrap_or(&source.latest_model_selection)
-                            .clone(),
-                    );
+                    session.next_model_selection = Some(model_modes::next_session(&state, source));
                 } else {
                     session.next_model_selection = state
                         .draft
@@ -562,7 +556,13 @@ impl Engine {
                             draft.provider_instance == instance
                                 && draft.project_id.as_deref() == Some(project_id)
                         })
-                        .and_then(|draft| draft.selection.clone());
+                        .and_then(|draft| {
+                            let selection = draft.selection.as_ref()?;
+                            let listed = draft.availability.as_ref().and_then(|availability| {
+                                availability.models.iter().find(|m| m.id == selection.model)
+                            });
+                            Some(model_modes::for_new_session(selection, listed))
+                        });
                 }
             }
             if state.closing || Self::storage_failed(&state) {

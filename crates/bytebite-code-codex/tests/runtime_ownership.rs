@@ -55,6 +55,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
                 effort: Some("low".into()),
+                modes: vec![],
             },
         };
         let task = tokio::spawn(async move { request.run(&provider, rx, events).await });
@@ -175,6 +176,7 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
             provider: "Codex".into(),
             model: "scripted-model".into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
         conversation_reference: None,
 
@@ -241,6 +243,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
                 effort: Some("low".into()),
+                modes: vec![],
             },
             conversation_reference: None,
             runtime_registry: Some(std::sync::Arc::new(TurnCleanupFails::default())),
@@ -279,6 +282,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             provider: "codex".into(),
             model: "scripted-model".into(),
             effort: Some("low".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,

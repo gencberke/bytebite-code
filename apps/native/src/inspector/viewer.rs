@@ -1,13 +1,24 @@
 //! The chrome that the beta puts around an open file: one header of icons,
 //! the quiet messages in place of a body, and the bar that moves it.
-use super::{Inspector, Location, names, tabs::strip::control, tabs::strip::glyph};
+use super::{
+    Inspector, Location,
+    changes::change_counts,
+    names,
+    tabs::strip::{control, glyph},
+};
 use crate::theme::Palette;
 use crate::tooltip::Tooltip;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, SharedString, Stateful, accesskit::Toggled, div,
-    prelude::*, px,
+    Anchor, AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window,
+    accesskit::Toggled, div, prelude::*, px,
 };
-use gpui_component::scroll::{ScrollableElement, ScrollbarHandle};
+use gpui_component::{
+    Icon,
+    button::{Button, ButtonVariants},
+    menu::{DropdownMenu, PopupMenuItem},
+    scroll::{ScrollableElement, ScrollbarHandle},
+};
+use std::rc::Rc;
 
 /// Fills its column with `body` and puts the bar over its right edge.
 pub(super) fn scroll_area<H: ScrollbarHandle + Clone>(body: impl IntoElement, handle: &H) -> Div {
@@ -24,7 +35,29 @@ pub(super) fn scroll_area<H: ScrollbarHandle + Clone>(body: impl IntoElement, ha
         .vertical_scrollbar(handle)
 }
 
-/// A 24 px icon button. `pressed` is given by a control that stays on.
+/// A control with a tooltip that says what it does. `pressed` is given by one
+/// that stays on.
+fn tool_box(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    pressed: Option<bool>,
+    p: Palette,
+    cx: &Context<Inspector>,
+    handler: impl Fn(&mut Inspector, &mut Window, &mut Context<Inspector>) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    control(id, label.clone(), p, cx, move |_, this, w, cx| {
+        handler(this, w, cx)
+    })
+    .active(move |tool| tool.bg(p.pressed))
+    .when(pressed == Some(true), |tool| tool.bg(p.hover))
+    .when_some(pressed, |tool, on| {
+        tool.aria_toggled(if on { Toggled::True } else { Toggled::False })
+    })
+    .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+}
+
+/// A 24 px icon button.
 pub(super) fn tool(
     id: &'static str,
     icon: &'static str,
@@ -32,20 +65,16 @@ pub(super) fn tool(
     pressed: Option<bool>,
     p: Palette,
     cx: &Context<Inspector>,
-    handler: impl Fn(&mut Inspector, &mut gpui::Window, &mut Context<Inspector>) + 'static,
+    handler: impl Fn(&mut Inspector, &mut Window, &mut Context<Inspector>) + 'static,
 ) -> Stateful<Div> {
-    let label = label.into();
-    let on = pressed == Some(true);
-    control(id, label.clone(), p, cx, move |_, this, w, cx| {
-        handler(this, w, cx)
-    })
-    .size(px(24.))
-    .when(on, |tool| tool.bg(p.hover))
-    .when_some(pressed, |tool, on| {
-        tool.aria_toggled(if on { Toggled::True } else { Toggled::False })
-    })
-    .child(glyph(icon, 14., if on { p.foreground } else { p.muted }))
-    .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+    let color = if pressed == Some(true) {
+        p.foreground
+    } else {
+        p.muted
+    };
+    tool_box(id, label, pressed, p, cx, handler)
+        .size(px(24.))
+        .child(glyph(icon, 14., color))
 }
 
 pub(super) fn message(p: Palette) -> Div {
@@ -89,8 +118,9 @@ impl Inspector {
         .child("Retry")
     }
 
-    /// The header of the file viewer. Everything that changes the body waits
-    /// for a checked one; the path is there from the start.
+    /// The header of an open file: where it is, what changed in it and the one
+    /// or two controls that its type needs. The rest is in the "···" menu.
+    /// Everything that changes the body waits for a checked one.
     pub(super) fn file_header(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
         let page = &self.screen.page;
@@ -100,106 +130,68 @@ impl Inspector {
             Location::File { path, .. } => path.clone(),
             _ => String::new(),
         };
-        let (folder, name) = names::split_path(&path);
-        let full = SharedString::from(path.clone());
-        let mut header = div()
+        let header = div()
             .flex()
             .flex_none()
             .items_center()
             .w_full()
-            .h(px(32.))
+            .h(px(36.))
             .gap(px(4.))
-            .pl(px(12.))
-            .pr(px(6.))
-            .border_b_1()
-            .border_color(p.border)
-            .text_size(px((p.ui_size - 2.).max(10.)))
-            .child(
-                div()
-                    .id("inspector-title")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.muted)
-                            .child(folder.to_owned()),
-                    )
-                    .child(
-                        // The folder gives way first, then a name too long for the panel.
-                        div()
-                            .max_w_full()
-                            .flex_none()
-                            .truncate()
-                            .text_color(p.foreground)
-                            .child(name.to_owned()),
-                    )
-                    .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx)),
-            );
+            .pl(px(16.))
+            .pr(px(8.))
+            .text_size(px(p.ui_size))
+            .line_height(px(20.))
+            .child(breadcrumb(&path, p));
         let ready = page.checked && self.shows_body() && self.error.is_none();
         let frame = self.html_frame(cx);
-        if ready
-            && !self.document_expanded
-            && let Some(target) = self.html_offer()
-        {
-            header = header.child(self.html_toggle(target, frame.is_some(), p, cx));
-        }
-        if ready
-            && page.document.is_none()
-            && page.code
-            && (page.rows.first().is_some_and(|row| row.cells.is_some())
-                || self.screen.table_source)
-            && page.title.rsplit_once('.').is_some_and(|(_, ext)| {
-                ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv")
-            })
-        {
-            let table = page.rows.first().is_some_and(|row| row.cells.is_some());
-            header = header.child(tool(
-                "table-source",
-                "grid",
-                "Preview table",
-                Some(table),
-                p,
-                cx,
-                move |this, w, cx| {
-                    if this.generation == generation {
-                        this.file_window(table.then_some(1), table, w, cx);
-                    }
-                },
-            ));
-        }
-        if self.screen.can_wrap() && !page.preview_markdown && frame.is_none() {
-            header = header.child(self.wrap_button(p, cx));
-        }
-        if ready && page.markdown.is_some() {
-            header = header.child(tool(
-                "markdown-mode",
-                "eye",
-                "Preview Markdown",
-                Some(page.preview_markdown),
+        let counts = page.change.as_ref().filter(|_| ready && frame.is_none());
+        let changes = counts.map(|change| {
+            let on = self.shows_changes();
+            let label = if on { "Hide changes" } else { "Show changes" };
+            let button = tool_box(
+                "show-changes",
+                label,
+                Some(on),
                 p,
                 cx,
                 move |this, _, cx| {
                     if this.generation == generation {
-                        let page = &mut this.screen.page;
-                        page.preview_markdown = !page.preview_markdown;
-                        cx.notify();
+                        this.toggle_changes_shown(cx);
                     }
                 },
+            )
+            .aria_label(format!(
+                "{label}, {} added, {} removed",
+                change.additions, change.deletions
+            ))
+            .h(px(24.))
+            .px(px(8.))
+            .child(change_counts(
+                change.additions.into(),
+                change.deletions.into(),
+                p,
             ));
-        }
-        let copied = self.copied.as_ref().filter(|(id, ..)| *id == path);
+            #[cfg(feature = "driver")]
+            let button = button.key_context("DriverShowChanges");
+            button
+        });
+        let preview = self
+            .html_offer()
+            .filter(|_| ready && !self.document_expanded)
+            .map(|target| self.html_toggle(target, frame.is_some(), p, cx));
+        let text = ready && frame.is_none() && !page.deleted;
+        let copied = self.copied.as_ref().filter(|(id, ..)| id == COPY_FILE);
         let (icon, label) = match copied {
             Some((_, true, _)) => ("check-lg", "Copied"),
             Some(_) => ("copy", "Copy failed"),
-            None => ("copy", "Copy path"),
+            None => ("copy", "Copy file"),
         };
-        let copy = path.clone();
-        header = header.child(
-            control("copy-file-path", label, p, cx, move |_, this, _, cx| {
-                this.copy_confirmed(copy.clone(), copy.clone(), cx);
+        // A part of a large file must not pass for the whole of it.
+        let whole = page.source.as_ref().filter(|source| text && !source.part);
+        let copy = whole.map(|source| {
+            let text = source.text.clone();
+            control("copy-file", label, p, cx, move |_, this, _, cx| {
+                this.copy_confirmed(COPY_FILE.into(), text.to_string(), cx);
             })
             .size(px(24.))
             .child(glyph(
@@ -211,56 +203,257 @@ impl Inspector {
                     p.muted
                 },
             ))
-            .tooltip(move |w, cx| Tooltip::new(label).build(w, cx)),
-        );
-        if ready && !page.deleted {
-            let open = tool(
-                "preferred-editor",
-                "external-link",
-                self.shared.open_label(),
-                None,
-                p,
-                cx,
-                move |this, _, cx| {
-                    if this.generation == generation {
-                        this.open_editor(cx);
-                    }
-                },
-            );
-            #[cfg(feature = "driver")]
-            let open = open.key_context("DriverPreferredEditor");
-            header = header.child(open);
-        }
-        header.children(self.expand_tool(frame.is_some_and(|frame| frame.ready), p, cx))
+            .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        });
+        header
+            .children(changes)
+            .children(preview)
+            .children(self.table_toggle(ready, p, cx))
+            .children((text && page.markdown.is_some()).then(|| self.markdown_toggle(p, cx)))
+            .children(copy)
+            .child(self.file_menu(path, ready, frame.is_some(), p, cx))
+            .children(self.expand_tool(frame.is_some_and(|frame| frame.ready), p, cx))
     }
 
-    fn expand_tool(&self, page_ready: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    /// A CSV file is a table and a text.
+    fn table_toggle(&self, ready: bool, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let page = &self.screen.page;
+        let table = page.table.is_some();
+        let csv = page.title.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv")
+        });
         let generation = self.generation;
-        if self.can_expand_file() {
-            let (icon, label) = if self.document_expanded {
-                ("x", "Return to side panel")
-            } else {
-                ("expand", "Expand file")
-            };
-            let expand = tool(
-                "expand-document",
-                icon,
-                label,
-                None,
+        (ready && csv && (table || self.screen.table_source)).then(|| {
+            tool(
+                "table-source",
+                "grid",
+                "Preview table",
+                Some(table),
                 p,
                 cx,
                 move |this, w, cx| {
                     if this.generation == generation {
-                        this.toggle_document_size(w, cx);
+                        this.file_window(table.then_some(1), table, w, cx);
                     }
                 },
             )
-            .track_focus(&self.expand_button);
-            #[cfg(feature = "driver")]
-            let expand = expand.key_context("DriverExpandFile");
-            return Some(expand.into_any_element());
+        })
+    }
+
+    fn file_menu(
+        &self,
+        path: String,
+        ready: bool,
+        framed: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = &self.screen.page;
+        let generation = self.generation;
+        let weak = cx.weak_entity();
+        let editor = (ready && !page.deleted).then(|| self.shared.open_label());
+        let patch = page.change.as_ref().filter(|_| ready).is_some();
+        let next = self.next_changed_file().is_some();
+        let expand = self.can_expand_file() && !self.document_expanded;
+        let wrap = (ready && !framed && self.screen.can_wrap() && !self.screen.reads_markdown())
+            .then_some(self.screen.wrap);
+        let button = Button::new("file-actions")
+            .ghost()
+            .size(px(24.))
+            .px_0()
+            .icon(
+                Icon::empty()
+                    .path("icons/dots-horizontal.svg")
+                    .text_color(p.muted),
+            )
+            .accessibility_label("File actions")
+            .tooltip("File actions")
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let item = |label: gpui::SharedString, run: Run| {
+                    let weak = weak.clone();
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            // The menu can outlive the page that it was opened on.
+                            if this.generation == generation {
+                                run(this, window, cx);
+                            }
+                        });
+                    })
+                };
+                let copy = path.clone();
+                let menu = match &editor {
+                    Some(label) => menu.item(item(
+                        gpui::SharedString::from(*label),
+                        Rc::new(|this, _, cx| this.open_editor(cx)),
+                    )),
+                    None => menu,
+                };
+                menu.item(item(
+                    "Copy path".into(),
+                    Rc::new(move |_, _, cx| crate::clipboard::write(copy.clone(), cx)),
+                ))
+                .when(patch, |menu| {
+                    menu.item(item(
+                        "Copy diff".into(),
+                        Rc::new(|this, _, cx| {
+                            if let Some(change) = &this.screen.page.change {
+                                crate::clipboard::write(change.patch.clone(), cx);
+                            }
+                        }),
+                    ))
+                })
+                .when(next, |menu| {
+                    menu.item(item(
+                        "Next changed file".into(),
+                        Rc::new(|this, window, cx| {
+                            if let Some(next) = this.next_changed_file() {
+                                this.open_changed(next, window, cx);
+                            }
+                        }),
+                    ))
+                })
+                .when(expand, |menu| {
+                    menu.item(item(
+                        "Expand".into(),
+                        Rc::new(|this, window, cx| this.toggle_document_size(window, cx)),
+                    ))
+                })
+                .when_some(wrap, |menu, on| {
+                    menu.separator().item(
+                        item(
+                            "Wrap lines".into(),
+                            Rc::new(|this, _, cx| {
+                                this.screen.wrap = !this.screen.wrap;
+                                cx.notify();
+                            }),
+                        )
+                        .checked(on),
+                    )
+                })
+            });
+        let menu = div().flex_none().child(button);
+        #[cfg(feature = "driver")]
+        let menu = menu.key_context("DriverFileActions");
+        menu.into_any_element()
+    }
+
+    /// The way back from an expanded file, or into an expanded page.
+    fn expand_tool(&self, page_ready: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let generation = self.generation;
+        if self.can_expand_file() {
+            return self.document_expanded.then(|| {
+                tool(
+                    "expand-document",
+                    "x",
+                    "Return to side panel",
+                    None,
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        if this.generation == generation {
+                            this.toggle_document_size(w, cx);
+                        }
+                    },
+                )
+                .into_any_element()
+            });
         }
         page_ready.then(|| self.expand_html(p, cx))?
+    }
+
+    /// What pages and pictures lie on, a step darker than the panel.
+    pub(super) fn desk(&self, p: Palette, _: &Context<Self>) -> Div {
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .bg(p.code)
+    }
+
+    /// The page number and the zoom, over the pages that they are about.
+    pub(super) fn page_pill(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let index = self.document_index()?;
+        let doc = self.screen.page.document.as_ref()?;
+        let (count, unit) = (doc.count, doc.unit);
+        let generation = self.generation;
+        let step = |id, icon, label: String, to: Option<usize>| {
+            let button = tool(id, icon, label, None, p, cx, move |this, w, cx| {
+                if let Some(to) = to.filter(|_| this.generation == generation) {
+                    this.document_part(to, w, cx);
+                }
+            })
+            .rounded_full()
+            .when(to.is_none(), |step| {
+                step.opacity(0.5)
+                    .tab_stop(false)
+                    .cursor_default()
+                    .hover(|step| step.bg(gpui::transparent_black()))
+            });
+            #[cfg(feature = "driver")]
+            let button = button.when(id == "doc-next", |step| step.key_context("DriverNextPage"));
+            button
+        };
+        let name = unit.to_lowercase();
+        let next = (index + 1 < count).then_some(index + 1);
+        let digits = count.to_string().len() as f32;
+        let pill = div()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(6.))
+            .py(px(4.))
+            .rounded_full()
+            .bg(p.popover)
+            .border_1()
+            .border_color(p.border)
+            .shadow(p.floating_shadow())
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .line_height(px(16.))
+            .child(step(
+                "doc-prev",
+                "chevron-left-md",
+                format!("Previous {name}"),
+                index.checked_sub(1),
+            ))
+            .children(self.document_number.as_ref().map(|field| {
+                gpui_component::input::Input::new(&field.input)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .p_0()
+                    .h(px(20.))
+                    .w(px(digits * 8. + 8.))
+                    .text_right()
+                    .text_size(px((p.ui_size - 2.).max(10.)))
+                    .aria_label(unit)
+            }))
+            .child(
+                div()
+                    .px(px(4.))
+                    .text_color(p.muted)
+                    .child(format!("of {count}")),
+            )
+            .child(step(
+                "doc-next",
+                "chevron-right-md",
+                format!("Next {name}"),
+                next,
+            ))
+            .child(div().mx(px(4.)).w(px(1.)).h(px(12.)).bg(p.border));
+        Some(
+            div()
+                .absolute()
+                .bottom(px(16.))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(self.document_zoom_controls(pill, cx)),
+        )
     }
 
     /// Where a document or a part of a large file stands, and the ways through
@@ -281,82 +474,134 @@ impl Inspector {
             .text_size(px((p.ui_size - 2.).max(10.)))
             .line_height(px(16.))
             .text_color(p.muted);
-        let (previous, next): (Option<Step>, Option<Step>) = if let Some(doc) = &page.document {
-            let index = self.document_index().unwrap_or(doc.index);
-            let part = |id, label, to| Step {
-                id,
-                label,
-                to: Target::Part(to),
-            };
-            (
-                index
-                    .checked_sub(1)
-                    .map(|to| part("doc-prev", "Previous page, sheet or slide", to)),
-                (index + 1 < doc.count)
-                    .then(|| part("doc-next", "Next page, sheet or slide", index + 1)),
-            )
-        } else if page.code && (page.previous.is_some() || page.next.is_some()) {
-            let lines = |id, label, to| Step {
-                id,
-                label,
-                to: Target::Line(to),
-            };
-            (
-                page.previous
-                    .map(|to| lines("previous-lines", "Previous lines", to)),
-                page.next.map(|to| lines("next-lines", "Next lines", to)),
-            )
-        } else {
+        if page.source.is_none() || (page.previous.is_none() && page.next.is_none()) {
             return None;
-        };
-        if let (Some(field), Some(doc)) = (&self.document_number, &page.document) {
-            bar = bar
-                .child(
-                    gpui_component::Sizable::small(gpui_component::input::Input::new(&field.input))
-                        .w(px(64.))
-                        .aria_label(doc.unit),
-                )
-                .child(format!("/ {}", doc.count));
-        } else if page.document.is_some() {
-            bar = bar.child(page.subtitle.clone());
-        } else {
-            bar = bar.child(format!("{} of a large file", page.subtitle));
         }
+        bar = bar.child(format!("{} of a large file", page.subtitle));
         bar = bar.child(div().flex_1().min_w_0());
-        for (step, icon) in [(previous, "chevron-up-md"), (next, "chevron-down-md")] {
-            let Some(Step { id, label, to }) = step else {
-                continue;
-            };
-            let step = tool(id, icon, label, None, p, cx, move |this, w, cx| {
-                if this.generation != generation {
-                    return;
+        for (id, icon, label, to) in [
+            (
+                "previous-lines",
+                "chevron-up-md",
+                "Previous lines",
+                page.previous,
+            ),
+            ("next-lines", "chevron-down-md", "Next lines", page.next),
+        ] {
+            let Some(line) = to else { continue };
+            bar = bar.child(tool(id, icon, label, None, p, cx, move |this, w, cx| {
+                if this.generation == generation {
+                    this.file_window(Some(line), this.screen.table_source, w, cx);
                 }
-                match to {
-                    Target::Part(index) => this.document_part(index, w, cx),
-                    Target::Line(line) => {
-                        this.file_window(Some(line), this.screen.table_source, w, cx)
-                    }
-                }
-            });
-            #[cfg(feature = "driver")]
-            let step = step.when(id == "doc-next", |step| step.key_context("DriverNextPage"));
-            bar = bar.child(step);
-        }
-        if self.document_index().is_some() {
-            bar = self.document_zoom_controls(bar, cx);
+            }));
         }
         Some(bar)
     }
 }
 
-struct Step {
-    id: &'static str,
-    label: &'static str,
-    to: Target,
+/// What a menu item does with the panel.
+type Run = Rc<dyn Fn(&mut Inspector, &mut Window, &mut Context<Inspector>)>;
+
+const COPY_FILE: &str = "copy-file";
+
+/// "apps / desktop / src / **side-panels.ts**". The folders give way first.
+fn breadcrumb(path: &str, p: Palette) -> Stateful<Div> {
+    let (folder, name) = names::split_path(path);
+    let folders: Vec<_> = folder
+        .split(['/', '\\'])
+        .filter(|f| !f.is_empty())
+        .collect();
+    let before = match folders.is_empty() {
+        true => String::new(),
+        false => format!("{} /\u{a0}", folders.join(" / ")),
+    };
+    let full = SharedString::from(path.to_owned());
+    div()
+        .id("inspector-title")
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .child(div().min_w_0().truncate().text_color(p.muted).child(before))
+        .child(
+            div()
+                .max_w_full()
+                .flex_none()
+                .truncate()
+                .text_color(p.foreground)
+                .child(name.to_owned()),
+        )
+        .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
 }
 
-#[derive(Clone, Copy)]
-enum Target {
-    Part(usize),
-    Line(u32),
+/// 1,204
+pub(super) fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut result = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(digit);
+    }
+    result
+}
+
+/// A 24 px button with words, for views of their own inside the panel.
+pub(super) fn text_button(
+    id: &'static str,
+    label: &'static str,
+    primary: bool,
+    enabled: bool,
+    p: Palette,
+    press: impl Fn(&mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let (fill, text) = if primary {
+        (p.accent, p.accent_text)
+    } else {
+        (gpui::transparent_black(), p.foreground)
+    };
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(24.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .bg(fill)
+        .text_color(text)
+        .text_size(px((p.ui_size - 2.).max(10.)))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .focus_visible(move |style| style.shadow(p.focus_ring()))
+        .child(label)
+        .map(|button| {
+            if !enabled {
+                return button.opacity(0.5).cursor_default();
+            }
+            button
+                .tab_index(0)
+                .cursor_pointer()
+                .hover(move |style| {
+                    if primary {
+                        style.opacity(0.9)
+                    } else {
+                        style.bg(p.hover)
+                    }
+                })
+                .active(move |style| {
+                    if primary {
+                        style.opacity(0.8)
+                    } else {
+                        style.bg(p.pressed)
+                    }
+                })
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    press(window, cx);
+                })
+        })
 }

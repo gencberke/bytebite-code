@@ -98,6 +98,8 @@ impl Provider for Peer {
                 efforts: vec![],
                 default_effort: String::new(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -561,6 +563,8 @@ async fn linked_worktrees_measure_independently_while_both_turns_run() {
         project_id: None,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configure.accepted, "{configure:?}");
     let (linked_session, linked_turn) = h.start("linked worktree").await;
@@ -653,6 +657,8 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
                     project_id: None,
                     model: None,
                     effort: None,
+                    modes: vec![],
+                    provider_instance: None,
                 })
                 .accepted
         );
@@ -717,6 +723,8 @@ async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repositor
                 project_id: None,
                 model: None,
                 effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -983,6 +991,8 @@ async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {
             project_id: None,
             model: None,
             effort: None,
+            modes: vec![],
+            provider_instance: None,
         });
         assert!(configure.accepted, "{configure:?}");
         let (session, started) = h.start(&format!("idle in {}", folder.display())).await;

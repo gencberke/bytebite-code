@@ -22,7 +22,7 @@ impl Details {
         let state = self.state(cx);
         submissions.online
             && !submissions.closing()
-            // Find leaves the popover usable. The palette covers it.
+            // Find leaves the card usable. The palette covers it.
             && !state.conversation_replaced()
             && (!state.searching || state.find)
             && !state.switching_peer
@@ -73,14 +73,11 @@ impl Details {
         );
     }
 
-    pub(super) fn activity(&self, p: Palette, window: &mut Window, cx: &mut ViewCx) -> Option<Div> {
+    pub(super) fn activity(&self, p: Palette, clock: &mut bool, cx: &ViewCx) -> Option<Div> {
         let tasks = &self.tasks;
-        let mut section = column()
-            .flex_shrink_0()
-            .child(heading("Background tasks", p));
-        let mut ended = 0;
+        let mut section = section("Background tasks", p);
+        let mut ended = Vec::new();
         let mut live = 0;
-        let mut clock = false;
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
         let ready = self.task_controls_ready(cx);
         for task in tasks.headers().iter().filter(|t| self.standalone(t)) {
@@ -92,7 +89,7 @@ impl Details {
                 .pending(&self.session, &task.id);
             let (meta, can_stop) = match task.state {
                 Status::Ended { .. } => {
-                    ended += 1;
+                    ended.push(task);
                     continue;
                 }
                 Status::Stopping { timed_out: true } if !pending => {
@@ -101,7 +98,7 @@ impl Details {
                 Status::Stopping { .. } => ("stopping".to_owned(), false),
                 Status::Running if pending => ("stopping".to_owned(), false),
                 Status::Running => {
-                    clock = true;
+                    *clock = true;
                     (
                         conversation::duration(now.saturating_sub(task.started_at_ms) / 1000),
                         ready,
@@ -117,7 +114,7 @@ impl Details {
             } else {
                 meta.clone()
             };
-            let mut row = row().relative().group("detail-task").child(
+            let mut row = row().relative().group("detail-task").child(filled(
                 action(
                     format!("details-task-{id}"),
                     format!("{label}, {spoken}. Show in the conversation"),
@@ -125,18 +122,18 @@ impl Details {
                     cx,
                     move |s, _, cx| s.show_task(&id, cx),
                 )
-                .tooltip(move |window, cx| {
-                    bytebite_code_native::tooltip::Tooltip::new(command.clone()).build(window, cx)
-                })
-                .w_full()
-                .px(px(8.))
-                .gap(px(8.))
-                .child(mark("record", 16., p.muted))
-                .child(fill().min_w_0().truncate().child(label))
-                .child(caption(meta, p).flex_shrink_0().when(can_stop, |s| {
-                    s.group_hover("detail-task", |s| s.opacity(0.))
-                })),
-            );
+                .tooltip(move |window, cx| Tooltip::new(command.clone()).build(window, cx)),
+                glyph("record", p),
+                label,
+                Some(
+                    caption(meta, p)
+                        .flex_none()
+                        .when(can_stop, |s| {
+                            s.group_hover("detail-task", |s| s.opacity(0.))
+                        })
+                        .into_any_element(),
+                ),
+            ));
             if can_stop {
                 let id = task.id.clone();
                 row = row.child(
@@ -159,20 +156,35 @@ impl Details {
             }
             section = section.child(row);
         }
-        if clock {
-            conversation::live_clock(format!("task-clock-{}", cx.entity_id()), window, cx);
+        if !ended.is_empty() {
+            let label = format!("{} finished", ended.len());
+            section = section.child(self.fold(Fold::Tasks, label, glyph("check-circle", p), p, cx));
         }
-        if ended > 0 {
-            section = section.child(
-                line()
-                    .pl(px(32.))
+        if self.is_open(Fold::Tasks) {
+            section = section.children(ended.iter().map(|task| {
+                let id = task.id.clone();
+                let label = task.short_label.as_ref().unwrap_or(&task.label).clone();
+                let command = task.label.clone();
+                filled(
+                    action(
+                        format!("details-task-{id}"),
+                        format!("{label}, finished. Show in the conversation"),
+                        p,
+                        cx,
+                        move |s, _, cx| s.show_task(&id, cx),
+                    )
                     .text_color(p.muted)
-                    .child(format!("{ended} ended")),
-            );
+                    .tooltip(move |window, cx| Tooltip::new(command.clone()).build(window, cx)),
+                    None,
+                    label,
+                    None,
+                )
+            }));
         }
         if tasks.failed() {
-            section = section.child(line().text_color(p.muted).child("Tasks unavailable"));
+            let quiet = row().text_color(p.muted);
+            section = section.child(filled(quiet, None, "Tasks unavailable", None));
         }
-        (live + ended > 0 || tasks.failed()).then_some(section)
+        (live + ended.len() > 0 || tasks.failed()).then_some(section)
     }
 }

@@ -250,6 +250,7 @@ impl Extensions {
         // halfway through, and do not resubmit after an uncertain response.
         self.writing = true;
         self.applying = (!direct).then_some(review);
+        self.marketplace = false;
         self.adding = false;
         self.notice = None;
         self.error = None;

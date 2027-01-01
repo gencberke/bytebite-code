@@ -250,6 +250,8 @@ impl Provider for DelayedVersion {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -288,6 +290,8 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
             workspace: workspace.path().to_string_lossy().into(),
             model: None,
             effort: None,
+            modes: vec![],
+            provider_instance: None,
         })
     };
     assert!(configure("inspect-a").accepted);
@@ -335,6 +339,8 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
         project_id: Some("missing".into()),
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(!rejected.accepted);
     assert_eq!(
@@ -404,6 +410,8 @@ impl Provider for GatedPreflight {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -444,6 +452,8 @@ async fn preflight_fixture() -> (tempfile::TempDir, Arc<GatedPreflight>, Engine,
                 workspace: workspace.path().to_string_lossy().into(),
                 model: None,
                 effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -512,6 +522,8 @@ async fn changed_setup_during_preflight_refuses_stale_send() {
             workspace: path,
             model: None,
             effort: None,
+            modes: vec![],
+            provider_instance: None,
         })
     });
     let result = timeout(Duration::from_secs(2), configure).await;
@@ -570,6 +582,8 @@ impl Provider for ModesProvider {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -757,7 +771,9 @@ async fn draft_modes_reach_first_provider_turn() {
                 workspace: workspace.path().to_string_lossy().into(),
                 project_id: None,
                 model: None,
-                effort: None
+                effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );

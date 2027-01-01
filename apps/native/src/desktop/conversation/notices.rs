@@ -3,7 +3,7 @@
 use super::*;
 mod proposal;
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
-pub(super) mod states;
+pub(in crate::desktop) mod states;
 use bytebite_code_contracts::{
     ProviderCheck, ProviderCheckFailure, ProviderCompatibility, ProviderUpdate, ProviderUpdateState,
 };

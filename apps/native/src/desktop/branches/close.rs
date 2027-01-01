@@ -1,6 +1,11 @@
 //! A reversible close is a distinct action from hiding the tab. Stop only
 //! the confirmed work. Never close after a failure, a timeout or a new turn.
 use super::*;
+use gpui_component::{
+    WindowExt,
+    button::{Button, ButtonVariants},
+    dialog::DialogId,
+};
 
 #[derive(PartialEq)]
 enum Phase {
@@ -20,9 +25,22 @@ pub(super) struct Closing {
     /// Work was stopped for this close, and the engine may still be settling it.
     stopped: bool,
     phase: Phase,
+    dialog: Option<DialogId>,
     waiting: HashSet<String>,
     ticket: String,
     deadline: Instant,
+}
+
+fn take_confirmation(
+    jobs: &mut HashMap<String, Closing>,
+    parent: &str,
+    ticket: &str,
+) -> Option<Closing> {
+    let job = jobs.get(parent)?;
+    if job.phase != Phase::Confirm || job.ticket != ticket {
+        return None;
+    }
+    jobs.remove(parent)
 }
 
 impl Desktop {
@@ -100,7 +118,7 @@ impl Desktop {
         };
         let background = self.side_background(&row.id, cx);
         let confirm = row.latest_turn_status.is_active() || background || row.pending_requests > 0;
-        let job = Closing {
+        let mut job = Closing {
             key,
             parent,
             chat: row.id.clone(),
@@ -109,100 +127,109 @@ impl Desktop {
             failed: row.latest_turn_status == TurnStatus::Failed,
             stopped: false,
             phase: Phase::Confirm,
+            dialog: None,
             waiting: HashSet::new(),
             ticket: id(),
             deadline: Instant::now(),
         };
-        // The detached editor stays alive through the engine's Undo deadline.
-        self.branches.closing.insert(job.parent.clone(), job);
-        if !confirm {
-            self.confirm_close_side(key, window, cx);
+        if confirm {
+            job.dialog = Some(self.close_dialog(&job, window, cx));
+            self.branches.closing.insert(job.parent.clone(), job);
+        } else {
+            self.confirm_close_side(job, window, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn close_controls(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
+    fn close_dialog(&self, job: &Closing, window: &mut Window, cx: &mut Cx) -> DialogId {
+        let owner = cx.weak_entity();
+        let ticket = job.ticket.clone();
+        let parent = job.parent.clone();
+        let cancel = cx.focus_handle().tab_stop(true);
+        let cancel_button = cancel.clone();
+        let dialog = window.open_dialog(cx, move |dialog, _, cx| {
+            let p = Palette::current(cx);
+            let finish = |confirm: bool, button: bool| {
+                let (owner, parent, ticket) = (owner.clone(), parent.clone(), ticket.clone());
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = owner.update(cx, |this, cx| {
+                        let Some(mut job) =
+                            take_confirmation(&mut this.branches.closing, &parent, &ticket)
+                        else {
+                            return;
+                        };
+                        if button && let Some(id) = job.dialog.take() {
+                            window.close_dialog_by_id(id, cx);
+                        }
+                        if confirm {
+                            this.confirm_close_side(job, window, cx);
+                        }
+                        cx.notify();
+                    });
+                }
+            };
+            let dismiss = finish(false, false);
+            let description = concat!(
+                "This stops the side task and discards its messages and draft. ",
+                "File changes stay. The main conversation keeps going."
+            );
+            let footer = row()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    Button::new("cancel-close")
+                        .ghost()
+                        .label("Cancel")
+                        .track_focus(&cancel_button)
+                        .on_click(finish(false, true)),
+                )
+                .child(
+                    Button::new("confirm-close")
+                        .danger()
+                        .label("Stop and close")
+                        .on_click(finish(true, true)),
+                );
+            dialog
+                .centered()
+                .w(px(448.))
+                .bg(p.popover)
+                .p(px(24.))
+                .rounded(px(16.))
+                .close_button(false)
+                .title("Stop and close Side chat?")
+                .child(div().text_color(p.muted).child(description))
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |event, w, cx| {
+                    dismiss(event, w, cx);
+                    true
+                })
+                .footer(footer)
+        });
+        cancel.focus(window, cx);
+        dialog
+    }
+
+    pub(super) fn close_controls(&self, key: TabId, p: Palette, _cx: &Cx) -> Div {
         let Some(job) = self.branches.closing.values().find(|j| j.key == key) else {
             return div();
         };
-        if job.phase != Phase::Confirm {
-            return caption(
-                if job.phase == Phase::Stopping {
-                    "Waiting for side work to stop…"
-                } else {
-                    "Updating side chat…"
-                },
-                p,
-            );
+        match job.phase {
+            Phase::Confirm => div(),
+            Phase::Stopping => caption("Waiting for side work to stop…", p),
+            _ => caption("Updating side chat…", p),
         }
-        let busy = job.background
-            || self
-                .summary(key, cx)
-                .is_some_and(|row| row.latest_turn_status.is_active() || row.pending_requests > 0);
-        let label = if busy {
-            "Stop and close"
-        } else {
-            "Discard and close"
-        };
-        column()
-            .gap(px(5.))
-            .child(caption(
-                if job.background {
-                    "All background tasks in this chat will stop. This chat and its draft will be deleted after 10 seconds."
-                } else {
-                    "This chat and its draft will be deleted after 10 seconds."
-                },
-                p,
-            ))
-            .child(
-                row()
-                    .gap(px(5.))
-                    .child(button(
-                        format!("cancel-close-{key}"),
-                        "Cancel",
-                        p,
-                        cx,
-                        move |this, _, cx| {
-                            this.branches
-                                .closing
-                                .retain(|_, job| job.key != key || job.phase != Phase::Confirm);
-                            cx.notify();
-                        },
-                    ))
-                    .child(
-                        button(
-                            format!("confirm-close-{key}"),
-                            label,
-                            p,
-                            cx,
-                            move |this, w, cx| this.confirm_close_side(key, w, cx),
-                        )
-                        .text_color(p.danger),
-                    ),
-            )
     }
 
-    fn confirm_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+    fn confirm_close_side(&mut self, mut job: Closing, window: &mut Window, cx: &mut Cx) {
+        let key = job.key;
         if !self.active_conversation(key, cx) || self.state(cx).covered() {
             return;
         }
-        let Some(parent) = self
-            .summary(key, cx)
-            .and_then(|row| row.side_chat_parent_id.clone())
-        else {
-            return;
-        };
-        let Some(job) = self.branches.closing.get(&parent) else {
-            return;
-        };
-        if job.phase != Phase::Confirm || job.key != key {
-            return;
-        }
-        let mut job = self.branches.closing.remove(&parent).unwrap();
-        let Some(row) = self
-            .summary(key, cx)
-            .filter(|s| s.id == job.chat && s.side_chat_expires_at_ms.is_none())
-        else {
+        let Some(row) = self.summary(key, cx).filter(|s| {
+            s.id == job.chat
+                && s.side_chat_parent_id.as_ref() == Some(&job.parent)
+                && s.side_chat_expires_at_ms.is_none()
+        }) else {
             return;
         };
         let tab = self.tabs[&key].read(cx);
@@ -298,6 +325,7 @@ impl Desktop {
                 failed: false,
                 stopped: false,
                 phase: Phase::Restoring,
+                dialog: None,
                 waiting: HashSet::from([command_id]),
                 ticket: id(),
                 deadline: Instant::now(),
@@ -412,11 +440,16 @@ impl Desktop {
             .session(&job.chat)
             .filter(|s| s.side_chat_parent_id.as_ref() == Some(&job.parent))
         else {
+            if let Some(id) = job.dialog {
+                window.close_dialog_by_id(id, cx);
+            }
             return;
         };
         if job.phase == Phase::Confirm {
             if self.active_conversation(job.key, cx) && row.side_chat_expires_at_ms.is_none() {
                 self.branches.closing.insert(job.parent.clone(), job);
+            } else if let Some(id) = job.dialog {
+                window.close_dialog_by_id(id, cx);
             }
             return;
         }
@@ -487,4 +520,28 @@ impl Desktop {
         }
         self.branches.closing.insert(job.parent.clone(), job);
     }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn stale_confirmation_cannot_stop_a_new_side_task_for_the_same_parent() {
+    let job = Closing {
+        key: 1,
+        parent: "main".into(),
+        chat: "side".into(),
+        turn: Some("new turn".into()),
+        background: false,
+        failed: false,
+        stopped: false,
+        phase: Phase::Confirm,
+        dialog: None,
+        waiting: HashSet::new(),
+        ticket: "new".into(),
+        deadline: Instant::now(),
+    };
+    let mut jobs = HashMap::from([(job.parent.clone(), job)]);
+    assert!(take_confirmation(&mut jobs, "main", "old").is_none());
+    let current = take_confirmation(&mut jobs, "main", "new").unwrap();
+    assert_eq!(current.turn.as_deref(), Some("new turn"));
+    assert!(take_confirmation(&mut jobs, "main", "new").is_none());
 }

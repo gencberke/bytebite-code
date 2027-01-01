@@ -1,5 +1,5 @@
 //! An archived Session reads as the normal transcript and composer do, without
-//! their actions. It never draws request controls, attachment loaders, live
+//! their actions. It never draws request controls, live
 //! pages or media, and Restore is the only way on.
 use super::*;
 use crate::desktop::{choices, composer, sidebar};
@@ -11,6 +11,25 @@ const REASON: &str = "This session is archived. Restore it before sending.";
 const FIXED: &str = "This session is archived. Restore it first.";
 
 impl Conversation {
+    pub(super) fn archived_attachment_session(&self, session: &str, cx: &App) -> bool {
+        self.archive.as_ref().is_some_and(|entry| {
+            entry.details.session_id == session
+                && entry.epoch == self.services.model.read(cx).snapshot.epoch
+                && self.history.as_ref().is_some_and(|h| {
+                    let row = &h.control.summary;
+                    h.control.epoch == entry.epoch
+                        && h.control.session_id == session
+                        && row.id == session
+                        && row.archive.is_some()
+                        && row.remote_fork.is_none()
+                })
+        }) && self.session.as_deref() == Some(session)
+            && self.services.submissions.read(cx).online
+            && !self.closing(cx)
+            && !self.state(cx).covered()
+            && self.visible_conversation(cx)
+    }
+
     pub(super) fn archive_timeline(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
         self.begin_frame(window, cx);
         self.watch_parts(cx);
@@ -152,12 +171,10 @@ impl Conversation {
             .and_then(|check| check.availability.as_ref())
             .and_then(|a| a.models.iter().find(|m| m.id == selection.model))
             .map_or(&selection.model, |m| &m.label);
-        let effort = selection.effort.as_ref().filter(|e| !e.is_empty());
-        let name = match effort {
-            Some(effort) if !narrow => {
-                format!("{model} · {}", choices::model::effort_label(effort))
-            }
-            _ => model.clone(),
+        let name = if narrow {
+            model.clone()
+        } else {
+            choices::model::selection_label(model, selection)
         };
         Some(
             chip(format!("archived-model-{}", self.key))
@@ -347,7 +364,9 @@ impl Conversation {
         if !automatic {
             let fold = disclosure(key, &turn.id);
             let expanded = self.expanded.contains(&fold);
-            body = body.child(self.turn_line(turn, fold, expanded, window, cx));
+            body = body
+                .children(line::automatic_resume(turn, p))
+                .child(self.turn_line(turn, fold, expanded, window, cx));
             if expanded {
                 let apart = [user, reply];
                 let work = self.archive_work(history, index, &apart, pref, window, cx);
@@ -376,8 +395,10 @@ impl Conversation {
                     .child(self.reply_footer(reply, window, cx)),
             );
         }
-        body = self.append_turn_changes(body, turn, width, cx);
-        body = body.children(last_tasks.map(|tasks| self.task_list(history, turn, tasks, cx)));
+        body = self.append_turn_files(body, turn, width, cx);
+        body = body
+            .children(last_tasks.map(|tasks| self.task_list(history, turn, tasks, cx)))
+            .children(self.fork_lines(turn, p, cx));
         Some(
             column()
                 .id(self.turn_name(&turn.id))
@@ -426,6 +447,7 @@ impl Conversation {
                 .self_start(),
             );
         }
+        let jobs = background::by_item(history, &turn.id);
         let mut at = 0;
         while at < items.len() {
             let item = &items[at];
@@ -442,7 +464,16 @@ impl Conversation {
                 if item.kind == ItemKind::FileChange && item.work.is_none() {
                     self.item(item, pref, window, cx)
                 } else {
-                    self.row(history, index, run, pref, rows::Seen::Settled, window, cx)
+                    self.row(
+                        history,
+                        index,
+                        run,
+                        pref,
+                        rows::Seen::Settled,
+                        &jobs,
+                        window,
+                        cx,
+                    )
                 },
             );
         }

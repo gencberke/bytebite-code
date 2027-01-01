@@ -454,6 +454,31 @@ impl Engine {
                 return;
             }
             ProviderEvent::AwaitingPrompt | ProviderEvent::PossibleWake => return,
+            ProviderEvent::PromptWithheld => {
+                let summary = state
+                    .sessions
+                    .get(session_id)
+                    .map(|session| &session.summary);
+                if child.is_none()
+                    && let Some(summary) = summary
+                    && summary.provider_conversation_reference.is_none()
+                    && summary.continuation_unavailable_reason.as_deref()
+                        == Some(super::continuation::NOT_CONFIRMED)
+                {
+                    let session = SessionSummary {
+                        prompt_unsent: true,
+                        continuation_unavailable_reason: None,
+                        ..summary.clone()
+                    };
+                    self.transition(
+                        &mut state,
+                        vec![EntityUpdate::SessionChanged { session }],
+                        None,
+                        true,
+                    );
+                }
+                return;
+            }
             _ => {}
         }
         // Setup, conversation binding, readiness and failures alone never
@@ -1098,7 +1123,7 @@ impl Engine {
                     request,
                 });
             }
-            ProviderEvent::LeadingContinuation { .. } | ProviderEvent::AwaitingPrompt | ProviderEvent::PossibleWake => unreachable!("handled before history ingestion"),
+            ProviderEvent::LeadingContinuation { .. } | ProviderEvent::AwaitingPrompt | ProviderEvent::PromptWithheld | ProviderEvent::PossibleWake => unreachable!("handled before history ingestion"),
             ProviderEvent::Terminal { outcome } => {
                 let Some(turn) = turn else { return };
                 let stopped_by_user = turn.status == TurnStatus::Stopping;

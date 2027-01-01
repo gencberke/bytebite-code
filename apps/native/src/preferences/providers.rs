@@ -1,4 +1,5 @@
 mod manual;
+pub(super) mod models;
 mod setup;
 mod sign_in;
 mod updates;
@@ -150,6 +151,7 @@ fn ready(check: &ProviderCheck) -> bool {
             .is_some_and(|a| a.compatibility.refusal().is_none())
 }
 
+/// Ready, a warning and an error are filled, as every mark of a state (D-104).
 fn status(
     check: &ProviderCheck,
     onboarding: bool,
@@ -176,9 +178,9 @@ fn status(
         p.warning.blend(p.foreground.opacity(0.3))
     };
     let problem = if onboarding {
-        "x-circle"
+        "x-circle-filled"
     } else {
-        "exclamation-mark-circle"
+        "exclamation-mark-circle-filled"
     };
     let compatibility = check.availability.as_ref().map(|a| &a.compatibility);
     if compatibility.is_some_and(|c| c.refusal().is_some()) {
@@ -189,30 +191,30 @@ fn status(
             Some(Failure::Missing) => ("Not installed", "circle-dashed", p.muted),
             Some(Failure::SignedOut) => (
                 "Not signed in",
-                "exclamation-mark-circle",
+                "exclamation-mark-circle-filled",
                 if onboarding { warning } else { p.warning },
             ),
             _ if onboarding => ("Check failed", problem, p.danger),
             Some(Failure::AuthenticationRejected) => (
                 "Authentication failed",
-                "exclamation-mark-circle",
+                "exclamation-mark-circle-filled",
                 p.warning,
             ),
-            _ => ("Check failed", "exclamation-mark-circle", p.warning),
+            _ => ("Check failed", "exclamation-mark-circle-filled", p.warning),
         };
     }
     match compatibility {
         Some(ProviderCompatibility::Unsupported { .. }) => (
             "Unsupported version",
             if onboarding {
-                "exclamation-mark-circle"
+                "exclamation-mark-circle-filled"
             } else {
-                "warning"
+                "warning-filled"
             },
             warning,
         ),
-        Some(_) if check.provider == "OpenCode" => ("Models listed", "check-circle", p.success),
-        Some(_) => ("Ready", "check-circle", p.success),
+        Some(_) if check.provider == "OpenCode" => ("Models listed", "check-circle-filled", p.success),
+        Some(_) => ("Ready", "check-circle-filled", p.success),
         None if onboarding => ("Checking…", "clock", pending),
         None => ("Not checked", "circle-dashed", p.muted),
     }
@@ -1331,7 +1333,7 @@ impl Preferences {
                                 .truncate(),
                         )
                         .children(details)
-                        .children(self.last_models(check, cx)),
+                        .children(self.models_link(check, cx)),
                 )
                 .child(controls)
         });
@@ -1356,6 +1358,11 @@ impl Preferences {
     }
 
     pub(super) fn providers(&self, cx: &Context<Self>) -> Div {
+        if !self.onboarding
+            && let Some(page) = self.models_page(cx)
+        {
+            return page;
+        }
         let mut rows = self.card(cx);
         if self.checks.is_empty() {
             rows = rows.child(
@@ -1555,37 +1562,6 @@ impl Preferences {
             .rounded(px(8.))
             .bg(Palette::current(cx).code)
             .child(self.settings_provider_mark(name, cx))
-    }
-
-    /// What the last good check listed, while nothing newer confirms it.
-    fn last_models(&self, check: &ProviderCheck, cx: &Context<Self>) -> Option<Div> {
-        let catalog = check.last_successful_catalog.as_ref()?;
-        let stale = check.availability.is_none() || check.checking || check.error.is_some();
-        if self.onboarding || !stale || catalog.models.is_empty() {
-            return None;
-        }
-        let names = catalog
-            .models
-            .iter()
-            .map(|model| model.label.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(self.disclosure(
-            format!("models-{}", check.provider_instance),
-            format!(
-                "Last known models ({}) · Refresh required",
-                catalog.models.len()
-            ),
-            || {
-                div()
-                    .w_full()
-                    .max_h(px(128.))
-                    .child(names)
-                    .overflow_y_scrollbar()
-                    .into_any_element()
-            },
-            cx,
-        ))
     }
 
     pub(super) fn settings_provider_mark(&self, name: &str, cx: &App) -> Div {

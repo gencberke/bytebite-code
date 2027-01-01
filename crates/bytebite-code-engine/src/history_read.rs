@@ -1242,6 +1242,7 @@ impl HistoryStore {
             model_provider: turn.model_provider,
             model_id: turn.model_id,
             model_effort: turn.model_effort,
+            model_modes: turn.model_modes,
             resolved_model: turn.resolved_model,
             progress: turn.progress,
             runtime_mode: turn.runtime_mode,

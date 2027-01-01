@@ -234,6 +234,13 @@ impl State {
         }
     }
 
+    /// The name this computer goes by, once it has one, and whether it is a laptop.
+    pub(super) fn this_computer(&self) -> (Option<SharedString>, bool) {
+        let computers = &self.computers;
+        let name = computers.local_label.clone().map(Into::into);
+        (name, computers.local_laptop)
+    }
+
     #[cfg(feature = "driver")]
     pub(super) fn driver_preview(&self) -> Option<&tip::Preview> {
         self.preview.as_ref()
@@ -269,6 +276,7 @@ pub(super) enum Row {
         title: String,
         count: usize,
         project: Option<String>,
+        folded: Option<Folded>,
     },
     Session {
         source: usize,
@@ -284,6 +292,51 @@ pub(super) enum Row {
         less: bool,
     },
     Empty,
+}
+
+/// What a folded Project still says (D-108).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Folded {
+    /// How many of its Sessions wait on the user.
+    waiting: usize,
+    /// The most pressing Session by its place in the snapshot, and whether
+    /// tasks of it run in the background.
+    pressing: Option<(usize, bool)>,
+}
+
+impl Folded {
+    fn of(sessions: &[activity::ActivityRow<'_>]) -> Self {
+        let pressure = |row: &activity::ActivityRow<'_>| {
+            use SessionState::*;
+            let pressure = match session_state(row.session, row.background) {
+                NeedsApproval => 9,
+                NeedsAnswer => 8,
+                Error => 7,
+                Failed if row.session.unread => 6,
+                Limited => 5,
+                Paused => 4,
+                Working => 3,
+                Background => 2,
+                // Once read, these leave their row after a while.
+                Failed | Done => 1,
+                Idle => return None,
+            };
+            Some(pressure)
+        };
+        let waits = |row: &&activity::ActivityRow<'_>| pressure(row).is_some_and(|p| p >= 5);
+        Self {
+            waiting: sessions.iter().filter(waits).count(),
+            pressing: sessions
+                .iter()
+                .filter_map(|row| Some((pressure(row)?, row)))
+                .max_by(|(a, x), (b, y)| {
+                    let (x, y) = (x.session, y.session);
+                    (a.cmp(b).then(x.unread.cmp(&y.unread)))
+                        .then(x.last_activity_at_ms.total_cmp(&y.last_activity_at_ms))
+                })
+                .map(|(_, row)| (row.index, row.background)),
+        }
+    }
 }
 
 /// Between a Session and the row below it.
@@ -438,25 +491,37 @@ fn kept(session: &SessionSummary, background: bool) -> bool {
         }
 }
 
-// Keep the selected session and waiting work visible even below the fold.
-// Paging counts only hidden rows. A page can therefore span more than 25 IDs.
+// The latest used Sessions come first onto the shelf and keep the order of
+// `members` there. Keep the selected session and waiting work visible even
+// below the fold. Paging counts only hidden rows. A page can therefore span
+// more than 25 IDs.
 fn shelf<T>(
     rows: &mut Vec<Row>,
     key: String,
     shown: usize,
-    members: impl Iterator<Item = (T, bool)>,
+    members: impl Iterator<Item = (T, f64, bool)>,
     mut render: impl FnMut(T) -> Row,
 ) {
     let mut more = 0;
     let mut next = shown;
     let mut less = false;
-    for (i, (row, keep)) in members.enumerate() {
+    let members: Vec<_> = members.collect();
+    let mut recent: Vec<_> = (0..members.len()).collect();
+    if members.len() > shown || (shown != usize::MAX && members.len() > INITIAL) {
+        recent.sort_by(|&a, &b| members[b].1.total_cmp(&members[a].1));
+    }
+    let mut listed = vec![false; members.len()];
+    for (i, &at) in recent.iter().enumerate() {
+        let keep = members[at].2;
         if i >= shown && more < PAGE {
             next = i + 1;
             more += usize::from(!keep);
         }
-        if i < shown || keep {
-            less |= i >= INITIAL && !keep;
+        listed[at] = i < shown || keep;
+        less |= listed[at] && i >= INITIAL && !keep;
+    }
+    for ((row, ..), listed) in members.into_iter().zip(listed) {
+        if listed {
             rows.push(render(row));
         }
     }
@@ -480,6 +545,7 @@ fn list_rows(
     activity: bool,
     layout: &'static str,
     selected: Option<(usize, &str)>,
+    renaming: Option<&str>,
     collapsed: &HashSet<String>,
     show_counts: &HashMap<String, usize>,
 ) -> Vec<Row> {
@@ -512,7 +578,9 @@ fn list_rows(
             } else {
                 format!("projects:{}", group.id)
             };
+            let folds = !is_pinned(&key) && collapsed.contains(&key);
             rows.push(Row::Heading {
+                folded: (folds && group.project_id.is_some()).then(|| Folded::of(&group.sessions)),
                 source,
                 show_count: if activity {
                     matches!(group.id.as_str(), "needs-you" | "working" | "done")
@@ -524,7 +592,7 @@ fn list_rows(
                 count: group.sessions.len(),
                 project: group.project_id,
             });
-            if !is_pinned(&key) && collapsed.contains(&key) {
+            if folds {
                 continue;
             }
             let shown = if limited {
@@ -535,8 +603,9 @@ fn list_rows(
             let members = group.sessions.into_iter().map(|item| {
                 let keep = limited
                     && (selected == Some((source, item.session.id.as_str()))
+                        || (source == 0 && renaming == Some(item.session.id.as_str()))
                         || kept(item.session, item.background));
-                (item, keep)
+                (item, item.session.last_activity_at_ms, keep)
             });
             shelf(&mut rows, key, shown, members, |item| Row::Session {
                 source: if activity { item.source } else { source },
@@ -690,6 +759,7 @@ impl Sidebar {
             .selected_sidebar_entry(cx)
             .map(|(source, id)| (source, id.to_owned()));
         let selected = selected.as_ref().map(|(source, id)| (*source, id.as_str()));
+        let renaming = self.renaming_session().map(str::to_owned);
         let sections = self.sidebar_state.grouped(
             self.services.model.read(cx),
             self.activity,
@@ -700,6 +770,7 @@ impl Sidebar {
             self.activity,
             layout,
             selected,
+            renaming.as_deref(),
             &self.collapsed,
             &self.show_counts,
         );
@@ -977,6 +1048,7 @@ impl Sidebar {
                 title,
                 count,
                 project,
+                folded,
             }) => {
                 let collapsed = self.collapsed.contains(key);
                 let show_count = *show_count;
@@ -984,7 +1056,19 @@ impl Sidebar {
                     || matches!(self.sidebar_rows.get(index - 1), Some(Row::Computer { .. }));
                 let top = match (first, project.is_some()) {
                     (true, _) => 0.,
-                    // A project stands like the Sessions under it.
+                    // Folded Projects stand together as a list.
+                    (false, true)
+                        if folded.is_some()
+                            && matches!(
+                                self.sidebar_rows.get(index - 1),
+                                Some(Row::Heading {
+                                    folded: Some(_),
+                                    ..
+                                })
+                            ) =>
+                    {
+                        0.
+                    }
                     (false, true) => 12.,
                     (false, false) => 16.,
                 };
@@ -1023,7 +1107,31 @@ impl Sidebar {
                 };
                 let group = key.clone();
                 let verb = if collapsed { "Expand" } else { "Collapse" };
-                let label = if show_count && *count > 0 {
+                let waits = folded.as_ref().and_then(|folded| {
+                    let owner = self.sidebar_state.computers.source(*source);
+                    let model = self.services.model.read(cx);
+                    let (snapshot, reads) = match (*source, owner) {
+                        (0, _) => (&model.snapshot, &model.reads),
+                        (_, Some(owner)) => (&owner.snapshot, &owner.reads),
+                        _ => return None,
+                    };
+                    let (at, background) = folded.pressing?;
+                    let now = chrono::Utc::now().timestamp_millis();
+                    let session = snapshot.sessions.get(at)?;
+                    let mark = Indicator::for_session(session, background, now, reads, p)?;
+                    if let Some(at) = mark.expires {
+                        let refresh = &self.sidebar_state.row_refresh;
+                        refresh.set(refresh.get().min(at));
+                    }
+                    Some((folded.waiting, mark))
+                });
+                let label = if let Some((waiting, mark)) = waits {
+                    let most = mark.label;
+                    match waiting {
+                        0 => format!("{verb} {title}, {most}"),
+                        waiting => format!("{verb} {title}, {waiting} waiting on you, {most}"),
+                    }
+                } else if show_count && *count > 0 {
                     format!("{verb} {title}, {count}")
                 } else {
                     format!("{verb} {title}")
@@ -1032,7 +1140,7 @@ impl Sidebar {
                     .group("project-row")
                     .w_full()
                     .h(height)
-                    .pr(px(if project.is_some() { 4. } else { 8. }))
+                    .pr(px(8.))
                     .rounded(px(8.))
                     .hover(move |d| d.bg(p.hover))
                     .child(
@@ -1066,16 +1174,20 @@ impl Sidebar {
                         .map(|d| {
                             if project.is_some() {
                                 d.child(mark(glyph, 16., p.sidebar_secondary)).child(
-                                    div().flex_1().min_w_0().text_size(px(p.ui_size)).map(|v| {
-                                        match naming {
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(p.ui_size))
+                                        .text_color(p.sidebar_secondary)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .map(|v| match naming {
                                             Some(field) => v
                                                 .child(Self::title_field(field, "Project title", p))
                                                 .on_mouse_down_out(cx.listener(
                                                     |this, _, _, cx| this.rename_project(cx),
                                                 )),
                                             None => v.child(fading_line(title.clone())),
-                                        }
-                                    }),
+                                        }),
                                 )
                             } else {
                                 d.child(
@@ -1098,6 +1210,16 @@ impl Sidebar {
                             d.child(fill()).child(caption(count.to_string(), p))
                         }),
                     );
+                // The name has the width of the actions until they show.
+                let reveal = |button: Stateful<Div>| {
+                    button
+                        .h(px(24.))
+                        .w(px(0.))
+                        .overflow_hidden()
+                        .opacity(0.)
+                        .group_hover("project-row", |s| s.w(px(24.)).opacity(1.))
+                        .focus_visible(|s| s.w(px(24.)).opacity(1.).shadow(p.focus_ring()))
+                };
                 if *source == 0
                     && let Some(project) = project
                 {
@@ -1111,41 +1233,27 @@ impl Sidebar {
                         }),
                     );
                     let project = project.clone();
-                    header = header.child(
-                        icon(
-                            format!("new-in-{key}"),
-                            format!(
-                                "New session in {}",
-                                root.as_ref().map_or(title.as_str(), |root| root.as_ref())
-                            ),
-                            "plus",
-                            p,
-                            cx,
-                            move |_, _, cx| {
-                                cx.emit(SidebarEvent::StartIn(Some(project.clone())));
-                            },
-                        )
-                        .size(px(24.))
-                        .opacity(0.)
-                        .group_hover("project-row", |s| s.opacity(1.))
-                        .focus_visible(|s| s.opacity(1.).shadow(p.focus_ring())),
-                    );
-                    header = header.child(
-                        menu_icon(
-                            format!("project-menu-{key}"),
-                            format!("Actions for {title}"),
-                            "ellipsis",
-                            p,
-                            cx,
-                            move |this, w, cx| {
-                                this.toggle(Popover::Project(menu_id.clone()), w, cx)
-                            },
-                        )
-                        .size(px(24.))
-                        .opacity(0.)
-                        .group_hover("project-row", |s| s.opacity(1.))
-                        .focus_visible(|s| s.opacity(1.).shadow(p.focus_ring())),
-                    );
+                    header = header.child(reveal(icon(
+                        format!("new-in-{key}"),
+                        format!(
+                            "New session in {}",
+                            root.as_ref().map_or(title.as_str(), |root| root.as_ref())
+                        ),
+                        "plus",
+                        p,
+                        cx,
+                        move |_, _, cx| {
+                            cx.emit(SidebarEvent::StartIn(Some(project.clone())));
+                        },
+                    )));
+                    header = header.child(reveal(menu_icon(
+                        format!("project-menu-{key}"),
+                        format!("Actions for {title}"),
+                        "ellipsis",
+                        p,
+                        cx,
+                        move |this, w, cx| this.toggle(Popover::Project(menu_id.clone()), w, cx),
+                    )));
                 } else if let Some(project) = project
                     && let Some(owner) = self.sidebar_state.computers.source(*source)
                     && owner
@@ -1156,19 +1264,16 @@ impl Sidebar {
                     let peer = owner.peer.clone();
                     let epoch = owner.snapshot.epoch.clone();
                     let project = project.clone();
-                    header = header.child(
-                        icon(
-                            format!("new-in-{key}"),
-                            format!("New session in {title} on {}", owner.label),
-                            "plus",
-                            p,
-                            cx,
-                            move |this, window, cx| {
-                                this.open_peer_project(&peer, &epoch, &project, window, cx)
-                            },
-                        )
-                        .size(px(24.)),
-                    );
+                    header = header.child(reveal(icon(
+                        format!("new-in-{key}"),
+                        format!("New session in {title} on {}", owner.label),
+                        "plus",
+                        p,
+                        cx,
+                        move |this, window, cx| {
+                            this.open_peer_project(&peer, &epoch, &project, window, cx)
+                        },
+                    )));
                 } else if key == "projects:recents" {
                     header = header.child(
                         icon(
@@ -1184,6 +1289,16 @@ impl Sidebar {
                         .size(px(24.)),
                     );
                 }
+                // Hovered or not, the count and the mark stand where a row has its own.
+                let header = header.children(waits.map(|(waiting, mark)| {
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(6.))
+                        .when(waiting > 0, |d| {
+                            d.child(caption(waiting.to_string(), p).text_color(p.sidebar_secondary))
+                        })
+                        .child(mark.render())
+                }));
                 column()
                     .w_full()
                     .pt(px(top))
@@ -1553,11 +1668,7 @@ impl Sidebar {
                 title = title.gap(px(8.)).child(harness());
             }
         }
-        let mut lines = column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(2.))
-            .when(!self.activity && status.is_none(), |d| d.pr(px(22.)));
+        let mut lines = column().flex_1().min_w_0().gap(px(2.));
         lines = match layout {
             "compact" => lines.child(title),
             "title" => lines.child(title).child(details),
@@ -1586,9 +1697,6 @@ impl Sidebar {
         .gap(px(8.))
         .min_w_0()
         .flex_1();
-        if !self.activity && !s.pinned && s.project_id.is_some() {
-            control = control.pl(px(32.));
-        }
         control = if trailing || leading {
             control.child(lines)
         } else {
@@ -2036,6 +2144,20 @@ impl tip::List for Sidebar {
 }
 
 impl Sidebar {
+    /// How many Sessions of a folded Project wait, and its most pressing one.
+    #[cfg(all(test, feature = "driver", target_os = "macos"))]
+    pub(super) fn folded(&self, group: &str, cx: &App) -> Option<(usize, Option<String>)> {
+        let sessions = &self.services.model.read(cx).snapshot.sessions;
+        self.sidebar_rows.iter().find_map(|row| match row {
+            Row::Heading { key, folded, .. } if key == group => {
+                let folded = (*folded)?;
+                let pressing = folded.pressing.map(|(at, _)| sessions[at].title.clone());
+                Some((folded.waiting, pressing))
+            }
+            _ => None,
+        })
+    }
+
     pub(super) fn dismiss_session_preview(&mut self, cx: &mut Cx) -> bool {
         tip::dismiss(self, cx)
     }
@@ -2060,6 +2182,7 @@ mod tests {
                 title: (*key).into(),
                 count: 0,
                 project: None,
+                folded: None,
             });
             rows.extend(sessions.iter().map(|id| Row::Session {
                 source: 0,
@@ -2171,10 +2294,35 @@ mod tests {
     }
 
     #[test]
+    fn the_shelf_holds_the_latest_used_sessions_in_the_order_they_were_made() {
+        let used = [9., 1., 8., 7., 2., 6., 5., 3.];
+        let members = (used.iter().enumerate()).map(|(index, at)| (index, *at, index == 1));
+        let mut rows = vec![];
+        let row = |index: usize| Row::Session {
+            source: 0,
+            session: index.to_string(),
+            index,
+            background: false,
+            layout: "compact",
+        };
+        shelf(&mut rows, "project".into(), INITIAL, members, row);
+        let listed: Vec<_> = (rows.iter())
+            .filter_map(|row| match row {
+                Row::Session { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect();
+        // "1" is old and waits.
+        assert_eq!(listed, [0, 1, 2, 3, 5, 6]);
+        assert!(matches!(rows.last(), Some(Row::Page { more: 2, .. })));
+    }
+
+    #[test]
     fn a_page_reveals_twenty_five_hidden_sessions_without_losing_waiting_work() {
         let page = |shown| {
             let mut rows = vec![];
-            let members = (0..40).map(|index| (index, matches!(index, 6 | 20 | 38)));
+            let members =
+                (0..40).map(|index| (index, -(index as f64), matches!(index, 6 | 20 | 38)));
             shelf(&mut rows, "project".into(), shown, members, |index| {
                 Row::Session {
                     source: 0,

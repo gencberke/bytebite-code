@@ -60,6 +60,7 @@ impl Inspector {
                     .xsmall()
                     .map(|button| match icon {
                         Some(icon) => button.icon(Icon::empty().path(format!("icons/{icon}.svg"))),
+                        None if zoom == Zoom::default() => button.label("Fit"),
                         None => button.label(format!("{}%", zoom.percent())),
                     })
                     .accessibility_label(action)

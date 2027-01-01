@@ -22,6 +22,7 @@ pub(crate) use options::Files;
 pub enum CommandsEvent {
     Replace {
         expected: String,
+        range: std::ops::Range<usize>,
         text: String,
         cursor_byte: usize,
         skill: Option<SkillSelection>,

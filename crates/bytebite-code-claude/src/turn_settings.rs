@@ -2,10 +2,12 @@ use crate::{
     Mode,
     runtime::{Runtime, SettingResponse},
 };
-use bytebite_code_contracts::ModelSelection;
+use bytebite_code_contracts::{ModelMode, ModelSelection};
 use bytebite_code_provider::ProviderControl;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+const ULTRACODE: &str = "Ultracode";
 
 pub(super) fn resolve<'a>(
     catalog: &'a Value,
@@ -35,9 +37,19 @@ pub(super) fn resolve<'a>(
     Ok(resolved)
 }
 
+/// Whether the selection wants Ultracode, as the setting Claude Code reads.
+pub(super) fn ultracode(selection: &ModelSelection) -> bool {
+    selection.modes.contains(&ModelMode::Ultracode)
+}
+
+fn switch(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 pub(super) struct Applied {
     model: Option<String>,
     effort: Option<String>,
+    ultracode: Option<String>,
     permission_mode: Option<String>,
 }
 
@@ -46,6 +58,7 @@ impl Applied {
         Self {
             model: Some(selection.model.clone()),
             effort: selection.effort.clone(),
+            ultracode: Some(switch(ultracode(selection)).into()),
             permission_mode: Some(mode.reported().into()),
         }
     }
@@ -54,9 +67,10 @@ impl Applied {
         self.model_or_mode_matches(selection, mode)
             && selection.effort.is_some()
             && self.effort == selection.effort
+            && self.ultracode.as_deref() == Some(switch(ultracode(selection)))
     }
 
-    /// Fields verified against Claude's `system/init` frame (effort is not).
+    /// Fields verified against Claude's `system/init` frame (effort and Ultracode are not).
     pub(super) fn model_or_mode_matches(&self, selection: &ModelSelection, mode: Mode) -> bool {
         self.model.as_deref() == Some(&selection.model)
             && self.permission_mode.as_deref() == Some(mode.reported())
@@ -82,6 +96,7 @@ impl Applied {
             .as_deref()
             .expect("selection was validated");
         let permission_mode = mode.reported();
+        let ultracode = ultracode(selection);
         for (applied, requested, setting, request, affects_init) in [
             (
                 &mut self.model,
@@ -95,6 +110,13 @@ impl Applied {
                 effort,
                 "effort",
                 json!({"subtype":"apply_flag_settings","settings":{"effortLevel":effort}}),
+                false,
+            ),
+            (
+                &mut self.ultracode,
+                switch(ultracode),
+                ULTRACODE,
+                json!({"subtype":"apply_flag_settings","settings":{"ultracode":ultracode}}),
                 false,
             ),
             (
@@ -114,10 +136,24 @@ impl Applied {
             if affects_init {
                 runtime.tasks.wake_init = None;
             }
-            match runtime
-                .acknowledge_setting(setting, requested, request, controls)
-                .await?
-            {
+            let mut response = runtime
+                .acknowledge_setting(setting, requested, request, controls, |_| true)
+                .await?;
+            // Success means the setting was taken, not that it is in effect.
+            if setting == ULTRACODE && matches!(response, SettingResponse::Ready) {
+                response = runtime
+                    .acknowledge_setting(
+                        setting,
+                        requested,
+                        json!({"subtype":"get_settings"}),
+                        controls,
+                        |reply| {
+                            reply["applied"]["ultracode"].as_bool().unwrap_or(false) == ultracode
+                        },
+                    )
+                    .await?;
+            }
+            match response {
                 SettingResponse::Ready => {
                     *applied = Some(requested.into());
                     // A provisional init buffered before this model or permission

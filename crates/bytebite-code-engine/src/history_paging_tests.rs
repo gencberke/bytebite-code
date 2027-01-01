@@ -18,6 +18,7 @@ pub(crate) fn turn(session: &str, position: u32) -> Turn {
             provider: "provider".into(),
             model: "model".into(),
             effort: None,
+            modes: vec![],
         },
         resolved_model: None,
         progress: None,
@@ -1770,6 +1771,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
                 .model_effort
                 .as_ref()
                 .map(|text| complete_text(store, session, text)),
+            modes: vec![],
         },
         resolved_model: value.resolved_model,
         progress: value.progress,
@@ -1860,6 +1862,7 @@ fn normalized_records_roundtrip_every_field_and_completed_replacements() {
         provider: "codex 🦈".into(),
         model: String::new(),
         effort: Some(String::new()),
+        modes: vec![],
     };
     turn.runtime_mode = "mode é🙂\n".repeat(11000);
     turn.error = Some(String::new());

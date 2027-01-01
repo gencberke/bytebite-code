@@ -190,10 +190,11 @@ impl PictureView {
         point(room.width / 2., room.height / 2.)
     }
 
-    fn picture(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn picture(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let fit = self.fit(window)?;
         // A smaller window may have left the offset out of its bounds.
-        let place = self.place.within(fit);
+        self.place = self.place.within(fit);
+        let place = self.place;
         let (width, height) = (fit.width * place.scale, fit.height * place.scale);
         let at = Self::middle(window) + place.offset - point(width / 2., height / 2.);
         let content = match &self.source {
@@ -305,7 +306,7 @@ impl PictureView {
         )
     }
 
-    fn close_button(&self, p: Palette, scrim: f32) -> AnyElement {
+    fn close_button(&self, p: Palette, scrim: f32, window: &Window) -> AnyElement {
         let close = self.close.clone();
         div()
             .id("close-picture")
@@ -314,7 +315,7 @@ impl PictureView {
             .tab_index(0)
             .absolute()
             .top(px(12.))
-            .right(px(12.))
+            .right(px(12. + crate::window_frame::room(window)))
             .size(px(32.))
             .flex()
             .items_center()
@@ -393,20 +394,14 @@ impl Render for PictureView {
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 cx.stop_propagation();
-                let by = event.delta.pixel_delta(px(18.));
                 if event.modifiers.control {
+                    let by = event.delta.pixel_delta(px(18.));
                     this.zoom_at((by.y.as_f32() * 0.01).exp(), event.position, window, cx);
-                } else if let Some(fit) = this.fit(window)
-                    && this.place.scale > 1.
-                {
-                    this.place.offset += by;
-                    this.place = this.place.within(fit);
-                    cx.notify();
                 }
             }))
             .children(self.picture(window, cx))
             .children(self.heading(p, preference, cx))
-            .child(self.close_button(p, scrim));
+            .child(self.close_button(p, scrim, window));
         div()
             .absolute()
             .inset_0()

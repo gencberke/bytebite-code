@@ -125,6 +125,13 @@ impl Configuration {
                 .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
     }
 
+    /// Whether a choice for this session, or the draft, still waits for its answer.
+    pub fn sending(&self, session: Option<&str>) -> bool {
+        self.changes
+            .iter()
+            .any(|c| c.session.as_deref() == session && !matches!(c.state, State::Failed))
+    }
+
     /// A new explicit selection in the current checkout supersedes a failed
     /// checkout attempt. It cannot resolve an unrelated permission or project error.
     pub fn chose_current_checkout(&mut self) {
@@ -397,6 +404,8 @@ mod tests {
             project_id: Some("project".into()),
             model: None,
             effort: None,
+            modes: vec![],
+            provider_instance: None,
         }
     }
     fn branch_change() -> (Configuration, DraftState, DraftState) {

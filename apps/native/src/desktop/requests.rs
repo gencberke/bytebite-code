@@ -27,6 +27,8 @@ impl Submission {
     }
 }
 struct Form {
+    focus: FocusHandle,
+    pane: Option<TabId>,
     // Never reuse a pressed control when an earlier card disappears.
     instance: String,
     target: Arc<Target>,
@@ -43,6 +45,8 @@ impl Form {
     fn new(target: Arc<Target>, through: u32, window: &mut Window, cx: &mut App) -> Self {
         let mut form = Self {
             instance: id(),
+            focus: cx.focus_handle(),
+            pane: None,
             target,
             through,
             selections: vec![],
@@ -52,7 +56,7 @@ impl Form {
             question: None,
         };
         if let Some(question) = &form.target.request.question {
-            form.question = Some(questions::State::new(cx));
+            form.question = Some(questions::State::new());
             let count = question.questions.len();
             form.selections.resize_with(count, Vec::new);
             form.editors.resize_with(count, || None);
@@ -223,15 +227,14 @@ impl Conversation {
         if dock.targets.is_empty() && !waiting && dock.failed.is_empty() {
             return None;
         }
-        let height = (window.viewport_size().height.as_f32() * 0.46).clamp(210., 560.);
         // The tray above the composer frames the cards and scrolls them.
         let mut cards = column().id(format!("request-{key}")).flex_none().w_full();
         for (index, target) in dock.targets.iter().enumerate() {
-            if self.active_conversation(cx) && target.request.question.is_some() {
-                self.mount_question(target, index == 0, window, cx);
+            if self.active_conversation(cx) {
+                self.mount_request(target, window, cx);
             }
             let card = if target.request.question.is_some() {
-                self.question_card(target, height, window, cx)
+                self.question_card(target, window, cx)
             } else {
                 self.response_card(target, window, cx)
             };
@@ -328,7 +331,7 @@ impl Conversation {
                     .px(px(4.))
                     .text_size(px(p.ui_size))
                     .text_color(p.chat_faint())
-                    .children(Indicator::for_state(state, None, p).map(Indicator::render))
+                    .children(Indicator::for_state(state, None, p).map(Indicator::line))
                     .child(
                         row()
                             .flex_1()
@@ -419,6 +422,7 @@ impl Conversation {
         let Some(form) = self.form(target, cx) else {
             return div();
         };
+        let focus = form.focus.clone();
         let slot = &form.instance.clone();
         let busy = form.submitted.is_some() || !actionable(request);
         let choice = form.approval_choice().map(str::to_owned);
@@ -436,7 +440,7 @@ impl Conversation {
                     .pt(px(16.))
                     .children(
                         Indicator::for_state(SessionState::NeedsApproval, None, p)
-                            .map(|mark| mark.render().mt(px(2.))),
+                            .map(|mark| mark.line().mt(px(2.))),
                     )
                     .child(
                         div()
@@ -628,7 +632,19 @@ impl Conversation {
                     .pb(px(12.)),
             );
         }
-        card
+        if self.active_conversation(cx) {
+            div().w_full().child(
+                card.id(format!("approval-card-{slot}"))
+                    .role(Role::Group)
+                    .aria_label("Approval from the agent")
+                    .track_focus(&focus)
+                    .tab_group()
+                    .tab_stop(false)
+                    .focus_visible(move |s| s.shadow(p.focus_ring())),
+            )
+        } else {
+            card
+        }
     }
 }
 

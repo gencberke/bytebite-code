@@ -400,7 +400,8 @@ mod fixtures {
                     remote.host.shutdown();
                     drop(remote);
                     engine.shutdown().await;
-                    fs::remove_dir_all(root).unwrap();
+                    // Windows may still hold a file of the store.
+                    let _ = fs::remove_dir_all(root);
                 });
         }
     }

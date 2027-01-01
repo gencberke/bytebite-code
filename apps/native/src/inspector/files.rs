@@ -1,5 +1,6 @@
 use super::{
-    Action, Context, Inspector, LocalWorkspace, Location, Page, Row, Style, Window, worker,
+    Action, Context, Inspector, LocalWorkspace, Location, Page, Row, Style, Window, source::Source,
+    worker,
 };
 use base64::Engine as _;
 use bytebite_code_contracts::{
@@ -162,8 +163,8 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row
     rows
 }
 
-mod git_marks;
-pub(super) use git_marks::GitMarks;
+mod changed;
+pub(super) use changed::ChangedList;
 mod paging;
 mod position;
 mod search;
@@ -465,10 +466,12 @@ pub(super) async fn read(
                 _ => return Err("Unsupported image format.".into()),
             };
             page.subtitle = format!(
-                "{} · {width} × {height} · {}{}",
+                "{}, {} × {}, {}{}",
                 mime_type.trim_start_matches("image/").to_ascii_uppercase(),
+                super::viewer::grouped(width.into()),
+                super::viewer::grouped(height.into()),
                 page.subtitle,
-                if animated { " · Still frame" } else { "" }
+                if animated { ", still frame" } else { "" }
             );
             return worker(move || {
                 let bytes = base64::engine::general_purpose::STANDARD
@@ -542,10 +545,14 @@ pub(super) async fn read(
                     );
                 }
             } else if truncated {
-                page.notice = format!("Showing the first {} rows.", rows.len());
+                page.notice = format!(
+                    "Showing the first {} rows.",
+                    super::viewer::grouped(rows.len().saturating_sub(1) as u64)
+                );
             }
             for (index, row) in rows.into_iter().enumerate() {
-                page.table_row((index + 1).to_string(), row);
+                // The first row names the columns.
+                page.table_row(index.to_string(), row);
             }
         }
         Content::Binary if page.checked => page.message(format!("Binary file, {}.", page.subtitle)),
@@ -588,37 +595,10 @@ fn source(mut page: Page, text: String, start: u32, end: u32, eof: bool, partial
         "Lines {start}–{end}{}",
         if partial { " · Partial line" } else { "" }
     );
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     // A window of a large file stays plain, as in the beta.
-    let tokens = if start == 1 && eof {
-        crate::message::syntax::file_tokens(&page.title, &text)
-    } else {
-        Vec::new()
-    };
-    let (mut at, mut first) = (0, 0);
-    for (index, line) in text
-        .split('\n')
-        .take((end.saturating_sub(start) + 1) as usize)
-        .enumerate()
-    {
-        let number = start + index as u32;
-        page.source_line(line, number.to_string());
-        let end = at + line.len();
-        while tokens.get(first).is_some_and(|(span, _)| span.end <= at) {
-            first += 1;
-        }
-        // A line that was broken into rows stays plain.
-        if line.len() <= super::MAX_ROW
-            && let Some(row) = page.rows.last_mut()
-        {
-            row.tokens = tokens[first..]
-                .iter()
-                .take_while(|(span, _)| span.start < end)
-                .map(|(span, token)| (span.start.max(at) - at..span.end.min(end) - at, *token))
-                .collect();
-        }
-        at = end + 1;
-    }
+    let part = start != 1 || !eof || partial;
+    let source = Source::new(&page.title, text.into(), (start, end), part, None);
+    page.source = Some(std::sync::Arc::new(source));
     page
 }
 
@@ -636,15 +616,7 @@ fn file_size(size: u64) -> String {
         return format!("{size} B");
     }
     let kb = size / 1024 + u64::from(size % 1024 >= 512);
-    let digits = kb.to_string();
-    let mut result = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            result.push(',')
-        }
-        result.push(digit);
-    }
-    format!("{result} KB")
+    format!("{} KB", super::viewer::grouped(kb))
 }
 
 impl Inspector {
@@ -687,43 +659,6 @@ impl Inspector {
             this.screen.scroll = gpui::UniformListScrollHandle::new();
             this.install_page(page);
         });
-    }
-
-    pub(super) fn markdown_view(&self) -> Option<gpui::AnyElement> {
-        use gpui::prelude::*;
-        use gpui_base::text::{MarkdownExtensions, TextView};
-        use std::sync::OnceLock;
-        static EXTENSIONS: OnceLock<MarkdownExtensions> = OnceLock::new();
-        let page = &self.screen.page;
-        if !page.preview_markdown {
-            return None;
-        }
-        let source = page.markdown.as_ref()?;
-        // No task-toggle handler, links, raw HTML or image resolution. All
-        // content is confined to the same verified source snapshot.
-        // The key outlives a reread, so new text keeps the reading position.
-        let session = &self.session.as_ref()?.id;
-        let key = gpui::SharedString::from(format!("file-markdown-{session}-{}", page.title));
-        let view = TextView::markdown(key, source.clone())
-            .markdown_extensions(
-                EXTENSIONS
-                    .get_or_init(|| MarkdownExtensions::default().raw_html(false))
-                    .clone(),
-            )
-            .link(|_, _| None)
-            .image_source(|_| gpui::ImageSource::from(|_: &mut Window, _: &mut gpui::App| None))
-            .scrollable(true)
-            .size_full();
-        Some(
-            gpui::div()
-                .p_3()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .overflow_hidden()
-                .child(view)
-                .into_any_element(),
-        )
     }
 }
 
@@ -1014,11 +949,11 @@ mod tests {
         assert_eq!(page.previous, Some(549));
         assert_eq!(page.next, Some(553));
         assert_eq!(
-            page.rows
-                .iter()
-                .map(|r| (r.note.as_str(), r.text.as_str()))
+            (page.source.unwrap().code.lines.iter())
+                .map(|line| (line.number, line.text().to_string()))
                 .collect::<Vec<_>>(),
-            vec![("550", "one"), ("551", "two"), ("552", "three")]
+            [(550, "one"), (551, "two"), (552, "three")]
+                .map(|(number, text)| (Some(number), text.to_owned()))
         );
     }
 }

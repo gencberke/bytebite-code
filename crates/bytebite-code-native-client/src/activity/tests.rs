@@ -24,6 +24,7 @@ fn model() -> ModelSelection {
         provider: "Codex".into(),
         model: "example-model".into(),
         effort: None,
+        modes: vec![],
     }
 }
 
@@ -93,6 +94,7 @@ fn session(id: &str) -> SessionSummary {
         delegated_by: None,
         child_requests: None,
         archive_wait: None,
+        prompt_unsent: false,
         running_delegated_tasks: None,
     }
 }

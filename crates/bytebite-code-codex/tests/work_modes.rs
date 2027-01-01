@@ -49,6 +49,7 @@ async fn run(
             provider: "Codex".into(),
             model: "scripted-model".into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
         conversation_reference: reference,
 
@@ -259,6 +260,7 @@ async fn warm_turns(
         provider: "Codex".into(),
         model: "scripted-model".into(),
         effort: (scenario != "modes-warm-partial").then(|| "low".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,
@@ -601,6 +603,7 @@ async fn sends_native_image_and_document_text_blocks() {
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
                 effort: Some("low".into()),
+                modes: vec![],
             },
             conversation_reference: None,
 
@@ -638,6 +641,7 @@ async fn compaction(scenario: &str) -> (TempDir, Result<(), String>, Vec<Provide
             provider: "Codex".into(),
             model: "scripted-model".into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
         conversation_reference: None,
         runtime_registry: None,

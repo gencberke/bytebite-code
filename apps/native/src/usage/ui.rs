@@ -4,8 +4,6 @@
 //! send the commands their refresh and action buttons own, and read every
 //! value from the live model.
 
-use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::submit;
@@ -30,28 +28,6 @@ const MONO_FONT: &str = "Menlo";
 const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MONO_FONT: &str = "monospace";
-
-static EXPANDED_PROVIDERS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
-
-fn expanded_providers() -> &'static Mutex<BTreeSet<String>> {
-    EXPANDED_PROVIDERS.get_or_init(|| Mutex::new(BTreeSet::new()))
-}
-
-fn is_expanded(provider: &str) -> bool {
-    expanded_providers()
-        .lock()
-        .map(|expanded| expanded.contains(provider))
-        .unwrap_or(false)
-}
-
-fn toggle_expanded(provider: &str) {
-    let mut expanded = expanded_providers()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !expanded.remove(provider) {
-        expanded.insert(provider.to_owned());
-    }
-}
 
 fn now_ms() -> f64 {
     SystemTime::now()
@@ -103,6 +79,8 @@ fn icon_button(
         button = button.opacity(0.5);
     } else {
         button = button
+            .tab_index(0)
+            .focus_visible(move |s| s.shadow(p.focus_ring()))
             .cursor_pointer()
             .hover(|style| style.bg(p.hover))
             .on_click(on_click);
@@ -267,8 +245,13 @@ pub(crate) fn usage_panel(
     } else {
         let mut list = div().mx(px(4.)).flex().flex_col();
         let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
-        for (index, entry) in usage.providers.iter().enumerate() {
-            list = list.child(provider_balance(index, entry, p, colors));
+        for (index, entry) in usage.providers.into_iter().enumerate() {
+            list = list.child(ProviderBalance {
+                index,
+                entry,
+                p,
+                colors,
+            });
         }
         list.into_any_element()
     };
@@ -294,9 +277,34 @@ pub(crate) fn usage_panel(
         .into_any_element()
 }
 
-fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, colors: bool) -> AnyElement {
+#[derive(IntoElement)]
+struct ProviderBalance {
+    index: usize,
+    entry: ProviderUsage,
+    p: Palette,
+    colors: bool,
+}
+
+impl gpui::RenderOnce for ProviderBalance {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = window.use_keyed_state(
+            format!("usage-expanded-{}", self.entry.provider),
+            cx,
+            |_, _| false,
+        );
+        provider_balance(self, open, cx)
+    }
+}
+
+fn provider_balance(balance: ProviderBalance, open: gpui::Entity<bool>, cx: &App) -> AnyElement {
+    let ProviderBalance {
+        index,
+        entry,
+        p,
+        colors,
+    } = balance;
     let provider = entry.provider.clone();
-    let expanded = is_expanded(&provider);
+    let expanded = *open.read(cx);
     let mut lowest: Option<(&UsageWindow, &UsageMeter)> = None;
     for window in &entry.windows {
         for meter in &window.meters {
@@ -414,11 +422,16 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, colors: boo
         }
         row = row.child(balance_bar(meter.left, p).w_full()).child(meta);
     }
-    let toggle_name = provider.clone();
-    row = row.on_click(move |_, _, cx| {
-        toggle_expanded(&toggle_name);
-        cx.refresh_windows();
-    });
+    row = row
+        .tab_index(0)
+        .aria_expanded(expanded)
+        .focus_visible(move |s| s.shadow(p.focus_ring()))
+        .on_click(move |_, _, cx| {
+            open.update(cx, |value, cx| {
+                *value = !*value;
+                cx.notify();
+            });
+        });
     section = section.child(row.role(Role::Button).aria_label(provider.clone()));
     if let Some(unavailable) = &entry.unavailable {
         section = section.child(

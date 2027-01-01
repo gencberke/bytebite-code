@@ -93,7 +93,14 @@ impl Preferences {
         })
         .disabled(blocked || busy);
         let next = next.when(self.step == Basics, |button| {
-            button.child(super::dialog::glyph("arrow-right").size(px(16.)))
+            button.child(
+                super::dialog::glyph(if self.pending_value("firstRun.completed").is_some() {
+                    "clock"
+                } else {
+                    "arrow-right"
+                })
+                .size(px(16.)),
+            )
         });
         let secondary =
             (self.step == Agents && !ready) || (self.step == Account && !self.account.signed_in());
@@ -176,7 +183,7 @@ impl Preferences {
                 })
                 .large()
                 .primary()
-                .icon(super::dialog::glyph("arrow-right")),
+                .child(super::dialog::glyph("arrow-right").size(px(16.))),
             ),
             Agents => self.providers(cx),
             Account => self.remote_page(cx),

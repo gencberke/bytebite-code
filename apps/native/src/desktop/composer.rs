@@ -18,11 +18,10 @@ impl Conversation {
                     .and_then(|c| c.availability.as_ref())
                     .and_then(|a| a.models.iter().find(|m| m.id == s.model))
                     .map_or(&s.model, |m| &m.label);
-                match s.effort.as_ref().filter(|e| !e.is_empty()) {
-                    Some(effort) if !narrow => {
-                        format!("{label} · {}", choices::model::effort_label(effort))
-                    }
-                    _ => label.clone(),
+                if narrow {
+                    label.clone()
+                } else {
+                    choices::model::selection_label(label, s)
                 }
             })
             .unwrap_or_else(|| "Choose model".to_string())
@@ -411,8 +410,8 @@ impl Conversation {
         if self.key == self.state(cx).active
             && self.suggestions.read(cx).is_open()
             && !self.state(cx).covered()
-            && self.input.focus_handle(cx).is_focused(window)
-            && !self.input.read(cx).is_composing()
+            && self.writing_field().focus_handle(cx).is_focused(window)
+            && !self.writing_field().read(cx).is_composing()
             && self.suggestions.update(cx, |v, cx| v.key(key, window, cx))
         {
             cx.stop_propagation();
@@ -546,15 +545,17 @@ impl Conversation {
     }
 
     fn has_message(&self) -> bool {
-        self.intake.preparing()
+        !self.intake.names().is_empty()
             || !self.draft.text.trim().is_empty()
             || !self.draft.attachment_ids.is_empty()
             || !self.draft.comments.is_empty()
             || !self.draft.skills.is_empty()
     }
 
-    fn send_block(&self, cx: &App) -> Option<String> {
-        self.change_block(cx)
+    pub(super) fn send_block(&self, cx: &App) -> Option<String> {
+        self.intake
+            .block()
+            .or_else(|| self.change_block(cx))
             .map(str::to_owned)
             .or_else(|| self.setup_block(cx))
     }
@@ -620,65 +621,122 @@ impl Conversation {
                 .get(file)
                 .map(|entry| entry.name.clone())
                 .unwrap_or_else(|| format!("Attachment {}", index + 1));
-            let file = file.clone();
+            let detach = file.clone();
             let inspect = file.clone();
-            let remove = format!("Remove {label}");
-            let tile = self.draft_tile(&file, label.clone(), index + 1, p, cx);
-            tray = tray.child(
-                div()
+            let tile = self.draft_tile(file, label.clone(), index + 1, p, cx);
+            tray = tray.child(self.composer_tile(
+                file,
+                label,
+                tile,
+                p,
+                cx,
+                move |this, _, cx| this.inspect_draft_file(&inspect, cx),
+                move |this, w, cx| this.detach_file(&detach, w, cx),
+            ));
+        }
+        let first = self.draft.attachment_ids.len() + 1;
+        for (index, (id, name)) in preparing.iter().enumerate() {
+            let tile = Self::preparing_tile(name, first + index, p, cx);
+            let key = id.clone();
+            let title = name.clone();
+            let inspect = key.clone();
+            tray = tray.child(self.composer_tile(
+                id,
+                name.clone(),
+                tile,
+                p,
+                cx,
+                move |_, w, cx| {
+                    use gpui_component::WindowExt as _;
+                    let title = title.clone();
+                    let tab = cx.weak_entity();
+                    let inspect = inspect.clone();
+                    w.open_dialog(cx, move |dialog, _, cx| {
+                        let pending = tab.upgrade().is_some_and(|tab| {
+                            tab.read(cx)
+                                .intake
+                                .names()
+                                .iter()
+                                .any(|(id, _)| id == &inspect)
+                        });
+                        let status = if pending {
+                            "Preparing attachment…"
+                        } else {
+                            "Preparation finished. Check the draft for details."
+                        };
+                        dialog.centered().title(title.clone()).child(
+                            row()
+                                .gap(px(8.))
+                                .child(mark("clock", 16., p.muted))
+                                .child(caption(status, p)),
+                        )
+                    });
+                },
+                move |this, _, cx| this.remove_preparing(&key, cx),
+            ));
+        }
+        Some(tray.into_any_element())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn composer_tile(
+        &self,
+        file: &str,
+        label: String,
+        tile: Div,
+        p: Palette,
+        cx: &ViewCx,
+        inspect: impl Fn(&mut Self, &mut Window, &mut ViewCx) + 'static,
+        detach: impl Fn(&mut Self, &mut Window, &mut ViewCx) + 'static,
+    ) -> Div {
+        let key = self.key;
+        let tip = label.clone();
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                tile.id(format!("draft-file-{key}-{file}"))
+                    .role(Role::Button)
+                    .aria_label(format!("Inspect {label}"))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .group("draft-file")
                     .relative()
-                    .flex_none()
-                    .child(
-                        tile.id(format!("draft-file-{key}-{file}"))
-                            .role(Role::Button)
-                            .aria_label(format!("Inspect {label}"))
-                            .tab_index(0)
-                            .cursor_pointer()
-                            .group("draft-file")
-                            .relative()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .rounded(px(8.))
-                                    .group_hover("draft-file", move |wash| wash.bg(p.hover)),
-                            )
-                            .focus_visible(move |tile| tile.shadow(p.focus_halo()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.inspect_draft_file(&inspect, cx)
-                            }))
-                            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx)),
-                    )
                     .child(
                         div()
                             .absolute()
-                            .top(px(-8.))
-                            .right(px(-8.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.popover)
-                            .child(
-                                pill_cross(
-                                    format!("detach-{file}"),
-                                    remove,
-                                    "Remove",
-                                    p,
-                                    cx,
-                                    move |this, w, cx| this.detach_file(&file, w, cx),
-                                )
-                                .size(px(18.))
-                                .rounded_full(),
-                            ),
+                            .inset_0()
+                            .rounded(px(8.))
+                            .group_hover("draft-file", move |wash| wash.bg(p.hover)),
+                    )
+                    .focus_visible(move |tile| tile.shadow(p.focus_halo()))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        inspect(this, w, cx)
+                    }))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-8.))
+                    .right(px(-8.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.popover)
+                    .child(
+                        pill_cross(
+                            format!("detach-{file}"),
+                            format!("Remove {label}"),
+                            "Remove",
+                            p,
+                            cx,
+                            detach,
+                        )
+                        .size(px(18.))
+                        .rounded_full(),
                     ),
-            );
-        }
-        let first = self.draft.attachment_ids.len() + 1;
-        for (index, name) in preparing.iter().enumerate() {
-            tray = tray.child(Self::preparing_tile(name, first + index, p, cx));
-        }
-        Some(tray.into_any_element())
+            )
     }
 
     fn skill_row(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Option<AnyElement> {
@@ -797,7 +855,7 @@ impl Conversation {
             }))
             .capture_action(cx.listener(move |this, action: &Enter, w, cx| {
                 *this.tab_leaves() = false;
-                if action.shift || !action.secondary && this.suggestion_key("enter", w, cx) {
+                if action.shift || this.suggestion_key("enter", w, cx) {
                     return;
                 }
                 this.hold_reason(cx);
@@ -998,6 +1056,11 @@ impl Conversation {
         });
         #[cfg(feature = "driver")]
         let stop = stop.relative().child(acceptance::stop_target(key));
+        if self.editing_queue() {
+            return stop.when_some(self.edit_hint(cx).filter(|_| !stopping), |el, hint| {
+                el.tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+            });
+        }
         stop.when(!stopping && self.has_message() && !read_only, |el| {
             let hint = if let Some(reason) = blocked {
                 reason

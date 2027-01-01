@@ -16,11 +16,15 @@ pub(super) struct WindowState {
     pub settings: bool,
     pub setup_pending: bool,
     pub searching: bool,
+    pub search_return: Option<FocusHandle>,
     pub importing: bool,
     pub popover: Option<Popover>,
+    /// Session details are open beside the conversation (D-107).
+    pub details: bool,
     pub menu_anchor: Bounds<Pixels>,
     pub menu_trigger: Option<SharedString>,
     pub menu_return: Option<FocusHandle>,
+    pub filter_focus: Option<(FocusHandle, FocusHandle)>,
 
     // What the tabs, readers and panels currently show. Only
     // `Desktop::sync_selection` writes these, before anything can read them.
@@ -64,6 +68,7 @@ impl WindowState {
     pub fn close_menu(&mut self) -> Option<Popover> {
         self.menu_trigger = None;
         self.menu_return = None;
+        self.filter_focus = None;
         self.popover.take()
     }
 

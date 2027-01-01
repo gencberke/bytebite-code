@@ -7,9 +7,6 @@ pub(super) struct Overview {
     changes: AgentChanges,
     reading: Option<Task<()>>,
     pending: bool,
-    counted: Option<Instant>,
-    pub additions: u64,
-    pub deletions: u64,
 }
 
 /// What Session details shows of a workspace's changes.
@@ -18,6 +15,16 @@ pub struct ChangeSummary {
     pub label: String,
     pub changed: bool,
     pub lines: Option<(u64, u64)>,
+}
+
+impl ChangeSummary {
+    fn of(listing: &changes::Listing) -> Self {
+        Self {
+            label: listing.label(),
+            changed: !listing.files.is_empty() || listing.truncated,
+            lines: listing.totals(),
+        }
+    }
 }
 
 impl Inspector {
@@ -34,12 +41,8 @@ impl Inspector {
         workspace: String,
     ) -> Result<ChangeSummary, String> {
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
-        let page = changes::load(engine, id, workspace, deadline, changes::Read::Summary).await?;
-        Ok(ChangeSummary {
-            changed: page.changes.count() > 0 || page.changes.truncated,
-            lines: page.changes.totals(),
-            label: page.title,
-        })
+        let listing = changes::load(engine, id, workspace, deadline).await?;
+        Ok(ChangeSummary::of(&listing))
     }
 
     pub fn changes_summary(&self, session: &SessionSummary) -> Option<ChangeSummary> {
@@ -47,34 +50,25 @@ impl Inspector {
         if !self.visible
             || current.id != session.id
             || current.workspace != session.workspace
-            || !matches!(self.tabs.deck.current, Key::Tool(Tab::Changes | Tab::New))
+            || !matches!(self.tabs.deck.current, Key::Tool(Tab::Files | Tab::New))
         {
             return None;
         }
-        let deck = &self.tabs.deck;
-        let known = deck.changed.filter(|_| self.error.is_none());
+        // A refresh keeps the counts it replaces.
+        if let Some(listing) = self.listing().filter(|_| self.changes_error.is_none()) {
+            return Some(ChangeSummary::of(listing));
+        }
         Some(ChangeSummary {
-            // A refresh keeps the counts it replaces.
-            label: match (&deck.summary, known) {
-                (Some(summary), Some(_)) => summary.clone(),
-                _ => self.overview_label().to_owned(),
-            },
-            changed: known.is_some_and(|(count, cut)| count > 0 || cut),
-            lines: deck.lines,
+            label: self.overview_label(),
+            ..Default::default()
         })
     }
 
-    pub(super) fn overview_label(&self) -> &str {
-        if self.loading {
-            "Loading changes…"
-        } else if self.error.is_some() {
-            "Changes unavailable"
-        } else {
-            self.tabs
-                .deck
-                .summary
-                .as_deref()
-                .unwrap_or("Changes unavailable")
+    pub(super) fn overview_label(&self) -> String {
+        match self.listing() {
+            Some(listing) if self.changes_error.is_none() => listing.label(),
+            _ if self.changes_error.is_some() => "Changes unavailable".into(),
+            _ => "Loading changes…".into(),
         }
     }
 
@@ -135,17 +129,11 @@ impl Inspector {
         let workspace = session.workspace.clone();
         let engine = self.engine.clone();
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
-        let last = std::mem::take(&mut self.tabs.overview);
-        // Returning to the window keeps a recent Git answer, as Changes does.
+        self.tabs.overview = Default::default();
+        // Returning to the window keeps a recent Git answer, as Files does.
         let keep = focus
-            && last
-                .counted
-                .is_some_and(|at| at.elapsed() < Self::CHANGES_FRESH_FOR);
-        if keep {
-            self.tabs.overview.counted = last.counted;
-            self.tabs.overview.additions = last.additions;
-            self.tabs.overview.deletions = last.deletions;
-        }
+            && self.changes_error.is_none()
+            && self.listing().is_some_and(changes::Listing::recent);
         self.read_overview_agents(cx);
         self.run(
             window,
@@ -159,8 +147,7 @@ impl Inspector {
                     if keep {
                         return None;
                     }
-                    let read = changes::Read::Summary;
-                    Some(changes::load(git, session, workspace, deadline, read).await)
+                    Some(changes::load(git, session, workspace, deadline).await)
                 };
                 let files = files::root(engine.clone(), id.clone(), Default::default());
                 Ok(tokio::join!(counts, files))
@@ -176,17 +163,10 @@ impl Inspector {
                     paths.retain(|(path, _)| path.contains('/'));
                     paths.extend(names);
                 }
-                let Some(counts) = counts else {
+                match counts {
+                    Some(counts) => this.install_listing(counts),
                     // The folder was replaced, so its kept counts are gone too.
-                    this.tabs.refresh |= this.tabs.deck.summary.is_none();
-                    return;
-                };
-                this.tabs.overview.counted = counts.is_ok().then(Instant::now);
-                let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));
-                this.remember_page(&changes);
-                let overview = &mut this.tabs.overview;
-                if let Some((additions, deletions)) = changes.changes.totals() {
-                    (overview.additions, overview.deletions) = (additions, deletions);
+                    None => this.tabs.refresh |= this.listing().is_none(),
                 }
             },
         );

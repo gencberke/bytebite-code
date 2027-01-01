@@ -137,6 +137,23 @@ impl Inspector {
             search.scroll = ScrollHandle::new();
         }
         cx.notify();
+        if self.tabs.only_changed() && !query.is_empty() {
+            // The list is at hand, and it has the deleted files that no folder has.
+            let needle = query.to_lowercase();
+            let paths = (self
+                .tabs
+                .listing()
+                .iter()
+                .flat_map(|listing| &listing.files))
+            .map(|file| &file.path)
+            .filter(|path| path.to_lowercase().contains(&needle))
+            .cloned()
+            .collect();
+            search.task = None;
+            search.revision += 1;
+            search.results.finish(&query, &query, Some(paths));
+            return;
+        }
         if refresh || query.is_empty() {
             search.task = None;
             search.files = None;
@@ -201,6 +218,13 @@ impl Inspector {
         }));
     }
 
+    /// The other list, or the same one after another read, for this filter.
+    pub(in crate::inspector) fn search_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.screen.file_query.trim().is_empty() {
+            self.find_files(false, w, cx);
+        }
+    }
+
     pub(super) fn focus_file_search(&self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(search) = &self.file_search {
             search.input.update(cx, |input, cx| input.focus(w, cx));
@@ -227,7 +251,12 @@ impl Inspector {
             && search.input.read(cx).value().as_str() == self.screen.file_query
             && let Some(path) = search.results.paths.get(index)
         {
-            self.open_file(path.clone(), w, cx);
+            let path = path.clone();
+            let changed = self.listing().and_then(|listing| listing.place(&path));
+            match changed.filter(|_| self.tabs.only_changed()) {
+                Some(at) => self.open_changed(at, w, cx),
+                None => self.open_file(path, w, cx),
+            }
             if matches!(self.screen.location, Location::File { .. }) {
                 self.focus_current_tab(w, cx);
             }
@@ -328,7 +357,8 @@ impl Inspector {
             });
         #[cfg(feature = "driver")]
         let field = field.key_context("DriverPanelSearch");
-        let bar = bar.child(field);
+        let only = self.tabs.only_changed();
+        let bar = bar.child(field).children(self.changed_button(p, cx));
         if !self.screen.file_query.trim().is_empty() {
             return bar;
         }
@@ -351,6 +381,9 @@ impl Inspector {
             },
         )
         .size(px(28.));
+        if only {
+            return bar.child(refresh);
+        }
         let expanded = self.screen.page.rows.iter().any(|row| row.depth > 0);
         let collapse = viewer::tool(
             "collapse-folders",

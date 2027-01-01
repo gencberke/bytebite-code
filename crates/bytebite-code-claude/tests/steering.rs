@@ -65,6 +65,7 @@ impl Fixture {
             provider: "claude".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         }
     }
 

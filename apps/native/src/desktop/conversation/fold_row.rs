@@ -4,6 +4,17 @@ use super::*;
 
 const ROW: &str = "fold-row";
 
+/// Keep the row's tab stop in the same scope as its nested controls.
+pub(super) fn focus(id: &str, window: &mut Window, cx: &App) -> (FocusHandle, bool) {
+    window.with_global_id(id.to_owned().into(), |id, window| {
+        window.with_element_state(id, |prior: Option<FocusHandle>, window| {
+            let handle = prior.unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+            let visible = window.last_input_was_keyboard() && handle.contains_focused(window, cx);
+            ((handle.clone(), visible), handle)
+        })
+    })
+}
+
 /// The reading color, between the strong and the faint text of a transcript.
 pub(super) fn reading(p: Palette) -> Hsla {
     p.background.blend(p.foreground.opacity(0.94))
@@ -92,29 +103,35 @@ impl Line {
         title: String,
         fold: DetailFold,
         p: Palette,
+        window: &mut Window,
         cx: &ViewCx,
     ) -> Stateful<Div> {
         let name = id.clone();
-        self.opens_by(name, title, fold.open, p, cx, move |this, cx| {
+        self.opens_by(name, title, fold.open, p, window, cx, move |this, cx| {
             this.toggle_detail(&id, fold, cx)
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn opens_by(
         self,
         id: String,
         title: String,
         open: bool,
         p: Palette,
+        window: &mut Window,
         cx: &ViewCx,
         toggle: impl Fn(&mut Conversation, &mut ViewCx) + 'static,
     ) -> Stateful<Div> {
+        let (handle, visible) = focus(&id, window, cx);
         let button = action(id, title, within_row(p), cx, move |this, _, cx| {
             toggle(this, cx)
         })
+        .track_focus(&handle)
         .aria_expanded(open)
         .group(ROW);
-        self.on(button, true, p).child(chevron(open, p))
+        self.on(button, true, p)
+            .child(chevron(open, p).when(visible, |el| el.opacity(1.).text_color(reading(p))))
     }
 }
 
@@ -182,7 +199,7 @@ impl Conversation {
         let reference = path
             .filter(|path| self.archive.is_none() && !path.contains("://"))
             .zip(self.summary(cx).filter(|s| s.id == item.session_id))
-            .and_then(|(path, summary)| links::reference(path, &summary.workspace));
+            .and_then(|(path, summary)| links::tool_reference(path, &summary.workspace));
         let Some(reference) = reference else {
             return text.into_any_element();
         };

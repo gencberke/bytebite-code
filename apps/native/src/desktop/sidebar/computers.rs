@@ -610,6 +610,7 @@ mod tests {
                 false,
                 "compact",
                 None,
+                None,
                 &collapsed,
                 &Default::default(),
             )

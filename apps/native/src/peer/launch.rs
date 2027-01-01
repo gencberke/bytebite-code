@@ -115,10 +115,8 @@ impl PeerView {
             Some(value) => view.catalogs.target(value),
             None => current,
         };
-        let selected = chosen
-            .as_ref()
-            .map(|v| &v.selection)
-            .unwrap_or_else(|| view.next_selection());
+        let starting = view.launch_selection();
+        let selected = chosen.as_ref().map_or(&starting, |v| &v.selection);
         let profile = target.and_then(|t| {
             view.catalogs.profiles.iter().find(|p| {
                 p.catalog

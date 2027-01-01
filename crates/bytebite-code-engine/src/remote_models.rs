@@ -4,6 +4,7 @@
 //! ConfigureSessionModel command: it never runs a provider check, changes a
 //! provider binding or forwards a raw renderer command.
 use super::*;
+use bytebite_code_contracts::HiddenModels;
 
 const MAX_MODELS: usize = 48;
 const MAX_EFFORTS: usize = 16;
@@ -68,6 +69,7 @@ fn public_selection(selection: &ModelSelection) -> ModelSelection {
         provider: label(&selection.provider),
         model: label(&selection.model),
         effort: selection.effort.as_deref().map(label),
+        modes: selection.modes.clone(),
     }
 }
 
@@ -171,6 +173,7 @@ fn model_option(model: &ModelInfo) -> Option<(RemoteModelOption, bool)> {
             efforts,
             default_effort,
             is_default: model.is_default,
+            modes: model.modes.clone(),
         },
         truncated,
     ))
@@ -185,14 +188,9 @@ impl Engine {
     ) -> Option<ModelSelection> {
         let summary = &session.summary;
         let Some(choice) = choice else {
-            return Some(
-                summary
-                    .next_model_selection
-                    .as_ref()
-                    .unwrap_or(&summary.latest_model_selection)
-                    .clone(),
-            );
+            return Some(crate::model_modes::next_session(state, summary));
         };
+        let choice = without_modes(choice);
         if selection_block(state, session).is_some()
             || !valid_selection(&choice)
             || choice.provider != summary.provider
@@ -249,9 +247,12 @@ impl Engine {
                 .map(|p| label(&p.display_name))
                 .unwrap_or_else(|| label(&descriptor.name));
             let models = if current {
+                let mut target = source.clone();
+                target.next_model_selection =
+                    Some(crate::model_modes::next_session(&state, source));
                 Some(catalog(
                     &state,
-                    source,
+                    &target,
                     revision.clone(),
                     selection_block(&state, session),
                 ))
@@ -291,14 +292,24 @@ impl Engine {
             .filter_map(|id| harness(state, &session.summary, &revision, id))
             .find(|(_, key)| key == token)?;
         let (availability, _) = crate::provider_checks::session_catalog(state, &target)?;
-        if !valid_selection(choice)
+        let choice = without_modes(choice.clone());
+        if !valid_selection(&choice)
             || choice.provider != target.provider
             || !choice.matches_catalog(&availability.models)
         {
             return None;
         }
-        target.next_model_selection = Some(choice.clone());
+        target.next_model_selection = Some(choice);
         Some(target)
+    }
+}
+
+/// A remote device has no control for a mode, so a mode it sends is only a copy
+/// of the source Session's, which the new Session does not inherit.
+fn without_modes(choice: ModelSelection) -> ModelSelection {
+    ModelSelection {
+        modes: vec![],
+        ..choice
     }
 }
 
@@ -344,9 +355,15 @@ fn harness(
         interaction_mode,
     });
     let (available, version) = crate::provider_checks::session_catalog(state, &target)?;
-    let (model, effort) = crate::model_memory::recall(state, id, available, None, None);
-    let selection = crate::draft::select(available, &target.provider, model, effort).ok()?;
-    target.next_model_selection = Some(selection);
+    // What the user hides changes the offer, never the identity of one already chosen.
+    let starting = |hidden: &HiddenModels| {
+        let (model, effort) =
+            crate::model_memory::recall_shown(state, id, available, hidden, None, None);
+        crate::draft::select(available, &target.provider, model, effort).ok()
+    };
+    let offered = starting(&crate::hidden_models::of(state, id))?;
+    let identity = starting(&HiddenModels::default());
+    target.next_model_selection = Some(offered);
     let template = Engine::remote_template(state, &target)?;
     let token = digest((
         revision,
@@ -354,7 +371,7 @@ fn harness(
         state.providers.binding_revision(id),
         version,
         &target.next_work_modes,
-        &target.next_model_selection,
+        &identity,
         template,
     ))
     .ok()?;
@@ -372,9 +389,15 @@ fn catalog(
         .as_ref()
         .unwrap_or(&summary.latest_model_selection);
     let mut models = Vec::new();
+    let mut hidden_models = Vec::new();
     let mut truncated = false;
     if let Some((availability, _)) = crate::provider_checks::session_catalog(state, summary) {
-        let mut ordered: Vec<&ModelInfo> = availability.models.iter().collect();
+        let hidden = crate::hidden_models::of(state, &summary.provider_instance);
+        let mut ordered: Vec<&ModelInfo> = availability
+            .models
+            .iter()
+            .filter(|model| model.id == selection.model || !hidden.hides(model))
+            .collect();
         // Keep the current model visible even when a provider lists more
         // models than a bounded remote reply carries.
         ordered.sort_by_key(|model| {
@@ -399,6 +422,14 @@ fn catalog(
                 None => truncated = true,
             }
         }
+        hidden_models.extend(
+            availability
+                .models
+                .iter()
+                .filter(|model| model.id != selection.model && hidden.hides(model))
+                .filter_map(|model| Some(model_option(model)?.0))
+                .take(MAX_MODELS),
+        );
     }
 
     let editable = reason.is_none();
@@ -408,6 +439,7 @@ fn catalog(
         revision,
         selection: public_selection(selection),
         permission: permission(state, summary),
+        hidden_models,
         supports_attachments: Some(
             state
                 .providers

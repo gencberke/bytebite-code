@@ -856,7 +856,9 @@ impl Desktop {
     }
 
     pub(super) fn draft_beside(&mut self, anchor: TabId, w: &mut Window, cx: &mut Cx) {
-        if self
+        if self.readers.contains(anchor) && self.state(cx).shows(anchor) {
+            self.add_reader_draft(anchor, w, cx);
+        } else if self
             .state(cx)
             .visible_tabs(&self.tabs)
             .any(|id| id == anchor)
@@ -1146,6 +1148,14 @@ impl Desktop {
             self.window_state.update(cx, |state, _| {
                 state.layout.settings_slot = state.layout.pane(state.active).map(|p| p.slot)
             });
+        }
+        let layout = &self.state(cx).layout;
+        if let Some(pane) = layout
+            .panes
+            .iter()
+            .find(|p| Some(p.slot) == layout.settings_slot)
+        {
+            pane.strip.scroll_to_item(pane.tabs.len());
         }
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);

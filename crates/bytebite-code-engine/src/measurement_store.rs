@@ -103,6 +103,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
         provider: PROVIDER.into(),
         model: MODEL.into(),
         effort: Some(EFFORT.into()),
+        modes: vec![],
     };
     let store = HistoryStore::open(directory)?;
     let mut random = Seeded::new(spec.seed);

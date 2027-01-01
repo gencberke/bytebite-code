@@ -220,13 +220,13 @@ impl Watch {
 
 impl Inspector {
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.visible
-            && self.loading
-            && matches!(self.screen.location, Location::Root(Tab::Changes))
-        {
+        if !self.visible || self.session.is_none() {
             return;
         }
-        self.select(Tab::Changes, window, cx);
+        if !self.tabs.only_changed() {
+            self.narrow_files(true, window, cx);
+        }
+        self.select(Tab::Files, window, cx);
     }
 
     pub fn show_task(

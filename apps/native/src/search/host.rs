@@ -24,8 +24,12 @@ impl Desktop {
         search: Option<Entity<SearchView>>,
         cx: &mut App,
     ) -> Option<Entity<SearchView>> {
-        self.window_state
-            .update(cx, |state, _| state.searching = search.is_some());
+        self.window_state.update(cx, |state, _| {
+            state.searching = search.is_some();
+            if !state.searching {
+                state.search_return = None;
+            }
+        });
         std::mem::replace(&mut self.search, search)
     }
     /// Find follows the conversation it searches.
@@ -82,13 +86,20 @@ impl Desktop {
     /// Find shares the workspace with editable fields. A click outside the
     /// bar has already chosen where the next keystroke should go.
     pub(in crate::desktop) fn close_search(&mut self, window: &mut Window, cx: &mut Cx) {
+        let opener = self.state(cx).search_return.clone();
         let Some(search) = self.set_search(None, cx) else {
             return;
         };
         let restore = !search.read(cx).is_find() || search.read(cx).focused(window, cx);
         self.sync_surface(window, cx);
         if restore {
-            self.focus_editor(window, cx);
+            if let Some(handle) =
+                opener.filter(|h| !search.read(cx).is_find() && h.is_rendered(window))
+            {
+                handle.focus(window, cx);
+            } else {
+                self.focus_editor(window, cx);
+            }
         }
     }
 
@@ -99,7 +110,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let from_peer = self.state(cx).on_remote_tab();
-        if self.state(cx).settings
+        if (self.state(cx).settings && (current || !self.preferences.read(cx).can_close()))
             || self.state(cx).onboarding()
             || (current && from_peer)
             || !self.dismiss(cx)
@@ -130,8 +141,13 @@ impl Desktop {
         );
         if from_peer {
             context.restrict_to_window();
+        } else if self.state(cx).settings {
+            context.hide_conversation_tools();
         }
         let session = if current { active.clone() } else { None };
+        let opener = window.focused(cx);
+        self.window_state
+            .update(cx, |state, _| state.search_return = opener);
         let search = cx.new(|cx| {
             SearchView::new(
                 self.host.workspace.clone(),
@@ -244,8 +260,7 @@ impl Desktop {
                         if finding.is_some() || (peer && !action.window_command()) {
                             return;
                         }
-                        this.set_search(None, cx);
-                        this.focus_editor(window, cx);
+                        this.close_search(window, cx);
                         this.run_search_action(action, window, cx);
                     }
                 }

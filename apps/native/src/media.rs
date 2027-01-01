@@ -1,6 +1,7 @@
 //! Chat media is local to one mounted workspace. It never constructs a URL,
 //! opens a filesystem path, or delegates a recording to another application.
 mod audio;
+pub use audio::restore_volume;
 mod cards;
 mod gallery;
 mod reader;
@@ -30,6 +31,7 @@ pub enum MediaEvent {
 impl EventEmitter<MediaEvent> for Media {}
 
 struct Picture {
+    label: String,
     data: Arc<RenderImage>,
     width: u32,
     height: u32,
@@ -80,8 +82,6 @@ pub struct Media {
     outdated: HashSet<String>,
     inserted: u64,
     selection: Option<gallery::Selection>,
-    /// What the replies call their pictures, by path.
-    labels: HashMap<String, String>,
     gallery_focus: gpui::FocusHandle,
     audio: Option<Playback>,
     checked_audio: Option<audio::Recording>,
@@ -89,7 +89,6 @@ pub struct Media {
     paused: audio::PausedClocks,
     error: Option<(String, &'static str)>,
     volume: Entity<SliderState>,
-    audible: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,16 +98,13 @@ impl Media {
             SliderState::new()
                 .min(0.)
                 .max(100.)
-                .step(1.)
+                .step(5.)
                 .default_value(audio::volume() as f32)
         });
         let subscriptions = vec![
-            cx.subscribe(&volume, |this, _, event: &SliderEvent, cx| {
+            cx.subscribe(&volume, |_, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     let level = value.start().round() as u32;
-                    if level > 0 {
-                        this.audible = level;
-                    }
                     audio::set_volume(level);
                     cx.notify();
                 }
@@ -132,7 +128,6 @@ impl Media {
             outdated: HashSet::new(),
             inserted: 0,
             selection: None,
-            labels: HashMap::new(),
             gallery_focus: cx.focus_handle(),
             audio: None,
             checked_audio: None,
@@ -140,7 +135,6 @@ impl Media {
             paused: Default::default(),
             error: None,
             volume,
-            audible: 100,
             _subscriptions: subscriptions,
         }
     }
@@ -182,7 +176,6 @@ impl Media {
         self.session = None;
         self.workspace.clear();
         self.selection = None;
-        self.labels.clear();
         self.audio = None;
         self.checked_audio = None;
         self.paused = Default::default();
@@ -374,6 +367,7 @@ mod tests {
                 media.pictures.insert(
                     path.into(),
                     Picture {
+                        label: String::new(),
                         data: Arc::new(RenderImage::new(vec![frame])),
                         width: 1,
                         height: 1,

@@ -16,16 +16,17 @@ use super::agent_credentials::{CallerScope, TokenHash};
 use super::agent_delegate::{Delegation, delegated_parts};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
-    AdmissionFences, AdmissionResult, Engine, PreparedVersion, State, StoreRuntimeRegistry, id,
-    now, session_title,
+    AdmissionFences, AdmissionResult, Engine, PreparedVersion, State, StoreRuntimeRegistry,
+    hidden_models, id, model_modes, now, session_title,
 };
 use bytebite_code_contracts::agent_calls::{
     AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentAdmissionReason, AgentCallError,
     AgentCallFailure, AgentDelegate, AgentErrorCode, AgentStart, StartSessionCall,
 };
 use bytebite_code_contracts::{
-    EntityUpdate, InteractionMode, MessageQueue, ModelInfo, ModelSelection, SessionSummary,
-    SessionWorktree, SessionWorktreeState, TurnStatus, WorkModes, WorktreeProvenance,
+    EntityUpdate, InteractionMode, MessageQueue, ModelInfo, ModelSelection, PERSISTENT_EFFORT,
+    SessionSummary, SessionWorktree, SessionWorktreeState, TurnStatus, WorkModes,
+    WorktreeProvenance, automatic_effort,
 };
 use bytebite_code_provider::Provider;
 use sha2::{Digest, Sha256};
@@ -71,12 +72,17 @@ pub(super) enum Started {
     Delegated(AgentDelegate),
 }
 
+const HIDDEN: &str =
+    "The user hid that model, so no new Session starts with it. Name a model from capabilities.";
+
 /// What the entry decided, carried across the version check.
 pub(super) struct Plan {
     pub(super) caller_turn: String,
     provider_instance: String,
     provider: Arc<dyn Provider>,
     selection: ModelSelection,
+    /// The chosen model as its provider listed it, when it did.
+    listed: Option<ModelInfo>,
     modes: Option<WorkModes>,
     project_id: Option<String>,
     workspace: String,
@@ -252,6 +258,12 @@ impl Engine {
             self.replay(&mut state, scope, request_id, &digest, delegation.is_some())?
         {
             return Ok(replay);
+        }
+        // The user may have hidden the model during the version check.
+        let hidden = hidden_models::of(&state, &plan.provider_instance);
+        // A new provider check may have emptied the list, so its entry is kept.
+        if hidden_models::hides(&hidden, plan.listed.as_slice(), &plan.selection.model) {
+            return Err(model_unavailable(HIDDEN));
         }
         // Another task may have started in the tree during the version check.
         if delegation.is_some() {
@@ -474,11 +486,7 @@ impl Engine {
             provider: descriptor.name,
             provider_instance: instance.clone(),
             provider_conversation_reference: None,
-            continuation_unavailable_reason: Some(
-                "This Session cannot be continued because its provider \
-                 conversation was not confirmed"
-                    .into(),
-            ),
+            continuation_unavailable_reason: Some(super::continuation::NOT_CONFIRMED.into()),
             created_at_ms: timestamp,
             last_activity_at_ms: timestamp,
             latest_turn_status: TurnStatus::Working,
@@ -496,6 +504,7 @@ impl Engine {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            prompt_unsent: false,
             running_delegated_tasks: None,
         };
         Ok((summary, started, reply))
@@ -591,9 +600,11 @@ fn plan(
             )));
         }
     };
+    let hidden = hidden_models::of(state, &instance);
     let inherited = &caller_turn.model_selection;
     let (model, info) = match &start.model {
         Some(model) => match models.iter().find(|info| &info.id == model) {
+            Some(info) if hidden.hides(info) => return Err(model_unavailable(HIDDEN)),
             Some(info) => (model.clone(), Some(info)),
             None => {
                 return Err(model_unavailable(
@@ -601,19 +612,23 @@ fn plan(
                 ));
             }
         },
+        None if same_instance && hidden_models::hides(&hidden, models, &inherited.model) => {
+            return Err(model_unavailable(HIDDEN));
+        }
         None if same_instance => (
             inherited.model.clone(),
             models.iter().find(|info| info.id == inherited.model),
         ),
-        None => match models.first() {
+        None => match models.iter().find(|info| !hidden.hides(info)) {
             Some(info) => (info.id.clone(), Some(info)),
             None => {
                 return Err(provider_unavailable(
-                    "That provider lists no models. Call capabilities for the available ones.",
+                    "That provider offers no models. Call capabilities for the available ones.",
                 ));
             }
         },
     };
+    let inherited = &model_modes::for_new_session(inherited, info);
     let effort = effort(info, inherited, start.effort.as_ref())?;
     // A caller in Plan has the narrowest ceiling, so its Session starts in
     // Plan at the narrowest runtime mode the target offers.
@@ -721,7 +736,9 @@ fn plan(
             provider: descriptor.name,
             model,
             effort,
+            modes: vec![],
         },
+        listed: info.cloned(),
         modes,
         project_id: caller.project_id.clone(),
         workspace: caller.workspace.clone(),
@@ -747,6 +764,11 @@ fn effort(
     inherited: &ModelSelection,
     asked: Option<&String>,
 ) -> Result<Option<String>, AgentCallFailure> {
+    if asked.is_some_and(|asked| asked == PERSISTENT_EFFORT) {
+        return Err(model_unavailable(
+            "Only the user can choose the persistent effort. Name another from capabilities.",
+        ));
+    }
     let Some(info) = info else {
         return match asked {
             Some(asked) if Some(asked) != inherited.effort.as_ref() => Err(model_unavailable(
@@ -761,11 +783,9 @@ fn effort(
         Some(asked) => Some(asked.clone()),
         // As `draft::select`: a model that offers no effort runs without one.
         None if info.efforts.is_empty() => return Ok(None),
-        None => inherited
-            .effort
-            .clone()
-            .filter(offered)
-            .or_else(|| Some(info.default_effort.clone())),
+        None => inherited.effort.clone().filter(offered).or_else(|| {
+            automatic_effort(Some(&info.default_effort), &info.efforts).map(str::to_owned)
+        }),
     };
     match effort {
         Some(effort) if offered(&effort) => Ok(Some(effort)),
@@ -774,9 +794,17 @@ fn effort(
         )),
         _ => Err(model_unavailable(format!(
             "That model offers the efforts {}.",
-            info.efforts.join(", ")
+            agent_efforts(info).join(", ")
         ))),
     }
+}
+
+/// The efforts an agent may name: Persistent runs on by itself for as long as
+/// it finds work, so only the user chooses it.
+pub(super) fn agent_efforts(model: &ModelInfo) -> Vec<String> {
+    let mut efforts = model.efforts.clone();
+    efforts.retain(|effort| effort != PERSISTENT_EFFORT);
+    efforts
 }
 
 /// The digest of everything but the `request_id` itself, which tells a

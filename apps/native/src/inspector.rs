@@ -1,7 +1,10 @@
 //! Workspace and Session inspector. Only the host may navigate to a
 //! Session or add an explicitly submitted review snapshot to the composer.
 mod changes;
+pub mod code;
 mod document;
+#[cfg(all(test, target_os = "macos"))]
+mod drawn;
 pub(crate) fn render_document() -> bool {
     document::serve()
 }
@@ -9,14 +12,21 @@ mod editor;
 pub use editor::{EditorAttempt, EditorOrigin, EditorStatus};
 mod files;
 mod html;
+mod markdown;
 mod names;
 pub use html::{HtmlFile, HtmlFrame};
 mod picture;
+mod reader;
 mod refresh;
 mod render;
 mod session;
-pub use session::{agents::AgentChanges, marks};
+pub use session::{
+    agents::{AgentChanges, AgentLine},
+    marks,
+};
 mod shared;
+mod source;
+mod table;
 mod tabs;
 mod viewer;
 mod wrapping;
@@ -24,9 +34,8 @@ pub use changes::change_counts;
 pub use tabs::ChangeSummary;
 pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
 
-use crate::message::syntax::Token;
 use crate::theme::Palette;
-use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
+use bytebite_code_contracts::{SessionSummary, TurnStatus};
 use bytebite_code_native_client::delivery::ReviewComment;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{Context, Entity, EventEmitter, Task, UniformListScrollHandle, Window, prelude::*};
@@ -74,7 +83,6 @@ impl EventEmitter<InspectorEvent> for Inspector {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     New,
-    Changes,
     Files,
     Session,
 }
@@ -83,7 +91,6 @@ impl Tab {
     fn label(self) -> &'static str {
         match self {
             Self::New => "New tab",
-            Self::Changes => "Changes",
             Self::Files => "Files",
             Self::Session => "Subagents",
         }
@@ -137,8 +144,6 @@ struct Row {
     cells: Option<Vec<String>>,
     /// Git leaves this entry of the tree out.
     ignored: bool,
-    /// Code colors within `text`, ordered and apart.
-    tokens: Box<[(std::ops::Range<usize>, Token)]>,
 }
 
 impl Row {
@@ -182,17 +187,19 @@ struct Page {
     html_digest: Option<[u8; 32]>,
     video: Option<html::Video>,
     markdown: Option<gpui::SharedString>,
-    preview_markdown: bool,
-    git_marks: files::GitMarks,
-    changes: changes::Listing,
-    changes_read_at: Option<Instant>,
+    /// The lines of a text file.
+    source: Option<std::sync::Arc<source::Source>>,
+    /// What changed in it since the last commit.
+    change: Option<changes::FileChange>,
+    table: Option<table::Table>,
     tree_focus: Option<usize>,
     tree_typeahead: files::TreeTypeAhead,
     notice: String,
     checked: bool,
     deleted: bool,
     audio: bool,
-    highlight: Option<std::ops::Range<usize>>,
+    /// The lines that a link points at.
+    highlight: Option<std::ops::RangeInclusive<u32>>,
     previous: Option<u32>,
     next: Option<u32>,
 }
@@ -203,6 +210,23 @@ impl Page {
             title: title.into(),
             ..Default::default()
         }
+    }
+
+    /// The file with its changed lines. A deleted one is only those.
+    fn with_change(mut self, change: changes::FileChange) -> Self {
+        let source = match &self.source {
+            Some(source) => Some(source.with(Some(&change))),
+            None => source::Source::deleted(&self.title, &change),
+        };
+        if let Some(source) = source {
+            if self.deleted {
+                self.notice = "Deleted from the workspace.".into();
+            }
+            self.source = Some(std::sync::Arc::new(source));
+            self.change = Some(change);
+            self.code = true;
+        }
+        self
     }
 
     // Never ask the text shaper to lay out a megabyte-long source line.
@@ -238,7 +262,11 @@ struct Screen {
     document_anchor: Option<document::view::Anchor>,
     document_zoom: document::Zoom,
     office: Option<document::office::Anchor>,
-    changes: changes::Sections,
+    /// The changed lines stand out, and removed ones show in their place.
+    show_changes: bool,
+    picked: Option<reader::Picked>,
+    /// Markdown shows as a document, not as its source.
+    read_markdown: bool,
     page: Page,
     scroll: UniformListScrollHandle,
     wrap: bool,
@@ -285,7 +313,7 @@ impl Screen {
 
     fn new(location: Location) -> Self {
         Self {
-            wrap: matches!(location, Location::Root(Tab::Changes)),
+            wrap: true,
             wrapped: None,
             location,
             file_query: String::new(),
@@ -294,7 +322,9 @@ impl Screen {
             document_anchor: None,
             document_zoom: Default::default(),
             office: None,
-            changes: Default::default(),
+            show_changes: false,
+            picked: None,
+            read_markdown: true,
             page: Page::default(),
             scroll: UniformListScrollHandle::new(),
             table_source: false,
@@ -324,6 +354,8 @@ pub struct Inspector {
     pub renders: u64,
     /// The empty part of the header, which moves the window.
     pub blank_header: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// What the window's own buttons take from the end of the header.
+    pub header_room: f32,
     session: Option<Selection>,
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
@@ -331,7 +363,10 @@ pub struct Inspector {
     screen: Screen,
     back: Vec<Screen>,
     editor: Option<Entity<changes::CommentEditor>>,
-    comment_dialog: Option<changes::Shown>,
+    lines_focus: gpui::FocusHandle,
+    changed_focus: gpui::FocusHandle,
+    /// Why the last read of Git gave no list. An older list stays beside it.
+    changes_error: Option<String>,
     draft_check: Option<changes::DraftCheck>,
     editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     suspended: std::collections::HashMap<(String, String), Entity<changes::CommentEditor>>,
@@ -349,7 +384,7 @@ pub struct Inspector {
     rereading: bool,
     file_check: Option<refresh::FileCheck>,
     hidden_document: Option<Task<()>>,
-    /// Which diff was copied and how it ended, for as long as its button says so.
+    /// What was copied and how it ended, for as long as its button says so.
     copied: Option<(String, bool, Task<()>)>,
     error: Option<String>,
     visible: bool,
@@ -359,7 +394,7 @@ pub struct Inspector {
 impl Inspector {
     #[cfg(feature = "driver")]
     pub fn driver_diff_focused(&self, w: &Window) -> bool {
-        self.visible && self.screen.changes.driver_focused(w)
+        self.visible && self.lines_focus.is_focused(w)
     }
 
     #[cfg(feature = "driver")]
@@ -383,7 +418,7 @@ impl Inspector {
         }
         let kind = match &self.screen.location {
             Location::Root(Tab::New) => "new",
-            Location::Root(Tab::Changes) => "changes",
+            Location::Root(Tab::Files) if self.tabs.only_changed() => "changes",
             Location::Root(Tab::Files) => "files",
             Location::Root(Tab::Session) => "session",
             Location::File { .. } => "file",
@@ -427,14 +462,33 @@ impl Inspector {
         } else {
             None
         };
-        let (changes, diffs) = if kind == "changes" && self.error.is_none() {
-            let (changes, diffs) = self.screen.changes.driver_state(&page.changes);
-            (Some(changes), Some(diffs))
-        } else {
-            (None, None)
-        };
+        let changes = (self.listing().filter(|_| kind == "changes")).map(|listing| {
+            let files = listing.files.iter();
+            files
+                .take(32)
+                .map(|file| json!([file.path, file.lines.map(|l| l.0), file.lines.map(|l| l.1)]))
+                .collect::<Vec<_>>()
+        });
+        let diffs = (page
+            .source
+            .as_ref()
+            .filter(|_| kind == "file" && self.shows_changes()))
+        .map(|source| {
+            let lines = source.code.lines.iter().filter_map(|line| {
+                let sign = match line.change? {
+                    code::Change::Added => '+',
+                    code::Change::Removed => '-',
+                };
+                Some(format!(
+                    "{sign}{}",
+                    line.text().chars().take(96).collect::<String>()
+                ))
+            });
+            json!([[page.title, lines.take(32).collect::<Vec<_>>()]])
+        });
         json!({"kind":kind,"changes":changes,"diffs":diffs,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
-            "review":self.editor.as_ref().filter(|_| self.changes_selected()).map(|editor| editor.read(cx).driver_state(cx)),
+            "review":self.comment_here(cx).map(|(editor, _)| editor.read(cx).driver_state(cx)),
+            "shows_changes":self.shows_changes(),
             "checked":page.checked,
             "table_sample":page.checked.then(|| page.rows.iter().take(2).filter_map(|row|
                 row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),
@@ -444,7 +498,11 @@ impl Inspector {
             "file_match":self.driver_file_match(), "file_wrap": self.screen.wrap,
             "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
             "file_first_line":if kind == "file" && !self.loading && self.error.is_none() {
-                page.rows.first().map(|row| row.text.chars().take(96).collect::<String>())
+                page.source.as_ref().filter(|_| !page.deleted)
+                    .and_then(|source| source.code.lines.first())
+                    .map(|line| line.text().as_ref())
+                    .or_else(|| page.rows.first().map(|row| row.text.as_ref()))
+                    .map(|text| text.chars().take(96).collect::<String>())
             } else { None },
             "tree_name":tree_name})
     }
@@ -460,10 +518,6 @@ impl Inspector {
                 return;
             }
             view.refresh_on_activation(window, cx);
-        })
-        .detach();
-        cx.observe_in(&cx.entity(), window, |view, _, window, cx| {
-            view.sync_comment_dialog(window, cx);
         })
         .detach();
         let media = cx.new(|cx| crate::media::Media::new(engine.clone(), cx));
@@ -487,6 +541,7 @@ impl Inspector {
             #[cfg(feature = "driver")]
             renders: 0,
             blank_header: Default::default(),
+            header_room: 0.,
             session: None,
             tabs: Default::default(),
             file_search: None,
@@ -494,7 +549,9 @@ impl Inspector {
             screen: Screen::new(Location::Root(Tab::New)),
             back: Vec::new(),
             editor: None,
-            comment_dialog: None,
+            lines_focus: cx.focus_handle().tab_stop(true),
+            changed_focus: cx.focus_handle().tab_stop(true),
+            changes_error: None,
             draft_check: None,
             editor_attempt: None,
             suspended: Default::default(),
@@ -528,16 +585,14 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         let code_size = Palette::current(cx).code_size;
-        if self.measured_code_size != code_size {
-            if let Some(list) = &self.screen.wrapped {
-                list.remeasure();
-            }
-            self.screen.changes.remeasure();
+        if self.measured_code_size != code_size
+            && let Some(list) = &self.screen.wrapped
+        {
+            list.remeasure();
         }
         self.measured_code_size = code_size;
         let id = session;
         let Some(session) = id.and_then(|id| model.read(cx).session(id)) else {
-            self.park_comment(window, cx);
             self.save_panel(cx);
             self.visible = false;
             self.suspend_editor();
@@ -559,7 +614,6 @@ impl Inspector {
             .as_ref()
             .is_some_and(|old| old.archived != archived);
         if switching {
-            self.park_comment(window, cx);
             self.save_panel(cx);
         }
         let session = id
@@ -869,6 +923,9 @@ impl Inspector {
     }
 
     pub fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visible && self.tabs.only_changed() {
+            self.narrow_files(false, window, cx);
+        }
         self.select(Tab::Files, window, cx);
     }
 
@@ -924,7 +981,7 @@ impl Inspector {
             && !self.side_selected()
             && matches!(
                 self.screen.location,
-                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::File { .. }
+                Location::Root(Tab::New | Tab::Files) | Location::File { .. }
             )
             && self
                 .session
@@ -977,16 +1034,13 @@ impl Inspector {
         self.screen.prepare_read();
         let engine = self.engine.clone();
         let renderer = cx.svg_renderer();
-        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
+        let show_changes = self.screen.show_changes;
         self.run(
             window,
             cx,
             async move {
                 match location {
                     Location::Root(Tab::New) => unreachable!(),
-                    Location::Root(Tab::Changes) => {
-                        changes::load(engine, id, workspace, deadline, changes::Read::List).await
-                    }
                     Location::Root(Tab::Files) => files::root(engine, id, anchor.unwrap()).await,
                     Location::File {
                         path,
@@ -994,15 +1048,25 @@ impl Inspector {
                         end_line,
                         ..
                     } => {
-                        let page = files::read(
+                        let mut page = files::read(
                             engine.clone(),
-                            id,
+                            id.clone(),
                             path,
                             (line, end_line),
                             binding,
                             files::Read::Open(status),
                         )
                         .await?;
+                        // A file that shows its changes waits for them, so that its
+                        // lines do not move. A deleted one has nothing else.
+                        if show_changes && page.source.is_some() || page.deleted {
+                            let path = page.title.clone();
+                            let read = changes::read_file(engine.clone(), id, workspace, path);
+                            let limit = std::time::Duration::from_secs(3);
+                            if let Ok(Ok(Some(change))) = tokio::time::timeout(limit, read).await {
+                                page = worker(move || Ok(page.with_change(change))).await?;
+                            }
+                        }
                         // A changed workbook can have fewer sheets.
                         if let Some((binding, sheet)) = sheet
                             && page.binding.as_ref() == Some(&binding)
@@ -1034,15 +1098,6 @@ impl Inspector {
             *target = child.selection.clone();
             *window = bytebite_code_contracts::HistoryWindow::Latest;
         }
-        // A callback from a row painted during refresh must not act on its replacement.
-        if matches!(self.screen.location, Location::Root(Tab::Changes)) {
-            self.generation += 1;
-            let screen = &mut self.screen;
-            screen
-                .changes
-                .install(&screen.page.changes, &mut page.changes, screen.wrap);
-        }
-        self.keep_git_marks(&mut page);
         self.remember_page(&page);
         if matches!(self.screen.location, Location::File { .. }) {
             // The previous body stayed painted, so the reader may have moved.
@@ -1056,27 +1111,20 @@ impl Inspector {
                 files::Status::Unknown
             };
         }
-        if page.markdown.is_some() {
-            page.preview_markdown = self.screen.page.preview_markdown;
-        }
+        page.table = table::Table::new(&page.rows);
         if page.code {
-            page.widest = page
-                .rows
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, row)| {
-                    row.cells
-                        .as_ref()
-                        .map_or(row.text.len() + row.note.len(), Vec::len)
-                })
+            page.widest = (page.rows.iter().enumerate())
+                .max_by_key(|(_, row)| row.text.len() + row.note.len())
                 .map(|(i, _)| i);
         }
+        // A deleted file is only its removed lines, however it was opened.
+        self.screen.show_changes |= page.deleted;
         let link = self.linked_position();
         self.screen.position_source(&mut page, link);
         self.screen.reveal = false;
         self.screen.release_document();
         self.screen.page = page;
-        self.screen.mount_wrapped();
+        self.screen.picked = None;
     }
 
     fn document_part(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1124,8 +1172,8 @@ impl Inspector {
             Location::File { path, .. } if path.to_ascii_lowercase().ends_with(".pdf") => {
                 std::time::Duration::from_secs(60)
             }
-            // A Changes read already carries the engine's absolute deadline.
-            Location::Root(Tab::New | Tab::Changes) => LocalWorkspace::WORKSPACE_CHANGES_LIMIT,
+            // Its Git read already carries the engine's absolute deadline.
+            Location::Root(Tab::New) => LocalWorkspace::WORKSPACE_CHANGES_LIMIT,
             _ => std::time::Duration::from_secs(5),
         };
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -1147,9 +1195,7 @@ impl Inspector {
                 match result {
                     Ok(value) => {
                         install(view, value);
-                        if matches!(view.screen.location, Location::Root(Tab::Changes)) {
-                            view.compare_comment(cx);
-                        }
+                        view.place_comment(cx);
                         let page = &view.screen.page;
                         if page.audio
                             && let Some(s) = view.session.as_ref()
@@ -1192,13 +1238,15 @@ impl Inspector {
                     && view.git_read.is_none()
                     && view.screen.page.binding.is_some()
                 {
-                    if std::mem::take(&mut view.tabs.keep_git) {
+                    if std::mem::take(&mut view.tabs.keep_git) && view.listing().is_some() {
                         // Kept marks answer for the folders and pages that
                         // open later, as marks that were read do.
                         view.git_read = Some(Task::ready(()));
                     } else {
-                        view.read_git_marks(cx);
+                        view.read_listing(window, cx);
                     }
+                } else if matches!(view.screen.location, Location::File { .. }) {
+                    view.read_file_change(cx);
                 }
                 view.after_task_read(window, cx);
                 cx.notify();

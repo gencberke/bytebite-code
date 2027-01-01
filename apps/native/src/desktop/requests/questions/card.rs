@@ -2,11 +2,10 @@
 use super::*;
 #[cfg(feature = "driver")]
 use acceptance::{QuestionControl, question_target};
-use gpui_component::scroll::ScrollableElement as _;
 
 struct Navigation {
     handles: Vec<FocusHandle>,
-    scroll: ScrollHandle,
+    reveal: std::cell::Cell<Option<usize>>,
     last: std::cell::Cell<Option<usize>>,
 }
 
@@ -14,18 +13,48 @@ impl Navigation {
     fn new(count: usize, cx: &mut App) -> Self {
         Self {
             handles: (0..count).map(|_| cx.focus_handle()).collect(),
-            scroll: ScrollHandle::new(),
+            reveal: Default::default(),
             last: std::cell::Cell::new(None),
         }
     }
 
-    fn reveal_focus(&self, window: &Window, first: usize) {
+    fn reveal_focus(&self, window: &Window, first: usize) -> Option<usize> {
         let focused = self.handles.iter().position(|h| h.is_focused(window));
-        if self.last.replace(focused) != focused
-            && let Some(n) = focused
-        {
-            self.scroll.scroll_to_item(first + n);
-        }
+        let changed = self.last.replace(focused) != focused;
+        self.reveal
+            .take()
+            .or(if changed { focused } else { None })
+            .map(|n| n + first)
+    }
+}
+
+impl Conversation {
+    fn reveal_control(&self, group: Div, index: Option<usize>) -> Div {
+        let Some(index) = index else { return group };
+        let tray = self.conversation.queue.request_scroll.clone();
+        let foot = self.foot.entity_id();
+        group.on_children_prepainted(move |children, _, cx| {
+            let Some(item) = children.get(index) else {
+                return;
+            };
+            let viewport = tray.bounds();
+            if viewport.size.height <= px(0.) {
+                return;
+            }
+            let top = item.top() - viewport.top();
+            let bottom = item.bottom() - viewport.bottom() + px(12.);
+            let dy = if top < px(0.) {
+                top
+            } else {
+                bottom.max(px(0.)).min(top)
+            };
+            if dy != px(0.) {
+                let mut offset = tray.offset();
+                offset.y -= dy;
+                tray.set_offset(offset);
+                cx.defer(move |cx| cx.notify(foot));
+            }
+        })
     }
 }
 
@@ -46,7 +75,6 @@ impl Conversation {
     pub(in crate::desktop::requests) fn question_card(
         &self,
         target: &Arc<Target>,
-        height: f32,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Div {
@@ -75,7 +103,7 @@ impl Conversation {
             .and_then(Submission::retry)
             .map(|c| c.id().to_owned());
         // Keyed state needs the context below. Take what the card shows first.
-        let card_focus = state.focus.clone();
+        let card_focus = form.focus.clone();
         let editor = form.editors[i].clone();
         let answered = form.answered(i, cx);
         let selected_ids: HashSet<_> = form.selections[i].iter().cloned().collect();
@@ -94,7 +122,6 @@ impl Conversation {
             .aria_label("Question from the agent")
             .flex_shrink_0()
             .w_full()
-            .max_h(px(height))
             // The tray frames the card. Its own edge shows the keyboard only.
             .rounded_t(px(11.))
             .border_1()
@@ -102,25 +129,27 @@ impl Conversation {
             .focus_visible(move |d| d.border_color(color))
             .pt(px(16.))
             .pb(px(8.))
-            .gap(px(6.));
-        // Keep the answer row in view even when the prompt or step labels wrap.
+            .gap(px(4.));
         let line = (p.ui_size * 1.4).round();
-        let heading_height = (height * 0.4 / line).floor() * line;
-        let heading = column().w_full().flex_none().gap(px(6.)).child(
-            row()
-                .items_start()
-                .gap(px(8.))
-                .child(mark("question-mark-circle", 16., color).mt(px(2.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .line_height(px(line))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(named(target.child(), &q.prompt)),
-                ),
-        );
+        let heading = column()
+            .w_full()
+            .flex_none()
+            .when(questions.len() > 1, |h| h.mb(px(4.)))
+            .child(
+                row()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(mark("question-mark-circle", 16., color).mt(px(2.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .line_height(px(line))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(named(target.child(), &q.prompt)),
+                    ),
+            );
         // Large requests keep both ends reachable. The middle window
         // overlaps as the user moves so every answer can be revisited.
         let compact = questions.len() > 128;
@@ -141,20 +170,16 @@ impl Conversation {
             )
         });
         let steps = steps.read(cx);
-        let header_scroll = steps.scroll.clone();
-        let mut header = row()
+        let mut header = self
+            .reveal_control(row(), steps.reveal_focus(window, 1))
             .id(format!("header-{id}"))
             .w_full()
             .flex_wrap()
             .flex_shrink_0()
-            .max_h(px(heading_height))
-            .track_scroll(&header_scroll)
-            .overflow_y_scroll()
             .px(px(16.))
             .gap(px(4.))
             .child(heading);
         if questions.len() > 1 {
-            steps.reveal_focus(window, 1); // The heading precedes the step buttons.
             let indices = std::iter::once(0)
                 .chain(middle)
                 .chain([questions.len() - 1]);
@@ -169,7 +194,10 @@ impl Conversation {
                 let step = action(
                     format!("step-{id}-{j}"),
                     label.clone(),
-                    p,
+                    Palette {
+                        hover: transparent_black(),
+                        ..p
+                    },
                     cx,
                     move |d, w, cx| {
                         if pressed.displayed(d, w, cx) {
@@ -179,17 +207,27 @@ impl Conversation {
                 )
                 .aria_selected(i == j)
                 .track_focus(&steps.handles[offset].clone().tab_stop(active))
-                .h(px(23.))
-                .px(px(8.))
+                .group("question-step")
+                .h(px(24.))
+                .my(px(-2.))
+                .rounded(px(8.))
                 .max_w_full()
-                .gap(px(4.))
-                .when(i == j, |v| v.bg(p.selected))
-                .when(
-                    self.form(target, cx).is_some_and(|f| f.answered(j, cx)),
-                    |v| v.child(mark("check-lg", 12., p.muted)),
-                )
-                .when(j > previous + 1, |s| s.child(caption("…", p)))
-                .child(caption(label, p).truncate());
+                .child(
+                    row()
+                        .h(px(20.))
+                        .rounded(px(8.))
+                        .px(px(8.))
+                        .max_w_full()
+                        .gap(px(4.))
+                        .when(i == j, |v| v.bg(p.selected))
+                        .group_hover("question-step", move |s| s.bg(p.hover))
+                        .when(
+                            self.form(target, cx).is_some_and(|f| f.answered(j, cx)),
+                            |v| v.child(mark("check-lg", 12., p.muted)),
+                        )
+                        .when(j > previous + 1, |s| s.child(caption("…", p)))
+                        .child(caption(label, p).truncate()),
+                );
                 previous = j;
                 #[cfg(feature = "driver")]
                 let step = step
@@ -201,23 +239,16 @@ impl Conversation {
                 .child(fill())
                 .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
-        let mut card = card.child(header.vertical_scrollbar(&header_scroll));
+        let mut card = card.child(header.mb(px(8.)));
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
-            let navigation = Navigation::new(q.options.len(), cx);
-            if let Some(n) = q.options.iter().position(|o| selected_ids.contains(&o.id)) {
-                navigation.scroll.scroll_to_item(n);
-            }
-            navigation
+            Navigation::new(q.options.len(), cx)
         });
-        let navigation = navigation.read(cx);
-        navigation.reveal_focus(window, 0);
-        let scroll = &navigation.scroll;
-        let mut options = column()
+        let choices = navigation.read(cx);
+        let mut options = self
+            .reveal_control(column(), choices.reveal_focus(window, 0))
             .id(format!("options-{id}"))
             .w_full()
-            .min_h_0()
-            .track_scroll(scroll)
-            .overflow_y_scroll()
+            .flex_none()
             .role(if q.multi_select {
                 Role::Group
             } else {
@@ -258,7 +289,7 @@ impl Conversation {
                 action(choice_id, option.label.clone(), p, cx, move |d, w, cx| {
                     pressed.pick(d, n, w, cx)
                 })
-                .track_focus(&navigation.handles[n].clone().tab_stop(active))
+                .track_focus(&choices.handles[n].clone().tab_stop(active))
             }
             .role(if q.multi_select {
                 Role::CheckBox
@@ -268,9 +299,10 @@ impl Conversation {
             .aria_toggled(selected.into())
             .w_full()
             .h_auto()
-            .min_h(px(36.))
+            .min_h(px(40.))
+            .rounded(px(8.))
             .px(px(8.))
-            .py(px(6.))
+            .py(px(8.))
             .gap(px(12.))
             .items_start()
             .when(selected, |d| d.bg(p.selected))
@@ -290,9 +322,9 @@ impl Conversation {
             options = options.child(item);
         }
         if !q.options.is_empty() {
-            card = card.child(options.vertical_scrollbar(scroll));
+            card = card.child(options);
         }
-        let mut bottom = row().flex_shrink_0().px(px(16.)).py(px(4.)).gap(px(12.));
+        let mut bottom = row().flex_shrink_0().px(px(16.)).py(px(6.)).gap(px(12.));
         if let Some(input) = &editor {
             let typed = input.read(cx).text().chars().any(|c| !c.is_whitespace());
             let field = input.clone();
@@ -315,17 +347,14 @@ impl Conversation {
             let editor = div()
                 .flex_1()
                 .min_w_0()
-                .on_action(cx.listener(
-                    move |this, action: &gpui_component::input::Enter, w, cx| {
+                .on_action(
+                    cx.listener(move |this, _: &gpui_component::input::Enter, w, cx| {
                         cx.stop_propagation();
-                        if !action.shift
-                            && field.focus_handle(cx).is_focused(w)
-                            && !field.read(cx).is_composing()
-                        {
+                        if field.focus_handle(cx).is_focused(w) && !field.read(cx).is_composing() {
                             submit.advance(this, w, cx);
                         }
-                    },
-                ))
+                    }),
+                )
                 .child(
                     Input::new(input)
                         .appearance(false)
@@ -374,6 +403,10 @@ impl Conversation {
         } else {
             p
         };
+        let key_retry = retry.clone();
+        let advance_focus =
+            window.use_keyed_state(format!("advance-focus-{id}"), cx, |_, cx| cx.focus_handle());
+        let advance_focus = advance_focus.read(cx).clone().tab_stop(active && can_move);
         let advance = button(format!("next-{id}"), label, palette, cx, move |d, w, cx| {
             if let Some(id) = retry.as_deref() {
                 pressed.retry(id, d, w, cx);
@@ -381,6 +414,10 @@ impl Conversation {
                 pressed.advance(d, w, cx);
             }
         })
+        .track_focus(&advance_focus)
+        .h(px(32.))
+        .rounded(px(8.))
+        .px(px(12.))
         .when(answered, |b| b.bg(p.accent).text_color(p.accent_text))
         .when(!active, |b| b.tab_stop(false))
         .when(!can_move, |b| {
@@ -398,39 +435,43 @@ impl Conversation {
         if retryable {
             card = card.child(caption("Delivery is unconfirmed.", p).px(px(16.)));
         }
-        let scroll = scroll.clone();
         let answer_focus = editor.as_ref().map(|e| e.focus_handle(cx));
-        let card = card.child(bottom.child(advance)).on_key_down(cx.listener(
-            move |d, event: &KeyDownEvent, w, cx| {
-                if event.keystroke.modifiers.modified() {
-                    return;
-                }
-                if answer_focus.as_ref().is_some_and(|e| e.is_focused(w)) {
-                    return;
-                }
-                let key = event.keystroke.key.as_str();
-                if matches!(key, "pageup" | "pagedown") && header_scroll.max_offset().y > px(0.) {
-                    let mut offset = header_scroll.offset();
-                    let page = (header_scroll.bounds().size.height - px(line)).max(px(1.));
-                    offset.y += if key == "pageup" { page } else { -page };
-                    header_scroll.set_offset(offset);
-                    cx.stop_propagation();
-                    d.changed(cx);
-                    return;
-                }
-                if locked || event.is_held {
-                    return;
-                }
-                if key == "enter" && card_focus.is_focused(w) {
-                    cx.stop_propagation();
-                    prompt.advance(d, w, cx);
-                } else if let Ok(n @ 1..=9) = key.parse::<usize>() {
-                    cx.stop_propagation();
-                    scroll.scroll_to_item(n - 1);
-                    prompt.pick(d, n - 1, w, cx);
-                }
-            },
-        ));
+        let bottom_focus = advance_focus.is_focused(window)
+            || answer_focus.as_ref().is_some_and(|h| h.is_focused(window));
+        let last = window.use_keyed_state(format!("bottom-focus-{id}"), cx, |_, _| {
+            std::cell::Cell::new(false)
+        });
+        let reveal =
+            (last.read(cx).replace(bottom_focus) != bottom_focus && bottom_focus).then_some(0);
+        let bottom = self
+            .reveal_control(div().flex_none(), reveal)
+            .child(bottom.child(advance));
+        let card =
+            card.child(bottom)
+                .on_key_down(cx.listener(move |d, event: &KeyDownEvent, w, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    if answer_focus.as_ref().is_some_and(|e| e.is_focused(w)) {
+                        return;
+                    }
+                    let key = event.keystroke.key.as_str();
+                    if event.is_held {
+                        return;
+                    }
+                    if key == "enter" && card_focus.is_focused(w) {
+                        cx.stop_propagation();
+                        if let Some(id) = key_retry.as_deref() {
+                            prompt.retry(id, d, w, cx);
+                        } else if !locked {
+                            prompt.advance(d, w, cx);
+                        }
+                    } else if !locked && let Ok(n @ 1..=9) = key.parse::<usize>() {
+                        cx.stop_propagation();
+                        navigation.read(cx).reveal.set(Some(n - 1));
+                        prompt.pick(d, n - 1, w, cx);
+                    }
+                }));
         div().w_full().flex_shrink_0().child(card)
     }
 }

@@ -75,10 +75,11 @@ impl Media {
         let generation = self.generation;
         let key = path.to_owned();
         self.recheck_picture(node, path, window, cx);
-        if !label.is_empty() && self.labels.get(path).is_none_or(|known| known != label) {
-            self.labels.insert(path.into(), label.into());
-        }
-        if let Some(picture) = self.pictures.get(path) {
+        if let Some(picture) = self.pictures.get_mut(path) {
+            if picture.label.is_empty() && !label.is_empty() {
+                label.clone_into(&mut picture.label);
+            }
+            let clicked = label.to_owned();
             // The same path may occur in several replies or twice in one message.
             let trigger = window.use_keyed_state(format!("reply-image-{node}"), cx, |_, cx| {
                 cx.focus_handle().tab_stop(true)
@@ -106,8 +107,12 @@ impl Media {
                         && view.selection.is_none()
                         && view.pictures.contains_key(&key)
                     {
-                        view.selection =
-                            Some(gallery::Selection::new(key.clone(), opener.clone(), cx));
+                        view.selection = Some(gallery::Selection::new(
+                            key.clone(),
+                            clicked.clone(),
+                            opener.clone(),
+                            cx,
+                        ));
                         view.gallery_focus.focus(window, cx);
                         cx.notify();
                     }
@@ -325,6 +330,7 @@ impl Media {
                     .to_image_data(renderer)
                     .map_err(|_| "Could not decode the preview.")?;
                 Ok(Picture {
+                    label: String::new(),
                     data,
                     width,
                     height,
@@ -343,6 +349,7 @@ impl Media {
                 match result {
                     Ok(mut picture) => {
                         if let Some(old) = view.pictures.remove(&key) {
+                            picture.label = old.label;
                             cx.drop_image(old.data, Some(window));
                         }
                         let mut size = view.pictures.values().map(Picture::bytes).sum::<u64>()
@@ -575,7 +582,7 @@ impl Media {
                 return;
             }
             let level = if audio::volume() == 0 {
-                view.audible
+                audio::audible()
             } else {
                 0
             };

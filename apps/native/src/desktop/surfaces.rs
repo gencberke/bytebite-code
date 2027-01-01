@@ -65,7 +65,6 @@ impl Desktop {
         self.preparing = None;
         self.set_checkout(None, cx);
         match self.window_state.update(cx, |state, _| state.close_menu()) {
-            Some(Popover::Detail) => self.details = None,
             Some(Popover::Model(_)) => self.model_picker = None,
             Some(Popover::Workspace(_)) => {
                 self.launch.update(cx, |launch, _| launch.close_picker())
@@ -108,15 +107,17 @@ impl Desktop {
         if !self.dismiss(cx) {
             return;
         }
-        if which == Popover::Shortcuts {
+        if matches!(which, Popover::Shortcuts | Popover::Usage) {
             let focus = window.focused(cx);
             self.window_state
                 .update(cx, |state, _| state.menu_return = focus);
         }
+        if which == Popover::Usage {
+            self.menu_focus.focus(window, cx);
+        }
         self.pages.update(cx, |pages, _| pages.cover());
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         match which {
-            Popover::Detail => self.open_details(window, cx),
             Popover::Model(key) => self.open_model_picker(key, window, cx),
             Popover::Workspace(_) => self
                 .launch
@@ -193,39 +194,39 @@ impl Desktop {
     }
 
     pub(super) fn suggest(&self, window: &mut Window, cx: &mut Cx) {
-        let editor = self
-            .tab(self.state(cx).active, cx)
-            .filter(|_| {
-                !self.state(cx).covered()
-                    && self
-                        .tab(self.state(cx).active, cx)
-                        .is_some_and(|t| !t.composer_read_only(cx))
-                    && !self
-                        .tab(self.state(cx).active, cx)
-                        .is_some_and(|t| t.is_side(cx))
-                    && !self.side_focused(window, cx)
-                    && self.state(cx).popover.is_none()
-            })
-            .and_then(|tab| {
-                let input = tab.input.read(cx);
-                (!input.is_composing() && input.selected_range().is_empty())
-                    .then_some((self.tabs[&self.state(cx).active].clone(), input.cursor()))
-            });
-        match editor {
-            Some((view, cursor)) => view.update(cx, |tab, cx| {
+        let key = self.state(cx).active;
+        let editor = self.tab(key, cx).and_then(|tab| {
+            let input = tab.writing_field().read(cx);
+            if self.state(cx).covered()
+                || self.state(cx).popover.is_some()
+                || tab.is_side(cx)
+                || self.side_focused(window, cx)
+                || input.is_composing()
+                || !input.selected_range().is_empty()
+            {
+                return None;
+            }
+            Some(input.cursor())
+        });
+        if let Some(cursor) = editor {
+            self.tabs[&key].update(cx, |tab, cx| {
                 self.suggestions.update(cx, |list, cx| {
+                    let Some(text) = tab.suggestion_text(cx) else {
+                        return list.hide(cx);
+                    };
                     list.sync(
                         &self.model,
                         tab.session.as_deref(),
-                        &tab.draft.text,
+                        text,
                         cursor,
                         Palette::current(cx),
                         window,
                         cx,
                     )
                 })
-            }),
-            None => self.suggestions.update(cx, |list, cx| list.hide(cx)),
+            });
+        } else {
+            self.suggestions.update(cx, |list, cx| list.hide(cx));
         }
     }
 
@@ -242,6 +243,7 @@ impl Desktop {
             CommandsEvent::Close => {}
             CommandsEvent::Replace {
                 expected,
+                range,
                 text,
                 cursor_byte,
                 skill,
@@ -250,22 +252,23 @@ impl Desktop {
                 let Some(tab) = self.tab(key, cx) else {
                     return;
                 };
-                if &tab.draft.text != expected || !text.is_char_boundary(*cursor_byte) {
+                let input = tab.writing_field().clone();
+                if tab.suggestion_text(cx) != Some(expected.as_str())
+                    || input.read(cx).is_composing()
+                    || input.read(cx).value().as_ref()
+                        != crate::commands::split_session_references(expected).0
+                {
                     return;
                 }
-                self.tabs[&key].update(cx, |tab, cx| {
-                    if let Some(skill) = skill {
-                        tab.draft.skills.retain(|s| s.name != skill.name);
-                        tab.draft.skills.push(skill.clone());
-                    }
-                    tab.draft.text = text.clone();
-                    tab.input.update(cx, |input, cx| {
-                        input.set_value(navigation::editor_text(text), window, cx);
-                        input.set_selected_range(*cursor_byte..*cursor_byte, cx);
-                    });
+                let Some(inserted) = text.get(range.start..*cursor_byte) else {
+                    return;
+                };
+                input.update(cx, |input, cx| {
+                    input.set_selected_range(range.clone(), cx);
+                    input.replace(inserted.to_owned(), window, cx);
+                    input.set_selected_range(*cursor_byte..*cursor_byte, cx);
                 });
-
-                self.tabs[&self.state(cx).active].update(cx, |tab, cx| tab.persist(cx));
+                self.tabs[&key].update(cx, |tab, cx| tab.complete_text(text, skill.as_ref(), cx));
             }
             CommandsEvent::Manage {
                 instance,
@@ -278,7 +281,6 @@ impl Desktop {
             }
         }
         self.focus_editor(window, cx);
-        cx.notify();
     }
 
     pub(super) fn branch(&mut self, key: TabId, prepare: bool, window: &mut Window, cx: &mut Cx) {

@@ -220,7 +220,6 @@ fn markdown(
         faint,
     } = actions;
     let files = files.map(std::sync::Arc::new);
-    let tables = text.as_str().contains('|');
     let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
     let mut style = message_style(palette, mono);
     if faint {
@@ -234,12 +233,16 @@ fn markdown(
     }
 
     let code_id = id.to_string();
-    let (view, shared_text, shown) = match find {
-        Some(hit) => (
-            hit.view(text.as_str(), palette, window, cx),
-            cached_text(id, text.as_str(), window, cx),
-            None,
-        ),
+    let (view, shared_text, shown, tables) = match find {
+        Some(hit) => {
+            let (shared, tables) = cached_text(id, text.as_str(), window, cx);
+            (
+                hit.view(text.as_str(), palette, window, cx),
+                shared,
+                None,
+                tables,
+            )
+        }
         None => {
             let keyed;
             let document = match owner {
@@ -284,6 +287,7 @@ fn markdown(
                 TextView::new(&document.view),
                 shared,
                 Some(document.view.downgrade()),
+                document.tables,
             )
         }
     };
@@ -353,9 +357,11 @@ struct ExtensionsCache {
     extensions: MarkdownExtensions,
 }
 
+// Per thread, as the tests run beside each other.
 #[cfg(test)]
-static REPLY_EXTENSION_BUILDS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static REPLY_EXTENSION_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The extensions of one message, kept until what they hold changes. Comparing
 /// the held `SharedString` uses pointer equality for the same allocation and
@@ -381,7 +387,7 @@ fn message_extensions(
     };
     if !same {
         #[cfg(test)]
-        REPLY_EXTENSION_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        REPLY_EXTENSION_BUILDS.set(REPLY_EXTENSION_BUILDS.get() + 1);
         let mut extensions = match &text {
             Some(text) => fences::extensions(id, text.clone(), palette),
             None => markdown_extensions(),
@@ -430,16 +436,12 @@ fn secure_view(view: TextView, files: Option<std::sync::Arc<FileLinks>>) -> Text
 
 /// One allocation per text, so that a settled message's table snapshots can be
 /// recognized by pointer.
-fn cached_text(id: &str, text: &str, window: &mut Window, cx: &mut App) -> SharedString {
+fn cached_text(id: &str, text: &str, window: &mut Window, cx: &mut App) -> (SharedString, bool) {
     let key = ElementId::Name(SharedString::from(format!("sphyrna.assistant.text/{id}")));
-    let slot = window.use_keyed_state(key, cx, |_, _| SharedString::from(text.to_string()));
-    let changed = {
-        let current = slot.read(cx);
-        current.as_str() != text
-    };
-    if changed {
-        let next = SharedString::from(text.to_string());
-        slot.update(cx, |slot, _| *slot = next);
+    let source = || (SharedString::from(text.to_owned()), text.contains('|'));
+    let slot = window.use_keyed_state(key, cx, |_, _| source());
+    if slot.read(cx).0.as_str() != text {
+        slot.update(cx, |slot, _| *slot = source());
     }
     slot.read(cx).clone()
 }
@@ -1001,7 +1003,7 @@ mod tests {
             palette,
         });
         cx.run_until_parked();
-        let start = REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+        let start = REPLY_EXTENSION_BUILDS.get();
 
         view.update(cx, |view, cx| {
             view.text = text.clone();
@@ -1009,7 +1011,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed),
+            REPLY_EXTENSION_BUILDS.get(),
             start,
             "unchanged text and palette rebuilt the extensions"
         );
@@ -1019,7 +1021,7 @@ mod tests {
             cx.notify();
         });
         cx.run_until_parked();
-        let rebuilt = REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+        let rebuilt = REPLY_EXTENSION_BUILDS.get();
         assert_eq!(rebuilt, start + 1, "changed text reused stale extensions");
 
         view.update(cx, |view, cx| {
@@ -1028,7 +1030,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed),
+            REPLY_EXTENSION_BUILDS.get(),
             rebuilt + 1,
             "changed palette reused stale extensions"
         );

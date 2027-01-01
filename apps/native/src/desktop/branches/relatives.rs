@@ -157,7 +157,7 @@ impl Desktop {
         let current = move |s: &Desktop, cx: &App| {
             s.model.read(cx).snapshot.epoch == epoch
                 && s.visible_conversation(key, cx)
-                && s.summary(key, cx).is_some_and(|row| {
+                && s.fork_source(key, cx).is_some_and(|row| {
                     row.id == source_id
                         && row
                             .fork_markers
@@ -172,7 +172,7 @@ impl Desktop {
         if let Some(child) = self.model.read(cx).session(&dest) {
             if child.archive.is_none()
                 && self
-                    .summary(key, cx)
+                    .fork_source(key, cx)
                     .is_some_and(|row| linked(row, &marker, child))
             {
                 self.open(Some(dest.clone()), true, w, cx);
@@ -185,7 +185,7 @@ impl Desktop {
             if !current(s, cx) {
                 return;
             }
-            if s.summary(key, cx)
+            if s.fork_source(key, cx)
                 .is_some_and(|row| linked(row, &marker, &control.summary))
             {
                 s.open_archived_relative(&control, w, cx);

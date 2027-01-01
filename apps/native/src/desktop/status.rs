@@ -98,7 +98,7 @@ impl Desktop {
             let mut ink = p;
             let glyph = if which == usage::Panel::Updates && updated {
                 ink.muted = p.success;
-                "check-circle"
+                "check-circle-filled"
             } else {
                 glyph
             };

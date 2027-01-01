@@ -70,6 +70,7 @@ fn view() -> History {
     History::from_page(
         control,
         Older {
+            size: Default::default(),
             cursor: None,
             turns,
             children: vec![(
@@ -343,6 +344,7 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     assert_eq!(view.request_sequence("turn-1"), Some(settled));
     assert_eq!(view.requests["turn-1"][0].id, "request");
     let older = || Older {
+        size: Default::default(),
         cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![turn(0)], 15),
         children: vec![(
@@ -387,6 +389,7 @@ fn newer_requests_remain_reachable_when_the_turn_overview_lags_one_page() {
     later.position = 100;
     assert_eq!(
         view.prepend(Older {
+            size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![older], 16),
             children: vec![(page(Some("turn-0".into()), vec![], 16), requests)],
@@ -916,6 +919,7 @@ fn evicted_turn_boundary_can_move_back_without_demoting_live_control() {
         })
     );
     let older = |cursor| Older {
+        size: Default::default(),
         cursor,
         turns: page(None, vec![turn(1)], 1_020),
         children: vec![(
@@ -961,6 +965,7 @@ fn unloaded_fragments_fence_only_the_affected_history_rows() {
         item.id = id.into();
         item.turn_id = "turn-0".into();
         Older {
+            size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![turn(0)], 20),
             children: vec![(
@@ -1213,6 +1218,7 @@ fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
     let mut history = History::from_page(
         view().control,
         Older {
+            size: Default::default(),
             cursor: None,
             turns: page(None, vec![turn(1)], 10),
             children: vec![(items, requests)],
@@ -1303,6 +1309,7 @@ fn a_page_out_of_view_releases_old_turns_and_keeps_its_place_and_live_end() {
         let position = first_position(&anchor) - 1;
         let id = Some(format!("turn-{position}"));
         Older {
+            size: Default::default(),
             cursor: Some(anchor.clone()),
             turns: page(None, vec![turn(position)], sequence),
             children: vec![(

@@ -148,6 +148,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into(), "high".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -469,6 +471,7 @@ async fn model_selection_change_during_the_check_refuses_the_followup() {
             provider: "Race peer".into(),
             model: "model".into(),
             effort: Some("high".into()),
+            modes: vec![],
         },
     });
     assert!(change.accepted, "{change:?}");
@@ -525,6 +528,8 @@ async fn setup_change_during_the_check_refuses_the_followup() {
         model: None,
         effort: None,
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     let receipt = fx.release(pending).await;
     fx.assert_refused(

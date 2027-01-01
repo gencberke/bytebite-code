@@ -95,9 +95,11 @@ impl Conversation {
         } else {
             format!("{label} {what} {after}")
         };
+        let (handle, visible) = fold_row::focus(&fold, w, cx);
         let disclosure = fold_row::bare(fold.clone(), spoken, open, p, cx, move |s, cx| {
             s.toggle_row(&fold, cx)
         })
+        .track_focus(&handle)
         .w_full()
         .gap(px(4.))
         .child(
@@ -124,7 +126,7 @@ impl Conversation {
         })
         .child(after)
         .child(fill())
-        .child(fold_row::chevron(open, p));
+        .child(fold_row::chevron(open, p).when(visible, |s| s.opacity(1.)));
         Some(column().w_full().child(disclosure).when(open, |block| {
             let session = &history.control.session_id;
             let details = output::details(self, key, session, task, w, cx);

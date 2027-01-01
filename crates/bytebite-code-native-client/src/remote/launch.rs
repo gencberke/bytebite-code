@@ -1,8 +1,8 @@
 //! Only host projections can authorize a model choice. Launch profiles never configure the source.
 use super::{Peer, Remote, SessionView};
 use bytebite_code_contracts::{
-    ModelSelection, RemoteAgentCall as Call, RemoteAgentReply as Reply, RemoteHarness,
-    RemoteModelCatalog as Catalog,
+    ModelSelection, PERSISTENT_EFFORT, RemoteAgentCall as Call, RemoteAgentReply as Reply,
+    RemoteHarness, RemoteModelCatalog as Catalog, automatic_effort,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -43,8 +43,10 @@ fn valid(c: &Catalog, session: &str, provider: &str) -> bool {
 fn selectable(c: &Catalog, choice: &ModelSelection) -> bool {
     c.editable
         && choice.provider == c.provider
-        && c.models.iter().any(|m| {
-            m.id == choice.model && choice.effort.as_ref().is_none_or(|e| m.efforts.contains(e))
+        && c.models.iter().chain(&c.hidden_models).any(|m| {
+            m.id == choice.model
+                && choice.effort.as_ref().is_none_or(|e| m.efforts.contains(e))
+                && choice.modes.iter().all(|mode| m.modes.contains(mode))
         })
 }
 
@@ -131,6 +133,28 @@ impl Catalogs {
 }
 
 impl SessionView {
+    /// What a new Session starts with before the user picks: the source's model
+    /// without the modes and the Persistent effort that stay in the source.
+    pub fn launch_selection(&self) -> ModelSelection {
+        let summary = &self.control.summary;
+        let mut selection = summary
+            .next_model_selection
+            .as_ref()
+            .unwrap_or(&summary.latest_model_selection)
+            .clone();
+        selection.modes.clear();
+        if selection.effort.as_deref() == Some(PERSISTENT_EFFORT) {
+            let listed = self
+                .catalogs
+                .source()
+                .and_then(|c| c.models.iter().find(|m| m.id == selection.model));
+            selection.effort = listed
+                .and_then(|m| automatic_effort(m.default_effort.as_deref(), &m.efforts))
+                .map(str::to_owned);
+        }
+        selection
+    }
+
     pub fn files_allowed(&self, starting: bool, review: Option<&str>) -> bool {
         if starting
             && let Some(review) = review
@@ -258,6 +282,7 @@ mod tests {
                     provider: provider.into(),
                     model: "shared".into(),
                     effort: None,
+                    modes: vec![],
                 },
                 models: vec![RemoteModelOption {
                     id: "shared".into(),
@@ -265,8 +290,10 @@ mod tests {
                     efforts: vec!["high".into()],
                     default_effort: None,
                     is_default: true,
+                    modes: vec![],
                 }],
                 permission: None,
+                hidden_models: vec![],
                 supports_attachments: Some(!current),
                 editable: true,
                 reason: None,
@@ -300,10 +327,17 @@ mod tests {
                 provider: "alternate".into(),
                 model: "shared".into(),
                 effort: Some("high".into()),
+                modes: vec![],
             },
         };
         let saved = selected.encode();
         let reopened = Choice::read(Some(&saved)).unwrap();
+        // The host hid the chosen model afterwards: it still runs, unoffered.
+        let mut hiding = alternate.clone();
+        let catalog = hiding.catalog.as_mut().unwrap();
+        catalog.hidden_models = std::mem::take(&mut catalog.models);
+        let hidden = read(vec![source.clone(), hiding]).unwrap();
+        assert!(hidden.target(&reopened).is_some());
         assert_eq!(catalogs.source().unwrap().supports_attachments, Some(false));
         assert_eq!(
             catalogs.target(&reopened).unwrap().supports_attachments,
@@ -335,6 +369,7 @@ mod tests {
             provider: "source".into(),
             model: "shared".into(),
             effort: Some("high".into()),
+            modes: vec![],
         };
         assert!(catalogs.allows_change("session", "source-rev", &selection));
         assert!(!catalogs.allows_change("other", "source-rev", &selection));
@@ -383,6 +418,7 @@ mod tests {
                 provider: "provider".into(),
                 model: "shared".into(),
                 effort: None,
+                modes: vec![],
             },
         };
         let original = Draft {

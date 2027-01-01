@@ -13,10 +13,12 @@ mod compaction;
 mod editor;
 mod extensions;
 mod external_sessions;
+mod hidden_models;
 mod history;
 mod keep_awake;
 mod limit_recovery;
 mod local_errors;
+mod model_modes;
 mod provider_commands;
 mod remote;
 pub mod remote_agent;
@@ -62,10 +64,12 @@ pub use compaction::*;
 pub use editor::*;
 pub use extensions::*;
 pub use external_sessions::*;
+pub use hidden_models::*;
 pub use history::*;
 pub use keep_awake::*;
 pub use limit_recovery::*;
 pub use local_errors::*;
+pub use model_modes::*;
 pub use provider_commands::*;
 pub use resource_usage::*;
 pub use session_archive::*;
@@ -84,6 +88,14 @@ pub struct ModelSelection {
     pub provider: String,
     pub model: String,
     pub effort: Option<String>,
+    /// The modes that are on. Absent means every mode is off.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known_modes"
+    )]
+    #[ts(optional, as = "Option<Vec<ModelMode>>")]
+    pub modes: Vec<ModelMode>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -713,6 +725,11 @@ pub struct SessionSummary {
     pub last_activity_at_ms: f64,
     #[serde(default)]
     pub continuation_unavailable_reason: Option<String>,
+    /// The provider refused the setup of the first input, which was never sent:
+    /// the next message opens the provider conversation afresh.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub prompt_unsent: bool,
     pub latest_turn_status: TurnStatus,
     /// When the latest Turn started. Running work is listed by it, so a
     /// Session moves when a Turn starts and not with each event of one.
@@ -827,6 +844,7 @@ impl ModelSelection {
                     .effort
                     .as_ref()
                     .is_none_or(|effort| model.efforts.contains(effort))
+                && self.modes.iter().all(|mode| model.modes.contains(mode))
         })
     }
 }
@@ -881,6 +899,7 @@ impl Session {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            prompt_unsent: false,
             running_delegated_tasks: None,
             latest_turn_status: turn.status,
             latest_turn_started_at_ms: Some(turn.started_at_ms),
@@ -1421,6 +1440,18 @@ pub enum Command {
         workspace: String,
         model: Option<String>,
         effort: Option<String>,
+        /// The modes that are on with `model`; a model named without any runs with all off.
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "known_modes"
+        )]
+        #[ts(optional, as = "Option<Vec<ModelMode>>")]
+        modes: Vec<ModelMode>,
+        /// Move the draft to this provider first, so its model is chosen in one step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        provider_instance: Option<String>,
         #[serde(default)]
         project_id: Option<String>,
     },
@@ -1871,6 +1902,18 @@ pub struct ModelInfo {
     pub efforts: Vec<String>,
     pub default_effort: String,
     pub is_default: bool,
+    /// The modes the provider offers with this model; absent when it offers none.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known_modes"
+    )]
+    #[ts(optional, as = "Option<Vec<ModelMode>>")]
+    pub modes: Vec<ModelMode>,
+    /// Whose model it is, where one provider lists several sources (OpenCode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<String>,
 }
 
 /// Operations implemented through the adapter, independent of CLI protocol claims.
@@ -2338,6 +2381,8 @@ pub fn typescript() -> String {
         ProviderProfileConfig::decl(&config),
         ProviderProfile::decl(&config),
         ProviderCapabilities::decl(&config),
+        ModelMode::decl(&config),
+        HiddenModels::decl(&config),
         ModelInfo::decl(&config),
         ProviderCompatibility::decl(&config),
         ProviderAvailability::decl(&config),
@@ -2511,6 +2556,7 @@ pub fn typescript() -> String {
         HistoryTextRef::decl(&config),
         HistoryTextValue::decl(&config),
         HistoryTextChunk::decl(&config),
+        ChangedLines::decl(&config),
         HistoryWorkItem::decl(&config),
         HistoryItem::decl(&config),
         TurnOverview::decl(&config),

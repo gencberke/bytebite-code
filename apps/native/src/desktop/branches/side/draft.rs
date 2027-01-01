@@ -7,7 +7,10 @@ pub(super) struct Editor {
     pub input: Entity<TextareaState>,
     pub draft: Draft,
     // A reloaded launch contains only wire text, never inferred quote chips.
-    pub submitted: Option<String>,
+    pub submitted: Option<(String, Draft)>,
+    pub accepted: Option<String>,
+    pub changed: bool,
+    pub waiting_for_commit: Option<Subscription>,
     _listen: Subscription,
 }
 
@@ -46,7 +49,6 @@ impl Desktop {
                 .drafts
                 .get(&owner)
                 .is_some_and(|e| &e.input == input)
-                || this.branches.pending(&owner, false).is_some()
             {
                 return;
             }
@@ -56,8 +58,9 @@ impl Desktop {
                     let editor = this.branches.cards.drafts.get_mut(&owner).unwrap();
                     if editor.draft.text != text {
                         editor.draft.text = text;
+                        editor.changed = true;
                         this.retire_undo(&owner, cx);
-                        cx.notify();
+                        App::notify(cx, this.frame.entity_id());
                     }
                 }
                 InputEvent::PressEnter { shift: false, .. }
@@ -83,6 +86,9 @@ impl Desktop {
                     ..Default::default()
                 },
                 submitted: None,
+                accepted: None,
+                changed: false,
+                waiting_for_commit: None,
                 _listen: listen,
             },
         );
@@ -142,7 +148,7 @@ impl Desktop {
         true
     }
 
-    pub(super) fn start_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn start_side(&mut self, key: TabId, _w: &mut Window, cx: &mut Cx) {
         if self.state(cx).active != key
             || !self.side_shown(key, cx)
             || self.state(cx).popover.is_some()
@@ -157,7 +163,8 @@ impl Desktop {
         let Some(editor) = self.branches.cards.drafts.get(&session_id) else {
             return;
         };
-        if editor.input.read(cx).is_composing()
+        if editor.accepted.is_some()
+            || editor.input.read(cx).is_composing()
             || editor.input.read(cx).value().as_ref() != editor.draft.text
         {
             return;
@@ -166,9 +173,6 @@ impl Desktop {
         if text.trim().is_empty() {
             return;
         }
-        // The first editor leaves the tree during admission. Hold focus in
-        // the card so the new editor can inherit it only if the user stays.
-        let transfer_focus = editor.input.focus_handle(cx).is_focused(w);
         self.launch(key, &session_id, Intent::SideChat { text }, cx);
         if let Some(token) = self
             .branches
@@ -176,13 +180,8 @@ impl Desktop {
             .map(|op| op.token().to_owned())
             && let Some(editor) = self.branches.cards.drafts.get_mut(&session_id)
         {
-            editor.submitted = Some(token);
-        }
-        if transfer_focus
-            && self.branches.pending(&session_id, false).is_some()
-            && let Some(focus) = self.branches.cards.focus.get(&session_id)
-        {
-            focus.focus(w, cx);
+            editor.submitted = Some((token, editor.draft.clone()));
+            editor.changed = false;
         }
     }
 
@@ -319,6 +318,248 @@ impl Desktop {
         ))
     }
 
+    pub(super) fn side_quotes(
+        &self,
+        key: TabId,
+        input: &Entity<TextareaState>,
+        draft: &Draft,
+        fixed: bool,
+        p: Palette,
+        cx: &Cx,
+    ) -> Vec<Div> {
+        let owner = input.entity_id();
+        draft
+            .comments
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let face = conversation::quote::comment_face(entry, p);
+                if fixed || !matches!(entry, ReviewComment::Reply { .. }) {
+                    return composer::pill(p).child(face);
+                }
+                let expected = entry.clone();
+                let remove = composer::pill_cross(
+                    format!("side-quote-{key}-{index}"),
+                    format!("Remove quote {}", index + 1),
+                    "Remove quote",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if this.change_side_note(owner, index, &expected, None, cx) {
+                            if let Some(foot) = this
+                                .tab(key, cx)
+                                .filter(|tab| tab.is_side(cx))
+                                .map(|tab| tab.foot.entity_id())
+                            {
+                                App::notify(cx, foot);
+                            } else {
+                                App::notify(cx, this.frame.entity_id());
+                            }
+                        }
+                    },
+                );
+                composer::pill(p)
+                    .pr(px(4.))
+                    .child(self.side_quote_face(owner, index, entry, face, p, cx))
+                    .child(remove)
+            })
+            .collect()
+    }
+
+    fn side_quote_face(
+        &self,
+        owner: EntityId,
+        index: usize,
+        entry: &ReviewComment,
+        face: Div,
+        p: Palette,
+        cx: &Cx,
+    ) -> AnyElement {
+        let desktop = cx.weak_entity();
+        let entry = entry.clone();
+        gpui_base::Popover::new(format!("side-note-{owner:?}-{index}"))
+            .anchor(Anchor::BottomLeft)
+            .offset(px(6.))
+            .overlay_closable(false)
+            .trigger_with(move |_, _, _| {
+                face.id("edit-note")
+                    .role(Role::Button)
+                    .aria_label(format!("Edit quote {}", index + 1))
+                    .tab_index(0)
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |face| face.bg(p.hover))
+                    .focus_visible(move |face| face.shadow(p.focus_halo()))
+                    .into_any_element()
+            })
+            .content(move |_, w, cx| {
+                let view = w.current_view();
+                let state =
+                    w.use_keyed_state(format!("quote-field-{owner:?}-{index}"), cx, |w, cx| {
+                        let ReviewComment::Reply { comment, .. } = &entry else {
+                            unreachable!()
+                        };
+                        let field = cx.new(|cx| {
+                            TextareaState::new(w, cx)
+                                .auto_grow(1, 7)
+                                .submit_on_enter(true)
+                                .placeholder("Ask about this…")
+                                .default_value(comment.clone())
+                        });
+                        let focus = field.clone();
+                        w.defer(cx, move |w, cx| {
+                            focus.update(cx, |input, cx| {
+                                let end = input.value().len();
+                                input.set_selected_range(end..end, cx);
+                                input.focus(w, cx);
+                            })
+                        });
+                        (field, entry)
+                    });
+                let (field, expected) = state.read(cx);
+                let ReviewComment::Reply { quote, .. } = expected else {
+                    unreachable!()
+                };
+                let text = quote.clone();
+                let input = composer::field_text(field, p, cx).aria_label("Quote comment");
+                let save =
+                    move |popover: &mut gpui_base::PopoverState,
+                          w: &mut Window,
+                          cx: &mut Context<gpui_base::PopoverState>| {
+                        let (field, expected) = state.read(cx);
+                        if field.read(cx).is_composing() {
+                            return;
+                        }
+                        let value = field.read(cx).value().to_string();
+                        let expected = expected.clone();
+                        if desktop
+                            .update(cx, |this, cx| {
+                                this.change_side_note(owner, index, &expected, Some(&value), cx)
+                            })
+                            .unwrap_or(false)
+                        {
+                            popover.dismiss(w, cx);
+                            App::notify(cx, view);
+                        }
+                    };
+                let enter = save.clone();
+                let editor = div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_action(cx.listener(
+                        move |popover, action: &gpui_component::input::Enter, w, cx| {
+                            if !action.shift {
+                                cx.stop_propagation();
+                                enter(popover, w, cx);
+                            }
+                        },
+                    ))
+                    .child(input);
+                let cancel = icon(
+                    "cancel-side-note",
+                    "Cancel",
+                    "x",
+                    p,
+                    cx,
+                    move |popover, w, cx| {
+                        popover.dismiss(w, cx);
+                        App::notify(cx, view);
+                    },
+                );
+                let quote = caption(text, p)
+                    .id("side-note-quote")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(112.))
+                    .overflow_y_scroll();
+                let save = composer::round_button(
+                    "save-side-note".into(),
+                    "Save changes",
+                    "check",
+                    true,
+                    p,
+                    cx,
+                    save,
+                );
+                column()
+                    .w(px(320.))
+                    .gap(px(4.))
+                    .p(px(8.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.popover)
+                    .shadow(p.floating_shadow())
+                    .child(row().items_start().gap(px(8.)).child(quote).child(cancel))
+                    .child(
+                        row()
+                            .items_end()
+                            .gap(px(4.))
+                            .child(editor)
+                            .child(save.size(px(28.))),
+                    )
+            })
+            .into_any_element()
+    }
+
+    fn change_side_note(
+        &mut self,
+        owner: EntityId,
+        index: usize,
+        expected: &ReviewComment,
+        value: Option<&str>,
+        cx: &mut Cx,
+    ) -> bool {
+        let key = self.state(cx).active;
+        let Some(parent) = self.summary(key, cx).map(|row| row.id.clone()) else {
+            return false;
+        };
+        if !self.side_shown(key, cx) || self.branches.pending(&parent, false).is_some() {
+            return false;
+        }
+        let value = match value.map(conversation::quote::checked_comment).transpose() {
+            Ok(value) => value,
+            Err(error) => {
+                self.notices.show(error.into(), cx);
+                return false;
+            }
+        };
+        let apply = |draft: &mut Draft| {
+            if draft.comments.get(index) != Some(expected) {
+                return false;
+            }
+            let Some(value) = value else {
+                draft.comments.remove(index);
+                return true;
+            };
+            let ReviewComment::Reply { comment, .. } = &mut draft.comments[index] else {
+                return false;
+            };
+            value.clone_into(comment);
+            true
+        };
+        if let Some(child) = self.side_of(key, cx) {
+            if self
+                .summary(child, cx)
+                .is_none_or(|chat| self.closing_side(&chat.id))
+            {
+                return false;
+            }
+            self.tabs[&child].update(cx, |tab, _| {
+                tab.input.entity_id() == owner
+                    && !tab.uncertain
+                    && tab.sending.is_none()
+                    && apply(&mut tab.draft)
+            })
+        } else {
+            self.branches
+                .cards
+                .drafts
+                .get_mut(&parent)
+                .is_some_and(|editor| editor.input.entity_id() == owner && apply(&mut editor.draft))
+        }
+    }
+
     pub(super) fn first_side_composer(
         &self,
         key: TabId,
@@ -340,38 +581,8 @@ impl Desktop {
             input.update(cx, |input, cx| input.set_placeholder(hint, w, cx));
         }
         let in_use = input.focus_handle(cx).is_focused(w);
-        let mut quotes = vec![];
-        for (index, comment) in editor.draft.comments.iter().enumerate() {
-            if !matches!(comment, ReviewComment::Reply { .. }) {
-                continue;
-            }
-            let owner = parent.to_owned();
-            let expected = comment.clone();
-            quotes.push(
-                composer::pill(p)
-                    .pr(px(4.))
-                    .child(conversation::quote::comment_face(comment, p))
-                    .child(composer::pill_cross(
-                        format!("remove-side-quote-{key}-{index}"),
-                        format!("Remove quote {}", index + 1),
-                        "Remove quote",
-                        p,
-                        cx,
-                        move |s: &mut Self, _, cx| {
-                            if s.state(cx).active == key
-                                && s.side_shown(key, cx)
-                                && s.summary(key, cx).is_some_and(|row| row.id == owner)
-                                && s.branches.pending(&owner, false).is_none()
-                                && let Some(e) = s.branches.cards.drafts.get_mut(&owner)
-                                && e.draft.comments.get(index) == Some(&expected)
-                            {
-                                e.draft.comments.remove(index);
-                                cx.notify();
-                            }
-                        },
-                    )),
-            );
-        }
+        let fixed = self.branches.pending(parent, false).is_some();
+        let quotes = self.side_quotes(key, &input, &editor.draft, fixed, p, cx);
         let reason = self
             .submissions
             .read(cx)
@@ -381,7 +592,10 @@ impl Desktop {
                 let online = self.submissions.read(cx).online;
                 (!online).then_some("Connecting to the engine…")
             });
-        let ready = reason.is_none() && !editor.draft.outgoing_text().trim().is_empty();
+        let ready = self.branches.pending(parent, false).is_none()
+            && editor.accepted.is_none()
+            && reason.is_none()
+            && !editor.draft.outgoing_text().trim().is_empty();
         let send = composer::round_button(
             format!("first-send-{key}"),
             "Send",

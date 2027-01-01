@@ -1174,6 +1174,7 @@ fn capabilities(
             .map(|s| s.model.as_str());
         providers.push(provider(
             check,
+            &super::hidden_models::of(state, &check.provider_instance),
             current,
             offset,
             call.provider_instance.is_some(),
@@ -1232,6 +1233,7 @@ fn capabilities(
 
 fn provider(
     check: &ProviderCheck,
+    hidden: &bytebite_code_contracts::HiddenModels,
     current: Option<&str>,
     offset: usize,
     detailed: bool,
@@ -1245,8 +1247,12 @@ fn provider(
             .as_ref()
             .map(|catalog| &catalog.models));
     let available = check.availability.is_some() && check.error.is_none() && !check.checking;
-    let models = models.map(Vec::as_slice).unwrap_or_default();
-    let active = |model: &&bytebite_code_contracts::ModelInfo| Some(model.id.as_str()) == current;
+    let models: Vec<_> = models
+        .into_iter()
+        .flatten()
+        .filter(|model| !hidden.hides(model))
+        .collect();
+    let active = |model: &&&bytebite_code_contracts::ModelInfo| Some(model.id.as_str()) == current;
     let listed: Vec<_> = models
         .iter()
         .filter(active)
@@ -1256,7 +1262,7 @@ fn provider(
         .take(AGENT_LISTED_MODELS)
         .map(|model| {
             let efforts = if detailed && available {
-                model.efforts.clone()
+                super::agent_session_start::agent_efforts(model)
             } else {
                 vec![]
             };

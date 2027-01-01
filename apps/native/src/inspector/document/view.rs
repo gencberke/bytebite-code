@@ -327,7 +327,8 @@ impl View {
         let mut area = div()
             .id(("pdf-page", index))
             .w_full()
-            .py_1()
+            .pt(px(if index == 0 { 24. } else { 8. }))
+            .pb(px(if index + 1 == self.doc.count { 64. } else { 8. }))
             .flex()
             .justify_center();
         if let Some(frame) = self.frames.get(&index) {
@@ -337,7 +338,7 @@ impl View {
                 div()
                     .id("page-width")
                     .flex()
-                    .when(w <= width - 16., |el| el.justify_center())
+                    .when(w <= width, |el| el.justify_center())
                     .w_full()
                     .overflow_x_scroll()
                     .child(
@@ -388,7 +389,7 @@ impl View {
 
 fn dimensions(frame: &Frame, zoom: Zoom, available: f32, height: f32) -> (f32, f32) {
     let aspect = frame.height as f32 / frame.width as f32;
-    let fit = (available - 16.)
+    let fit = (available - 48.)
         .min((height - 8.) / aspect)
         .clamp(1., 1920.);
     let width = (fit * zoom.scale()).floor().max(1.);

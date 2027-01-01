@@ -28,13 +28,24 @@ pub(super) fn tool(item: &HistoryItem) -> bool {
                 | ItemKind::Tool
                 | ItemKind::WebSearch
                 | ItemKind::McpToolCall
+                | ItemKind::FileChange
         )
 }
 
-/// What a run steps over without an end: a child's own work, and thoughts that
-/// show nothing.
+/// An edit that left every file as it was has nothing to tell.
+fn hollow(item: &HistoryItem) -> bool {
+    item.kind == ItemKind::FileChange
+        && item
+            .work
+            .as_ref()
+            .is_some_and(|work| work.status == WorkStatus::Succeeded && work.change_count == 0)
+}
+
+/// What a run steps over without an end: a child's own work, edits without a
+/// change, and thoughts that show nothing.
 pub(super) fn passed(item: &HistoryItem, pref: SessionViewPreferences) -> bool {
     item.child_item_id.is_some()
+        || hollow(item)
         || item.kind == ItemKind::Reasoning
             && (pref.reasoning == ReasoningDetail::Hidden
                 || item.completed && item.text.complete && item.text.preview.trim().is_empty())
@@ -196,13 +207,27 @@ fn describe(kind: ToolActionKind, running: bool, n: usize) -> String {
 }
 
 /// What the calls did, and the outcomes that stand in small words after it.
-fn summarize(items: &[&HistoryItem], active: bool) -> (String, Vec<String>) {
-    let mut groups = Vec::<(ToolActionKind, bool, usize)>::new();
+fn summarize(
+    items: &[&HistoryItem],
+    result: impl Fn(&HistoryItem) -> WorkStatus,
+) -> (String, Vec<String>) {
+    let declined = items.iter().all(|item| result(item) == WorkStatus::Declined);
+    // New files among edited ones are edits too.
+    let edited = items.iter().any(|item| family(item) == Edit);
+    let mut names = HashMap::<bool, String>::new();
+    let mut groups = Vec::<(ToolActionKind, bool, bool, usize)>::new();
     let mut paths = HashSet::new();
     let mut outcomes = Vec::<(WorkStatus, usize)>::new();
     for item in items {
-        let kind = family(item);
-        let status = status(item, active);
+        let kind = match family(item) {
+            Create if edited => Edit,
+            kind => kind,
+        };
+        let status = result(item);
+        if status == WorkStatus::Unconfirmed && items.len() == 1 {
+            let target = target(item).unwrap_or_else(|| "command".into());
+            return (format!("Outcome unconfirmed · {target}"), Vec::new());
+        }
         let running = status == WorkStatus::Running;
         if !running && status != WorkStatus::Succeeded {
             if let Some((_, count)) = outcomes.iter_mut().find(|(s, _)| *s == status) {
@@ -211,33 +236,59 @@ fn summarize(items: &[&HistoryItem], active: bool) -> (String, Vec<String>) {
                 outcomes.push((status, 1));
             }
         }
-        if status == WorkStatus::Declined {
+        if status == WorkStatus::Declined && !declined {
             continue;
         }
         let action = item.work.as_ref().and_then(|w| w.action.as_ref());
-        if let Some(path) = action.and_then(|a| a.path.as_deref())
-            && !paths.insert((kind as u8, running, path))
+        let page = kind == Read && action.is_some_and(|a| called::web_page(&a.target));
+        let path = action
+            .and_then(|a| a.path.as_deref())
+            .filter(|p| !p.is_empty() && !p.contains("://"));
+        if let Some(path) = path
+            && !paths.insert((kind as u8, running, page, path))
         {
             continue;
         }
-        let added = action
-            .filter(|_| kind == Read)
-            .map_or(1, |a| a.target.split(", ").count());
-        if let Some((_, _, n)) = groups
+        let added = match (kind, &item.work) {
+            (Read, _) if !page && path.is_none() => action.map_or(1, |a| a.target.split(", ").count()),
+            (Edit | Create, Some(work)) => work.change_count.max(1) as usize,
+            _ => 1,
+        };
+        if matches!(kind, Edit | Create)
+            && let Some(name) = edited_file(item)
+        {
+            names.insert(running, name);
+        }
+        if let Some((_, _, _, n)) = groups
             .iter_mut()
-            .find(|(k, r, _)| *k == kind && *r == running)
+            .find(|(k, r, web, _)| *k == kind && *r == running && *web == page)
         {
             *n += added;
         } else {
-            groups.push((kind, running, added));
+            groups.push((kind, running, page, added));
         }
     }
-    groups.sort_by_key(|(_, running, _)| *running);
+    // Changed files tell the most, and what goes on now comes last.
+    groups.sort_by_key(|(kind, running, _, _)| (*running, !matches!(kind, Edit | Create)));
     let mut text = groups
         .into_iter()
         .enumerate()
-        .map(|(i, (kind, running, n))| {
-            let mut text = describe(kind, running, n);
+        .map(|(i, (kind, running, page, n))| {
+            let name = names
+                .get(&running)
+                .filter(|_| n == 1 && matches!(kind, Edit | Create));
+            let mut text = match name {
+                Some(name) => {
+                    let all = describe(kind, running, n);
+                    format!("{} {name}", all.split(' ').next().unwrap_or_default())
+                }
+                None if page => describe(kind, running, n).replace("file", "web page"),
+                None => describe(kind, running, n),
+            };
+            if declined {
+                let end = text.find(' ').unwrap_or(text.len());
+                text.replace_range(..end, &verb(kind, WorkStatus::Declined));
+            }
             if i > 0 {
                 text[..1].make_ascii_lowercase();
             }
@@ -245,22 +296,43 @@ fn summarize(items: &[&HistoryItem], active: bool) -> (String, Vec<String>) {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let mut after = Vec::new();
-    for (status, n) in outcomes {
-        let suffix = match status {
-            WorkStatus::Interrupted => "interrupted",
-            WorkStatus::Declined => "declined",
-            WorkStatus::Failed => "failed",
-            _ => "unconfirmed",
-        };
-        let outcome = format!("{n} {suffix}");
-        if text.is_empty() {
-            text = outcome;
-        } else {
-            after.push(format!("· {outcome}"));
-        }
-    }
+    let after = called::outcomes(&mut text, &outcomes, declined);
     (text, after)
+}
+
+/// The lines that the edits of a run changed. None when one of them is not
+/// counted, because a part must not look like the whole.
+fn changed_lines(calls: &[&HistoryItem]) -> Option<(u64, u64)> {
+    let mut total = None;
+    for work in calls.iter().filter_map(|call| call.work.as_ref()) {
+        if work.change_count == 0 || work.status != WorkStatus::Succeeded {
+            continue;
+        }
+        let lines = work.lines?;
+        let (added, removed) = total.unwrap_or_default();
+        total = Some((
+            added + u64::from(lines.additions),
+            removed + u64::from(lines.deletions),
+        ));
+    }
+    total.filter(|total| *total != (0, 0))
+}
+
+/// The name of the one file that an edit is about.
+fn edited_file(item: &HistoryItem) -> Option<String> {
+    let work = item.work.as_ref()?;
+    let action = work.action.as_ref();
+    let path = action
+        .and_then(|action| action.path.as_deref())
+        .or_else(|| action.map(|action| action.target.as_str()))
+        .filter(|path| !path.is_empty() && work.change_count <= 1)?;
+    Some(names(path).0.to_owned())
+}
+
+/// A file's name and the folder it is in.
+fn names(path: &str) -> (&str, &str) {
+    path.rsplit_once(['/', '\\'])
+        .map_or((path, ""), |(folder, name)| (name, folder))
 }
 
 fn activity(item: &HistoryItem) -> Option<String> {
@@ -282,6 +354,8 @@ impl Conversation {
         &self,
         items: &[HistoryItem],
         pref: SessionViewPreferences,
+        ended: &[(u32, WorkStatus)],
+        window: &mut Window,
         cx: &ViewCx,
     ) -> Div {
         let key = self.key;
@@ -295,10 +369,14 @@ impl Conversation {
             .is_some_and(|t| t.status.is_active());
         let members = || items.iter().filter(|item| member(item, pref));
         let calls: Vec<_> = members().filter(|item| tool(item)).collect();
+        let result = |item: &HistoryItem| {
+            ended.iter().find(|(at, _)| *at == item.position)
+                .map_or_else(|| status(item, active), |(_, status)| *status)
+        };
         let running = calls
             .iter()
             .rev()
-            .find(|item| status(item, active) == WorkStatus::Running);
+            .find(|item| result(item) == WorkStatus::Running);
         let thinking = active
             && members()
                 .next_back()
@@ -306,7 +384,7 @@ impl Conversation {
         let (summary, after) = if calls.is_empty() {
             ("Thinking".to_owned(), Vec::new())
         } else {
-            summarize(&calls, active)
+            summarize(&calls, result)
         };
         let title = after
             .iter()
@@ -314,6 +392,11 @@ impl Conversation {
         let now = match running {
             Some(call) => activity(call),
             None => (thinking && !calls.is_empty()).then(|| "Thinking".to_owned()),
+        };
+        let lines = changed_lines(&calls);
+        let title = match lines {
+            Some((added, removed)) => format!("{title}, {added} added, {removed} removed"),
+            None => title,
         };
         let turn = items[0].turn_id.clone();
         let span = items[0].position..=items[items.len() - 1].position;
@@ -329,16 +412,24 @@ impl Conversation {
                         .child(summary),
                 )
                 .children(after.into_iter().map(|after| aside(after, p))),
-            trailing: now.map(|now| {
-                aside(now, p)
-                    .flex_shrink(1.)
+            trailing: (lines.is_some() || now.is_some()).then(|| {
+                row()
                     .min_w_0()
-                    .max_w(px(448.))
-                    .truncate()
+                    .gap(px(8.))
+                    .children(lines.map(|(added, removed)| {
+                        bytebite_code_native::inspector::change_counts(added, removed, p)
+                    }))
+                    .children(now.map(|now| {
+                        aside(now, p)
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .max_w(px(448.))
+                            .truncate()
+                    }))
             }),
             inline: true,
         }
-        .opens_by(id, title, fold.open, p, cx, move |this, cx| {
+        .opens_by(id, title, fold.open, p, window, cx, move |this, cx| {
             this.yield_find(cx);
             let open = (fold.open == fold.default_open).then_some(!fold.open);
             this.conversation.runs.set(&turn, span.clone(), open);
@@ -726,12 +817,9 @@ impl Conversation {
         let own = (self.history.as_ref())
             .and_then(|h| h.item_sequence(&item.turn_id, &item.id))
             .is_some();
-        if own && files && work.status == WorkStatus::Succeeded && work.change_count <= 1 {
-            return if work.change_count == 0 {
-                div()
-            } else {
-                self.saved_files(item, window, cx)
-            };
+        if own && files && work.status == WorkStatus::Succeeded {
+            // Each file is a line, however many one edit changed.
+            return self.saved_files(item, window, cx);
         }
         let input = tools::input(item);
         let output = tools::output(item);
@@ -789,7 +877,7 @@ impl Conversation {
             faint(p)
         };
         let line = if content {
-            let call = line.opens(id, title, fold, p, cx);
+            let call = line.opens(id, title, fold, p, window, cx);
             #[cfg(feature = "driver")]
             let call = call.relative().child(acceptance::control_target(
                 key,
@@ -824,7 +912,8 @@ impl Conversation {
             .gap(px(8.))
             .px(px(12.))
             .py(px(8.));
-        if let Some(value) = input
+        if own
+            && let Some(value) = input
             && let Some(count) = History::tool_pages(value)
         {
             well = well.child(
@@ -864,7 +953,9 @@ impl Conversation {
             );
             // Its first line stands beside the copy of the output.
             well = well.child(input.when(output.is_some(), |el| el.pr(px(24.))));
-            if !value.complete {
+            if !value.complete && !own {
+                well = well.child(caption("Partial input preview", p));
+            } else if !value.complete {
                 well = well.child(self.tool_read(item, Target::Field(value.clone()), window, cx));
             }
         }
@@ -888,7 +979,8 @@ impl Conversation {
         }
         if deleted {
             well = well.child(caption("Output deleted to save space", p));
-        } else if let Some(value) = output
+        } else if own
+            && let Some(value) = output
             && let Some(count) = History::tool_pages(value)
         {
             let (output_page, copyable) = self.large_field(
@@ -1146,7 +1238,7 @@ impl Conversation {
         let file_id = file.map(|f| f.id.clone());
         let dropped = work.output_dropped_bytes;
         let label = if file.is_some() {
-            "Copy diff"
+            "Copy changed lines"
         } else {
             "Copy output"
         };
@@ -1207,9 +1299,11 @@ impl Conversation {
     fn saved_files(&self, item: &HistoryItem, window: &mut Window, cx: &mut ViewCx) -> Div {
         let history = self.history.as_ref();
         let Some(page) = history.as_ref().and_then(|h| h.changes(&item.id)) else {
-            return self.tool_read(item, Target::Files(HistoryWindow::First), window, cx);
+            // As high as the line that it will be.
+            let read = self.tool_read(item, Target::Files(HistoryWindow::First), window, cx);
+            return row().min_h(px(28.)).px(px(4.)).child(read);
         };
-        let mut body = column().w_full().gap(px(5.));
+        let mut body = column().w_full();
         if page.has_older
             && let Some(cursor) = &page.before_cursor
         {
@@ -1293,6 +1387,7 @@ impl Conversation {
         };
         let label = format!("{verb} {path}, {added} added, {removed} removed");
         let link = (kind != "delete").then_some(path.as_str());
+        let (name, folder) = names(path);
         let count = |sign: &str, n: usize, color: Hsla| {
             (n > 0).then(|| aside(format!("{sign}{n}"), p).text_color(color))
         };
@@ -1301,18 +1396,29 @@ impl Conversation {
             tint: None,
             label: div()
                 .child(div().flex_shrink_0().child(verb))
-                .child(self.named_file(format!("open-{id}"), link, folder(path), item, cx))
+                .child(div().flex_shrink_0().max_w_full().child(self.edited_name(
+                    format!("open-{id}"),
+                    link,
+                    name,
+                    item,
+                    cx,
+                )))
                 .child(
-                    row()
-                        .flex_shrink_0()
-                        .gap(px(4.))
-                        .children(count("+", added, p.diff_added()))
-                        .children(count("−", removed, p.diff_removed())),
+                    aside(folder.to_owned(), p)
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .truncate(),
                 ),
-            trailing: None,
+            trailing: Some(
+                row()
+                    .flex_shrink_0()
+                    .gap(px(4.))
+                    .children(count("+", added, p.diff_added()))
+                    .children(count("−", removed, p.diff_removed())),
+            ),
             inline: false,
         }
-        .opens(id.clone(), label, fold, p, cx);
+        .opens(id.clone(), label, fold, p, window, cx);
         #[cfg(feature = "driver")]
         let toggle = toggle.when(!file.diff.complete, |button| {
             let control = if expanded {
@@ -1367,10 +1473,7 @@ impl Conversation {
                 .child(header)
                 .child(opened().child(content));
         }
-        if rows > 0 {
-            header = header.child(pointed(self.copy_tool(item, Some(file), cx)));
-        }
-        let row_of_file = column().w_full().group(FILE).gap(px(4.)).child(header);
+        let line = column().w_full().gap(px(4.)).child(header);
         let mut body = opened();
         if expanded {
             if rows == 0 {
@@ -1384,17 +1487,114 @@ impl Conversation {
                 ));
             } else {
                 let lines = patch.update(cx, |patch, cx| {
-                    let lines = || std::rc::Rc::new(diff::Lines::new(kind, diff, cx));
+                    let lines = || std::rc::Rc::new(diff::Lines::new(path, kind, diff, cx));
                     patch.lines.get_or_insert_with(lines).clone()
                 });
-                body = body.child(lines.draw(format!("lines-{id}"), p, window, cx));
+                let copy = self.copy_tool(item, Some(file), cx);
+                let open = link
+                    .and_then(|path| self.open_in_files(format!("files-{id}"), path, item, p, cx));
+                // Their ground shows with them, not over the code at rest.
+                let focus = window
+                    .use_keyed_state(format!("tools-{id}"), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
+                let focused = focus.contains_focused(window, cx);
+                let tools = row()
+                    .track_focus(&focus)
+                    .opacity(if focused { 1. } else { 0. })
+                    .group_hover(FILE, |s| s.opacity(1.))
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(4.))
+                    .rounded(px(6.))
+                    .bg(p.background)
+                    .child(copy)
+                    .children(open);
+                body = body.child(
+                    div()
+                        .group(FILE)
+                        .relative()
+                        .w_full()
+                        .child(lines.draw(format!("lines-{id}"), p, window, cx))
+                        .child(tools),
+                );
             }
-            return row_of_file.child(body);
+            return line.child(body);
         }
         if patch.read(cx).lines.is_some() {
             patch.update(cx, |patch, _| patch.lines = None);
         }
-        row_of_file
+        line
+    }
+
+    /// Where a file link of this item leads, if it leads anywhere.
+    fn edited_reference(
+        &self,
+        path: &str,
+        item: &HistoryItem,
+        cx: &ViewCx,
+    ) -> Option<links::FileReference> {
+        let summary = self.summary(cx).filter(|s| s.id == item.session_id)?;
+        (self.archive.is_none() && !path.contains("://"))
+            .then(|| links::tool_reference(path, &summary.workspace))?
+    }
+
+    /// The name on an edit's line. It opens the file, which shows only under
+    /// the pointer, because the line itself opens the changed lines.
+    fn edited_name(
+        &self,
+        id: String,
+        path: Option<&str>,
+        name: &str,
+        item: &HistoryItem,
+        cx: &ViewCx,
+    ) -> AnyElement {
+        let p = transcript(Palette::current(cx));
+        let text = div()
+            .min_w_0()
+            .truncate()
+            .text_color(reading(p))
+            .child(name.to_owned());
+        let Some(reference) = path.and_then(|path| self.edited_reference(path, item, cx)) else {
+            return text.into_any_element();
+        };
+        const NAME: &str = "edited-name";
+        let session = item.session_id.clone();
+        let title = SharedString::from(format!("Open {}", path.unwrap_or_default()));
+        action(id, title.clone(), within_row(p), cx, move |this, w, cx| {
+            this.file_link(&session, reference.clone(), w, cx)
+        })
+        .group(NAME)
+        .min_w_0()
+        .h(px(20.))
+        .child(text.group_hover(NAME, |s| s.underline()))
+        .tooltip(move |w, cx| {
+            bytebite_code_native::tooltip::Tooltip::new(title.clone()).build(w, cx)
+        })
+        .into_any_element()
+    }
+
+    fn open_in_files(
+        &self,
+        id: String,
+        path: &str,
+        item: &HistoryItem,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Option<Stateful<Div>> {
+        let reference = self.edited_reference(path, item, cx)?;
+        let session = item.session_id.clone();
+        Some(
+            action(id, "Open in Files", p, cx, move |this, w, cx| {
+                this.file_link(&session, reference.clone(), w, cx)
+            })
+            .size(px(24.))
+            .justify_center()
+            .tooltip(|w, cx| {
+                bytebite_code_native::tooltip::Tooltip::new("Open in Files").build(w, cx)
+            })
+            .child(mark("folders", 14., faint(p))),
+        )
     }
 }
 pub(super) fn pager<V: 'static>(
@@ -1467,7 +1667,10 @@ pub(super) fn segments(text: &str) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Read, RunFolds, SessionViewPreferences, describe, headed, run, segments};
+    use super::{
+        Command, Read, RunFolds, SessionViewPreferences, changed_lines, describe, headed, passed,
+        run, segments, summarize,
+    };
     use bytebite_code_contracts::HistoryItem;
     use serde_json::json;
 
@@ -1480,10 +1683,10 @@ mod tests {
             "id": text, "turnId": "t", "sessionId": "s", "position": 1, "kind": kind,
             "completed": true, "createdAtMs": 1, "text": value(text)
         });
-        if kind == "commandExecution" {
+        if matches!(kind, "commandExecution" | "fileChange") {
             item["work"] = json!({
                 "title": value("ls"), "status": "succeeded", "output": value(""),
-                "outputDroppedBytes": 0, "changeCount": 0
+                "outputDroppedBytes": 0, "changeCount": usize::from(kind == "fileChange")
             });
         }
         if child {
@@ -1532,6 +1735,47 @@ mod tests {
         assert!(!headed(&items[7..8]));
         pref.reasoning = super::ReasoningDetail::Hidden;
         assert_eq!(run(&items, 1, pref, |_| false), 1..5);
+    }
+
+    #[test]
+    fn edits_share_the_header_of_the_calls_around_them() {
+        let edit = |id: &str, kind: &str, files: u32, status: &str| {
+            let mut edit = item("fileChange", id, false);
+            let work = edit.work.as_mut().unwrap();
+            work.change_count = files;
+            work.lines = serde_json::from_value(json!({"additions": files, "deletions": 1})).ok();
+            work.status = serde_json::from_value(json!(status)).unwrap();
+            let target = format!("src/{id}");
+            let action = json!({"kind": kind, "target": target, "path": target});
+            work.action = Some(serde_json::from_value(action).unwrap());
+            edit
+        };
+        let pref = SessionViewPreferences::default();
+        let items = [
+            item("commandExecution", "a", false),
+            edit("nothing.rs", "edit", 0, "succeeded"),
+            edit("one.rs", "edit", 1, "succeeded"),
+            item("assistantMessage", "so far", false),
+        ];
+        assert_eq!(run(&items, 0, pref, |_| false), 0..3);
+        // Alone it says nothing, so it has no header and no line.
+        assert!(passed(&items[1], pref));
+        let told = |items: &[&HistoryItem]| summarize(items, |item| super::status(item, true)).0;
+        assert_eq!(
+            told(&[&items[0], &items[2]]),
+            "Edited one.rs, ran 1 command"
+        );
+        let new = edit("new.rs", "create", 1, "succeeded");
+        assert_eq!(told(&[&new]), "Created new.rs");
+        let many = edit("many", "edit", 3, "succeeded");
+        assert_eq!(told(&[&new, &many]), "Edited 4 files");
+        assert_eq!(changed_lines(&[&items[0], &new, &many]), Some((4, 2)));
+        // Saved before lines were counted.
+        let mut old = new.clone();
+        old.work.as_mut().unwrap().lines = None;
+        assert_eq!(changed_lines(&[&old, &many]), None);
+        let now = edit("now.rs", "edit", 0, "running");
+        assert_eq!(told(&[&now, &items[2]]), "Edited one.rs, editing now.rs");
     }
 
     #[test]

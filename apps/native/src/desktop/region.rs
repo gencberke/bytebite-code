@@ -49,6 +49,9 @@ pub(super) struct TitleDrag {
     pub(super) notice: DragArea,
     pub(super) empty: DragArea,
     pub(super) setup: DragArea,
+    /// Beside the window controls of Windows and Linux.
+    pub(super) controls: DragArea,
+    pub(super) above_panes: DragArea,
 }
 
 impl DragArea {
@@ -96,10 +99,10 @@ impl DragArea {
     }
 }
 
-/// Windows and Linux move the window by its control areas. On macOS the app
+/// Windows moves the window by its control areas. On macOS and Linux the app
 /// owns the title bar and has to do it.
 fn moves_window(hitbox: Hitbox, pressed: std::rc::Rc<Cell<bool>>, window: &mut Window) {
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
         let (area, held) = (hitbox.clone(), pressed.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
@@ -109,7 +112,11 @@ fn moves_window(hitbox: Hitbox, pressed: std::rc::Rc<Cell<bool>>, window: &mut W
             let here = area.is_hovered(window);
             held.set(here && event.click_count == 1);
             if here && event.click_count == 2 {
-                window.titlebar_double_click();
+                if cfg!(target_os = "macos") {
+                    window.titlebar_double_click();
+                } else {
+                    window.zoom_window();
+                }
             }
         });
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
@@ -119,7 +126,7 @@ fn moves_window(hitbox: Hitbox, pressed: std::rc::Rc<Cell<bool>>, window: &mut W
             }
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     let _ = pressed;
     window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox);
 }

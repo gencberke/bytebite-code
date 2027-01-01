@@ -116,6 +116,8 @@ impl Provider for Peer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -981,6 +983,8 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
         project_id: None,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(moved.accepted, "{moved:?}");
     wait(|| draft().selection.is_some()).await;
@@ -1216,6 +1220,7 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
                 provider: "default".into(),
                 model: "default".into(),
                 effort: None,
+                modes: vec![],
             },
         },
         Command::MarkSession {

@@ -28,8 +28,8 @@ use bytebite_code_native::{
 
 use desktop::Desktop;
 use gpui::{
-    App, AppContext, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowOptions, actions, point,
-    px, size,
+    App, AppContext, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowDecorations, WindowOptions,
+    actions, point, px, size,
 };
 use host::Host;
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
@@ -286,6 +286,7 @@ fn main() -> anyhow::Result<()> {
             };
             let remote = remote::Remote::new(&host);
             let layout = desktop::WindowLayout::load(&host.device_preferences());
+            media::restore_volume(host.device_preferences());
             Ok::<_, String>(Some((Arc::new(host), messages, remote, stream, layout)))
         }))
         .map_err(anyhow::Error::from)
@@ -393,12 +394,14 @@ fn main() -> anyhow::Result<()> {
             window_min_size: Some(size(px(800.), px(600.))),
             titlebar: Some(TitlebarOptions {
                 title: Some(APP_NAME.into()),
-                appears_transparent: cfg!(target_os = "macos"),
+                // Windows and Linux then leave the top row to `window_frame`.
+                appears_transparent: true,
                 traffic_light_position: Some(point(px(13.), px(11.))),
             }),
             // Otherwise macOS 27 holds each click on a tab or a control of the
             // title bar until it cannot be a double click.
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
+            window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
             ..Default::default()
         };
         let opening = cx.open_window(window_options, move |window, cx| {

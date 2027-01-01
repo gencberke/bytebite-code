@@ -22,126 +22,23 @@ fn file_kind(name: &str) -> (&'static str, &'static str) {
     (kind, crate::links::file_glyph(name))
 }
 
-const DESTINATION: &str = "Open current workspace changes";
-
-fn count(value: u64) -> String {
-    let mut digits = value.to_string();
-    let mut i = digits.len();
-    while i > 3 {
-        i -= 3;
-        digits.insert(i, ',');
-    }
-    digits
-}
-
 impl Conversation {
-    pub(super) fn append_turn_changes(
+    /// The documents, pictures and recordings that a Turn left. What it edited
+    /// stands in its work.
+    pub(super) fn append_turn_files(
         &self,
-        mut body: Div,
+        body: Div,
         turn: &TurnOverview,
         width: f32,
         cx: &ViewCx,
     ) -> Div {
-        let key = self.key;
-        let Some(TurnChanges::Measured {
-            file_count,
-            additions,
-            deletions,
-            files,
-            kind,
-            single_path,
-        }) = &turn.changes
-        else {
-            return body;
-        };
-        let p = transcript(Palette::current(cx));
-        // The Side reader has no independent Files destination.
-        let side = !files.is_empty() && self.is_side(cx);
-        if !files.is_empty() && !side {
-            body = body.child(self.turn_files(turn, files, width, cx));
-        }
-        let title = if side {
-            let count = *file_count as usize + files.len();
-            Some(format!(
-                "{count} {} changed",
-                if count == 1 { "file" } else { "files" }
-            ))
-        } else if *file_count > 0
-            && let Some(kind) = kind
-        {
-            use bytebite_code_contracts::TurnChangesKind;
-            let verb = match kind {
-                TurnChangesKind::Added => "Created",
-                TurnChangesKind::Deleted => "Deleted",
-                TurnChangesKind::Edited => "Edited",
-            };
-            Some(match (*file_count, single_path.as_deref()) {
-                (1, Some(path)) => format!("{verb} {path}"),
-                (1, None) => format!("{verb} 1 file"),
-                _ => format!("{verb} {} files", count((*file_count).into())),
-            })
-        } else {
-            None
-        };
-        // An archive has no Changes to open, and the beta leaves the line out.
-        if let Some(title) = title.filter(|_| self.archive.is_none()) {
-            let mut spoken = title.clone();
-            if *additions > 0 {
-                spoken.push_str(&format!(", {} added", count(*additions)));
+        match &turn.changes {
+            // The Side reader has no independent Files destination.
+            Some(TurnChanges::Measured { files, .. }) if !files.is_empty() && !self.is_side(cx) => {
+                body.child(self.turn_files(turn, files, width, cx))
             }
-            if *deletions > 0 {
-                spoken.push_str(&format!(", {} removed", count(*deletions)));
-            }
-            let session = turn.session_id.clone();
-            let generation = self.generation;
-            body = body.child(
-                action(
-                    format!("show-changes-{key}-{}", turn.id),
-                    format!("{spoken}. {DESTINATION}"),
-                    p,
-                    cx,
-                    move |this, w, cx| {
-                        if !this.visible_conversation(cx)
-                            || this.state(cx).covered()
-                            || this.modal_blocks_input(w, cx)
-                            || !(this.generation == generation
-                                && this.session.as_ref() == Some(&session))
-                        {
-                            return;
-                        }
-                        cx.emit(Event::Changes);
-                    },
-                )
-                .tooltip(|w, cx| Tooltip::new(DESTINATION).build(w, cx))
-                .w_full()
-                .h(px(44.))
-                .px(px(12.))
-                .gap(px(8.))
-                .rounded(px(12.))
-                .bg(p.code)
-                .child(mark("pencil", 16., faint(p)))
-                .text_size(px(p.ui_size))
-                .max_w_full()
-                .child(div().min_w_0().truncate().child(title))
-                .child(
-                    row()
-                        .flex_shrink_0()
-                        .gap(px(4.))
-                        .text_size(px((p.ui_size - 2.).max(10.)))
-                        .when(*additions > 0, |row| {
-                            let added = format!("+{}", count(*additions));
-                            row.child(div().text_color(p.diff_added()).child(added))
-                        })
-                        .when(*deletions > 0, |row| {
-                            let removed = format!("−{}", count(*deletions));
-                            row.child(div().text_color(p.diff_removed()).child(removed))
-                        }),
-                )
-                .child(fill())
-                .child(mark("chevron-right", 16., faint(p))),
-            );
+            _ => body,
         }
-        body
     }
 
     fn turn_files(&self, turn: &TurnOverview, files: &[TurnFile], width: f32, cx: &ViewCx) -> Div {

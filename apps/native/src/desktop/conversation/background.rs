@@ -84,6 +84,21 @@ impl Conversation {
     pub(in crate::desktop) fn reveal_task(&mut self, origin: Origin, position: u32) {
         self.expanded
             .insert(disclosure(self.key, &origin.address.turn));
+        if let Some(h) = &self.history
+            && let Some(item) = h
+                .items
+                .get(&origin.address.turn)
+                .and_then(|items| items.iter().find(|item| item.id == origin.address.item))
+            && work::tool(item)
+            && h.tasks
+                .headers()
+                .iter()
+                .any(|task| origin.address.matches(task) && !task.state.is_live())
+        {
+            self.conversation
+                .runs
+                .set(&item.turn_id, item.position..=item.position, Some(true));
+        }
         self.conversation.navigator.choose(position);
         self.conversation.navigator.task = Some(origin);
     }
@@ -256,7 +271,39 @@ impl Conversation {
         })
     }
 }
-pub(super) fn by_item<'a>(h: &'a History, turn: &str) -> HashMap<&'a str, Vec<&'a BackgroundTask>> {
+pub(super) type Jobs<'a> = HashMap<&'a str, Vec<&'a BackgroundTask>>;
+
+pub(super) fn apart(item: &HistoryItem, tasks: &[&BackgroundTask]) -> bool {
+    standalone(item) && (!work::tool(item) || tasks.iter().any(|task| task.state.is_live()))
+}
+
+pub(super) fn outcome(tasks: &[&BackgroundTask]) -> Option<WorkStatus> {
+    use bytebite_code_contracts::BackgroundTaskEnd::*;
+    tasks
+        .iter()
+        .filter_map(|task| {
+            let Status::Ended {
+                reason, exit_code, ..
+            } = task.state
+            else {
+                return None;
+            };
+            Some(match (reason, exit_code) {
+                (Exited, Some(0)) => WorkStatus::Succeeded,
+                (Exited, Some(_)) => WorkStatus::Failed,
+                (Exited, None) | (Unknown, _) => WorkStatus::Unconfirmed,
+                _ => WorkStatus::Interrupted,
+            })
+        })
+        .max_by_key(|status| match status {
+            WorkStatus::Failed => 3,
+            WorkStatus::Interrupted => 2,
+            WorkStatus::Unconfirmed => 1,
+            _ => 0,
+        })
+}
+
+pub(super) fn by_item<'a>(h: &'a History, turn: &str) -> Jobs<'a> {
     let mut tasks = HashMap::<_, Vec<_>>::new();
     for task in h.tasks.headers() {
         if task.turn_id.as_deref() == Some(turn)
@@ -403,6 +450,21 @@ impl Conversation {
         };
         let command = task.label.clone();
         let label = task.short_label.as_ref().unwrap_or(&task.label);
+        let (handle, visible) = fold_row::focus(&fold, w, cx);
+        let visible = visible
+            || self
+                .conversation
+                .navigator
+                .task
+                .as_ref()
+                .is_some_and(|origin| {
+                    origin.address.matches(task)
+                        && w.last_input_was_keyboard()
+                        && origin.focus.is_focused(w)
+                });
+        let stop_id = format!("task-stop-{key}-{}", task.id);
+        let stop = can_stop.then(|| fold_row::focus(&stop_id, w, cx));
+        let swap = visible || stop.as_ref().is_some_and(|(_, shown)| *shown);
         let meta = row()
             .flex_shrink_0()
             .gap(px(8.))
@@ -413,7 +475,8 @@ impl Conversation {
             )
             .children(time)
             .when(can_stop, |s| {
-                s.group_hover("task-activity", |s| s.opacity(0.))
+                s.when(swap, |s| s.opacity(0.))
+                    .group_hover("task-activity", |s| s.opacity(0.))
             });
         let button = fold_row::bare(
             fold.clone(),
@@ -423,6 +486,7 @@ impl Conversation {
             cx,
             move |this, cx| this.toggle_row(&fold, cx),
         )
+        .track_focus(&handle)
         .w_full()
         .tooltip(move |w, cx| {
             bytebite_code_native::tooltip::Tooltip::new(command.clone()).build(w, cx)
@@ -453,13 +517,13 @@ impl Conversation {
                 ),
         )
         .child(meta)
-        .child(fold_row::chevron(open, p));
+        .child(fold_row::chevron(open, p).when(visible, |s| s.opacity(1.)));
         let mut line = row()
             .w_full()
             .relative()
             .group("task-activity")
             .child(self.task_focus(task, button, cx));
-        if can_stop && let (Some(turn), Some(item)) = (&task.turn_id, &task.item_id) {
+        if let (Some((stop, _)), Some(turn), Some(item)) = (stop, &task.turn_id, &task.item_id) {
             let address = Address {
                 epoch: h.control.epoch.clone(),
                 session: session.clone(),
@@ -469,7 +533,7 @@ impl Conversation {
             };
             line = line.child(
                 icon(
-                    format!("task-stop-{key}-{}", task.id),
+                    stop_id,
                     format!("Stop {}", task.label),
                     "stop-circle",
                     p,
@@ -480,7 +544,8 @@ impl Conversation {
                 .right(px(24.))
                 .top(px(2.))
                 .size(px(24.))
-                .opacity(0.)
+                .track_focus(&stop)
+                .when(!swap, |s| s.opacity(0.))
                 .group_hover("task-activity", |s| s.opacity(1.))
                 .focus_visible(move |s| s.opacity(1.).bg(p.background)),
             );

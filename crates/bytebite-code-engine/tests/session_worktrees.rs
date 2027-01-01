@@ -195,6 +195,8 @@ impl Provider for SetupPeer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -289,6 +291,8 @@ fn open_project(engine: &Engine, folder: &Path) {
         project_id: project.project_id,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
 }

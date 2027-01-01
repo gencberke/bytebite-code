@@ -70,6 +70,7 @@ impl Harness {
                 provider: "Scripted fake provider".into(),
                 model: model.into(),
                 effort: None,
+                modes: vec![],
             },
         })
     }
@@ -823,6 +824,7 @@ async fn failed_enqueue_rolls_back_before_publication_and_can_retry_once_after_r
             provider: "Scripted fake provider".into(),
             model: "model-a".into(),
             effort: None,
+            modes: vec![],
         },
     };
     let db = rusqlite::Connection::open(h.root.path().join("store/history.sqlite3")).unwrap();
@@ -1087,6 +1089,8 @@ impl Provider for VersionPeer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -1162,7 +1166,9 @@ async fn version_fixture() -> (TempDir, Arc<VersionGate>, Arc<VersionPeer>, Engi
                 workspace: workspace.to_string_lossy().into(),
                 model: None,
                 effort: None,
-                project_id: None
+                project_id: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -1211,7 +1217,8 @@ fn enqueue_versioned(engine: &Engine, session: &str) {
                 model_selection: ModelSelection {
                     provider: "Scripted fake provider".into(),
                     model: "model-a".into(),
-                    effort: Some("medium".into())
+                    effort: Some("medium".into()),
+                    modes: vec![],
                 }
             })
             .accepted

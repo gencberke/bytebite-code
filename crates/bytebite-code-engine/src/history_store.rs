@@ -36,6 +36,7 @@ fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
     Cow::Owned(SessionSummary {
         child_requests: None,
         archive_wait: None,
+        prompt_unsent: false,
         running_delegated_tasks: None,
         ..summary.clone()
     })
@@ -1900,6 +1901,7 @@ mod tests {
                 provider: "Provider".into(),
                 model: "model".into(),
                 effort: None,
+                modes: vec![],
             },
             resolved_model: None,
             runtime_mode: "mode".into(),

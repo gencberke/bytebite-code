@@ -16,6 +16,7 @@ pub(super) fn batchable(entry: &Entry, layer: &Layer, sizes: &HashMap<String, u6
         && &entry.file.layer == layer
         && entry.file.availability == Availability::Ready
         && !entry.type_changed
+        && entry.base.is_none()
         && blobs_fit(entry, sizes)
         // With these names Git prints one unquoted header per path.
         && entry

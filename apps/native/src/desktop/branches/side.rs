@@ -8,6 +8,7 @@ mod sent;
 #[derive(Default)]
 pub(super) struct Cards {
     sent: HashMap<String, sent::Request>,
+    edited: HashSet<String>,
     shown: HashSet<String>,
     // The same parent can host a fresh draft before an older close is acknowledged.
     bound: HashMap<String, String>,
@@ -51,7 +52,9 @@ impl Desktop {
             .cards
             .drafts
             .iter()
-            .filter(|(parent, _)| self.branches.pending(parent, false).is_none())
+            .filter(|(parent, editor)| {
+                editor.changed || self.branches.pending(parent, false).is_none()
+            })
             .map(|(parent, editor)| (format!("opening/{parent}"), &editor.draft));
         let followups = self
             .tabs
@@ -62,11 +65,13 @@ impl Desktop {
                     && tab.is_side(cx)
                     && ((tab.sending.is_none() && !tab.uncertain)
                         || tab.session.as_ref().is_some_and(|id| {
-                            self.branches
-                                .cards
-                                .sent
-                                .get(id)
-                                .is_some_and(|r| r.retry.is_some())
+                            self.branches.cards.edited.contains(id)
+                                || self
+                                    .branches
+                                    .cards
+                                    .sent
+                                    .get(id)
+                                    .is_some_and(|r| r.retry.is_some())
                         }))
             })
             .map(|tab| {
@@ -166,7 +171,13 @@ impl Desktop {
             cx.notify();
             return true;
         }
-        let allowed = !self.closing_side(&chat.id)
+        let allowed = !self
+            .branches
+            .cards
+            .drafts
+            .get(parent)
+            .is_some_and(|editor| editor.accepted.as_ref() == Some(&chat.id))
+            && !self.closing_side(&chat.id)
             && self.branches.pending(parent, false).is_none()
             && self.active_conversation(key, cx)
             && !self.state(cx).covered()
@@ -174,6 +185,9 @@ impl Desktop {
             && tab.active_turn().is_none()
             && tab.pending_branch.is_none()
             && can_follow_up(chat, &tab.draft);
+        if allowed {
+            self.branches.cards.edited.remove(&chat.id);
+        }
         if !allowed {
             self.notices.show("Wait for Side chat to finish and resolve any requests. Only text and quoted replies are supported.".into(), cx);
             cx.notify();
@@ -236,7 +250,12 @@ impl Desktop {
             return status;
         };
         let parent = chat.side_chat_parent_id.as_deref().unwrap_or_default();
-        let pending = self.branches.pending(parent, false).is_some();
+        let opening = self
+            .branches
+            .cards
+            .drafts
+            .get(parent)
+            .filter(|e| e.submitted.is_some() || e.accepted.as_deref() == Some(&chat.id));
         let tab = self.tabs[&key].read(cx);
         if chat.side_chat_expires_at_ms.is_some() {
             return status.child(
@@ -252,35 +271,10 @@ impl Desktop {
         }
         status = status.children(recovery);
         let closing = self.closing_side(&chat.id);
-        let fixed = closing || tab.uncertain || tab.sending.is_some();
-        let mut quotes = vec![];
-        for (index, comment) in tab.draft.comments.iter().enumerate() {
-            let expected = comment.clone();
-            quotes.push(
-                composer::pill(p)
-                    .child(conversation::quote::comment_face(comment, p))
-                    .when(!fixed, |pill| {
-                        pill.pr(px(4.)).child(composer::pill_cross(
-                            format!("side-quote-{key}-{index}"),
-                            format!("Remove quote {}", index + 1),
-                            "Remove quote",
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                if this.active_conversation(key, cx)
-                                    && let Some(tab) = this.tab(key, cx)
-                                    && !tab.uncertain
-                                    && tab.sending.is_none()
-                                    && tab.draft.comments.get(index) == Some(&expected)
-                                {
-                                    this.tabs[&key].as_mut(cx).draft.comments.remove(index);
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                    }),
-            );
-        }
+        let fixed = closing || opening.is_some() || tab.uncertain || tab.sending.is_some();
+        let input = opening.map_or(&tab.input, |e| &e.input);
+        let draft = opening.map_or(&tab.draft, |editor| &editor.draft);
+        let quotes = self.side_quotes(key, input, draft, fixed, p, cx);
         let block = self
             .submissions
             .read(cx)
@@ -378,7 +372,7 @@ impl Desktop {
                     },
                 )));
             }
-            let ready = self.side_ready(key, cx);
+            let ready = opening.is_none() && self.side_ready(key, cx);
             let reason = if tab.uncertain && tab.sending.is_none() {
                 Some("Check the previous send first.".to_owned())
             } else if chat.latest_turn_status.is_active() {
@@ -406,9 +400,7 @@ impl Desktop {
                 })
             })
         };
-        let field = composer::field_text(&tab.input, p, cx).disabled(
-            !tab.editor.loaded() || closing || pending || tab.uncertain || tab.sending.is_some(),
-        );
+        let field = composer::field_text(input, p, cx).disabled(!tab.editor.loaded() || closing);
         let card = self.side_frame(key, quote_row(quotes), field, tab.in_use, send, cx);
         status.children(tray).child(card)
     }
@@ -543,7 +535,13 @@ impl Desktop {
             && !self.pages.read(cx).is_expanded()
             && let Some(tab) = self.tab(key, cx)
         {
-            tab.writing_field()
+            let opening = self
+                .summary(key, cx)
+                .and_then(|chat| chat.side_chat_parent_id.as_ref())
+                .and_then(|parent| self.branches.cards.drafts.get(parent))
+                .filter(|editor| editor.submitted.is_some() || editor.accepted.is_some());
+            opening
+                .map_or_else(|| tab.writing_field(), |e| &e.input)
                 .clone()
                 .update(cx, |editor, cx| editor.focus(w, cx));
         }
@@ -601,9 +599,7 @@ impl Desktop {
         self.suggestions.update(cx, |list, cx| list.hide(cx));
         if let Some(chat) = self.side_key(&parent, cx) {
             self.focus_conversation(chat, w, cx);
-        } else if let Some(editor) = self.branches.cards.drafts.get(&parent)
-            && self.branches.pending(&parent, false).is_none()
-        {
+        } else if let Some(editor) = self.branches.cards.drafts.get(&parent) {
             editor.input.update(cx, |f, cx| f.focus(w, cx));
         } else {
             self.branches.cards.focus[&parent].focus(w, cx);
@@ -663,6 +659,7 @@ impl Desktop {
         cards.reopen.remove(session);
         cards.focus.remove(session);
         cards.drafts.remove(session);
+        cards.edited.remove(session);
         cards.undo.remove(session);
         cards.retired.remove(session);
         if let Some(parent) = self
@@ -702,7 +699,8 @@ impl Desktop {
         else {
             return false;
         };
-        if self.side_key(parent, cx).is_some() {
+        if let Some(id) = self.side_key(parent, cx) {
+            self.inherit_side_editor(parent, id, w, cx);
             self.branches.cards.bound.insert(parent.to_owned(), chat);
             return true;
         }
@@ -726,12 +724,68 @@ impl Desktop {
             .input
             .clone()
             .update(cx, |f, cx| f.set_placeholder("Ask a follow-up", w, cx));
+        self.inherit_side_editor(parent, id, w, cx);
         self.tabs[&id].update(cx, |tab, cx| tab.load(w, cx));
         true
     }
 
+    // Keep the same input, including marked text, across the first receipt.
+    fn inherit_side_editor(&mut self, parent: &str, key: TabId, w: &mut Window, cx: &mut Cx) {
+        let tab = self.tabs[&key].read(cx);
+        let Some(editor) = self.branches.cards.drafts.get_mut(parent) else {
+            return;
+        };
+        if editor.accepted.is_none()
+            || editor.accepted != tab.session
+            || !tab.editor.loaded()
+            || tab.draft != Draft::default()
+        {
+            return;
+        }
+        if editor.input.read(cx).is_composing() {
+            if editor.waiting_for_commit.is_none() {
+                let parent = parent.to_owned();
+                editor.waiting_for_commit =
+                    Some(cx.observe_in(&editor.input, w, move |_, field, w, cx| {
+                        if !field.read(cx).is_composing() {
+                            let parent = parent.clone();
+                            cx.defer_in(w, move |this, w, cx| this.mount_sent_side(&parent, w, cx));
+                        }
+                    }));
+            }
+            return;
+        }
+        let foot = tab.foot.entity_id();
+        let editor = self.branches.cards.drafts.remove(parent).unwrap();
+        let field = editor.input;
+        let mut draft = editor.draft;
+        draft.text = field.read(cx).value().to_string();
+        if let Some((_, sent)) = editor.submitted
+            && let Some(rest) = sent::remaining_draft(&draft, &sent, editor.changed)
+        {
+            draft = rest;
+            sent::show_remaining_text(&field, &draft, w, cx);
+        }
+        field.update(cx, |input, cx| {
+            input.set_placeholder("Ask a follow-up", w, cx)
+        });
+        conversation::watch_growth(&field, foot, cx).detach();
+        self.tabs[&key].update(cx, |tab, cx| {
+            tab._listen = cx.subscribe_in(&field, w, Conversation::input_event);
+            tab._caret = cx.observe(&field, Conversation::caret_drawn);
+            tab.input = field;
+            tab.draft = draft;
+            tab.note_field_use(w, cx);
+            App::notify(cx, tab.foot.entity_id());
+        });
+    }
+
     pub(super) fn mount_sent_side(&mut self, parent: &str, w: &mut Window, cx: &mut Cx) {
-        if !self.branches.cards.shown.contains(parent) || self.side_key(parent, cx).is_some() {
+        if let Some(key) = self.side_key(parent, cx) {
+            self.inherit_side_editor(parent, key, w, cx);
+            return;
+        }
+        if !self.branches.cards.shown.contains(parent) {
             return;
         }
         let focused = self.side_focused(w, cx);
@@ -915,6 +969,93 @@ mod window {
         let fields = extra.as_object().unwrap().clone();
         session.as_object_mut().unwrap().extend(fields);
         json!({"kind":"sessionChanged","session":session})
+    }
+
+    #[test]
+    fn accepting_the_first_question_preserves_later_typing() {
+        let name =
+            "desktop::branches::side::window::accepting_the_first_question_preserves_later_typing";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.event(chat(json!({})));
+            shown.act(|this, w, cx| {
+                assert!(this.new_side_editor("main", w, cx));
+                let editor = this.branches.cards.drafts.get_mut("main").unwrap();
+                editor.draft.text = "First".into();
+                editor.submitted = Some(("send".into(), editor.draft.clone()));
+                editor
+                    .input
+                    .update(cx, |field, cx| field.set_value("Next", w, cx));
+            });
+            shown.act(|this, w, cx| {
+                let key = this.state(cx).active;
+                let receipt = serde_json::from_value(json!({
+                    "commandId":"send", "accepted":true, "sessionId":"one", "turnId":"turn"
+                }))
+                .unwrap();
+                this.branches.cards.accepted("main", Some(&receipt));
+                this.inherit_side_editor("main", key, w, cx);
+                let tab = this.tabs[&key].read(cx);
+                assert_eq!(tab.input.read(cx).value().as_ref(), "Next");
+                assert_eq!(tab.draft.text, "Next");
+            });
+        });
+    }
+
+    #[test]
+    fn side_receipts_remove_only_the_accepted_text_and_quotes() {
+        use super::{Draft, edits::ReviewComment};
+        let name = "desktop::branches::side::window::side_receipts_remove_only_the_accepted_text_and_quotes";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.event(chat(json!({})));
+            let sent = Draft {
+                text: "First".into(),
+                comments: vec![ReviewComment::Reply {
+                    quote: "Earlier".into(),
+                    comment: String::new(),
+                }],
+                ..Default::default()
+            };
+            for first in [true, false] {
+                shown.act(|this, w, cx| {
+                    let key = this.state(cx).active;
+                    let receipt = serde_json::from_value(json!({
+                        "commandId":if first {"open"} else {"follow"}, "accepted":true,
+                        "sessionId":"one", "turnId":if first {"turn"} else {"next"}
+                    }))
+                    .unwrap();
+                    let mut current = sent.clone();
+                    current.text.push_str(" Second");
+                    if first {
+                        assert!(this.new_side_editor("main", w, cx));
+                        let editor = this.branches.cards.drafts.get_mut("main").unwrap();
+                        editor.submitted = Some(("open".into(), sent.clone()));
+                        editor.changed = true;
+                        editor
+                            .input
+                            .update(cx, |field, cx| field.set_value(current.text.clone(), w, cx));
+                        editor.draft = current;
+                        this.branches.cards.accepted("main", Some(&receipt));
+                        this.inherit_side_editor("main", key, w, cx);
+                    } else {
+                        this.tabs[&key].update(cx, |tab, cx| {
+                            tab.input.update(cx, |field, cx| {
+                                field.set_value(current.text.clone(), w, cx)
+                            });
+                            tab.draft = current;
+                        });
+                        this.branches.cards.edited.insert("one".into());
+                        assert!(this.finish_side_request(key, &receipt, sent.clone(), cx));
+                    }
+                });
+                shown.read(|this, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    assert_eq!(tab.input.read(cx).value().as_ref(), "Second");
+                    assert_eq!(tab.draft.outgoing_text(), "Second");
+                });
+            }
+        });
     }
 
     #[test]

@@ -74,7 +74,9 @@ impl Harness {
                     command_id: "setup".into(),
                     workspace: self.dir.path().to_string_lossy().into(),
                     model: None,
-                    effort: None
+                    effort: None,
+                    modes: vec![],
+                    provider_instance: None,
                 })
                 .accepted
         );
@@ -351,7 +353,9 @@ async fn shutdown_releases_a_silent_passive_setup_before_returning_to_the_host()
                 command_id: "setup".into(),
                 workspace: h.dir.path().to_string_lossy().into(),
                 model: None,
-                effort: None
+                effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );

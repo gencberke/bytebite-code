@@ -480,6 +480,7 @@ async fn a_delivery_takes_the_parents_next_model_and_modes() {
             provider: "Peer".into(),
             model: "model-b".into(),
             effort: None,
+            modes: vec![],
         },
     });
     fixture.script.release("hold:child");

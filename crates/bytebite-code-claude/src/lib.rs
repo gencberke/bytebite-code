@@ -24,9 +24,9 @@ mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
-    ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModes, WorkStatus,
-    path_spelling,
+    InteractionMode, ItemKind, ModelInfo, ModelMode, ModelSelection, PermissionLevel,
+    ProviderAvailability, ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModes,
+    WorkStatus, path_spelling,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -308,6 +308,8 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
                 efforts,
                 default_effort,
                 is_default: id == "default",
+                modes: vec![],
+                source: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -786,12 +788,25 @@ impl Provider for ClaudeProvider {
             {
                 catalog = Ok(updated);
             }
+            let mut catalog = catalog?;
+            // Claude says whether workflows are on for this account and
+            // machine; a check that gets no answer offers no Ultracode.
+            if let Ok(Ok(applied)) =
+                time::timeout(Duration::from_secs(2), rt.applied_settings()).await
+                && applied["ultracodeAvailable"] == true
+            {
+                for model in &mut catalog {
+                    if model.efforts.iter().any(|effort| effort == "xhigh") {
+                        model.modes.push(ModelMode::Ultracode);
+                    }
+                }
+            }
             Ok(ProviderAvailability {
                 executable: path.to_string_lossy().into(),
                 title_unavailable_reason: None,
                 compatibility,
                 version: v,
-                models: catalog?,
+                models: catalog,
             })
         }
         .await;
@@ -837,6 +852,8 @@ impl Provider for ClaudeProvider {
             "--session-id"
         };
         let mut settings = json!({"env":{"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR":"1","CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}});
+        // Written either way, so the user's own Claude settings never turn it on.
+        settings["ultracode"] = json!(turn_settings::ultracode(&request.model_selection));
         if matches!(mode, Mode::ReadOnly) {
             settings["disableAllHooks"] = json!(true);
         }
@@ -1101,6 +1118,24 @@ impl AttachedRuntime {
                     // A refused entry's credential is never accepted.
                     if !result.map_err(|e| format!("Claude {}: {e}", self.version))? {
                         grant.origin.withdraw();
+                    }
+                }
+                control = controls.recv() => {
+                    let terminal = matches!(control, Some(ProviderControl::Interrupt))
+                        .then(|| Outcome::Interrupted.into());
+                    return Ok(AttachmentStatus::Ended(terminal));
+                }
+            }
+        }
+        if turn_settings::ultracode(&self.launch.model_selection) {
+            tokio::select! {
+                result = self.runtime.applied_settings() => {
+                    let on = result.map(|applied| applied["ultracode"] == true);
+                    if !matches!(on, Ok(true)) {
+                        let _ = events.send(ProviderEvent::PromptWithheld);
+                    }
+                    if !on.map_err(|e| format!("Claude {}: {e}", self.version))? {
+                        return Err("Claude did not turn on Ultracode. Turn it off and send the message again.".into());
                     }
                 }
                 control = controls.recv() => {
@@ -2561,6 +2596,7 @@ mod prompt_tests {
             provider: "claude".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,

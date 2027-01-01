@@ -132,13 +132,14 @@ fn a_long_patch_is_one_list_that_lays_out_what_is_in_sight() {
                 history.install_tool(&read, page).unwrap();
                 let id = format!("patch-{}-change-file", tab.key);
                 tab.conversation.details.insert(id, true);
+                tab.conversation.runs.set("turn", 0..=9, Some(true));
             });
             diff::DRAWN.take();
             open_work(shown);
             pictures(shown, &format!("patch-{name}"));
             let rows = diff::DRAWN.take();
             let place = diff::SHOWN.with_borrow(|open| open.as_ref().unwrap().place());
-            assert!(place.size.height <= px(296.), "{place:?}");
+            assert!(place.size.height <= px(336.), "{place:?}");
             if lines < 20 {
                 // Both hunks, and the gap between them.
                 assert_eq!(rows.len(), lines + 3, "{rows:?}");
@@ -157,6 +158,175 @@ fn a_long_patch_is_one_list_that_lays_out_what_is_in_sight() {
             let rows = diff::DRAWN.take();
             assert!(rows.contains(&(lines + 2)), "{:?}", rows.last());
         }
+    });
+}
+
+const EDITED: &str = "@@ -13,5 +13,4 @@
+   applyColors(root, value[`${mode}Colors`] ?? colorTheme(value.colorTheme)[mode], value.contrast, mode)
+-  if (value.providerColors) delete root.dataset.providerColors
+-  else root.dataset.providerColors = 'off'
++  setOrClear(root, 'providerColors', value.providerColors ? undefined : 'off')
+   // Translucent surfaces need an unpainted page behind them. Every surface reads it from the root.
+@@ -21,1 +21,7 @@
+\x20
++/** Absent means the default, so a stylesheet never has to name it. */
++function setOrClear(root: HTMLElement, name: string, value?: string) {
++  if (value === undefined) delete root.dataset[name]
++  else root.dataset[name] = value
++}
++
+";
+
+/// The Turn of the approved picture, folded and then open.
+#[test]
+fn edits_fold_into_the_run_and_open_to_their_own_lines() {
+    let name =
+        "desktop::conversation::work::drawn::edits_fold_into_the_run_and_open_to_their_own_lines";
+    on_a_window(name, |shown| {
+        let files = [
+            (
+                "root",
+                "apps/desktop/src/app/appearance-root.ts",
+                "update",
+                EDITED,
+            ),
+            (
+                "test",
+                "apps/desktop/tests/appearance-root.test.ts",
+                "add",
+                "import {\n}\n",
+            ),
+            (
+                "css",
+                "apps/desktop/src/styles/main.css",
+                "update",
+                "@@ -4,1 +4,1 @@\n-a\n+b\n",
+            ),
+        ];
+        let call = |id: &str, kind: &str, title: &str, position: u32, action: Value| {
+            let mut call = item(id, kind, "");
+            call["position"] = json!(position);
+            call["work"] = json!({
+                "title":value(title, &format!("title-{id}")), "output":value("", &format!("o-{id}")),
+                "status":"succeeded", "outputDroppedBytes":0, "action":action,
+                "changeCount":u32::from(kind == "fileChange"),
+                "lines":(kind == "fileChange").then(|| match id {
+                    "root" => json!({"additions":7, "deletions":2}),
+                    "test" => json!({"additions":32, "deletions":0}),
+                    _ => json!({"additions":2, "deletions":5}),
+                })
+            });
+            call
+        };
+        let user = item(
+            "user",
+            "userMessage",
+            "A default should not leave an attribute on the root element. Fix it and add a test.",
+        );
+        let read = json!({"kind":"read", "target":"appearance-root.ts", "path":files[0].1});
+        let mut items = vec![user.clone(), call("read", "tool", "Read", 2, read)];
+        for (at, (id, path, ..)) in files.iter().enumerate() {
+            let action = json!({"kind":"edit", "target":path, "path":path});
+            items.push(call(id, "fileChange", "Edit", 3 + at as u32, action));
+        }
+        let ran = json!({
+            "kind":"command", "target":"pnpm check --quick", "exitCode":0, "durationMs":41000
+        });
+        items.push(call(
+            "check",
+            "commandExecution",
+            "pnpm check --quick",
+            6,
+            ran,
+        ));
+        let mut reply = item(
+            "reply",
+            "assistantMessage",
+            "Defaults no longer leave an attribute behind. One helper in `appearance-root.ts` now sets or clears each one, and a new test covers it.",
+        );
+        reply["position"] = json!(7);
+        items.push(reply.clone());
+        let turn = json!({
+            "status":"completed", "userMessage":user, "finalAssistantMessage":reply,
+            "changes":{"status":"measured", "fileCount":3, "additions":41, "deletions":7, "kind":"edited"}
+        });
+        show(shown, turn, json!({}), items, Value::Null);
+        on_tab(shown, |tab, _, _| {
+            let history = tab.history.as_mut().unwrap();
+            for (id, path, kind, diff) in files {
+                let change = history.items["turn"]
+                    .iter()
+                    .find(|i| i.id == id)
+                    .unwrap()
+                    .clone();
+                let first = Target::Files(HistoryWindow::First);
+                let read = history.tool_request(&change, first).unwrap();
+                let page = json!({
+                    "epoch":history.control.epoch, "sequence":history.control.sequence, "sessionId":"one",
+                    "parentId":id, "collectionRevision":null, "beforeCursor":null,
+                    "afterCursor":null, "hasOlder":false, "hasNewer":false, "entries":[{
+                        "id":"file", "position":0, "path":value(path, "path"),
+                        "change":value(kind, "kind"), "diff":value(diff, "diff")
+                    }]
+                });
+                let page = tools::Loaded::Files(serde_json::from_value(page).unwrap());
+                history.install_tool(&read, page).unwrap();
+            }
+        });
+        open_work(shown);
+        pictures(shown, "edits-folded");
+        diff::DRAWN.take();
+        on_tab(shown, |tab, _, _| {
+            tab.conversation.runs.set("turn", 2..=6, Some(true));
+            let id = format!("patch-{}-root-file", tab.key);
+            tab.conversation.details.insert(id, true);
+        });
+        pictures(shown, "edits-open");
+        // Both parts of the patch and the gap between them.
+        assert_eq!(diff::DRAWN.take().len(), 13);
+        // Find reads every row and a selection keeps the rows it spans.
+        pictures_of_find(shown, "helper", "edits-found");
+        shown.act(|this, window, cx| this.close_search(window, cx));
+        let box_ = diff::SHOWN.with_borrow(|open| open.as_ref().unwrap().place());
+        let (from, to) = (
+            box_.origin + point(px(60.), px(90.)),
+            box_.origin + point(px(400.), px(290.)),
+        );
+        input(
+            shown,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        input(
+            shown,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+        );
+        input(
+            shown,
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: to,
+                click_count: 1,
+                ..Default::default()
+            }),
+        );
+        pictures(shown, "edits-selected");
+        let text = AnyWindowHandle::from(shown.window)
+            .update(&mut shown.cx, |_, window, cx| {
+                gpui_base::TextSelection::selected_text(window, cx)
+            })
+            .unwrap();
+        // A line that wraps is copied as the one line that it is.
+        assert!(
+            text.contains("unpainted page behind them. Every surface reads it from the root.\n"),
+            "{text}"
+        );
     });
 }
 

@@ -86,6 +86,7 @@ impl Rows {
 /// Which items of a Turn a row draws.
 #[derive(Clone, PartialEq)]
 struct Spot {
+    ended: Vec<(u32, WorkStatus)>,
     items: Range<usize>,
     pref: SessionViewPreferences,
     /// An item of an open run, whose header is a row of its own.
@@ -452,12 +453,23 @@ impl Conversation {
         items: Range<usize>,
         pref: SessionViewPreferences,
         seen: Seen,
+        jobs: &background::Jobs<'_>,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Option<AnyElement> {
         let row = h.items.get(&h.turns.get(turn)?.id)?.get(items.clone())?;
         let start = items.start;
-        let spot = |items, member| Spot {
+        let spot = |items, member: bool| Spot {
+            ended: if member || jobs.is_empty() {
+                Vec::new()
+            } else {
+                row.iter()
+                    .filter_map(|item| {
+                        let tasks = jobs.get(item.id.as_str())?;
+                        Some((item.position, background::outcome(tasks)?))
+                    })
+                    .collect()
+            },
             items,
             pref,
             member,
@@ -469,6 +481,14 @@ impl Conversation {
         let mut below = work::below(transcript(Palette::current(cx)));
         for (at, item) in row.iter().enumerate() {
             if work::member(item, pref) {
+                if let Some(tasks) = jobs.get(item.id.as_str())
+                    && background::standalone(item)
+                {
+                    for task in tasks {
+                        below = below.child(self.background_row(task, window, cx));
+                    }
+                    continue;
+                }
                 let at = start + at;
                 below =
                     below.children(self.line(h, turn, spot(at..at + 1, true), seen, window, cx));
@@ -520,7 +540,7 @@ impl Conversation {
             ItemKind::Reasoning => {
                 first.text.complete && self.conversation.shown.borrow_mut().keep(&id, cx)
             }
-            kind => spot.member || kind == ItemKind::FileChange,
+            _ => spot.member,
         };
         let still = hold.is_some() && kept && row.iter().all(|item| item.completed);
         let part = self.new_part(turn, Some(spot));
@@ -580,23 +600,19 @@ impl Conversation {
         if !item.completed {
             return false;
         }
-        // The same case as in `tool_line`: a single saved file has no call line.
-        if item.kind == ItemKind::FileChange
-            && work.status == WorkStatus::Succeeded
-            && work.change_count <= 1
-        {
-            return work.change_count == 0
-                || h.changes(&item.id).is_some_and(|page| {
-                    !page.has_older
-                        && !page.has_newer
-                        && page.entries.iter().all(|file| {
-                            let id = format!("patch-{}-{}-{}", self.key, item.id, file.id);
-                            file.path.complete
-                                && file.change.complete
-                                && file.diff.complete
-                                && !self.conversation.detail(&id, false).open
-                        })
-                });
+        // The same case as in `tool_line`: saved files are lines of their own.
+        if item.kind == ItemKind::FileChange && work.status == WorkStatus::Succeeded {
+            return h.changes(&item.id).is_some_and(|page| {
+                !page.has_older
+                    && !page.has_newer
+                    && page.entries.iter().all(|file| {
+                        let id = format!("patch-{}-{}-{}", self.key, item.id, file.id);
+                        file.path.complete
+                            && file.change.complete
+                            && file.diff.complete
+                            && !self.conversation.detail(&id, false).open
+                    })
+            });
         }
         let id = format!("item-{}-{}", self.key, item.id);
         let open = pref.command_output == ToolDetail::Open;
@@ -627,11 +643,6 @@ impl Conversation {
         if !spot.heads(rows) {
             match first.kind {
                 _ if work::tool(first) => {
-                    if !self.plain_call(h, first, pref) {
-                        return None;
-                    }
-                }
-                ItemKind::FileChange if first.work.is_some() => {
                     if !self.plain_call(h, first, pref) {
                         return None;
                     }
@@ -690,8 +701,9 @@ impl Conversation {
         let items = h.items.get(&turn.id)?.get(spot.items.clone())?;
         let first = items.first()?;
         Some(if spot.heads(items) {
-            self.run_heading(items, pref, cx).into_any_element()
-        } else if first.kind == ItemKind::FileChange || work::tool(first) {
+            self.run_heading(items, pref, &spot.ended, window, cx)
+                .into_any_element()
+        } else if work::tool(first) {
             let live = turn.status.is_active();
             self.tool_line(first, pref, live, window, cx)
                 .into_any_element()

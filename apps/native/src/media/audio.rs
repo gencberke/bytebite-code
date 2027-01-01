@@ -4,6 +4,7 @@ mod bookmark;
 mod worker;
 use super::{LocalWorkspace, reader::Reader};
 pub(super) use bookmark::{Bookmarks, PausedClocks, Recording};
+use bytebite_code_native_client::device_preferences::DevicePreferences;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
 use std::{
     collections::VecDeque,
@@ -17,6 +18,9 @@ use std::{
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static OWNER: AtomicU64 = AtomicU64::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(100);
+static AUDIBLE: AtomicU32 = AtomicU32::new(100);
+static PREFERENCES: std::sync::OnceLock<DevicePreferences> = std::sync::OnceLock::new();
+static SAVING: AtomicBool = AtomicBool::new(false);
 // Held only while publishing or replacing a sink, never during file/device I/O.
 static OUTPUT: Mutex<Option<(u64, Arc<Sink>)>> = Mutex::new(None);
 // Counts commands. The worker samples it before it reads the state a command
@@ -54,11 +58,46 @@ fn wait(seen: u64, limit: Option<Duration>) {
         drop(COMMANDS.1.wait_while(state, |count| *count == seen));
     }
 }
+/// Called with the other device preferences on the startup worker.
+pub fn restore_volume(preferences: DevicePreferences) {
+    let level = preferences.audio_volume().unwrap_or(100);
+    VOLUME.store(level, Ordering::Relaxed);
+    if level > 0 {
+        AUDIBLE.store(level, Ordering::Relaxed);
+    }
+    let _ = PREFERENCES.set(preferences);
+}
+
+pub(super) fn audible() -> u32 {
+    AUDIBLE.load(Ordering::Relaxed)
+}
+
 pub(super) fn volume() -> u32 {
     VOLUME.load(Ordering::Relaxed)
 }
 pub(super) fn set_volume(value: u32) {
-    VOLUME.store(value.min(100), Ordering::Relaxed);
+    let value = value.min(100);
+    if VOLUME.swap(value, Ordering::SeqCst) == value {
+        return;
+    }
+    if value > 0 {
+        AUDIBLE.store(value, Ordering::Relaxed);
+    }
+    if let Some(preferences) = PREFERENCES.get()
+        && !SAVING.swap(true, Ordering::SeqCst)
+    {
+        // A slider drag can change the level again during a write.
+        tokio::task::spawn_blocking(move || {
+            loop {
+                let level = VOLUME.load(Ordering::SeqCst);
+                let _ = preferences.save_audio_volume(level);
+                SAVING.store(false, Ordering::SeqCst);
+                if VOLUME.load(Ordering::SeqCst) == level || SAVING.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+            }
+        });
+    }
     if let Some((_, sink)) = OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         sink.set_volume(volume() as f32 / 100.);
     }

@@ -42,6 +42,8 @@ pub(crate) fn models(listing: &str) -> Result<Vec<ModelInfo>, String> {
                 efforts: vec![level.into()],
                 default_effort: String::new(),
                 is_default: false,
+                modes: vec![],
+                source: None,
             }),
         }
     }

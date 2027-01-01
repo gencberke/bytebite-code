@@ -132,6 +132,8 @@ async fn first_turn(fixture: &Fixture) -> (Engine, String) {
         model: Some("scripted-model".into()),
         effort: Some("medium".into()),
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
 
@@ -223,6 +225,7 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
             provider: "Antigravity".into(),
             model: "scripted-model".into(),
             effort: Some("high".into()),
+            modes: vec![],
         },
     });
     assert!(adjusted.accepted, "{adjusted:?}");
@@ -339,6 +342,8 @@ async fn an_invoked_subagent_is_a_child_that_ends_with_its_turn() {
         model: Some("scripted-model".into()),
         effort: Some("medium".into()),
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
     let started = engine.dispatch(Command::StartSession {

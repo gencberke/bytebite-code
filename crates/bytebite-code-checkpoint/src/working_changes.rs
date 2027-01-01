@@ -84,6 +84,34 @@ pub fn read_saved_session_workspace_change_counts_until(
     }
 }
 
+/// What a workspace holds that its last commit does not, with each path once.
+/// A file's layer says where the change is. One with a staged and an unstaged
+/// part is listed as unstaged and named in `partly_staged`.
+pub struct UncommittedChanges {
+    pub data: WorkspaceChangesData,
+    pub partly_staged: std::collections::HashSet<String>,
+}
+
+/// Every uncommitted path with its counts, or only `path` and then its patch.
+pub fn read_saved_session_uncommitted_until(
+    workspace: &Path,
+    path: Option<&str>,
+    deadline: Instant,
+) -> Result<UncommittedChanges> {
+    #[cfg(any(unix, windows))]
+    {
+        current::read_uncommitted(workspace, path, deadline)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, deadline);
+        Ok(UncommittedChanges {
+            data: read_workspace_changes(workspace)?,
+            partly_staged: Default::default(),
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct WorkspaceGitMarks {
     pub ignored: Option<std::collections::HashSet<String>>,
@@ -101,7 +129,24 @@ struct Entry {
     type_changed: bool,
     /// Listed by status, but equal to the index once Git converts it.
     unchanged: bool,
+    /// What to compare the file with, past what is staged.
+    base: Option<Base>,
 }
+
+/// The state of a partly staged file in the last commit.
+enum Base {
+    Head,
+    /// It has none: the file is new, or nothing is committed yet.
+    Empty(&'static str),
+    /// Git no longer tracks the path, so its content is named by itself.
+    Blob(String),
+}
+
+/// The empty tree, which Git knows without storing it, for SHA-1 and SHA-256.
+const EMPTY_TREES: [&str; 2] = [
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+];
 
 fn invalid(message: &str) -> CheckpointError {
     CheckpointError::Invalid(message.into())
@@ -216,6 +261,7 @@ fn status_entries(bytes: &[u8], scope: &Path, limit: usize) -> Result<(Vec<Entry
                 new: if submodule { None } else { new },
                 type_changed: code == b'T',
                 unchanged: false,
+                base: None,
             });
         };
         if conflict {
@@ -408,7 +454,7 @@ mod current {
     };
     use diff_batch::{DIFF_BATCH, batchable, read_batch};
     use std::{
-        collections::{BTreeSet, HashMap},
+        collections::{BTreeSet, HashMap, HashSet},
         fs::File,
         path::PathBuf,
         time::Instant,
@@ -581,6 +627,10 @@ mod current {
             return Ok(0);
         }
         let data = git_read::checked(output)?;
+        if data.is_empty() && matches!(entry.base, Some(Base::Blob(_))) {
+            entry.unchanged = true;
+            return Ok(0);
+        }
         if data.is_empty() {
             mark(
                 &mut entry.file,
@@ -741,10 +791,56 @@ mod current {
         Ok(patch_size)
     }
 
+    /// One entry for each path: the staged and the unstaged part of a file
+    /// become its change since the last commit. Returns the paths that had both.
+    fn join_layers(entries: &mut Vec<Entry>) -> HashSet<String> {
+        let mut both = HashSet::new();
+        let mut joined: Vec<Entry> = Vec::with_capacity(entries.len());
+        // Sorted by path, a file's staged part comes right before the rest of it.
+        for mut entry in entries.drain(..) {
+            let staged =
+                joined.pop_if(|last| last.path == entry.path && last.file.layer == Layer::Staged);
+            let Some(staged) = staged else {
+                joined.push(entry);
+                continue;
+            };
+            match (&staged.file.change, &entry.file.change) {
+                // It is neither in the commit nor in the folder.
+                (Kind::Added, Kind::Deleted) => continue,
+                (Kind::Added, _) => entry.file.change = Kind::Added,
+                (_, Kind::Deleted) => {}
+                _ => entry.file.change = Kind::Modified,
+            }
+            both.insert(entry.file.path.clone());
+            entry.base = match &staged.old {
+                None => {
+                    // An object name tells which hash the repository uses.
+                    let sha256 = staged.new.as_ref().is_some_and(|new| new.len() == 64);
+                    Some(Base::Empty(EMPTY_TREES[usize::from(sha256)]))
+                }
+                // Made again after its staged deletion.
+                Some(old) if entry.file.layer == Layer::Untracked => {
+                    entry.file.layer = Layer::Unstaged;
+                    Some(Base::Blob(old.clone()))
+                }
+                Some(_) => Some(Base::Head),
+            };
+            entry.old = staged.old;
+            entry.type_changed |= staged.type_changed;
+            joined.push(entry);
+        }
+        *entries = joined;
+        both
+    }
+
     fn tracked_diff(git: &ReadContext, entries: &[Entry], deadline: Instant) -> Result<ReadOutput> {
         let mut args = vec!["--no-literal-pathspecs", "diff"];
-        if entries[0].file.layer == Layer::Staged {
-            args.push("--cached");
+        match &entries[0].base {
+            Some(Base::Head) => args.push("HEAD"),
+            Some(Base::Blob(blob)) => args.push(blob),
+            Some(Base::Empty(tree)) => args.push(tree),
+            None if entries[0].file.layer == Layer::Staged => args.push("--cached"),
+            None => {}
         }
         args.extend([
             "--numstat",
@@ -762,11 +858,12 @@ mod current {
         let pathspecs: Vec<_> = entries
             .iter()
             .flat_map(|entry| {
-                [
-                    format!(":(top,literal){}", entry.path),
-                    exclude_descendants(&entry.path),
-                ]
+                // Beside a blob Git takes the one file and nothing else.
+                let descendants = (!matches!(entry.base, Some(Base::Blob(_))))
+                    .then(|| exclude_descendants(&entry.path));
+                [Some(format!(":(top,literal){}", entry.path)), descendants]
             })
+            .flatten()
             .collect();
         args.extend(pathspecs.iter().map(String::as_str));
         git.run(&args, None, PATCH_BYTES * entries.len(), deadline)
@@ -798,6 +895,54 @@ mod current {
         include_patch: bool,
         deadline: Instant,
     ) -> Result<WorkspaceChangesData> {
+        let wanted = Wanted {
+            saved_session,
+            include_patch,
+            joined: false,
+            path: None,
+        };
+        read_wanted(workspace, wanted, deadline).map(|(data, _)| data)
+    }
+
+    pub(super) fn read_uncommitted(
+        workspace: &Path,
+        path: Option<&str>,
+        deadline: Instant,
+    ) -> Result<UncommittedChanges> {
+        let wanted = Wanted {
+            saved_session: true,
+            include_patch: path.is_some(),
+            joined: true,
+            path,
+        };
+        let (data, partly_staged) = read_wanted(workspace, wanted, deadline)?;
+        Ok(UncommittedChanges {
+            data,
+            partly_staged,
+        })
+    }
+
+    struct Wanted<'a> {
+        saved_session: bool,
+        include_patch: bool,
+        /// Each path once, compared with the last commit.
+        joined: bool,
+        /// Only this path of the workspace.
+        path: Option<&'a str>,
+    }
+
+    fn read_wanted(
+        workspace: &Path,
+        wanted: Wanted<'_>,
+        deadline: Instant,
+    ) -> Result<(WorkspaceChangesData, HashSet<String>)> {
+        let Wanted {
+            saved_session,
+            include_patch,
+            joined,
+            path,
+        } = wanted;
+        let no_list = |data| Ok((data, HashSet::new()));
         // A read admitted too late does no I/O at all.
         if Instant::now() >= deadline {
             return Err(CheckpointError::Incomplete(
@@ -806,12 +951,12 @@ mod current {
         }
         let selected_workspace = workspace;
         let Ok(workspace) = bytebite_code_contracts::path_spelling::canonical(workspace) else {
-            return Ok(WorkspaceChangesData::Unavailable {
+            return no_list(WorkspaceChangesData::Unavailable {
                 message: "Workspace folder is unavailable.".into(),
             });
         };
         if saved_session && workspace != selected_workspace {
-            return Ok(WorkspaceChangesData::Unavailable {
+            return no_list(WorkspaceChangesData::Unavailable {
                 message: "Workspace folder is unavailable.".into(),
             });
         }
@@ -838,7 +983,7 @@ mod current {
         if !discovered.status.success()
             && String::from_utf8_lossy(&discovered.stderr).contains("not a git repository")
         {
-            return Ok(WorkspaceChangesData::NoGit);
+            return no_list(WorkspaceChangesData::NoGit);
         }
         let discovered = git_read::checked(discovered)?;
         let printed: Vec<_> = discovered.split(|byte| *byte == b'\n').collect();
@@ -878,6 +1023,16 @@ mod current {
         } else {
             pathspec(scope).ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
         };
+        // Git reports and compares only this path. The folder check before and
+        // after stays the one of the whole workspace.
+        let status_scope = match path {
+            Some(path) => {
+                let path = scope.join(path);
+                working_file::validate(&path)?;
+                pathspec(&path).ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
+            }
+            None => scope_text.clone(),
+        };
         let git = match read_context::prepare(
             &root_fd,
             &git_identity[0].0,
@@ -886,12 +1041,12 @@ mod current {
         )? {
             Prepared::Ready(git) => git,
             Prepared::Unsupported(message) => {
-                return Ok(WorkspaceChangesData::Unavailable {
+                return no_list(WorkspaceChangesData::Unavailable {
                     message: message.into(),
                 });
             }
         };
-        let before = status(&git, &scope_text, deadline)?;
+        let before = status(&git, &status_scope, deadline)?;
         let (mut entries, omitted) =
             status_entries(complete_records(&before.0, before.1)?, scope, MAX_ENTRIES)?;
         #[cfg_attr(unix, allow(unused_mut))]
@@ -914,6 +1069,10 @@ mod current {
             entries.append(&mut listed.entries);
             listed
         };
+        if let Some(path) = path {
+            // A literal path also matches what is below a folder of that name.
+            entries.retain(|entry| entry.file.path == path);
+        }
         #[cfg(test)]
         if let Some(edit) = tests::AFTER_STATUS.take() {
             edit(&root);
@@ -923,11 +1082,16 @@ mod current {
         if let Some(message) =
             git.requested_filter(entries.iter().map(|entry| entry.path.as_str()), deadline)?
         {
-            return Ok(WorkspaceChangesData::Unavailable {
+            return no_list(WorkspaceChangesData::Unavailable {
                 message: message.into(),
             });
         }
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
+        let partly_staged = if joined {
+            join_layers(&mut entries)
+        } else {
+            HashSet::new()
+        };
         let sizes = sizes(&git, &entries, deadline)?;
         let mut total = 0;
         let mut start = 0;
@@ -1048,7 +1212,7 @@ mod current {
                 .as_ref()
                 != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
-            || status(&git, &scope_text, deadline)? != before
+            || status(&git, &status_scope, deadline)? != before
         {
             return Err(changed());
         }
@@ -1056,14 +1220,15 @@ mod current {
         if !listing.unchanged(&workspace_fd)? {
             return Err(changed());
         }
-        Ok(WorkspaceChangesData::Ready {
-            files: entries
-                .into_iter()
-                .filter(|entry| !entry.unchanged)
-                .map(|entry| entry.file)
-                .collect(),
-            truncated,
-        })
+        let files = entries
+            .into_iter()
+            .filter(|entry| !entry.unchanged)
+            .map(|entry| entry.file)
+            .collect();
+        Ok((
+            WorkspaceChangesData::Ready { files, truncated },
+            partly_staged,
+        ))
     }
 
     #[cfg(test)]

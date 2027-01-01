@@ -1,8 +1,7 @@
 use super::*;
 
 impl Desktop {
-    /// Side chat answers with the main Session's permissions and model, so its
-    /// foot only names them.
+    /// The inherited permissions can be inspected but cannot be changed here.
     pub(super) fn side_settings(&self, key: TabId, p: Palette, cx: &App) -> Div {
         let Some(s) = self.summary(key, cx) else {
             return div();
@@ -41,14 +40,7 @@ impl Desktop {
             .and_then(|c| c.availability.as_ref())
             .and_then(|a| a.models.iter().find(|m| m.id == model.model))
             .map_or(&model.model, |m| &m.label);
-        let name = model
-            .effort
-            .as_ref()
-            .filter(|effort| !effort.is_empty())
-            .map_or_else(
-                || name.clone(),
-                |effort| format!("{name} · {}", choices::model::effort_label(effort)),
-            );
+        let name = choices::model::selection_label(name, model);
         let plan = modes
             .is_some_and(|m| m.interaction_mode == bytebite_code_contracts::InteractionMode::Plan);
         let mode = modes
@@ -68,6 +60,56 @@ impl Desktop {
             ),
             _ => ("hand-raised", p.foreground),
         };
+        let face = row()
+            .flex_none()
+            .max_w(px(160.))
+            .gap(px(6.))
+            .px(px(8.))
+            .h(px(24.))
+            .text_color(ink)
+            .child(mark(glyph, 14., ink))
+            .child(div().min_w_0().truncate().child(label.clone()));
+        let permissions = if let Some(mode) = mode {
+            use crate::desktop::menus::choice_row::{ChoiceRow, choice_panel};
+            let note = if plan {
+                format!(
+                    "Plan is active. {} is saved for execution after Plan.",
+                    mode.label
+                )
+            } else {
+                "Applies to the next message. Active and queued messages keep their permissions."
+                    .into()
+            };
+            let info = ChoiceRow {
+                id: mode.id.clone(),
+                label: mode.label.clone(),
+                description: mode.description.clone(),
+                icon: Some(choices::permissions::permission_icon(mode)),
+                warning: choices::permissions::warning(mode),
+                checked: None,
+            };
+            gpui_base::Popover::new(format!("side-permissions-{key}"))
+                .anchor(Anchor::BottomLeft)
+                .offset(px(6.))
+                .trigger_with(move |_, _, _| {
+                    face.id("permission-mode")
+                        .role(Role::Button)
+                        .aria_label(format!("Permissions: {label}"))
+                        .tab_index(0)
+                        .cursor_pointer()
+                        .rounded(px(6.))
+                        .hover(move |item| item.bg(p.hover))
+                        .focus_visible(move |item| item.shadow(p.focus_halo()))
+                        .tooltip(move |w, cx| {
+                            bytebite_code_native::tooltip::Tooltip::new(note.clone()).build(w, cx)
+                        })
+                        .into_any_element()
+                })
+                .content(move |_, _, _| choice_panel(p).child(info.content(p)))
+                .into_any_element()
+        } else {
+            face.into_any_element()
+        };
         row()
             .w_full()
             .h(px(36.))
@@ -75,16 +117,7 @@ impl Desktop {
             .font_family(Theme::global(cx).font_family.clone())
             .text_size(px(p.ui_size))
             .text_color(p.foreground)
-            .child(
-                row()
-                    .flex_none()
-                    .max_w(px(160.))
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .text_color(ink)
-                    .child(mark(glyph, 14., ink))
-                    .child(div().min_w_0().truncate().child(label)),
-            )
+            .child(permissions)
             .child(fill())
             .child(
                 row()
@@ -161,7 +194,7 @@ impl Desktop {
                     ));
             }
             card = card.child(info.flex_shrink_0());
-            if child.is_none() {
+            if child.is_none() && !self.branches.cards.drafts.contains_key(&parent) {
                 return card;
             }
         }
@@ -194,7 +227,9 @@ impl Desktop {
                     .child(self.conversation(child, width, w, cx)),
             );
         }
-        if self.side_row(&parent, false, cx).is_some() {
+        if self.side_row(&parent, false, cx).is_some()
+            && !self.branches.cards.drafts.contains_key(&parent)
+        {
             return card.child(button(
                 format!("reload-side-{key}"),
                 "Open side chat",
@@ -285,29 +320,28 @@ impl Desktop {
             .take(160)
             .collect::<String>()
             .replace(['\n', '\r'], " ");
-        Some(
+        let quiet = matches!(status, "New" | "Done");
+        let state = (!quiet).then(|| caption(status, p));
+        let value = row().flex_none().gap(px(4.)).children(state).child(mark(
+            "chevron-right-md",
+            16.,
+            p.muted,
+        ));
+        Some(details::filled(
             action(
                 format!("side-details-{key}"),
-                "Open side chat",
+                if quiet {
+                    format!("Open side chat, {preview}")
+                } else {
+                    format!("Open side chat, {status}, {preview}")
+                },
                 p,
                 cx,
                 move |s, w, cx| s.open_side(key, w, cx),
-            )
-            .w_full()
-            .h(px(48.))
-            .px(px(6.))
-            .child(mark("message-circle", 15., p.muted))
-            .child(
-                column()
-                    .flex_1()
-                    .child(
-                        row()
-                            .child("Side chat")
-                            .child(fill())
-                            .child(caption(status, p)),
-                    )
-                    .child(caption(preview, p).truncate()),
             ),
-        )
+            Some(mark("chats", 16., p.muted).into_any_element()),
+            preview,
+            Some(value.into_any_element()),
+        ))
     }
 }

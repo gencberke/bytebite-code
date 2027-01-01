@@ -114,6 +114,7 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) -> Re
             provider: provider.descriptor().name,
             model: model.id.clone(),
             effort: Some(model.default_effort.clone()),
+            modes: vec![],
         },
         conversation_reference: None,
 

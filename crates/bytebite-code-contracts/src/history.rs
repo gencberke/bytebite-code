@@ -99,6 +99,13 @@ pub struct HistoryTextChunk {
     pub has_later: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedLines {
+    pub additions: u32,
+    pub deletions: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryWorkItem {
@@ -114,6 +121,11 @@ pub struct HistoryWorkItem {
     pub output_deleted_at_ms: Option<f64>,
     pub output_dropped_bytes: u32,
     pub change_count: u32,
+    /// Changed lines of every file together. Absent when they are not known,
+    /// as in items saved before they were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lines: Option<ChangedLines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub action: Option<super::ToolAction>,
@@ -203,6 +215,14 @@ pub struct TurnOverview {
     pub model_provider: HistoryTextValue,
     pub model_id: HistoryTextValue,
     pub model_effort: Option<HistoryTextValue>,
+    /// The modes the Turn ran with.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::known_modes"
+    )]
+    #[ts(optional, as = "Option<Vec<super::ModelMode>>")]
+    pub model_modes: Vec<super::ModelMode>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub resolved_model: Option<String>,

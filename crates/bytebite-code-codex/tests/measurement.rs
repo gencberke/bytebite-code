@@ -96,7 +96,9 @@ async fn measured_codex_send_records_probe_spawn_output_and_answer() {
                 command_id: "setup".into(),
                 workspace: dir.path().to_string_lossy().into(),
                 model: None,
-                effort: None
+                effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );

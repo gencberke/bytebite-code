@@ -83,6 +83,7 @@ impl Token {
         }
         Some(CommandsEvent::Replace {
             expected: text.to_owned(),
+            range: self.start..body.len() - suffix.len(),
             text: next,
             cursor_byte,
             skill,

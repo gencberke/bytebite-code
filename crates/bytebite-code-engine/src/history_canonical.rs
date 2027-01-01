@@ -117,6 +117,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
             provider: text(db, &session, id, "modelProvider", &header.model_provider)?,
             model: text(db, &session, id, "modelId", &header.model_id)?,
             effort: optional_text(db, &session, id, "modelEffort", &header.model_effort)?,
+            modes: header.model_modes,
         },
         resolved_model: header.resolved_model,
         progress: header.progress,

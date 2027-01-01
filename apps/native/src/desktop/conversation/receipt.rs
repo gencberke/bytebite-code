@@ -1,7 +1,9 @@
 //! Historical requests are read-only. Keep expanded text with the mounted
 //! field revision rather than putting it in the live approval controls.
 use super::*;
-use bytebite_code_contracts::{HistoryQuestionAnswer, HistoryRequest, RequestStatus};
+use bytebite_code_contracts::{
+    HistoryQuestionAnswer, HistoryQuestionSelection, HistoryRequest, RequestStatus,
+};
 use history_page::{Revision, Scope};
 
 #[derive(Default)]
@@ -177,12 +179,14 @@ impl Conversation {
             .as_ref()
             .map(|title| format!("{title}: "))
             .unwrap_or_default();
-        body = body.child(self.receipt_field(scope, &request.title, &child, false, window, cx));
+        body =
+            body.child(self.receipt_field(scope, &request.title, Some(&child), false, window, cx));
         if !request.is_question && request.subject.byte_length != "0" {
-            body = body.child(self.receipt_field(scope, &request.subject, "", true, window, cx));
+            body =
+                body.child(self.receipt_field(scope, &request.subject, Some(""), true, window, cx));
         }
         if let Some(answer) = &request.selected_option_label {
-            body = body.child(self.receipt_field(scope, answer, "→ ", false, window, cx));
+            body = body.child(self.receipt_field(scope, answer, Some("→ "), false, window, cx));
         }
         if shows_answers(request) {
             body = body.child(self.receipt_children(
@@ -224,6 +228,16 @@ impl Conversation {
                                     w,
                                     cx,
                                 ));
+                                if answer.header.is_some() && !answer.prompt.complete {
+                                    answers = answers.child(self.receipt_field(
+                                        scope,
+                                        &answer.prompt,
+                                        None,
+                                        false,
+                                        w,
+                                        cx,
+                                    ));
+                                }
                             }
                             answers
                         },
@@ -257,62 +271,77 @@ impl Conversation {
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Div {
-        let mut body = column().w_full();
-        if let Some(header) = &answer.header {
-            body = body.child(self.receipt_field(scope, header, "", false, window, cx));
+        let label = answer.header.as_ref().unwrap_or(&answer.prompt);
+        let line = |rows: &[HistoryQuestionSelection], w: &mut Window, cx: &mut ViewCx| {
+            let mut body = column().w_full();
+            let mut words = if label.complete {
+                format!("→ {}: ", label.preview)
+            } else {
+                body = body.child(self.receipt_field(scope, label, Some("→ "), false, w, cx));
+                ": ".to_owned()
+            };
+            if answer.skipped {
+                return body.child(format!("{words}Skipped"));
+            }
+            let text = answer.free_text.as_ref().filter(|v| v.byte_length != "0");
+            let values = rows.iter().map(|selection| &selection.label).chain(text);
+            for (i, value) in values.enumerate() {
+                if i > 0 {
+                    words.push_str(", ");
+                }
+                if value.complete {
+                    words.push_str(&value.preview);
+                } else {
+                    body = body.child(self.receipt_field(scope, value, Some(&words), false, w, cx));
+                    words.clear();
+                }
+            }
+            body.when(!words.is_empty(), |body| {
+                #[cfg(feature = "driver")]
+                let body = body.when(acceptance::measuring_receipt(cx), |body| {
+                    body.relative()
+                        .child(acceptance::painted_text(scope.key, None, &words))
+                });
+                body.child(words)
+            })
+        };
+        if answer.skipped || answer.selection_count == 0 {
+            return line(&[], window, cx);
         }
-        body = body.child(self.receipt_field(scope, &answer.prompt, "", false, window, cx));
-        if answer.skipped {
-            return body.child(caption("Skipped", transcript(Palette::current(cx))));
+        let request_id = request.id.clone();
+        let hidden = selected.is_some_and(|s| s.read(cx).as_deref() != Some(answer.id.as_str()));
+        let choices = self.receipt_children(
+            scope,
+            selected,
+            &answer.id,
+            "selections",
+            window,
+            cx,
+            |w, cx| {
+                scope.collection(
+                    self,
+                    &answer.id,
+                    "selections",
+                    w,
+                    cx,
+                    move |engine, session, parent, target| {
+                        engine.read_question_selections(session, &request_id, parent, target)
+                    },
+                    line,
+                )
+            },
+        );
+        if hidden {
+            column()
+                .w_full()
+                .child(self.receipt_field(scope, label, Some("→ "), false, window, cx))
+                .child(choices)
+        } else {
+            choices
         }
-        if answer.selection_count > 0 {
-            let request_id = request.id.clone();
-            body = body.child(self.receipt_children(
-                scope,
-                selected,
-                &answer.id,
-                "selections",
-                window,
-                cx,
-                |w, cx| {
-                    scope.collection(
-                        self,
-                        &answer.id,
-                        "selections",
-                        w,
-                        cx,
-                        move |engine, session, parent, target| {
-                            engine.read_question_selections(session, &request_id, parent, target)
-                        },
-                        |rows, w, cx| {
-                            let mut labels = column().w_full();
-                            for selection in rows {
-                                labels = labels.child(self.receipt_field(
-                                    scope,
-                                    &selection.label,
-                                    "→ ",
-                                    false,
-                                    w,
-                                    cx,
-                                ));
-                            }
-                            labels
-                        },
-                    )
-                },
-            ));
-        }
-        if let Some(text) = answer.free_text.as_ref().filter(|v| v.byte_length != "0") {
-            body = body.child(self.receipt_field(scope, text, "→ ", false, window, cx));
-        }
-        body
     }
-}
-impl Desktop {
-    // Avoid a 100 x 100 fan-out of reads for a single expanded Turn. Large
-    // groups keep just one sibling's nested collection mounted at a time.
-}
-impl Conversation {
+
+    // Bound nested collection reads even when a page has 100 questions per request.
     #[allow(clippy::too_many_arguments)]
     fn receipt_children(
         &self,
@@ -347,7 +376,7 @@ impl Conversation {
         &self,
         scope: &Scope,
         value: &HistoryTextValue,
-        prefix: &str,
+        prefix: Option<&str>,
         code: bool,
         window: &mut Window,
         cx: &mut ViewCx,
@@ -364,8 +393,8 @@ impl Conversation {
         let expanded = detail.expanded;
         let label = detail.label(value.complete);
         let mut body = if expanded {
-            scope.text(self, value, prefix, code, window, cx)
-        } else {
+            scope.text(self, value, prefix.unwrap_or_default(), code, window, cx)
+        } else if let Some(prefix) = prefix {
             let text = format!("{prefix}{}", value.preview);
             #[cfg(feature = "driver")]
             let probe = acceptance::measuring_receipt(cx)
@@ -413,6 +442,8 @@ impl Conversation {
                     .when(code, |el| el.max_h(px(48.)).overflow_hidden())
                     .child(content),
             )
+        } else {
+            column().w_full()
         };
         if let Some(label) = label {
             let toggle = button(format!("toggle-{id}"), label, p, cx, move |_, _, cx| {

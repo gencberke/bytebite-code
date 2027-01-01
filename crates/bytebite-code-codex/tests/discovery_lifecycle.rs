@@ -168,6 +168,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
                     provider: "Codex".into(),
                     model: "scripted-model".into(),
                     effort: Some("low".into()),
+                    modes: vec![],
                 },
             }
             .run(&provider, rx, events),
@@ -268,6 +269,7 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
                 effort: Some("low".into()),
+                modes: vec![],
             },
         }
         .run(accepted.as_ref(), rx, events),

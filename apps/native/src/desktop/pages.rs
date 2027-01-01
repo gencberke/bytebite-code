@@ -543,70 +543,82 @@ impl Conversation {
             },
         )
         .text_color(p.accent)
+        .text_size(px(p.ui_size - 2.))
+        .font_weight(FontWeight::MEDIUM)
+        .px_0()
+        .h(px(24.))
         .min_w_0()
         .flex_shrink(1.)
         .truncate();
+        let status = if held {
+            Some("Stopped the app last time")
+        } else {
+            error.map(String::as_str)
+        };
         let mut top = row()
             .w_full()
-            .h(px(36.))
-            .gap(px(6.))
-            .px(px(6.))
-            .child(mark("globe", 14., p.muted))
+            .h(px(32.))
+            .flex_none()
+            .gap(px(8.))
+            .pl(px(12.))
+            .pr(px(4.))
+            .text_size(px(p.ui_size - 2.))
+            .text_color(p.chat_faint())
+            .child(mark("globe", 14., p.chat_faint()))
             .child(link)
+            .when_some(status, |top, text| {
+                top.child(div().min_w_0().truncate().child(text.to_owned()))
+            })
             .child(fill())
-            .child(icon(
-                format!("source-{id}"),
-                format!("Open source of {}", page.label),
-                "code-square-slash",
-                p,
-                cx,
-                move |_, _, cx| cx.emit(conversation::Event::PageSource(source.clone())),
-            ));
-        let action = page.clone();
-        if let Some(card) = card.filter(|card| card.ready) {
-            let expand = icon(
-                format!("expand-{id}"),
-                "Expand page",
-                "expand",
+            .child(
+                icon(
+                    format!("source-{id}"),
+                    format!("Open source of {}", page.label),
+                    "code-square-slash",
+                    p,
+                    cx,
+                    move |_, _, cx| cx.emit(conversation::Event::PageSource(source.clone())),
+                )
+                .size(px(24.)),
+            );
+        if ready || held || error.is_some() {
+            let action = page.clone();
+            let label = if held {
+                "Run"
+            } else if error.is_some() {
+                "Retry"
+            } else {
+                "Expand"
+            };
+            let expand = button(
+                format!("{}-{id}", if ready { "expand" } else { "run" }),
+                label,
                 p,
                 cx,
                 move |_, _, cx| cx.emit(conversation::Event::ActivatePage(action.clone())),
             )
-            .track_focus(&card.expand);
+            .aria_label(format!("{label} {}", page.label))
+            .h(px(24.))
+            .px(px(8.))
+            .text_size(px(p.ui_size - 2.))
+            .when_some(card.filter(|c| c.ready), |b, c| b.track_focus(&c.expand));
             #[cfg(feature = "driver")]
-            let expand = expand.key_context("DriverExpandReply");
+            let expand = expand.when(ready, |b| b.key_context("DriverExpandReply"));
             top = top.child(expand);
-        } else if held || error.is_some() {
-            top = top.child(button(
-                format!("run-{id}"),
-                if held { "Run" } else { "Retry" },
-                p,
-                cx,
-                move |_, _, cx| cx.emit(conversation::Event::ActivatePage(action.clone())),
-            ));
         }
         let mut body = column()
             .w_full()
             .rounded(px(12.))
-            .border_1()
-            .border_color(p.border)
+            .bg(p.code)
             .overflow_hidden()
             .relative()
             .child(top);
-        if let Some(error) = error {
-            body = body.child(caption(error.clone(), p).p(px(8.)));
-        } else if held {
-            body = body.child(
-                caption(
-                    "The app closed while starting this page. Run it when you’re ready.",
-                    p,
-                )
-                .p(px(8.)),
-            );
-        } else if preview::SUPPORTED {
+        if !held && error.is_none() && preview::SUPPORTED {
             let height = (window.viewport_size().height.as_f32() - 224.).clamp(148., 480.) - 36.;
             let mut view = div()
-                .w_full()
+                .mx(px(4.))
+                .mb(px(4.))
+                .rounded(px(6.))
                 .h(px(height))
                 .bg(p.background)
                 .relative()

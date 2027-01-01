@@ -186,6 +186,8 @@ async fn configured(engine: &Engine, workspace: &Path) {
         model: Some(FREE_MODEL.into()),
         effort: None,
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
 }
@@ -540,6 +542,7 @@ async fn efforts_reported_by_a_session_are_offered_for_the_next_turn() {
             provider: "OpenCode".into(),
             model: FREE_MODEL.into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
     });
     assert!(chosen.accepted, "{chosen:?}");
@@ -801,6 +804,7 @@ async fn a_child_that_ends_while_settings_are_applied_ends() {
             provider: "OpenCode".into(),
             model: FREE_MODEL.into(),
             effort: Some("low".into()),
+            modes: vec![],
         },
     });
     assert!(chosen.accepted, "{chosen:?}");
@@ -1166,6 +1170,8 @@ async fn a_session_in_a_new_worktree_runs_opencode_in_the_worktree() {
         project_id: project.project_id,
         model: Some(FREE_MODEL.into()),
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
     wait(|| {
@@ -1343,6 +1349,8 @@ mod live {
                 model: Some(FREE_MODEL.into()),
                 effort: Some(EFFORT.into()),
                 project_id: None,
+                modes: vec![],
+                provider_instance: None,
             });
             assert!(configured.accepted, "{configured:?}");
             live

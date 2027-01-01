@@ -1968,11 +1968,11 @@ impl Plan {
                             if state["editor_failure"] == true {
                                 "DriverRetryEditor"
                             } else {
-                                "DriverPreferredEditor"
+                                "DriverFileActions"
                             }
                         }
-                        Step::FocusWrapLines => "DriverWrapLines",
-                        Step::FocusExpandFile => "DriverExpandFile",
+                        // Both are items of the same menu.
+                        Step::FocusWrapLines | Step::FocusExpandFile => "DriverFileActions",
                         Step::FocusNextPage => "DriverNextPage",
                         Step::FocusPreviewHtml => "DriverPreviewHtml",
                         Step::FocusExpandHtml => "DriverExpandHtml",
@@ -2727,8 +2727,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",
             super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",
             super::Popover::Project(_)=>"project",
-            super::Popover::Detail=>"detail",super::Popover::Usage=>"usage",super::Popover::Resources=>"resources",
-            super::Popover::PeerSession(_)=>"peer_session",
+            super::Popover::Usage=>"usage",super::Popover::Resources=>"resources",
+            super::Popover::PeerSession(_)|super::Popover::ReaderSession(..)=>"peer_session",
             super::Popover::Updates=>"updates",super::Popover::Activity=>"activity",super::Popover::ArchiveIds(..)=>"archive_ids",
             super::Popover::Shortcuts=>"shortcuts",super::Popover::Awake=>"awake",
             super::Popover::Checkout=>"checkout",super::Popover::Environment=>"environment",
@@ -2978,6 +2978,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ),
             ("read_only".into(), json!(d.tab(d.state(cx).active, cx).is_none_or(|t| t.composer_read_only(cx)))),
             ("file_drag".into(), json!(d.file_drag_over(d.state(cx).active))),
+            ("details".into(), json!(d.driver_details(cx).is_some())),
             ("details_files".into(), json!(d.driver_details(cx).and_then(|v| v.driver_files(cx)))),
             (
                 "workspace_ready".into(),
@@ -3858,12 +3859,13 @@ impl Control {
             }
             Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.state(cx).active)),
-            Self::Child(ChildControl::Agents) => {
-                return (d.state(cx).popover == Some(super::Popover::Detail))
-                    .then(|| "details-agents".into());
-            }
             Self::Child(action) => {
-                if !d.show_inspector || d.state(cx).popover.is_some() || d.state(cx).covered() {
+                let listed = action == ChildControl::Agents;
+                if (listed && d.driver_details(cx).is_none())
+                    || (!listed && !d.show_inspector)
+                    || d.state(cx).popover.is_some()
+                    || d.state(cx).covered()
+                {
                     return None;
                 }
                 // Use the unique scripted brief to resolve the actual parent Item.
@@ -3894,7 +3896,7 @@ impl Control {
                     ChildControl::Select => "child-row",
                     ChildControl::Back => "child-back",
                     ChildControl::Open => "open-child",
-                    ChildControl::Agents => unreachable!(),
+                    ChildControl::Agents => return Some(format!("details-agent-{}", item.id)),
                 };
                 return Some(format!(
                     "{prefix}-{}-{}",
@@ -4312,18 +4314,12 @@ impl Control {
                         .is_some_and(|turn| turn.status == super::TurnStatus::Failed)
             }
             Self::DetailImage => {
-                d.state(cx).popover == Some(super::Popover::Detail)
-                    && d.driver_details(cx).is_some_and(|v| v.ready(cx))
-                    && self.action_id(d, cx).is_some()
+                d.driver_details(cx).is_some_and(|v| v.ready(cx)) && self.action_id(d, cx).is_some()
             }
-            Self::ExportCommand | Self::HistoryCheck => {
-                d.state(cx).popover == Some(super::Popover::Detail)
-                    && d.driver_details(cx)
-                        .and_then(|v| v.export_state(cx))
-                        .is_some_and(|(can_refresh, _, _)| {
-                            self == Self::ExportCommand || can_refresh
-                        })
-            }
+            Self::ExportCommand | Self::HistoryCheck => d
+                .driver_details(cx)
+                .and_then(|v| v.export_state(cx))
+                .is_some_and(|(can_refresh, _, _)| self == Self::ExportCommand || can_refresh),
         }
     }
 }

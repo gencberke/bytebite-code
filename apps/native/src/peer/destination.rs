@@ -74,6 +74,14 @@ impl PeerView {
         self.lease = None;
     }
 
+    pub fn can_start_here(&self) -> bool {
+        self.confirmed_destination() && self.session.as_ref().is_some_and(|s| s.template.is_some())
+    }
+
+    pub fn offline_for_tab(&self) -> bool {
+        self.disconnected
+    }
+
     pub fn tab_title(&self) -> Option<&str> {
         if self.starting {
             return Some("New session");

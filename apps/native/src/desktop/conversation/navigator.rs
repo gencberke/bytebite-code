@@ -68,7 +68,20 @@ pub(in crate::desktop) struct Destination {
 }
 
 impl Destination {
-    #[cfg(test)]
+    pub(super) fn at(h: &History, position: u32) -> Self {
+        Self {
+            session: h.control.session_id.clone(),
+            epoch: h.control.epoch.clone(),
+            position,
+            id: h
+                .turns
+                .iter()
+                .find(|t| t.position == position)
+                .map(|t| t.id.clone()),
+        }
+    }
+
+    #[cfg(all(test, feature = "driver", target_os = "macos"))]
     pub(super) fn of(h: &History, turn: &TurnOverview) -> Self {
         Self {
             session: h.control.session_id.clone(),
@@ -221,10 +234,11 @@ fn turn_label(position: u32, prompt: Option<&str>, active: bool) -> String {
     label
 }
 
-// Mounted marks own their hover jobs. Moving off the mark or unmounting
-// the pane drops the job, even if the blocking read has already started.
+// A mounted mark keeps its preview while either input still points to it.
 #[derive(Default)]
 struct Hover {
+    pointer: bool,
+    keyboard: bool,
     job: Option<Task<()>>,
     open: bool,
     result: Option<Option<Preview>>,
@@ -297,7 +311,13 @@ impl Conversation {
         state.scrolling = Some(scrolling);
     }
 
-    fn scroll_marks(&mut self, generation: u64, delta: Pixels, window: &Window, cx: &mut ViewCx) {
+    pub(super) fn scroll_marks(
+        &mut self,
+        generation: u64,
+        delta: Pixels,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
         if self.state(cx).covered() || !self.visible_conversation(cx) || delta == px(0.) {
             return;
         }
@@ -314,7 +334,7 @@ impl Conversation {
         cx.notify();
     }
 
-    fn navigate_turn(
+    pub(super) fn navigate_turn(
         &mut self,
         generation: u64,
         target: Destination,
@@ -348,6 +368,36 @@ impl Conversation {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn preview_mark(
+        &self,
+        generation: u64,
+        target: Destination,
+        state: &Entity<Hover>,
+        keyboard: bool,
+        present: bool,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
+        let start = state.update(cx, |s, cx| {
+            if keyboard {
+                s.keyboard = present;
+                cx.notify();
+            } else {
+                s.pointer = present;
+            }
+            if !s.pointer && !s.keyboard {
+                *s = Hover::default();
+                cx.notify();
+                return false;
+            }
+            s.job.is_none()
+        });
+        if start {
+            self.hover_turn(generation, target, state, window, cx);
+        }
+    }
+
     fn hover_turn(
         &self,
         generation: u64,
@@ -366,8 +416,10 @@ impl Conversation {
                 if !target.valid(this, generation, cx) {
                     return None;
                 }
-                state.update(cx, |s, _| s.open = true);
-                cx.notify();
+                state.update(cx, |s, cx| {
+                    s.open = true;
+                    cx.notify();
+                });
                 target.id.is_none().then(|| this.workspace.clone())
             });
             let Ok(Some(engine)) = engine else { return };
@@ -398,8 +450,10 @@ impl Conversation {
                 if let Some(state) = weak.upgrade()
                     && target.valid(this, generation, cx)
                 {
-                    state.update(cx, |s, _| s.result = Some(result));
-                    cx.notify();
+                    state.update(cx, |s, cx| {
+                        s.result = Some(result);
+                        cx.notify();
+                    });
                 }
             });
         });
@@ -466,6 +520,36 @@ impl Conversation {
         for position in range {
             let id = format!("turn-mark-{key}-{generation}-{position}");
             let state = window.use_keyed_state(format!("hover-{id}"), cx, |_, _| Hover::default());
+            let tab = cx.weak_entity();
+            let focus = window.use_keyed_state(format!("focus-{id}"), cx, |w, context| {
+                let handle = context.focus_handle().tab_stop(true);
+                let watch = |present: bool, w: &mut Window, context: &mut App| {
+                    let owner = tab.clone();
+                    let weak = state.downgrade();
+                    let change = move |w: &mut Window, cx: &mut App| {
+                        if present && !w.last_input_was_keyboard() {
+                            return;
+                        }
+                        let Some(state) = weak.upgrade() else { return };
+                        let _ = owner.update(cx, |this, cx| {
+                            let Some(history) = this.history.as_ref() else {
+                                return;
+                            };
+                            let target = Destination::at(history, position);
+                            this.preview_mark(generation, target, &state, true, present, w, cx);
+                        });
+                    };
+                    if present {
+                        w.on_focus_in(&handle, context, change)
+                    } else {
+                        w.on_focus_out(&handle, context, move |_, w, cx| change(w, cx))
+                    }
+                };
+                let enter = watch(true, w, context);
+                let leave = watch(false, w, context);
+                (handle, enter, leave)
+            });
+            let handle = &focus.read(cx).0;
             let hover = state.read(cx);
             let resident = h
                 .turns
@@ -507,12 +591,12 @@ impl Conversation {
                         .mt(px((2 * i64::from(position) - center) as f32 * 16.))
                         .w(px((width - left - 52.).clamp(0., 320.)))
                         .bg(p.popover)
-                        .rounded(px(8.))
+                        .rounded(px(12.))
                         .p(px(12.))
                         .shadow_md()
                         .gap(px(4.))
                         .text_size(px(p.ui_size))
-                        .line_height(px(18.))
+                        .line_height(relative(20. / 14.))
                         .text_color(p.foreground)
                         .child(
                             div()
@@ -523,29 +607,32 @@ impl Conversation {
                         .child(div().line_clamp(3).text_color(p.muted).child(reply)),
                 );
             }
+            let keyboard = hover.keyboard;
             let click = target.clone();
             marks = marks.child(
                 action(id, label, p, cx, move |this, w, cx| {
                     this.navigate_turn(generation, click.clone(), w, cx)
                 })
+                .track_focus(handle)
                 .group("turn-mark")
                 .h(px(16.))
                 .w(px(40.))
                 .justify_center()
                 .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
-                    if *hovered {
-                        this.hover_turn(generation, target.clone(), &state, w, cx);
-                    } else {
-                        state.update(cx, |s, _| *s = Hover::default());
-                        cx.notify();
-                    }
+                    this.preview_mark(generation, target.clone(), &state, false, *hovered, w, cx);
                 }))
                 .child(
                     div()
                         .h(px(2.))
                         .rounded_full()
                         .w(px(if active { 16. } else { 12. }))
-                        .bg(p.foreground.opacity(if active { 1. } else { 0.3 }))
+                        .bg(p.foreground.opacity(if active {
+                            1.
+                        } else if keyboard {
+                            0.6
+                        } else {
+                            0.3
+                        }))
                         .when(!active, |d| {
                             d.group_hover("turn-mark", move |s| s.bg(p.foreground.opacity(0.6)))
                         }),

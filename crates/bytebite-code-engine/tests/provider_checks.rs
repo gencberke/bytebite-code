@@ -76,6 +76,8 @@ impl Provider for Peer {
                     efforts: vec!["medium".into()],
                     default_effort: "medium".into(),
                     is_default: true,
+                    modes: vec![],
+                    source: None,
                 },
                 ModelInfo {
                     id: "project-model".into(),
@@ -83,6 +85,8 @@ impl Provider for Peer {
                     efforts: vec!["medium".into(), "high".into()],
                     default_effort: "medium".into(),
                     is_default: false,
+                    modes: vec![],
+                    source: None,
                 },
             ],
         })
@@ -220,6 +224,8 @@ impl Provider for CompatibilityPeer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -280,6 +286,8 @@ async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
         project_id: None,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(!invalid.accepted);
     let invalid_setup = || {
@@ -383,6 +391,8 @@ async fn delayed_preflight_cannot_replace_a_newer_check() {
                 project_id: None,
                 model: None,
                 effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -491,6 +501,8 @@ impl Provider for RefreshPeer {
                     efforts: vec!["medium".into()],
                     default_effort: "medium".into(),
                     is_default: true,
+                    modes: vec![],
+                    source: None,
                 })
                 .collect(),
         })
@@ -636,6 +648,8 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
         project_id: None,
         model: None,
         effort: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(!invalid_target.accepted);
     let invalidated = check(&engine, "alpha");
@@ -795,6 +809,8 @@ async fn composer_provider_and_workspace_changes_reuse_cached_checks_without_rei
                     efforts: vec!["medium".into()],
                     default_effort: "medium".into(),
                     is_default: true,
+                    modes: vec![],
+                    source: None,
                 }],
             })
         }
@@ -860,6 +876,8 @@ async fn composer_provider_and_workspace_changes_reuse_cached_checks_without_rei
                 project_id: None,
                 model: None,
                 effort: None,
+                modes: vec![],
+                provider_instance: None,
             })
             .accepted
     );
@@ -931,6 +949,8 @@ impl Provider for RecoveringPeer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -1035,6 +1055,8 @@ impl Provider for VersionRacePeer {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -1223,6 +1245,8 @@ impl Provider for BoundVersionFactory {
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }
@@ -1485,6 +1509,8 @@ impl Provider for ReportingPeer {
             efforts: vec![],
             default_effort: String::new(),
             is_default,
+            modes: vec![],
+            source: None,
         };
         let mut models = vec![bare("other", !self.plain)];
         if self.plain {
@@ -1590,6 +1616,8 @@ async fn efforts_a_session_reports_join_the_catalog_survive_restart_and_drop_wit
         model: Some("plain".into()),
         effort: Some("low".into()),
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(!refused.accepted, "{refused:?}");
     let session = engine
@@ -1640,6 +1668,8 @@ async fn efforts_a_session_reports_join_the_catalog_survive_restart_and_drop_wit
         model: Some("plain".into()),
         effort: Some("low".into()),
         project_id: None,
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(chosen.accepted, "{chosen:?}");
     let saved = engine.read_settings().unwrap().settings;
@@ -1720,6 +1750,8 @@ async fn a_report_taking_away_the_drafts_effort_keeps_its_model() {
             model: Some("plain".into()),
             effort: Some(chosen.into()),
             project_id: None,
+            modes: vec![],
+            provider_instance: None,
         });
         assert!(configured.accepted, "{configured:?}");
         assert_eq!(draft(), (Some(("plain".into(), Some(chosen.into()))), None));
@@ -1762,6 +1794,8 @@ async fn a_project_selected_during_inspection_keeps_its_requested_model_and_effo
         workspace: String::new(),
         model: Some("project-model".into()),
         effort: Some("high".into()),
+        modes: vec![],
+        provider_instance: None,
     });
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();

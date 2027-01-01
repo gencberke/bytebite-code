@@ -53,6 +53,7 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
         provider: "Codex".into(),
         model: "scripted-model".into(),
         effort: Some("low".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,

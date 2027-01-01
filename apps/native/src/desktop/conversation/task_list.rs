@@ -86,7 +86,7 @@ impl Conversation {
             };
             let glyph = state
                 .and_then(|state| Indicator::for_state(state, None, p))
-                .map_or_else(|| mark("empty-circle", 16., faint(p)), Indicator::render);
+                .map_or_else(|| mark("empty-circle", 16., faint(p)), Indicator::line);
             let color = match step.status {
                 TaskStatus::Completed => faint(p),
                 TaskStatus::InProgress if working => p.foreground,

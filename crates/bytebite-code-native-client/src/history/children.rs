@@ -211,6 +211,13 @@ impl History {
         self.children.latest.get(session).map(String::as_str)
     }
 
+    /// The inspector follows the newest task. An older request must stay a caption.
+    pub fn request_child(&self, session: &str, position: u32, title: &str) -> Option<&str> {
+        let id = self.latest_child(session)?;
+        let row = self.child_line(id)?;
+        (row.position < position && row.title == excerpt(title) && row.task.is_some()).then_some(id)
+    }
+
     pub fn current_child(&self, id: &str) -> bool {
         self.child_line(id).is_some_and(|row| {
             row.delegated
@@ -301,6 +308,7 @@ mod tests {
         let mut history = History::from_page(
             control,
             Older {
+                size: Default::default(),
                 cursor: None,
                 turns,
                 children: vec![],
@@ -365,6 +373,10 @@ mod tests {
         assert!(history.running_children("current").is_empty());
         assert_eq!(history.latest_child("one"), Some("next"));
         assert!(!history.current_child("first"));
+        assert_eq!(history.request_child("one", 2, "first"), None);
+        assert_eq!(history.request_child("one", 2, "next"), None);
+        assert_eq!(history.request_child("one", 3, "first"), None);
+        assert_eq!(history.request_child("one", 3, "next"), Some("next"));
         assert_eq!(
             history.delivered_children(&["next".into(), "first".into()]),
             ["first", "next"]

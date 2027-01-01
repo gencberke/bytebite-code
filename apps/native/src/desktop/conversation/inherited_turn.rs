@@ -39,7 +39,9 @@ impl Conversation {
         }
         let fold = format!("turn-work-{}-inherited-{}", self.key, turn.id);
         let open = self.expanded.contains(&fold);
-        body = body.child(self.turn_line(turn, fold, open, window, cx));
+        body = body
+            .children(line::automatic_resume(turn, p))
+            .child(self.turn_line(turn, fold, open, window, cx));
         if open {
             let mut work = column().w_full().gap(px(4.)).children(extras.earlier);
             let mut at = 0;
@@ -55,7 +57,7 @@ impl Conversation {
                 }
                 if work::headed(&items[run.clone()]) {
                     let items = &items[run];
-                    work = work.child(self.run_heading(items, pref, cx));
+                    work = work.child(self.run_heading(items, pref, &[], window, cx));
                     if self.run_fold(items, pref).open {
                         let mut lines = work::below(p);
                         for item in items.iter().filter(|item| work::member(item, pref)) {
@@ -116,13 +118,15 @@ impl Conversation {
                     .font_family(crate::scene::mono_font_family(cx)),
             );
         }
+        let id = format!("inherited-{}-{page}-{}", self.key, item.id);
+        let (text, references) = self.sent_references(&id, text, item.text.complete, p, window, cx);
+        bubble = bubble.children(references);
         if item.text.complete && !text.is_empty() {
-            let id = format!("inherited-{}-{page}-{}", self.key, item.id);
             bubble = bubble.child(message::assistant(&id, text, true, p, window, cx));
         } else if !item.text.complete {
-            bubble = bubble.child(text.clone()).child(partial(p));
+            bubble = bubble.child(text.to_owned()).child(partial(p));
         }
-        let told = !skills.is_empty() || !text.is_empty();
+        let told = !skills.is_empty() || !item.text.preview.is_empty();
         column()
             .group("user-message")
             .w_full()

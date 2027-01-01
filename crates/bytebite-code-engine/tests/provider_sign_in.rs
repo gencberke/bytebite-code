@@ -74,6 +74,8 @@ impl Provider for Peer {
                 efforts: vec![],
                 default_effort: String::new(),
                 is_default: true,
+                modes: vec![],
+                source: None,
             }],
         })
     }

@@ -134,6 +134,12 @@ impl SearchContext {
             picks,
         }
     }
+    pub fn hide_conversation_tools(&mut self) {
+        use super::PaletteAction::{Changes, Files, Find};
+        self.actions
+            .retain(|spec| !matches!(spec.action, Changes | Files | Find));
+    }
+
     pub fn restrict_to_window(&mut self) {
         self.actions.retain(|spec| spec.action.window_command());
     }

@@ -73,7 +73,7 @@ use crate::{
     preferences::{Preferences, PreferencesEvent, SharedViews},
     preview,
     remote::Remote,
-    scene::Scene,
+    scene::{SOFT_REST, Scene, Ticked},
     search::{SearchEvent, SearchView},
     theme::{self, Palette},
     usage,
@@ -258,13 +258,13 @@ enum Popover {
     Workspace(TabId),
     Session(String),
     Project(String),
-    Detail,
     Usage,
     Resources,
     Updates,
     Activity,
     ArchiveIds(sidebar::ArchiveTarget),
     PeerSession(activity::preview::PeerRow),
+    ReaderSession(TabId, String, String),
     Shortcuts,
     Awake,
     Checkout,
@@ -353,6 +353,9 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     composer_renders: std::rc::Rc<std::cell::Cell<u64>>,
     details: Option<Entity<details::Details>>,
+    details_card: Entity<Region<Self, details::Card>>,
+    /// When the card last drew the scene that shows through it.
+    glass: std::cell::Cell<Option<Instant>>,
     sidebar_toggle: FocusHandle,
     escape_press: chrome::EscapePress,
     _stop_keys: gpui::Subscription,
@@ -478,12 +481,22 @@ impl Desktop {
             {
                 App::notify(cx, view.entity_id());
             }
-            this.redraw(cx);
+            if let Some(foot) = this.tab(key, cx).map(|tab| tab.foot.entity_id()) {
+                App::notify(cx, foot);
+            }
         })
         .detach();
         let responses = cx.new(|_| requests::Responses::default());
         cx.observe(&responses, |this, _, cx| this.redraw(cx))
             .detach();
+        // The card's glass follows the scene a few times less often than it moves.
+        cx.subscribe(&scene, |this, _, _: &Ticked, cx| {
+            if this.glass.get().is_some_and(|at| at.elapsed() >= SOFT_REST) {
+                this.glass.set(None);
+                App::notify(cx, this.details_card.entity_id());
+            }
+        })
+        .detach();
         let status_requests =
             cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
         cx.observe(&status_requests, |this, _, cx| {
@@ -689,6 +702,8 @@ impl Desktop {
             #[cfg(feature = "driver")]
             composer_renders: Default::default(),
             details: None,
+            details_card: Region::fitted(cx, Self::draw_details),
+            glass: Default::default(),
             sidebar_toggle,
             escape_press: chrome::EscapePress::Up,
             _stop_keys: Self::watch_stop_keys(window, cx),
@@ -825,7 +840,13 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<gpui_component::Root>,
     ) -> gpui_component::Root {
-        gpui_component::Root::new(desktop, window, cx).bg(transparent_black())
+        let root = gpui_component::Root::new(desktop, window, cx).bg(transparent_black());
+        if cfg!(target_os = "linux") {
+            // The app draws its own frame there, without a shadow, as the web app does.
+            root.undecorated()
+        } else {
+            root
+        }
     }
 
     fn watch_window(window: &mut Window, cx: &mut Cx) {
@@ -886,6 +907,9 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
+                if cx.update_global::<Appearance, _>(|style, _| style.follow_transparency()) {
+                    cx.notify();
+                }
                 if let Some(details) = &this.details {
                     details.update(cx, |view, cx| view.refresh_changes(true, cx));
                 }
@@ -1179,7 +1203,7 @@ impl Desktop {
         self.refresh_find(&events, window, cx);
         if let Some(details) = &self.details {
             let visible = self.usage_watch.visible;
-            details.update(cx, |view, cx| view.update_agents(&events, visible, cx));
+            details.update(cx, |view, cx| view.follow_events(&events, visible, cx));
         }
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
@@ -1731,10 +1755,7 @@ impl Desktop {
                 )
             });
         } else {
-            self.inspector.update(cx, |view, cx| {
-                view.park_comment(window, cx);
-                view.hide(cx);
-            });
+            self.inspector.update(cx, |view, cx| view.hide(cx));
         }
     }
 

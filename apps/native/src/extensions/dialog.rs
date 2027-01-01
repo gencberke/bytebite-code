@@ -126,7 +126,8 @@ fn footer() -> Div {
 impl Extensions {
     fn asks(&self) -> bool {
         self.visible
-            && (self.adding
+            && (self.marketplace
+                || self.adding
                 || self.setup.is_some()
                 || self.review.is_some()
                 || self.applying.is_some()
@@ -164,6 +165,7 @@ impl Extensions {
             }),
         });
         let typing = std::cell::Cell::new(self.adding);
+        let width = if self.marketplace { 672. } else { 512. };
         let owner = owner.downgrade();
         let id = window.open_dialog(cx, move |dialog, window, cx| {
             let p = Palette::current(cx);
@@ -175,7 +177,7 @@ impl Extensions {
             let (cancel, close) = (owner.clone(), owner.clone());
             dialog
                 .centered()
-                .w(px(512.))
+                .w(px(width))
                 .bg(p.popover)
                 .p(px(24.))
                 .rounded(px(16.))
@@ -202,14 +204,13 @@ impl Extensions {
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.review = None;
         self.setup = None;
-        if self.adding {
+        if self.adding || self.marketplace {
             self.lookup = None;
             self.waiting = None;
         }
         self.adding = false;
-        if !matches!(self.results, Some(Results::Plugins(..))) {
-            self.results = None;
-        }
+        self.marketplace = false;
+        self.results = None;
         self.error = None;
         self.change_page(window, cx);
     }
@@ -234,6 +235,8 @@ impl Extensions {
             self.setup_form(setup, cx)
         } else if let Some(Results::Servers(report)) = &self.results {
             self.server_results(report, cx)
+        } else if self.marketplace {
+            self.market(cx)
         } else if self.adding {
             self.add(cx)
         } else {

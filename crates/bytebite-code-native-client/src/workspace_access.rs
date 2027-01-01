@@ -295,6 +295,17 @@ impl LocalWorkspace {
             .read_workspace_changes_until(session_id, deadline, counts_only)
     }
 
+    /// Each uncommitted path once. See `Engine::read_uncommitted_changes_until`.
+    pub fn read_uncommitted_changes_until(
+        &self,
+        session_id: &str,
+        path: Option<&str>,
+        deadline: Instant,
+    ) -> Result<(WorkspaceChangesSnapshot, std::collections::HashSet<String>), String> {
+        self.engine
+            .read_uncommitted_changes_until(session_id, path, deadline)
+    }
+
     pub async fn read_workspace_directory(
         &self,
         request: ListWorkspaceDirectoryRequest,

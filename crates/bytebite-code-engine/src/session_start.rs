@@ -3,7 +3,7 @@
 use super::admission::{AdmissionPath, Obstacle};
 use super::command_decision::{AfterCommit, Decision, Given, Refused};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
-use super::{Engine, State, attachments, id, now, session_title};
+use super::{Engine, State, attachments, continuation, draft, id, now, session_title};
 use bytebite_code_contracts::{
     EntityUpdate, MessageQueue, ModelSelection, SessionSummary, TurnStatus,
 };
@@ -76,6 +76,7 @@ impl Engine {
                 provider: descriptor.name.clone(),
                 model: "Scripted peer".into(),
                 effort: None,
+                modes: vec![],
             });
         let session_id = given
             .managed_workspace
@@ -169,11 +170,7 @@ impl Engine {
             provider: descriptor.name,
             provider_instance,
             provider_conversation_reference: None,
-            continuation_unavailable_reason: Some(
-                "This Session cannot be continued because its provider \
-                                     conversation was not confirmed"
-                    .into(),
-            ),
+            continuation_unavailable_reason: Some(continuation::NOT_CONFIRMED.into()),
             created_at_ms: timestamp,
             last_activity_at_ms: timestamp,
             latest_turn_status: TurnStatus::Working,
@@ -191,28 +188,39 @@ impl Engine {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            prompt_unsent: false,
             running_delegated_tasks: None,
         };
         let turn_id = turn.id.clone();
+        // The next new Session starts without what this one was given.
+        let next_draft = given
+            .checked
+            .then(|| draft::after_start(state))
+            .flatten()
+            .map(|draft| EntityUpdate::DraftChanged { draft: Some(draft) });
+        let mut changes = vec![
+            EntityUpdate::SessionChanged { session: summary },
+            EntityUpdate::TurnChanged {
+                session_id: session_id.clone(),
+                turn,
+            },
+            EntityUpdate::ItemChanged {
+                session_id: session_id.clone(),
+                item,
+            },
+        ];
+        let draft_reset = next_draft.is_some();
+        changes.extend(next_draft);
         Ok(Decision {
             session_id: Some(session_id.clone()),
             turn_id: Some(turn_id),
-            changes: vec![
-                EntityUpdate::SessionChanged { session: summary },
-                EntityUpdate::TurnChanged {
-                    session_id: session_id.clone(),
-                    turn,
-                },
-                EntityUpdate::ItemChanged {
-                    session_id: session_id.clone(),
-                    item,
-                },
-            ],
+            changes,
             effect: Some(effect),
             start: Some(AdmissionPath::FirstMessage),
             worktree: target.provision,
             after: AfterCommit {
                 selection: Some(Some(session_id)),
+                draft_reset,
                 ..Default::default()
             },
             ..Default::default()

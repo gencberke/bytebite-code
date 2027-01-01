@@ -349,6 +349,8 @@ async fn live_codex_calls_capabilities_as_its_own_session_without_a_request() {
         workspace: workspace.to_string_lossy().into(),
         model: Some("gpt-6-luna".into()),
         effort: Some("medium".into()),
+        modes: vec![],
+        provider_instance: None,
     });
     assert!(configured.accepted, "{configured:?}");
     let ready = || {

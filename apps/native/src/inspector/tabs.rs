@@ -103,11 +103,10 @@ struct Deck {
     links: HashMap<Key, FileLink>,
     binding: Option<String>,
     limited: bool,
-    changed_paths: Vec<(String, bool)>,
-    summary: Option<String>,
-    /// Changed files for the tab, and whether the list was cut.
-    changed: Option<(usize, bool)>,
-    lines: Option<(u64, u64)>,
+    /// What was not committed when Git was last read.
+    changes: Option<changes::Listing>,
+    /// Files shows only those.
+    only_changed: bool,
     tree: files::TreeAnchor,
 }
 
@@ -120,27 +119,20 @@ impl Default for Deck {
             links: Default::default(),
             binding: None,
             limited: false,
-            changed_paths: Vec::new(),
-            summary: None,
-            changed: None,
-            lines: None,
+            changes: None,
+            only_changed: false,
             tree: Default::default(),
         }
     }
 }
 
 impl Deck {
-    fn deletion_hint(&self, path: &str) -> Option<bool> {
-        // The launcher merges Changes after tree entries. Later layers
-        // describe the working tree, including a recreated untracked file.
-        if matches!(self.current, NEW | Key::Tool(Tab::Changes))
-            && let Some((_, deleted)) = self
-                .changed_paths
-                .iter()
-                .rev()
-                .find(|(name, _)| name == path)
+    fn deletion_hint(&self, path: &str, review: bool) -> Option<bool> {
+        // The launcher and the narrowed list name files that no folder read has.
+        if (review || self.current == NEW || self.only_changed)
+            && let Some(file) = (self.changes.as_ref()).and_then(|changes| changes.file(path))
         {
-            return Some(*deleted);
+            return Some(file.change == bytebite_code_contracts::WorkspaceChangeKind::Deleted);
         }
         self.binding.as_ref()?;
         self.tree
@@ -195,6 +187,7 @@ impl Deck {
         }
         if key == &Key::Tool(Tab::Files) {
             self.tree = Default::default();
+            self.only_changed = false;
         }
         if self.order.len() == 1 {
             let hide = key == &NEW;
@@ -221,10 +214,7 @@ impl Deck {
         self.order.retain(|k| !matches!(k, Key::File(_)));
         self.binding = None;
         self.tree = Default::default();
-        self.summary = None;
-        self.changed = None;
-        self.lines = None;
-        self.changed_paths.clear();
+        self.changes = None;
         self.limited = false;
         if !self.order.contains(&self.current) {
             self.show(NEW);
@@ -250,6 +240,9 @@ pub(super) struct Tabs {
     pub(super) returned: Option<u64>,
     /// This read returned to a window whose Git status is still recent.
     pub(super) keep_git: bool,
+    /// The file that opens next is there to see what changed in it.
+    pub(super) review: bool,
+    pub(super) changed: files::ChangedList,
 }
 
 #[cfg(feature = "driver")]
@@ -301,9 +294,24 @@ impl Inspector {
 }
 
 impl Tabs {
-    #[cfg(test)]
-    pub(super) fn show_changes(&mut self) {
-        self.deck.show(Key::Tool(Tab::Changes));
+    pub(super) fn listing(&self) -> Option<&changes::Listing> {
+        self.deck.changes.as_ref()
+    }
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn show_files(&mut self) {
+        self.deck.show(Key::Tool(Tab::Files));
+    }
+    /// Lays out the list that Git last gave.
+    pub(super) fn show_changed(&mut self) {
+        if let Some(listing) = &self.deck.changes {
+            self.changed.show(listing);
+        }
+    }
+    pub(super) fn only_changed(&self) -> bool {
+        self.deck.only_changed
+    }
+    pub(super) fn set_only_changed(&mut self, only: bool) {
+        self.deck.only_changed = only;
     }
     fn sync_focus(&mut self, cx: &Context<Inspector>) {
         let order = &self.deck.order;
@@ -331,15 +339,11 @@ impl Tabs {
 }
 
 pub(super) fn clear_body(screen: &mut Screen) {
-    screen.changes.release();
     screen.release_wrapped();
     screen.remember_source_anchor();
     screen.release_document();
     let page = &mut screen.page;
-    *page = Page {
-        preview_markdown: page.preview_markdown,
-        ..Default::default()
-    };
+    *page = Page::default();
 }
 
 impl Inspector {
@@ -350,7 +354,7 @@ impl Inspector {
     pub fn changes_selected(&self) -> bool {
         // The command palette parks the panel without changing its selection.
         // Its owner checks whether the panel was open before toggling it.
-        self.tabs.deck.current == Key::Tool(Tab::Changes)
+        self.tabs.deck.current == Key::Tool(Tab::Files) && self.tabs.deck.only_changed
     }
     pub fn set_tools(
         &mut self,
@@ -393,7 +397,6 @@ impl Inspector {
             if let Some(key) = deck.order.iter().find(|k| k.temporary()).cloned() {
                 deck.close(&key);
             }
-            deck.changed_paths.clear();
             deck.tree.files.clear();
             self.tabs
                 .saved
@@ -557,13 +560,15 @@ impl Inspector {
             return;
         }
         let listed = !positioned
-            && (matches!(self.tabs.deck.current, NEW | Key::Tool(Tab::Changes))
+            && (self.tabs.review
+                || self.tabs.deck.current == NEW
+                || self.changes_selected()
                 || (self.tabs.deck.current == Key::Tool(Tab::Files)
                     && self.screen.page.binding.is_some()));
         self.park(cx);
         // Parking Files captures the latest bound rows before we switch tabs.
         let deletion = if listed && let Key::File(path) = &key {
-            self.tabs.deck.deletion_hint(path)
+            self.tabs.deck.deletion_hint(path, self.tabs.review)
         } else {
             None
         };
@@ -591,8 +596,10 @@ impl Inspector {
             let mut screen = Screen::new(location);
             if let Some(position) = self.tabs.deck.positions.get(&key) {
                 screen.wrap = position.screen.wrap;
+                screen.show_changes = position.screen.show_changes;
             }
             screen.table_source = positioned;
+            screen.read_markdown = !positioned;
             screen.reveal = positioned;
             self.tabs.deck.positions.insert(
                 key.clone(),
@@ -601,6 +608,12 @@ impl Inspector {
                     back: Vec::new(),
                 },
             );
+        }
+        if self.tabs.review
+            && let Some(pos) = self.tabs.deck.positions.get_mut(&key)
+        {
+            pos.screen.show_changes = true;
+            pos.screen.read_markdown = false;
         }
         if let Some(deleted) = deletion
             && let Some(pos) = self.tabs.deck.positions.get_mut(&key)
@@ -644,29 +657,42 @@ impl Inspector {
             }
             deck.binding = Some(binding.clone());
         }
-        if matches!(
-            self.screen.location,
-            Location::Root(Tab::Changes | Tab::New)
-        ) {
-            self.remember_changes(page);
+    }
+
+    /// What is not committed, as Git last said.
+    pub(super) fn listing(&self) -> Option<&changes::Listing> {
+        self.tabs.listing()
+    }
+
+    pub(super) fn install_listing(&mut self, read: Result<changes::Listing, String>) {
+        match read {
+            Ok(listing) => {
+                self.changes_error = None;
+                self.tabs.deck.changes = Some(listing);
+            }
+            // The list from before stays, and says that it is an old one.
+            Err(error) => self.changes_error = Some(error),
         }
     }
 
-    pub(super) fn remember_changes(&mut self, page: &Page) {
-        let deck = &mut self.tabs.deck;
-        let listing = &page.changes;
-        deck.summary = Some(page.title.clone());
-        deck.changed = Some((listing.count(), listing.truncated));
-        deck.lines = listing.totals();
-        deck.changed_paths = listing
-            .files
-            .iter()
-            .map(|change| {
-                let deleted =
-                    change.change == bytebite_code_contracts::WorkspaceChangeKind::Deleted;
-                (change.path.clone(), deleted)
-            })
-            .collect();
+    /// Git is read on its own, so that a slow query never holds up browsing.
+    pub(super) fn read_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = &self.session else { return };
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
+        let (id, workspace) = (session.id.clone(), session.workspace.clone());
+        let read = changes::load(self.engine.clone(), id, workspace, deadline);
+        // A new read of the folder drops this task. Folders that open later
+        // look up their marks in the list that it leaves.
+        self.git_read = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.visible && matches!(this.screen.location, Location::Root(Tab::Files)) {
+                    this.install_listing(read);
+                    this.search_changed(window, cx);
+                    cx.notify();
+                }
+            });
+        }));
     }
 }
 
@@ -681,34 +707,35 @@ mod tests {
             ..Deck::default()
         };
         deck.tree.files.push(("gone".into(), true));
-        deck.changed_paths
-            .extend([("replacement".into(), true), ("replacement".into(), false)]);
-        assert_eq!(deck.deletion_hint("gone"), Some(true));
-        assert_eq!(deck.deletion_hint("replacement"), Some(false));
-        assert_eq!(deck.deletion_hint("nested/gone"), None);
-        // Changes alone knows its files, before Files was ever read.
+        deck.changes = Some(changes::tests::listing(&["replacement"]));
+        assert_eq!(deck.deletion_hint("gone", false), Some(true));
+        assert_eq!(deck.deletion_hint("replacement", false), Some(false));
+        assert_eq!(deck.deletion_hint("nested/gone", false), None);
+        // The narrowed list knows its files before the folder was ever read.
         deck.binding = None;
-        deck.current = Key::Tool(Tab::Changes);
-        assert_eq!(deck.deletion_hint("replacement"), Some(false));
-        assert_eq!(deck.deletion_hint("gone"), None);
+        deck.current = Key::Tool(Tab::Files);
+        assert_eq!(deck.deletion_hint("replacement", false), None);
+        deck.only_changed = true;
+        assert_eq!(deck.deletion_hint("replacement", false), Some(false));
+        assert_eq!(deck.deletion_hint("gone", false), None);
         deck.binding = Some("first".into());
         deck.forget_files();
-        assert_eq!(deck.deletion_hint("gone"), None);
+        assert_eq!(deck.deletion_hint("gone", false), None);
     }
 
     #[test]
     fn new_replaces_its_slot_or_disappears_for_an_existing_tool() {
         let mut deck = Deck::default();
         let files = Key::Tool(Tab::Files);
-        let changes = Key::Tool(Tab::Changes);
+        let agents = Key::Tool(Tab::Session);
         deck.show(files.clone());
         deck.show(NEW);
-        deck.show(changes.clone());
-        assert_eq!(deck.order, [files.clone(), changes.clone()]);
+        deck.show(agents.clone());
+        assert_eq!(deck.order, [files.clone(), agents.clone()]);
         deck.show(NEW);
         deck.show(files.clone());
         assert_eq!(deck.current, files);
-        assert_eq!(deck.order, [files, changes]);
+        assert_eq!(deck.order, [files, agents]);
     }
 
     #[test]
@@ -762,12 +789,12 @@ mod tests {
     fn workspace_replacement_forgets_file_tabs_but_not_tools() {
         let mut deck = Deck::default();
         deck.show(Key::Tool(Tab::Files));
-        deck.show(Key::Tool(Tab::Changes));
+        deck.show(Key::Tool(Tab::Session));
         deck.show(Key::file("src/main.rs"));
         deck.forget_files();
         assert_eq!(
             deck.order,
-            [Key::Tool(Tab::Files), Key::Tool(Tab::Changes), NEW]
+            [Key::Tool(Tab::Files), Key::Tool(Tab::Session), NEW]
         );
         assert_eq!(deck.current, NEW);
     }
@@ -780,12 +807,12 @@ mod tests {
             end_line: None,
             column: Some(5),
         });
-        screen.page.source_line("source", "42".into());
+        screen.page.message("source");
         screen.page.markdown = Some("body".into());
-        screen.page.preview_markdown = true;
+        screen.show_changes = true;
         clear_body(&mut screen);
         assert!(screen.page.rows.is_empty() && screen.page.markdown.is_none());
-        assert!(screen.page.preview_markdown);
+        assert!(screen.show_changes && screen.read_markdown);
         assert!(matches!(
             screen.location,
             Location::File {

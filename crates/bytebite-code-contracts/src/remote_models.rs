@@ -1,6 +1,6 @@
 //! Narrow model catalog projections for Remote. Never expose provider
 //! instances, executable paths, binding details or raw provider errors.
-use super::{ModelSelection, ProviderCheckFailure, WorkModeInfo};
+use super::{ModelMode, ModelSelection, ProviderCheckFailure, WorkModeInfo, known_modes};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -15,6 +15,14 @@ pub struct RemoteModelOption {
     #[ts(optional)]
     pub default_effort: Option<String>,
     pub is_default: bool,
+    /// Absent on a host without modes, which would ignore one that is turned on.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known_modes"
+    )]
+    #[ts(optional, as = "Option<Vec<ModelMode>>")]
+    pub modes: Vec<ModelMode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -28,6 +36,11 @@ pub struct RemoteModelCatalog {
     /// The effective next-turn selection on the host right now.
     pub selection: ModelSelection,
     pub models: Vec<RemoteModelOption>,
+    /// Models the user hid on the host. Not offered, yet a choice already made
+    /// with one still runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RemoteModelOption>>")]
+    pub hidden_models: Vec<RemoteModelOption>,
     /// Informational only. Changing host permissions is not a remote command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

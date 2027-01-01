@@ -97,6 +97,7 @@ impl Source {
 pub struct Document {
     pub(super) view: Entity<TextViewState>,
     text: Source,
+    pub(super) tables: bool,
     run: Option<u64>,
     /// What the text is, once it was shown whole.
     revision: Option<HistoryTextRef>,
@@ -117,6 +118,7 @@ impl Document {
         Self {
             view: cx.new(|cx| TextViewState::markdown(text, cx).hit_testable(true)),
             text: Source::whole(text),
+            tables: text.contains('|'),
             run: None,
             revision: None,
             shown: text.len(),
@@ -191,15 +193,21 @@ impl Document {
         new.text.len() == self.text().len() && self.continues(new)
     }
 
+    fn extend(&mut self, text: &str) {
+        self.tables |= text[self.text().len()..].contains('|');
+        self.text.extend(text);
+    }
+
     /// Show the whole text now.
     pub fn show<'a>(&mut self, text: impl Into<Text<'a>>, cx: &mut Context<Self>) {
         let new = text.into();
         let continues = self.continues(new);
         self.run = new.run;
         if continues {
-            self.text.extend(new.text);
+            self.extend(new.text);
         } else {
             self.text = Source::whole(new.text);
+            self.tables = new.text.contains('|');
         }
         if self.revision.as_ref() != new.revision {
             self.revision = new.revision.cloned();
@@ -253,7 +261,7 @@ impl Document {
         }
         self.run = new.run;
         self.revision = None;
-        self.text.extend(new.text);
+        self.extend(new.text);
         if self.next.is_some() {
             return;
         }

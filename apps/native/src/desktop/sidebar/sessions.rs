@@ -122,6 +122,11 @@ impl Sidebar {
         self.sidebar_state.session_edit.is_some()
     }
 
+    pub(super) fn renaming_session(&self) -> Option<&str> {
+        let edit = self.sidebar_state.session_edit.as_ref()?;
+        matches!(edit.action, SessionAction::Rename { .. }).then_some(edit.session.as_str())
+    }
+
     /// The title field of the Session that is renamed.
     fn session_title_field(&self, id: &str) -> Option<&Entity<InputState>> {
         let edit = self.sidebar_state.session_edit.as_ref()?;
@@ -320,7 +325,11 @@ impl Sidebar {
     }
 
     fn session_dialog(&self, edit: &Edit, p: Palette, cx: &Cx) -> Div {
-        let mut body = panel(p).w(px(420.)).p_4().gap_2();
+        let mut body = if matches!(edit.action, SessionAction::Delete(_)) {
+            confirmation(p)
+        } else {
+            panel(p).w(px(420.)).p_4().gap_2()
+        };
         let cancel = button(
             "session-cancel",
             if edit.pending.is_some() {
@@ -380,7 +389,7 @@ impl Sidebar {
                             this.submit_session_action(Submit::Delete { remove_worktree }, cx)
                         },
                     )
-                    .text_color(p.danger),
+                    .map(|button| destructive(button, p)),
                 );
             }
             SessionAction::Archive(tasks) => {
@@ -492,21 +501,28 @@ impl Sidebar {
                 this.submit_session_action(Submit::Rename, cx);
             }
         });
-        field.update(cx, |input, cx| {
-            input.focus(w, cx);
-            input.select_all(w, cx);
-        });
-        self.unfold_session(target, w, cx);
-        self.rebuild_sidebar(cx);
-        self.reveal_row(target);
+        if !self.state(cx).sidebar && !self.state(cx).peeking() {
+            self.services.window_state.update(cx, |state, _| {
+                state.sidebar = true;
+                state.peek = Default::default();
+            });
+            cx.emit(SidebarEvent::SaveLayout);
+        }
         self.begin_session_action(
             target,
             SessionAction::Rename {
-                field,
+                field: field.clone(),
                 _listener: listener,
             },
             cx,
         );
+        self.unfold_session(target, w, cx);
+        self.rebuild_sidebar(cx);
+        self.reveal_row(target);
+        field.update(cx, |input, cx| {
+            input.focus(w, cx);
+            input.select_all(w, cx);
+        });
     }
 
     pub(in crate::desktop) fn request_session_archive(

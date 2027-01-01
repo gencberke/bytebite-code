@@ -68,6 +68,7 @@ async fn claude_processes_do_not_inherit_an_agent_sessions_variables() {
         provider: "claude".into(),
         model: "scripted-model".into(),
         effort: Some("medium".into()),
+        modes: vec![],
     };
     let launch = RuntimeLaunch {
         fork: None,

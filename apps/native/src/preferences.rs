@@ -155,6 +155,8 @@ pub struct Preferences {
     account: account::Account,
     incoming: pairing::Incoming,
     profile_form: Option<providers::ProfileForm>,
+    /// The provider whose models are open on the Providers page.
+    models: Option<providers::models::ModelsPage>,
     dialog: dialog::Open,
     /// Counts the Sessions of an account while its form is open.
     model: WeakEntity<Model>,
@@ -250,6 +252,7 @@ impl Preferences {
             incoming: pairing::Incoming::watch(remote.pairing_requests(), window, cx),
             account: account::Account::new(remote, window, cx),
             profile_form: None,
+            models: None,
             dialog: None,
             model: WeakEntity::new_invalid(),
             _typing: None,
@@ -339,6 +342,11 @@ impl Preferences {
         redraw |= self.setup_attempts.len() != attempts;
         if self.checks != snapshot.provider_checks {
             self.checks.clone_from(&snapshot.provider_checks);
+            let checks = &self.checks;
+            self.models = self
+                .models
+                .take()
+                .filter(|page| checks.iter().any(|check| page.is_for(check)));
             redraw = true;
         }
         if self.profiles != snapshot.provider_profiles || self.removed != snapshot.removed_providers
@@ -438,6 +446,7 @@ impl Preferences {
             cx.emit(PreferencesEvent::AppearancePreviewed);
         }
         self.profile_form = None;
+        self.models = None;
         self.notice = None;
         cx.notify();
     }
@@ -461,6 +470,7 @@ impl Preferences {
         // A color that is being saved stays on show.
         self.look.draft = self.look.leave();
         self.profile_form = None;
+        self.models = None;
         self.notice = None;
         self.page = page;
         self.disclosed.clear();
@@ -740,7 +750,21 @@ impl Preferences {
                     .child(heading)
                     .child(content),
             );
-        let scroll = if appearance {
+        let scroll = if let Some(models) = self.models.as_ref().filter(|_| !self.onboarding) {
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    scroll
+                        .overflow_y_scroll()
+                        .track_scroll(&models.scroll),
+                )
+                .vertical_scrollbar(&models.scroll)
+                .into_any_element()
+        } else if appearance {
             div()
                 .relative()
                 .flex()
@@ -916,7 +940,10 @@ impl Render for Preferences {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && !this.onboarding && this.can_close() {
                     cx.stop_propagation();
-                    if this.dismiss_general(window, cx) || this.profile_form.take().is_some() {
+                    if this.dismiss_general(window, cx)
+                        || this.profile_form.take().is_some()
+                        || this.close_models(window, cx)
+                    {
                         cx.notify();
                     } else {
                         cx.emit(PreferencesEvent::Close);

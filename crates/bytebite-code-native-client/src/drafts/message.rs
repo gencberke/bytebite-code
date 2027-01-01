@@ -177,7 +177,7 @@ impl Draft {
         ))
     }
 
-    pub(super) fn after_acceptance(&self, sent: &Self) -> Option<Self> {
+    pub fn after_acceptance(&self, sent: &Self) -> Option<Self> {
         let (rest, refs) = self.remaining_text(sent)?;
         Some(Self {
             text: paragraphs(std::iter::once(rest).chain(refs)),

@@ -297,6 +297,7 @@ impl Listing<'_> {
             new: None,
             type_changed: false,
             unchanged: false,
+            base: None,
         });
         Ok(())
     }

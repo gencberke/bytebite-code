@@ -255,6 +255,8 @@ impl Provider for SetupPeer {
                     efforts: vec!["medium".into(), "high".into()],
                     default_effort: "medium".into(),
                     is_default: model == "default",
+                    modes: vec![],
+                    source: None,
                 })
                 .collect(),
         })
@@ -291,6 +293,8 @@ fn configure(command_id: &str, workspace: &str, project_id: Option<String>, pick
         command_id: command_id.into(),
         model: pick.then(|| "chosen".into()),
         effort: pick.then(|| "high".into()),
+        modes: vec![],
+        provider_instance: None,
     }
 }
 

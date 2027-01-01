@@ -89,6 +89,7 @@ impl Fixture {
             provider: "antigravity".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,
@@ -134,6 +135,7 @@ impl Fixture {
             provider: "antigravity".into(),
             model: "scripted-model".into(),
             effort: Some("medium".into()),
+            modes: vec![],
         };
         let launch = RuntimeLaunch {
             fork: None,
@@ -161,7 +163,7 @@ impl Fixture {
             let (result, reusable) = drive_runtime_turn(
                 runtime.as_mut(),
                 true,
-                RuntimeTurnInput::Prompt(request),
+                RuntimeTurnInput::Prompt(Box::new(request)),
                 control_receiver,
                 std::future::pending(),
                 &event_sender,

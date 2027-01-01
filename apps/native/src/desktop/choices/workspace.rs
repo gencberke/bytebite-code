@@ -1,7 +1,7 @@
 //! Where the next Session starts: its folder, project and launch defaults, and
 //! the popover that chooses them.
 use super::*;
-use bytebite_code_contracts::{DraftState, Project};
+use bytebite_code_contracts::{DraftState, HiddenModels, Project, hidden_models_setting_key};
 use bytebite_code_native::submissions::configuration::{Step, Target};
 use bytebite_code_native_client::workspace::{LaunchChoice, WorkspacePreferences};
 use gpui_component::input::{Escape, Input, InputState, MoveDown, MoveUp};
@@ -14,6 +14,9 @@ pub(in crate::desktop) struct Launch {
     target_generation: u64,
     /// The place chosen while cleanup after a crash refuses every change.
     held: Option<(String, Option<String>)>,
+    /// The provider instances the model list is narrowed to. They stay as the
+    /// user left them while the app runs.
+    pub(super) model_filters: Vec<SharedString>,
 }
 
 /// A place was chosen. Only the window can close the popover first.
@@ -30,6 +33,7 @@ impl Launch {
             picker: None,
             target_generation: 0,
             held: None,
+            model_filters: vec![],
         }
     }
 
@@ -89,6 +93,23 @@ fn usable(check: &ProviderCheck, model: &str) -> bool {
         && check.availability.as_ref().is_some_and(|a| {
             a.compatibility.refusal().is_none() && a.models.iter().any(|m| m.id == model)
         })
+}
+
+/// The provider and model the last Session of a project suggests. A model that
+/// was hidden since is not chosen again by itself, so the account picks another.
+fn suggestion(
+    last: LaunchChoice,
+    check: &ProviderCheck,
+    hidden: &HiddenModels,
+) -> Option<(String, Option<String>)> {
+    if !usable(check, &last.model) {
+        return None;
+    }
+    let models = &check.availability.as_ref()?.models;
+    let shown = models
+        .iter()
+        .any(|model| model.id == last.model && !hidden.hides(model));
+    Some((last.instance, shown.then_some(last.model)))
 }
 
 impl Desktop {
@@ -309,30 +330,28 @@ impl Launch {
                     .check(&pinned.instance)
                     .is_some()
                 {
-                    choice = Some(pinned.clone());
+                    choice = Some((pinned.instance.clone(), Some(pinned.model.clone())));
                 } else {
                     self.services.notices.show("Project provider unavailable. Clear the project default or choose another provider.".into(), cx);
                 }
-            } else if let Some(last) =
-                latest(&self.services.model.read(cx).snapshot.sessions, project)
-                && self
-                    .services
-                    .model
-                    .read(cx)
-                    .check(&last.instance)
-                    .is_some_and(|check| usable(check, &last.model))
-            {
-                choice = Some(last);
+            } else {
+                let model = self.services.model.read(cx);
+                choice = latest(&model.snapshot.sessions, project).and_then(|last| {
+                    let key = hidden_models_setting_key(&last.instance);
+                    let setting = model.settings.settings.iter().find(|s| s.key == key);
+                    let check = model.check(&last.instance)?;
+                    suggestion(last, check, &HiddenModels::read(setting))
+                });
             }
         }
+        let (instance, model) = choice.map_or((active.clone(), None), |(instance, model)| {
+            (Some(instance), model)
+        });
         let target = Target {
             workspace,
             project_id,
-            instance: choice
-                .as_ref()
-                .map(|c| c.instance.clone())
-                .or_else(|| active.clone()),
-            model: choice.map(|c| c.model),
+            instance,
+            model,
         };
         if let Some(instance) = target.instance.clone()
             && Some(&instance) != active.as_ref()
@@ -406,6 +425,8 @@ impl Launch {
                 project_id: target.project_id,
                 model: target.model,
                 effort: None,
+                modes: vec![],
+                provider_instance: None,
             },
             cx,
         );
@@ -860,7 +881,28 @@ mod recovery_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, Project};
+    use super::{HiddenModels, LaunchChoice, Place, Project, suggestion};
+
+    #[test]
+    fn a_project_does_not_bring_back_a_model_that_was_hidden() {
+        let info = |id: &str| {
+            serde_json::json!({
+                "id":id, "label":id, "efforts":[], "defaultEffort":"", "isDefault":false
+            })
+        };
+        let models = serde_json::json!([info("x"), info("y")]);
+        let check = super::super::model::tests::check("work", models);
+        let last = || LaunchChoice {
+            instance: "work".into(),
+            model: "x".into(),
+        };
+        let mut hidden = HiddenModels::default();
+        let shown = suggestion(last(), &check, &hidden);
+        assert_eq!(shown, Some(("work".into(), Some("x".into()))));
+        hidden.models.insert("x".into());
+        let other = suggestion(last(), &check, &hidden);
+        assert_eq!(other, Some(("work".into(), None)));
+    }
 
     #[test]
     fn project_search_disambiguates_same_named_folders() {

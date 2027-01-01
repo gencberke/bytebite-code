@@ -76,6 +76,8 @@ impl Inspector {
             self.reload(window, cx);
             return;
         }
+        // The same file can differ from another commit now.
+        self.read_file_change(cx);
         // Desktop closes a covered or inactive page on its own.
         if self.html.is_some() && self.html_frame(cx).is_none() {
             self.close_html(cx);
@@ -103,13 +105,6 @@ impl Inspector {
         self.refresh_on_return(window, cx);
     }
 
-    pub(super) fn keep_git_marks(&mut self, page: &mut Page) {
-        self.tabs.keep_git &= page.binding.is_some() && page.binding == self.binding();
-        if self.tabs.keep_git {
-            page.git_marks = std::mem::take(&mut self.screen.page.git_marks);
-        }
-    }
-
     /// Returning to the window rereads folders. Git status has its own age,
     /// unless a Turn settled unseen.
     fn refresh_on_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -121,12 +116,7 @@ impl Inspector {
         if self.loading {
             // These did not queue an extra read on focus; stale work still
             // has to survive the in-flight read.
-            if stale
-                || !matches!(
-                    self.screen.location,
-                    Location::Root(Tab::Changes) | Location::Detail(_)
-                )
-            {
+            if stale || !matches!(self.screen.location, Location::Detail(_)) {
                 self.tabs.refresh = true;
             }
             return;
@@ -134,22 +124,13 @@ impl Inspector {
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             self.read_overview(!stale, window, cx);
         } else if matches!(self.screen.location, Location::Root(Tab::Files)) {
-            let recent = !stale && self.screen.page.git_marks.recent();
+            let recent = !stale
+                && self.changes_error.is_none()
+                && self.listing().is_some_and(changes::Listing::recent);
             self.reload(window, cx);
             self.tabs.keep_git = recent;
         } else if matches!(self.screen.location, Location::File { .. }) {
             self.refresh_visible(window, cx);
-        } else if matches!(self.screen.location, Location::Root(Tab::Changes)) {
-            let read = stale
-                || self.error.is_some()
-                || self
-                    .screen
-                    .page
-                    .changes_read_at
-                    .is_none_or(|at| at.elapsed() >= Self::CHANGES_FRESH_FOR);
-            if read {
-                self.reload(window, cx);
-            }
         } else if stale && matches!(self.screen.location, Location::Detail(_)) {
             self.reload(window, cx);
         }
@@ -381,6 +362,7 @@ mod tests {
             view.screen.page.binding = Some("binding".into());
             view.run(window, cx, async { Ok::<_, String>(()) }, |_, ()| {});
             view.tabs.keep_git = true;
+            view.install_listing(Ok(changes::tests::listing(&[])));
         });
         settle(&view, cx, |view| !view.loading);
         // A folder read starts Git only while this is empty.
@@ -480,7 +462,7 @@ mod tests {
         for unseen in [false, true] {
             view.update(cx, |view, cx| {
                 view.invalidate(cx);
-                view.screen.page.git_marks = files::GitMarks::from_changes(Vec::new());
+                view.install_listing(Ok(changes::tests::listing(&[])));
             });
             if unseen {
                 cx.simulate_visibility_change(WindowVisibility::Hidden);
@@ -573,7 +555,6 @@ mod tests {
             file("src/lib.rs"),
             Location::Root(Tab::New),
             Location::Root(Tab::Files),
-            Location::Root(Tab::Changes),
         ];
         let (view, cx) = open(folder.path(), file("src/lib.rs"), cx);
         for location in locations {
@@ -670,12 +651,11 @@ mod tests {
             end_line: None,
             column: None,
         });
-        screen.page.code = true;
-        for line in 1..=9 {
-            screen.page.source_line("text", line.to_string());
-        }
+        let text = "text\n".repeat(9).into();
+        let source = source::Source::new("notes.txt", text, (1, 9), false, None);
+        screen.page.source = Some(std::sync::Arc::new(source));
         screen.prepare_read();
-        assert_eq!(screen.page.rows.len(), 9);
+        assert_eq!(screen.rows(), 9);
         // The reader moves on while the new text is being read.
         screen.scroll.scroll_to_item(6, gpui::ScrollStrategy::Top);
         screen.release_wrapped();

@@ -1,9 +1,46 @@
-//! The words that name one MCP call: "linear · list issues · open bugs".
+//! The words of tool calls and their outcomes.
+use super::WorkStatus;
 use serde_json::Value;
 
+pub(super) fn web_page(target: &str) -> bool {
+    target.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
+}
+
+pub(super) fn outcomes(
+    text: &mut String,
+    counts: &[(WorkStatus, usize)],
+    declined: bool,
+) -> Vec<String> {
+    use WorkStatus::*;
+    let count = |status| {
+        counts
+            .iter()
+            .find(|(s, _)| *s == status)
+            .map_or(0, |(_, n)| *n)
+    };
+    let unknown = count(Unconfirmed);
+    if unknown > 0 {
+        let noun = if unknown == 1 { "outcome" } else { "outcomes" };
+        text.push_str(&format!(" · {unknown} {noun} unconfirmed"));
+    }
+    [
+        (Failed, "failed"),
+        (Interrupted, "interrupted"),
+        (Declined, "declined"),
+    ]
+    .into_iter()
+    .filter_map(|(status, label)| {
+        let n = count(status);
+        (n > 0 && !declined).then(|| format!("· {n} {label}"))
+    })
+    .collect()
+}
+
 /// Inputs that tell one call of a tool from the next, most telling first.
-const TELLING: [&str; 9] = [
-    "query", "q", "pattern", "title", "name", "url", "path", "command", "id",
+const TELLING: [&str; 8] = [
+    "query", "q", "pattern", "title", "name", "url", "path", "id",
 ];
 const MOST: usize = 96;
 const SECRET_MARKS: [&str; 10] = [
@@ -107,6 +144,27 @@ mod tests {
     use super::target;
 
     #[test]
+    fn run_outcomes_keep_their_order_and_do_not_repeat_a_decline() {
+        use super::WorkStatus::*;
+        let mut words = "Ran 3 commands".to_string();
+        assert_eq!(
+            super::outcomes(
+                &mut words,
+                &[
+                    (Declined, 1),
+                    (Interrupted, 1),
+                    (Failed, 1),
+                    (Unconfirmed, 1)
+                ],
+                false
+            ),
+            ["· 1 failed", "· 1 interrupted", "· 1 declined"]
+        );
+        assert_eq!(words, "Ran 3 commands · 1 outcome unconfirmed");
+        assert!(super::outcomes(&mut words, &[(Declined, 1)], true).is_empty());
+    }
+
+    #[test]
     fn an_mcp_call_names_its_server_its_tool_and_what_it_was_asked() {
         let named = |name, input| target(name, Some(input));
         assert_eq!(
@@ -128,6 +186,7 @@ mod tests {
             "web · fetch · https://example.com/docs"
         );
         for secret in [
+            r#"{"command":"tool --password hunter2"}"#,
             r#"{"query":"token=abc"}"#,
             r#"{"query":"ghp_abc"}"#,
             r#"{"query":"abcdefghij0123456789"}"#,

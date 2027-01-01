@@ -27,6 +27,8 @@ pub(crate) fn models(listing: &str) -> Result<Vec<ModelInfo>, String> {
             efforts: vec![],
             default_effort: String::new(),
             is_default: models.is_empty(),
+            modes: vec![],
+            source: Some(provider.into()),
         });
     }
     if models.is_empty() {

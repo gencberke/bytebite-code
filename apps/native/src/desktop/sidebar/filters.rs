@@ -234,6 +234,18 @@ impl Sidebar {
                         cx,
                         move |this, _, cx| this.open_filter(Some(field), cx),
                     )
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                        if event.keystroke.key == "right" && !event.keystroke.modifiers.modified()
+                            && let Some(parent) = w.focused(cx)
+                        {
+                            this.open_filter(Some(field), cx);
+                            let first = cx.focus_handle();
+                            first.focus(w, cx);
+                            this.services.window_state.update(cx, |s, _| s.filter_focus = Some((parent, first)));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }))
                     .relative()
                     .px_2()
                     .gap_2()
@@ -310,17 +322,13 @@ impl Sidebar {
                 .child(label),
             );
         }
-        menu.child(separator(p)).child(menu_item(
-            "refresh-computers",
-            "Refresh computers",
-            "rotate-cw",
-            p,
-            cx,
-            |this, _, cx| {
-                this.sync_activity_computers(false, cx);
-                cx.notify();
-            },
-        ))
+        menu
+    }
+
+    pub(in crate::desktop) fn close_filter(&mut self, cx: &mut Cx) -> bool {
+        let open = self.sidebar_state.filter.is_some();
+        self.open_filter(None, cx);
+        open
     }
 
     fn open_filter(&mut self, field: Option<Field>, cx: &mut Cx) {
@@ -352,9 +360,13 @@ impl Sidebar {
             .max_h(px(344.))
             .overflow_y_scroll()
             .occlude()
+            .on_key_down(|event, _, cx| {
+                if event.keystroke.key == "right" { cx.stop_propagation(); }
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let first = self.state(cx).filter_focus.as_ref().map(|(_, first)| first);
         if options.is_empty() {
-            items = items.child(caption("No options available", p).px_2());
+            items = items.when_some(first, |el, focus| el.track_focus(focus)).child(caption("No options available", p).px_2());
         }
         for (i, (value, label)) in options.into_iter().enumerate() {
             let checked = selected.contains(&value);
@@ -369,6 +381,7 @@ impl Sidebar {
                         this.apply_filters(cx);
                     },
                 )
+                .when_some(first.filter(|_| i == 0), |el, focus| el.track_focus(focus))
                 .px_2()
                 .gap_2()
                 .h(px(28.))

@@ -147,7 +147,28 @@ export type ProviderProfile = { id: string, revision: string, providerInstance: 
 
 export type ProviderCapabilities = { titleGeneration?: boolean, imageSteering?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
-export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };
+export type ModelMode = "ultracode" | "fast";
+
+export type HiddenModels = {
+/**
+ * Hidden one by one, by model id.
+ */
+models: Array<string>,
+/**
+ * Sources hidden whole, with every model they add later. The empty name
+ * is the one source of a provider that reports none.
+ */
+sources: Array<string>, };
+
+export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean,
+/**
+ * The modes the provider offers with this model; absent when it offers none.
+ */
+modes?: Array<ModelMode>,
+/**
+ * Whose model it is, where one provider lists several sources (OpenCode).
+ */
+source?: string, };
 
 export type ProviderCompatibility = { "status": "supported" } | { "status": "unknown" } | { "status": "unsupported", message: string, } | { "status": "broken", message: string, };
 
@@ -582,7 +603,11 @@ export type WorkModeInfo = { id: string, label: string, description: string, war
 
 export type WorkModeCatalog = { planRuntimeLabel: string | null, defaultModes: WorkModes, runtimeModes: Array<WorkModeInfo>, supportsPlan: boolean, };
 
-export type ModelSelection = { provider: string, model: string, effort: string | null, };
+export type ModelSelection = { provider: string, model: string, effort: string | null,
+/**
+ * The modes that are on. Absent means every mode is off.
+ */
+modes?: Array<ModelMode>, };
 
 export type SteerStatus = "submitting" | "applied" | "rejected" | "uncertain";
 
@@ -808,7 +833,15 @@ export type Command = { "kind": "configureSessionModel", commandId: string, sess
 /**
  * Skills chosen in the slash menu; they steer with the text (GEN-75).
  */
-skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "installProvider", commandId: string, providerInstance: string, } | { "kind": "cancelProviderInstall", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "openUsageLimits", commandId: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "watchResourceUsage", commandId: string, watching: boolean, } | { "kind": "refreshProviderUpdates", commandId: string, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string,
+skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "installProvider", commandId: string, providerInstance: string, } | { "kind": "cancelProviderInstall", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "openUsageLimits", commandId: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "watchResourceUsage", commandId: string, watching: boolean, } | { "kind": "refreshProviderUpdates", commandId: string, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null,
+/**
+ * The modes that are on with `model`; a model named without any runs with all off.
+ */
+modes?: Array<ModelMode>,
+/**
+ * Move the draft to this provider first, so its model is chosen in one step.
+ */
+providerInstance?: string, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string,
 /**
  * Also remove the Session's linked worktree, when no other Session uses it.
  */
@@ -985,7 +1018,12 @@ remoteFork?: RemoteForkState, sideChatParentId?: string, sideChatExpiresAtMs?: n
 /**
  * The active runtime lacks steering even though the adapter supports it.
  */
-steeringUnavailable?: boolean, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus,
+steeringUnavailable?: boolean, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null,
+/**
+ * The provider refused the setup of the first input, which was never sent:
+ * the next message opens the provider conversation afresh.
+ */
+promptUnsent?: boolean, latestTurnStatus: TurnStatus,
 /**
  * When the latest Turn started. Running work is listed by it, so a
  * Session moves when a Turn starts and not with each event of one.
@@ -1063,7 +1101,14 @@ export type HistoryTextValue = { preview: string, complete: boolean, byteLength:
 
 export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: string, textRef: HistoryTextRef, startByte: string, endByte: string, totalBytes: string, text: string, beforeCursor: string | null, afterCursor: string | null, hasEarlier: boolean, hasLater: boolean, };
 
-export type HistoryWorkItem = { delegatedTaskId?: string, title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDeletedAtMs?: number, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
+export type ChangedLines = { additions: number, deletions: number, };
+
+export type HistoryWorkItem = { delegatedTaskId?: string, title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDeletedAtMs?: number, outputDroppedBytes: number, changeCount: number,
+/**
+ * Changed lines of every file together. Absent when they are not known,
+ * as in items saved before they were counted.
+ */
+lines?: ChangedLines, action?: ToolAction, };
 
 export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string,
 /**
@@ -1100,7 +1145,11 @@ delegatedTaskIds?: Array<string>, origin: TurnOrigin,
 /**
  * Present on a compaction Turn (GEN-73).
  */
-compaction?: CompactionTrigger, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue,
+compaction?: CompactionTrigger, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null,
+/**
+ * The modes the Turn ran with.
+ */
+modelModes?: Array<ModelMode>, resolvedModel?: string | null, runtimeMode: HistoryTextValue,
 /**
  * The work modes the Turn started with; a Turn in Plan never opens steering.
  */
@@ -1457,7 +1506,11 @@ export type RemoteSessionAction = { "kind": "fork", revision: string, turnId: st
 
 export type RemoteHarness = { name: string, provider: string, current: boolean, failure?: ProviderCheckFailure, catalog: RemoteModelCatalog | null, };
 
-export type RemoteModelOption = { id: string, label: string, efforts: Array<string>, defaultEffort?: string, isDefault: boolean, };
+export type RemoteModelOption = { id: string, label: string, efforts: Array<string>, defaultEffort?: string, isDefault: boolean,
+/**
+ * Absent on a host without modes, which would ignore one that is turned on.
+ */
+modes?: Array<ModelMode>, };
 
 export type RemoteModelCatalog = { sessionId: string,
 /**
@@ -1472,6 +1525,11 @@ revision: string,
  * The effective next-turn selection on the host right now.
  */
 selection: ModelSelection, models: Array<RemoteModelOption>,
+/**
+ * Models the user hid on the host. Not offered, yet a choice already made
+ * with one still runs.
+ */
+hiddenModels?: Array<RemoteModelOption>,
 /**
  * Informational only. Changing host permissions is not a remote command.
  */

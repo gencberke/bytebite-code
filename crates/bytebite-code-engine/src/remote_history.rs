@@ -80,6 +80,7 @@ fn selection(model: &ModelSelection) -> ModelSelection {
         provider: label(&model.provider),
         model: label(&model.model),
         effort: model.effort.as_deref().map(label),
+        modes: model.modes.clone(),
     }
 }
 
@@ -164,6 +165,7 @@ fn session_summary(state: &State, v: &SessionSummary, remote: &RemoteSession) ->
         }),
         child_requests: v.child_requests.clone(),
         archive_wait: None,
+        prompt_unsent: false,
         running_delegated_tasks: v.running_delegated_tasks,
     }
 }

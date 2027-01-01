@@ -31,6 +31,7 @@ pub(super) enum Request {
     Message(Target),
     Detail(Target),
     Queued(Target),
+    Editing(Target),
     Draft { session: Option<String>, id: String },
 }
 
@@ -42,7 +43,7 @@ impl Request {
             Self::Message(_) => MESSAGE_SIZE,
             Self::Detail(_) => (DETAIL_SIDE, DETAIL_SIDE),
             Self::Queued(_) => (QUEUE_SIDE, QUEUE_SIDE),
-            Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
+            Self::Editing(_) | Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
         };
         Some(width * height * 4)
     }
@@ -181,7 +182,7 @@ async fn reserve(most: u32) -> Option<SemaphorePermit<'static>> {
 fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let tile = !matches!(request, Request::Viewer(_));
     let square = match request {
-        Request::Draft { .. } => Some(DRAFT_SIDE),
+        Request::Editing(_) | Request::Draft { .. } => Some(DRAFT_SIDE),
         Request::Queued(_) => Some(QUEUE_SIDE),
         _ => None,
     };
@@ -202,6 +203,7 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
         Request::Viewer(target)
         | Request::Message(target)
         | Request::Detail(target)
+        | Request::Editing(target)
         | Request::Queued(target) => {
             let file = target.file;
             if (tile && file.kind != Kind::Image)

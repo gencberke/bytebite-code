@@ -1,6 +1,6 @@
 //! A fork owns no history until Send. The source owns the inherited rows.
 use super::command_decision::{AfterCommit, Decision, Refused};
-use super::{Engine, State, id, now};
+use super::{Engine, State, id, model_modes, now};
 use bytebite_code_contracts::{
     EntityUpdate, ForkMarker, SessionFork, SessionWorktreeState, TurnStatus, WorktreeProvenance,
 };
@@ -113,6 +113,10 @@ impl State {
         fork.pending_questions = 0;
         fork.pending_requests = 0;
         fork.queue = Default::default();
+        let selection = model_modes::next_session(self, source);
+        if selection != fork.latest_model_selection || fork.next_model_selection.is_some() {
+            fork.next_model_selection = Some(selection);
+        }
         fork.latest_steer = None;
         fork.steerable_turn_id = None;
         fork.steering_unavailable = None;

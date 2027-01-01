@@ -224,6 +224,7 @@ impl Scenario {
 struct Options {
     model: String,
     effort: String,
+    ultracode: bool,
     permission_mode: String,
     permission_prompts: String,
     disallowed_tools: String,
@@ -249,6 +250,7 @@ fn valid_uuid(value: &str) -> bool {
 fn options(args: &[String]) -> Result<Options, String> {
     let mut model = "scripted-model".to_owned();
     let mut effort = String::new();
+    let mut ultracode = false;
     let mut permission_mode = "default".to_owned();
     let mut permission_prompts = "host".to_owned();
     let mut disallowed_tools = String::new();
@@ -293,6 +295,12 @@ fn options(args: &[String]) -> Result<Options, String> {
                     "--allowedTools" => allowed_tools.clone_from(value),
                     "--tools" => tools = Some(value.clone()),
                     "--settings"
+                        if serde_json::from_str::<Value>(value)
+                            .is_ok_and(|settings| settings["ultracode"] == true) =>
+                    {
+                        ultracode = true;
+                    }
+                    "--settings"
                         if !serde_json::from_str::<Value>(value).is_ok_and(|settings| {
                             settings["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1"
                         }) =>
@@ -327,6 +335,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(Options {
         model,
         effort,
+        ultracode,
         permission_mode,
         permission_prompts,
         disallowed_tools,
@@ -1877,6 +1886,10 @@ impl Peer {
                 behavior => return Err(format!("unknown settings response {behavior}")),
             }
         }
+        if let Some(on) = request["settings"]["ultracode"].as_bool() {
+            self.options.ultracode = on;
+            return self.acknowledge_settings(id);
+        }
         let (value, field) = match kind {
             "set_model" => (&request["model"], &mut self.options.model),
             "apply_flag_settings" => (
@@ -2010,6 +2023,18 @@ impl Peer {
                         if self.active && self.finished =>
                     {
                         self.settings_control(id, &frame["request"], kind)?;
+                    }
+                    // `ultracode-available` lets Ultracode take effect, as workflows do;
+                    // `ultracode-stuck` keeps it on.
+                    Some("get_settings") if self.initialized => {
+                        let available = self.directory.join("ultracode-available").exists();
+                        let stuck = self.directory.join("ultracode-stuck").exists();
+                        control_response(
+                            id,
+                            json!({"applied":{"effort":self.options.effort,
+                                "ultracode":(available && self.options.ultracode) || stuck,
+                                "ultracodeAvailable":available}}),
+                        )?;
                     }
                     // GEN-300: the app's agent endpoint, recorded with this process.
                     Some("mcp_set_servers") if self.initialized && !self.active => {

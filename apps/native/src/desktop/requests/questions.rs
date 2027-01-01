@@ -5,20 +5,14 @@ mod card;
 
 pub(super) struct State {
     step: usize,
-    focus: FocusHandle,
-    mounted: bool,
-    pane: Option<TabId>,
     input: Option<Subscription>,
     advance: Option<Task<()>>,
 }
 
 impl State {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             step: 0,
-            focus: cx.focus_handle(),
-            mounted: false,
-            pane: None,
             input: None,
             advance: None,
         }
@@ -78,8 +72,8 @@ impl Form {
         state.advance = None;
         state.input = None;
         state.step = step;
-        if state.focus.contains_focused(w, cx) {
-            state.focus.focus(w, cx);
+        if self.focus.contains_focused(w, cx) {
+            self.focus.focus(w, cx);
         }
         self.ensure_editor(step, w, cx);
         cx.notify();
@@ -219,15 +213,7 @@ impl Prompt {
             (0..questions.len()).find(|j| missing(*j))
         };
         let Some(step) = step else {
-            let state = form.question.as_ref();
-            let owned_focus = state.is_some_and(|q| q.focus.contains_focused(w, cx));
             view.answer(&self.target, None, cx);
-            let sent = view
-                .form(&self.target, cx)
-                .is_some_and(|f| f.submitted.is_some());
-            if owned_focus && sent && view.empty_composer(cx) {
-                cx.emit(conversation::Event::FocusInput);
-            }
             return;
         };
         self.edit(view, cx, |form, cx| {
@@ -250,10 +236,9 @@ impl Desktop {
         if let Some(retired) = self
             .responses
             .update(cx, |responses, cx| responses.observe(event, cx))
-            && let Some(state) = retired.question
-            && let Some(tab) = state.pane
+            && let Some(tab) = retired.pane
             && self.active_conversation(tab, cx)
-            && state.focus.contains_focused(w, cx)
+            && retired.focus.contains_focused(w, cx)
             && self.tab(tab, cx).is_some_and(|t| t.empty_composer(cx))
             && !self.pages_covered(w, cx)
         {
@@ -282,12 +267,7 @@ impl Conversation {
         let i = form.question.as_ref()?.step;
         let editor = form.editors.get(i)?.as_ref();
         Some(acceptance::QuestionState {
-            focused_card: form
-                .question
-                .as_ref()?
-                .focus
-                .is_focused(w)
-                .then(|| form.instance.clone()),
+            focused_card: form.focus.is_focused(w).then(|| form.instance.clone()),
             step: i + 1,
             count: form.editors.len(),
             locked: !actionable(&target.request),
@@ -307,51 +287,84 @@ impl Conversation {
         })
     }
 
-    pub(super) fn mount_question(
-        &self,
-        target: &Arc<Target>,
-        first_card: bool,
-        w: &mut Window,
-        cx: &mut ViewCx,
-    ) {
+    pub(super) fn mount_request(&self, target: &Arc<Target>, w: &mut Window, cx: &mut ViewCx) {
         let suggestions = self.suggestions.clone();
-        let first = self.responses.update(cx, |responses, cx| {
+        let Some((focus, busy, instance)) = self.responses.update(cx, |responses, cx| {
             let form = responses.forms.get_mut(&target.key)?;
-            form.mount(self.key, target, first_card, suggestions, cx)
-        });
-        let Some(first) = first else {
+            form.pane = Some(self.key);
+            form.mount_editor(target, suggestions, cx);
+            let busy = form.submitted.as_ref().is_some_and(|s| !s.unconfirmed)
+                || !actionable(&target.request);
+            Some((form.focus.clone(), busy, form.instance.clone()))
+        }) else {
             return;
         };
+        let mounted = w.use_keyed_state(
+            format!("request-focus-{}-{instance}", self.key),
+            cx,
+            |_, _| std::cell::Cell::new(None),
+        );
+        let previous = mounted.read(cx).replace(Some(busy));
+        if !matches!((previous, busy), (None, false) | (Some(false), true)) {
+            return;
+        }
+        let target = target.clone();
         cx.defer_in(w, move |this, w, cx| {
-            let leads = this.request_control(cx).is_some_and(|control| {
-                this.responses.read(cx).dock(control).targets.first() == Some(&first.target)
-            });
-            if leads
-                && this.input.focus_handle(cx).is_focused(w)
-                && this.empty_composer(cx)
-                && first.current(this, w, cx)
-                && let Some(state) = this
-                    .form(&first.target, cx)
-                    .and_then(|form| form.question.as_ref())
+            if !this.active_conversation(cx)
+                || this.page_covered(w, cx)
+                || this.pages.read(cx).is_expanded()
+                || w.has_active_prompt()
+                || this
+                    .form(&target, cx)
+                    .is_none_or(|form| form.instance != instance)
             {
-                state.focus.clone().focus(w, cx);
+                return;
+            }
+            let take_focus = if busy {
+                // Keep focus inside a card whose chosen control was disabled.
+                focus.contains_focused(w, cx) && this.displayed_target(&target, cx)
+            } else {
+                this.can_focus_request(&target, w, cx)
+            };
+            if take_focus {
+                focus.focus(w, cx);
             }
         });
+    }
+
+    fn can_focus_request(&self, target: &Target, w: &Window, cx: &App) -> bool {
+        if self.editing_queue()
+            || !self.input.focus_handle(cx).is_focused(w)
+            || self.input.read(cx).is_composing()
+            || self.input.read(cx).text().len() != 0
+            || self.draft != Draft::default()
+        {
+            return false;
+        }
+        let Some(control) = self.request_control(cx) else {
+            return false;
+        };
+        let dock = self.responses.read(cx).dock(control);
+        dock.targets
+            .iter()
+            .find(|candidate| {
+                actionable(&candidate.request)
+                    && self.form(candidate, cx).is_some_and(|form| {
+                        form.submitted.is_none() && form.target.request == candidate.request
+                    })
+            })
+            .is_some_and(|first| first.as_ref() == target)
     }
 }
 
 impl Form {
-    /// Attach the shown step to its pane. The first mount asks for the focus.
-    fn mount(
+    fn mount_editor(
         &mut self,
-        pane: TabId,
         target: &Arc<Target>,
-        first_card: bool,
         suggestions: Entity<Commands>,
         cx: &mut Context<Responses>,
-    ) -> Option<Prompt> {
+    ) -> Option<()> {
         let state = self.question.as_mut()?;
-        state.pane = Some(pane);
         if self.submitted.is_some() || !actionable(&target.request) {
             return None;
         }
@@ -362,14 +375,6 @@ impl Form {
             return None;
         }
         let single = !group.questions.get(index)?.multi_select;
-        let first = (first_card && !state.mounted).then(|| {
-            state.mounted = true;
-            Prompt {
-                target: target.clone(),
-                instance: self.instance.clone(),
-                index,
-            }
-        });
         // The answer can outlive its tab. Listen to the field for edits, but
         // route submission through the currently mounted card.
         if let Some(input) = input
@@ -403,6 +408,6 @@ impl Form {
                 }),
             );
         }
-        first
+        Some(())
     }
 }
