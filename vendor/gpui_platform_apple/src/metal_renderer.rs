@@ -648,6 +648,8 @@ impl MetalRenderer {
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()
             );
+            // The window still shows an older frame.
+            scene.present_again().store(true, Relaxed);
             return;
         };
         #[cfg(feature = "test-support")]

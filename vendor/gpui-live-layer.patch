@@ -1074,7 +1074,7 @@ diff -ruN a/src/scene/changes.rs b/src/scene/changes.rs
 diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 --- a/src/scene/live_cells.rs
 +++ b/src/scene/live_cells.rs
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,421 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PrimitiveKind, Scene, SubpixelSprite,
 +    changes::{Drawn, Span, TileGrid},
@@ -1404,8 +1404,8 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 +    }
 +}
 +
-+/// Where the `count` sprites with this mark are. They lie next to each other, as
-+/// they have one texture.
++/// Where the `count` sprites with this mark are, when they lie next to each other.
++/// Those of one texture do.
 +fn marked_range<T: LayerSprite>(
 +    list: &[T],
 +    order: DrawOrder,
@@ -1413,11 +1413,15 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 +    count: usize,
 +) -> Option<Range<usize>> {
 +    let of_order = of_order(list, order);
++    let sprites = &list[of_order.clone()];
 +    let marked = |sprite: &T| sprite.mark() == mark;
-+    let start = of_order.start + list[of_order].iter().position(marked)?;
-+    let range = start..start + count;
-+    debug_assert!(list[range.clone()].iter().all(marked));
-+    Some(range)
++    let (first, last) = (
++        sprites.iter().position(marked)?,
++        sprites.iter().rposition(marked)?,
++    );
++    let is_whole = last + 1 - first == count;
++    debug_assert!(is_whole, "others lie between the sprites of a layer");
++    is_whole.then(|| of_order.start + first..of_order.start + last + 1)
 +}
 +
 +/// Live layers without a window, for the tests of renderers.
@@ -1431,6 +1435,29 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 +    ) -> LiveLayer {
 +        let layer = LiveLayer::new(bounds, 1.);
 +        let mut glyphs = self.begin_live_layer(&layer);
++        Self::push_cells(&layer, &mut glyphs, sprites);
++        self.end_live_layer(glyphs);
++        layer
++    }
++
++    /// Paints all cells of a layer anew in this finished scene, which shows it.
++    pub fn repaint_cells(
++        &mut self,
++        layer: &LiveLayer,
++        sprites: impl IntoIterator<Item = (u32, MonochromeSprite)>,
++    ) {
++        let glyphs = self.begin_replacing_live_layer(layer);
++        let mut glyphs = glyphs.expect("the scene shows it");
++        Self::push_cells(layer, &mut glyphs, sprites);
++        self.end_replacing_live_layer(glyphs);
++    }
++
++    fn push_cells(
++        layer: &LiveLayer,
++        glyphs: &mut super::live_layer::LiveGlyphs,
++        sprites: impl IntoIterator<Item = (u32, MonochromeSprite)>,
++    ) {
++        let bounds = layer.bounds();
 +        let mut cells = LiveCells::default();
 +        cells.start(bounds);
 +        for (cell, sprite) in sprites {
@@ -1439,8 +1466,6 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 +        }
 +        cells.finish();
 +        layer.cells().replace(cells);
-+        self.end_live_layer(glyphs);
-+        layer
 +    }
 +
 +    /// Paints the layer as another scene shows it.
@@ -1474,7 +1499,7 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 --- a/src/scene/live_layer.rs
 +++ b/src/scene/live_layer.rs
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,560 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
 +    SubpixelSprite, sort_in_place,
@@ -1514,7 +1539,9 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +    list: Vec<T>,
 +    /// The old sprites that are not replaced yet.
 +    old: Range<usize>,
-+    /// What belongs right behind them.
++    /// The new ones that found no place there.
++    added: Vec<T>,
++    /// The sprites of others that belong right behind all of them.
 +    rest: Vec<T>,
 +    order: DrawOrder,
 +    mark: u32,
@@ -1529,6 +1556,7 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        Self {
 +            old: list.len()..list.len(),
 +            list,
++            added: Vec::new(),
 +            rest: Vec::new(),
 +            order,
 +            mark,
@@ -1543,6 +1571,7 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        let marked = |sprite: &T| sprite.mark() == mark;
 +        let mut replacing = Self {
 +            old: of_order.end..of_order.end,
++            added: Vec::new(),
 +            rest: Vec::new(),
 +            order,
 +            mark,
@@ -1556,8 +1585,8 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +            if sprites[first].texture() == sprites[last].texture() {
 +                replacing.texture = Some(sprites[first].texture());
 +            }
-+            // Others of the same order can be in between, even in one texture:
-+            // an earlier replacement puts what it adds behind them.
++            // Others of the same order can be in between when the layer has
++            // several textures, as the list is sorted by these.
 +            let between = sprites[first..=last].iter();
 +            replacing.rest = between.filter(|sprite| !marked(sprite)).copied().collect();
 +        }
@@ -1588,7 +1617,7 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +            self.list.push(sprite);
 +            self.old = self.list.len()..self.list.len();
 +        } else {
-+            self.rest.push(sprite);
++            self.added.push(sprite);
 +        }
 +    }
 +
@@ -1606,11 +1635,13 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        self.list
 +    }
 +
-+    /// Returns the list, sorted as [`Scene::finish`] sorts it. Others of the
++    /// Returns the list, sorted as [`Scene::finish`] sorts it. In one texture
++    /// the sprites of the layer lie next to each other. Others of the
 +    /// same order do not overlap the layer, so whether they come before or
 +    /// after it shows nowhere.
 +    fn replaced(mut self) -> Vec<T> {
-+        self.list.splice(self.old, self.rest);
++        let behind = self.added.into_iter().chain(self.rest);
++        self.list.splice(self.old, behind);
 +        if self.texture.is_none() {
 +            let of_order = of_order(&self.list, self.order);
 +            sort_in_place(&mut self.list[of_order], &mut Vec::new(), |sprite| {

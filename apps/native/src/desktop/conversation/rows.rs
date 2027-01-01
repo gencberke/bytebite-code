@@ -128,14 +128,14 @@ impl Parts {
     }
 
     /// The view that a row of a settled Turn was while the Turn was at work.
-    fn settled_row(&mut self, turn: &str, row: &str) -> Option<EntityId> {
+    fn settled_row(&mut self, turn: &str, row: &str) -> Option<&PartRegion> {
         if let Some((_, region)) = self.regions.remove(row) {
             let (frame, rows) = self.settled.entry(turn.to_owned()).or_default();
             *frame = self.frame;
             rows.insert(row.to_owned(), region);
         }
         let (_, rows) = self.settled.get(turn)?;
-        rows.get(row).map(|region| region.entity_id())
+        rows.get(row)
     }
 }
 
@@ -354,6 +354,13 @@ impl Conversation {
             let region = Region::fitted(cx, |this: &mut Self, part: &Part, window, cx| {
                 this.draw_part(part, window, cx)
             });
+            // What is open in a part notifies the view that it was opened in.
+            cx.observe(&region, |this, region, cx| {
+                if region.read(cx).is_inline.get() {
+                    App::notify(cx, this.body.entity_id());
+                }
+            })
+            .detach();
             (0, region)
         });
         // A list that scrolls itself builds its rows twice for one frame, and
@@ -363,6 +370,7 @@ impl Conversation {
             let style = StyleRefinement::default().w_full();
             return Region::mount(region, part, style, window, cx);
         }
+        region.read(cx).is_inline.set(true);
         let view = region.entity_id();
         drop(parts);
         // A row keeps state by the names around it when it is built, which is
@@ -467,8 +475,13 @@ impl Conversation {
         build: impl FnOnce(&mut Window, &mut ViewCx) -> Option<AnyElement>,
     ) -> Option<AnyElement> {
         let (turn, row) = (&first.turn_id, self.row_id(first));
-        let kept = self.conversation.parts.borrow_mut().settled_row(turn, &row);
-        let Some(view) = kept else {
+        let view = (self.conversation.parts.borrow_mut())
+            .settled_row(turn, &row)
+            .map(|region| {
+                region.read(cx).is_inline.set(true);
+                region.entity_id()
+            });
+        let Some(view) = view else {
             return build(window, cx);
         };
         let element = window.with_id(self.turn_name(turn), |window| {
@@ -804,6 +817,53 @@ mod selected {
             .unwrap()
     }
 
+    /// Drags over the text that is in sight.
+    pub(super) fn select(shown: &mut Shown) {
+        let mut text = Vec::new();
+        for x in [500., 600., 700.] {
+            for y in (80..600).step_by(6) {
+                let at = point(px(x), px(y as f32));
+                point_at(shown, at, false);
+                let hit = shown
+                    .window
+                    .update(&mut shown.cx, |_, window, cx| {
+                        TextSelection::is_selectable_at(at, window, cx)
+                    })
+                    .unwrap();
+                if hit {
+                    text.push(at);
+                }
+            }
+            if text.len() > 5 {
+                break;
+            }
+            text.clear();
+        }
+        let (from, to) = (text[1], text[text.len() - 1]);
+        let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::default(), 1);
+        point_at(shown, from, false);
+        send(
+            shown,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: from,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            }),
+        );
+        point_at(shown, to, true);
+        send(
+            shown,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position: to,
+                modifiers,
+                click_count,
+            }),
+        );
+    }
+
     #[test]
     fn a_selection_outlives_the_sight_of_its_rows() {
         let name =
@@ -832,49 +892,7 @@ mod selected {
                     cx.notify();
                 });
             });
-            let mut text = Vec::new();
-            for x in [500., 600., 700.] {
-                for y in (80..600).step_by(6) {
-                    let at = point(px(x), px(y as f32));
-                    point_at(shown, at, false);
-                    let hit = shown
-                        .window
-                        .update(&mut shown.cx, |_, window, cx| {
-                            TextSelection::is_selectable_at(at, window, cx)
-                        })
-                        .unwrap();
-                    if hit {
-                        text.push(at);
-                    }
-                }
-                if text.len() > 5 {
-                    break;
-                }
-                text.clear();
-            }
-            let (from, to) = (text[1], text[text.len() - 1]);
-            let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::default(), 1);
-            point_at(shown, from, false);
-            send(
-                shown,
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button,
-                    position: from,
-                    modifiers,
-                    click_count,
-                    first_mouse: false,
-                }),
-            );
-            point_at(shown, to, true);
-            send(
-                shown,
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button,
-                    position: to,
-                    modifiers,
-                    click_count,
-                }),
-            );
+            select(shown);
             shown.settle();
             let before = selected(shown);
             assert!(before.matches("Turn.").count() > 1, "{before:?}");
@@ -1034,6 +1052,36 @@ mod parts {
             for _ in 0..4 {
                 assert_eq!(states(shown), before);
             }
+        });
+    }
+
+    #[test]
+    fn what_changes_in_a_settled_turn_is_shown_beside_a_selection() {
+        let name = "desktop::conversation::rows::parts::what_changes_in_a_settled_turn_is_shown_beside_a_selection";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            let first = item("turn", 5, "The reply.", 1, true);
+            turn(shown, "turn", 1, Some(first));
+            let line = "Settled words of a reply, in a Turn that is over.\n\n";
+            let last = item("old", 5, &line.repeat(12), 1, true);
+            turn(shown, "old", 2, Some(last.clone()));
+            change(shown, last);
+            // The state in the reply belongs to the part that draws the Turn.
+            for _ in 0..4 {
+                shown.settle();
+            }
+            super::selected::select(shown);
+            shown.settle();
+            let state = shown.read(|this, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                let parts = tab.conversation.parts.borrow();
+                assert_eq!(parts.still, 0, "a selection needs every row");
+                parts.states[&format!("item-{}-old-5", tab.key)]
+            });
+            let before = drawn(shown).0;
+            shown.act(|_, _, cx| App::notify(cx, state));
+            shown.settle();
+            assert!(drawn(shown).0 > before, "the change is not in the window");
         });
     }
 

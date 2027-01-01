@@ -13,6 +13,9 @@ pub(super) struct Region<T, A> {
     /// What the window around it passes in. Another value draws it again,
     /// even where nothing notified it.
     args: RefCell<Option<A>>,
+    /// The last frame drew its content as part of the view around it, so a
+    /// notice of this one reaches no view of the window.
+    pub(super) is_inline: Cell<bool>,
     fit: Option<std::rc::Rc<Fit>>,
     #[cfg(all(test, feature = "driver", target_os = "macos"))]
     pub(super) renders: u64,
@@ -84,6 +87,7 @@ impl<T: 'static, A: PartialEq + 'static> Region<T, A> {
             owner,
             draw,
             args: Default::default(),
+            is_inline: Default::default(),
             fit: None,
             #[cfg(all(test, feature = "driver", target_os = "macos"))]
             renders: 0,
@@ -114,6 +118,7 @@ impl<T: 'static, A: PartialEq + 'static> Region<T, A> {
         cx: &App,
     ) -> AnyElement {
         let region = this.read(cx);
+        region.is_inline.set(false);
         let mut keep = region.args.borrow().as_ref() == Some(&args);
         if !keep {
             region.args.replace(Some(args));

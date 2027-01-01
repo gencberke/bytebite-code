@@ -327,8 +327,8 @@ impl Scene {
     }
 }
 
-/// Where the `count` sprites with this mark are. They lie next to each other, as
-/// they have one texture.
+/// Where the `count` sprites with this mark are, when they lie next to each other.
+/// Those of one texture do.
 fn marked_range<T: LayerSprite>(
     list: &[T],
     order: DrawOrder,
@@ -336,11 +336,15 @@ fn marked_range<T: LayerSprite>(
     count: usize,
 ) -> Option<Range<usize>> {
     let of_order = of_order(list, order);
+    let sprites = &list[of_order.clone()];
     let marked = |sprite: &T| sprite.mark() == mark;
-    let start = of_order.start + list[of_order].iter().position(marked)?;
-    let range = start..start + count;
-    debug_assert!(list[range.clone()].iter().all(marked));
-    Some(range)
+    let (first, last) = (
+        sprites.iter().position(marked)?,
+        sprites.iter().rposition(marked)?,
+    );
+    let is_whole = last + 1 - first == count;
+    debug_assert!(is_whole, "others lie between the sprites of a layer");
+    is_whole.then(|| of_order.start + first..of_order.start + last + 1)
 }
 
 /// Live layers without a window, for the tests of renderers.
@@ -354,6 +358,29 @@ impl Scene {
     ) -> LiveLayer {
         let layer = LiveLayer::new(bounds, 1.);
         let mut glyphs = self.begin_live_layer(&layer);
+        Self::push_cells(&layer, &mut glyphs, sprites);
+        self.end_live_layer(glyphs);
+        layer
+    }
+
+    /// Paints all cells of a layer anew in this finished scene, which shows it.
+    pub fn repaint_cells(
+        &mut self,
+        layer: &LiveLayer,
+        sprites: impl IntoIterator<Item = (u32, MonochromeSprite)>,
+    ) {
+        let glyphs = self.begin_replacing_live_layer(layer);
+        let mut glyphs = glyphs.expect("the scene shows it");
+        Self::push_cells(layer, &mut glyphs, sprites);
+        self.end_replacing_live_layer(glyphs);
+    }
+
+    fn push_cells(
+        layer: &LiveLayer,
+        glyphs: &mut super::live_layer::LiveGlyphs,
+        sprites: impl IntoIterator<Item = (u32, MonochromeSprite)>,
+    ) {
+        let bounds = layer.bounds();
         let mut cells = LiveCells::default();
         cells.start(bounds);
         for (cell, sprite) in sprites {
@@ -362,8 +389,6 @@ impl Scene {
         }
         cells.finish();
         layer.cells().replace(cells);
-        self.end_live_layer(glyphs);
-        layer
     }
 
     /// Paints the layer as another scene shows it.

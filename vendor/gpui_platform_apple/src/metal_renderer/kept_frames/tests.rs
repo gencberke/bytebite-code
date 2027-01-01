@@ -443,6 +443,56 @@ impl Picture {
 
 /// Every kept frame has the pixels of the same frame drawn whole, however the
 /// scene, the size, the scale and the atlas change from one to the next.
+/// The glyphs of a layer are changed where they lie in the list of the scene, so
+/// this has to be right whatever they were before.
+#[test]
+fn cells_back_in_one_texture_leave_other_glyphs_alone() {
+    let renderer = renderer(true);
+    let one = tile(&renderer, 0, 0, false);
+    fill_texture(&renderer);
+    let other = tile(&renderer, 1, 0, false);
+    assert_ne!(one.texture_id, other.texture_id);
+    let glyph = |x: f32, tile: AtlasTile| MonochromeSprite {
+        order: 0,
+        animation: Default::default(),
+        bounds: area(x, 0., 4., 8.),
+        content_mask: ContentMask { bounds: area(0., 0., 400., 20.) },
+        color: hsla(0., 0., 1., 1.),
+        tile,
+        transformation: TransformationMatrix::unit(),
+    };
+    let cell = |index: u32, tile: AtlasTile| (index, glyph(index as f32 * 5., tile));
+
+    // A rare glyph of the picture is in another texture than the rest. A text
+    // beside the picture has the same order and glyphs in both.
+    let mut scene = Scene::default();
+    let picture = (0..6).map(|index| cell(index, if index == 5 { other } else { one }));
+    let layer = scene.paint_cells(area(0., 0., 200., 20.), picture);
+    for (x, tile) in [(300., one), (310., one), (320., other)] {
+        scene.insert_primitive(glyph(x, tile));
+    }
+    scene.finish();
+    let orders = scene.monochrome_sprites.iter().map(|sprite| sprite.order);
+    assert_eq!(orders.collect::<BTreeSet<_>>().len(), 1);
+
+    let places = |scene: &Scene| {
+        let bounds = scene.monochrome_sprites.iter().map(|sprite| sprite.bounds);
+        let mut places = bounds.map(|at| at.origin.x.0 as i32).collect::<Vec<_>>();
+        places.sort();
+        places
+    };
+    // Many more glyphs and none of them rare, then all in other places.
+    scene.repaint_cells(&layer, (0..14).map(|index| cell(index, one)));
+    let mut expected = (0..14).map(|index| index * 5).collect::<Vec<_>>();
+    expected.extend([300, 310, 320]);
+    assert_eq!(places(&scene), expected);
+    let moved = (0..14).map(|index| (index, Some(glyph(index as f32 * 5. + 1., one))));
+    assert!(scene.change_cells(&layer, &mut Scene::default(), moved));
+    let mut expected = (0..14).map(|index| index * 5 + 1).collect::<Vec<_>>();
+    expected.extend([300, 310, 320]);
+    assert_eq!(places(&scene), expected);
+}
+
 #[test]
 fn kept_frames_match_whole_ones() {
     let steps = std::env::var("KEPT_STEPS")

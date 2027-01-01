@@ -37,7 +37,9 @@ pub(crate) struct LiveSprites<T> {
     list: Vec<T>,
     /// The old sprites that are not replaced yet.
     old: Range<usize>,
-    /// What belongs right behind them.
+    /// The new ones that found no place there.
+    added: Vec<T>,
+    /// The sprites of others that belong right behind all of them.
     rest: Vec<T>,
     order: DrawOrder,
     mark: u32,
@@ -52,6 +54,7 @@ impl<T: LayerSprite> LiveSprites<T> {
         Self {
             old: list.len()..list.len(),
             list,
+            added: Vec::new(),
             rest: Vec::new(),
             order,
             mark,
@@ -66,6 +69,7 @@ impl<T: LayerSprite> LiveSprites<T> {
         let marked = |sprite: &T| sprite.mark() == mark;
         let mut replacing = Self {
             old: of_order.end..of_order.end,
+            added: Vec::new(),
             rest: Vec::new(),
             order,
             mark,
@@ -79,8 +83,8 @@ impl<T: LayerSprite> LiveSprites<T> {
             if sprites[first].texture() == sprites[last].texture() {
                 replacing.texture = Some(sprites[first].texture());
             }
-            // Others of the same order can be in between, even in one texture:
-            // an earlier replacement puts what it adds behind them.
+            // Others of the same order can be in between when the layer has
+            // several textures, as the list is sorted by these.
             let between = sprites[first..=last].iter();
             replacing.rest = between.filter(|sprite| !marked(sprite)).copied().collect();
         }
@@ -111,7 +115,7 @@ impl<T: LayerSprite> LiveSprites<T> {
             self.list.push(sprite);
             self.old = self.list.len()..self.list.len();
         } else {
-            self.rest.push(sprite);
+            self.added.push(sprite);
         }
     }
 
@@ -129,11 +133,13 @@ impl<T: LayerSprite> LiveSprites<T> {
         self.list
     }
 
-    /// Returns the list, sorted as [`Scene::finish`] sorts it. Others of the
+    /// Returns the list, sorted as [`Scene::finish`] sorts it. In one texture
+    /// the sprites of the layer lie next to each other. Others of the
     /// same order do not overlap the layer, so whether they come before or
     /// after it shows nowhere.
     fn replaced(mut self) -> Vec<T> {
-        self.list.splice(self.old, self.rest);
+        let behind = self.added.into_iter().chain(self.rest);
+        self.list.splice(self.old, behind);
         if self.texture.is_none() {
             let of_order = of_order(&self.list, self.order);
             sort_in_place(&mut self.list[of_order], &mut Vec::new(), |sprite| {
