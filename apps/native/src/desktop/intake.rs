@@ -434,9 +434,10 @@ impl Conversation {
             self.draft_files.insert(id.clone(), file);
             self.draft.attachment_ids.push(id);
         }
-        let failed = !errors.is_empty();
+        // Also one that failed before this retry.
         self.intake.failed.extend(errors);
-        if !self.intake.failed.is_empty() {
+        let failed = !self.intake.failed.is_empty();
+        if failed {
             self.fault = Some(self.intake.failure());
         }
         if !self.persist(cx) {

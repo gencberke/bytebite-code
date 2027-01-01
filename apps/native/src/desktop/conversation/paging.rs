@@ -86,20 +86,23 @@ impl Conversation {
         )
     }
 
-    /// Whether the edge waits to read by itself. The Turn with it is drawn with
-    /// every frame then, as only its drawing can tell.
+    /// Whether the edge may read by itself. The Turn with it is drawn with
+    /// every frame then, as only its drawing can tell. The list draws its rows
+    /// while it holds its own state, so this cannot ask it anything.
     pub(super) fn edge_waits(&self) -> bool {
         self.history.as_ref().is_some_and(|h| h.before.is_some())
             && !self.paging
             && !self.conversation.older_asks
             && self.conversation.older_failed.is_none()
-            && self.list.max_offset_for_scrollbar().y <= px(0.)
     }
 
     fn older_alone(&mut self, window: &Window, cx: &mut ViewCx) {
         let turns = self.history.as_ref().map_or(0, |h| h.turns.len());
         // Until the long texts are parsed, a full transcript looks short.
-        if !self.edge_waits() || !(0..turns).all(|index| self.measured(index, cx)) {
+        if !self.edge_waits()
+            || self.list.max_offset_for_scrollbar().y > px(0.)
+            || !(0..turns).all(|index| self.measured(index, cx))
+        {
             return;
         }
         self.older_turns(true, window, cx);
@@ -263,6 +266,33 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(shown.read(drawn), (before.0 + 1, before.1));
+            },
+        );
+    }
+
+    #[test]
+    fn a_finished_turn_draws_while_earlier_work_is_not_loaded() {
+        on_a_window(
+            "desktop::conversation::paging::tests::a_finished_turn_draws_while_earlier_work_is_not_loaded",
+            |shown| {
+                shown.work(1);
+                shown.act(|this, _, cx| {
+                    let active = this.state(cx).active;
+                    this.tabs[&active].update(cx, |tab, cx| {
+                        let history = tab.history.as_mut().unwrap();
+                        history.turns[0].status = TurnStatus::Completed;
+                        history.before = Some(Boundary::Latest);
+                        tab.list.reset(1);
+                        cx.notify();
+                    });
+                });
+                assert!(shown.read(|this, cx| {
+                    this.tabs[&this.state(cx).active]
+                        .read(cx)
+                        .transcript_renders
+                        .get()
+                        > 0
+                }));
             },
         );
     }
