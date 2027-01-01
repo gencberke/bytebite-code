@@ -590,3 +590,55 @@ roughly 130 composer renders per stream. Two background runs per build
 did not establish lower streaming cost. Remove the cache and its extra
 observer. The files `controls-trial.patch` and `candidate.log` identify
 the discarded experiment. The background runs are diagnostics only.
+
+### Optimization round, 1 January
+
+The round starts at `f5a6da5d`. Every pair runs the staged beta `8e353f04`
+and the driver of the named commit on the same Mac, one after the other, with
+the same scripted provider, window, appearance and power source. A pair that
+loses focus or differs in its conditions does not count.
+
+The deciding look is the one most people use: transparency at 40 % and a
+scene that also moves inside Sessions. Two matched pairs at `b4be88be`,
+`artifacts/native-rust/2027-01-01T12-13-34.260Z`, means:
+
+| Metric | Beta | Rust | Ratio |
+| --- | ---: | ---: | ---: |
+| CPU, text streams | 23.6% | 6.9% | 0.29 |
+| CPU, new session | 4.5% | 3.1% | 0.70 |
+| CPU, settled Session | 5.3% | 3.2% | 0.59 |
+| GPU, text streams | 22.6 ms/s | 10.3 ms/s | 0.45 |
+| GPU, new session | 11.1 ms/s | 7.4 ms/s | 0.66 |
+| GPU, settled Session | 11.8 ms/s | 7.6 ms/s | 0.64 |
+| GPU of the window server, text streams | 233 ms/s | 74 ms/s | 0.32 |
+| GPU of the window server, settled Session | 41 ms/s | 40 ms/s | 0.99 |
+| Energy, text streams | 0.82 J | 0.22 J | 0.27 |
+| Memory, median in use | 558 MiB | 105 MiB | 0.19 |
+| Instructions, new session | 54 M/s | 63 M/s | 1.17 |
+| Instructions, settled Session | 59 M/s | 63 M/s | 1.08 |
+
+With the default look, which has no transparency, one pair at `20f4525c`
+(`2027-01-01T12-55-17.718Z`) gives 5.2% against 21.4% CPU and 6.7 against
+17.4 ms/s GPU while text streams, and 103 against 476 MiB. The window server
+is the exception there: 37 against 18 ms/s.
+
+- **Instructions of a moving scene stay above the beta.** The native app
+  computes the scene on the CPU, the beta in a shader. It needs fewer cycles
+  for them (0.54 to 0.61 of the beta). A shader would cut them, cost GPU time
+  and need a version for each renderer.
+- **The system's share follows the number of frames.** It composites the
+  translucent window for each one, and both apps show eight a second while
+  only the scene moves. The app shares one frame between streamed text and the
+  scene, which took a stream from 18 to 14 frames a second.
+- **Stage Manager changes what a frame costs the system.** In a test window a
+  change across the full width took 6.1 ms with it and 4.2 ms without. Near
+  the left edge it was 5.5 to 6.2 ms and 4.0 to 4.5 ms, on the right 0.9 to
+  2.2 ms and 1.8 to 4.6 ms. One run without it, between two with it. The app
+  itself was not measured this way, and both apps would gain.
+- **About 0.6 ms of GPU time per frame is charged for submitting it at all.**
+  Drawing less cannot lower that part.
+- A trial called the window opaque to spare its shadow. It saved up to 87% in
+  a test window and nothing in the app, whose almost clear color already
+  avoids that cost. It was taken out.
+- Results for a translucent window from before `0875ad89` do not count. The
+  window was not translucent then.
