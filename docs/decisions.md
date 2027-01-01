@@ -2397,8 +2397,12 @@ themselves. Ultracode, Fast and Persistent start off in every new Session.
 - Long lists start with their sources folded. Show all and Hide all act only on the
   models listed at that moment.
 
-A switch per model and a drawing that grouped versions by family were rejected. What
-the list shows in a started Session is still open on the issue. The
+- A source the user hid completely also hides its new models.
+- In a started Session the list shows only that Session's provider.
+- The picker's filters stay as the user left them when it opens again.
+- Claude's Fast mode is left out.
+
+A switch per model and a drawing that grouped versions by family were rejected. The
 [checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
 approved preview.
 

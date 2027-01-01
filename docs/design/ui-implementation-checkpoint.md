@@ -58,10 +58,6 @@ and [light](../images/files-reader-light.png), the folded edits in
 `files-panel/file-reader-draft` and `session-timeline/edit-run-draft`. The PDF pages
 there are drawn samples, not a rendered PDF.
 
-**App icon trials ([GEN-271](https://linear.app/gencberke/issue/GEN-271)).**
-Proposed on 2027-01-01, not approved. Use `brand/app-icon-trials:comparison`. The
-app keeps its icon ([D-87](../decisions.md#d-87-the-high-contrast-hammerhead-icon)).
-
 **Open Session details ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).**
 On 2026-12-31 the owner approved the card that stays open. This approves the
 design; the app does not have it yet. Pin `154e74db`, neutral, 2×, in
