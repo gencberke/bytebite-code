@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): a file in the Files tab, shown as what it
+// PLANNED (D-109, approved by the owner 2027-01-01): a file in the Files tab, shown as what it
 // is. One header serves every type: where the file is, what changed in it, and the one or two
 // controls its type needs. Everything else is in the "···" menu. Nothing here is connected.
 import { Fragment, useState, type ReactNode } from 'react'

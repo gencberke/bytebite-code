@@ -1,5 +1,5 @@
-// DRAFT (GEN-414), not approved: choosing which of a provider's models the picker offers. The first
-// drawing, a switch per model under each provider, did not read at forty models (owner, 2027-01-01).
+// PLANNED (D-106, approved by the owner 2027-01-01): choosing which of a provider's models the picker
+// offers. The app does not do this yet. Delete this preview when it is built.
 import type { ReactNode } from 'react'
 import { ProviderTile } from '@/components/settings/provider-parts'
 import { SettingsPage } from '@/components/settings/settings-page'
@@ -61,5 +61,3 @@ export const search = page(<ProviderModelsPage view={openCode} keep={handful.ope
 export const codexModels = page(<ProviderModelsPage view={codex} keep={handful.codex} />)
 export const hundredsOfModels = page(<ProviderModelsPage view={manySources} keep={handful.opencode} />)
 export const narrow = page(<ProviderModelsPage view={openCode} keep={handful.opencode} />, 520)
-/** The plain alternative: every full name, in columns. */
-export const plainNames = page(<ProviderModelsPage view={openCode} keep={handful.opencode} layout="names" />)

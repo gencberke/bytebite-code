@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): the Files tab without Changes beside it.
+// PLANNED (D-109, approved by the owner 2027-01-01): the Files tab without Changes beside it.
 // Each file type is shown as what it is, a file marks its own uncommitted lines, and a comment is
 // written where the lines are. Nothing in the app does this yet. Delete when it is built.
 import type { ReactNode } from 'react'

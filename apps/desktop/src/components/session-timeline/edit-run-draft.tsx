@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): file edits fold into the run like
+// PLANNED (D-109, approved by the owner 2027-01-01): file edits fold into the run like
 // commands and reads do. The run's sentence counts them, each edit opens to its own lines, and no
 // separate box repeats them under the reply. Nothing in the app does this yet.
 import { useState } from 'react'

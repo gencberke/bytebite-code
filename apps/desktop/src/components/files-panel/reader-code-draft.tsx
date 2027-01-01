@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): code as the redesigned Files tab and the conversation's
+// PLANNED (D-109, approved by the owner 2027-01-01): code as the redesigned Files tab and the conversation's
 // edits would both show it. Wrapped lines hang under their own code, indents carry a thin guide,
 // and changed lines are marked in place. Nothing in the app uses it yet.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'

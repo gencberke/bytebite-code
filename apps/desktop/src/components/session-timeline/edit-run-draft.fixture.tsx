@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): see edit-run-draft.tsx. `conversation`
+// PLANNED (D-109, approved by the owner 2027-01-01): see edit-run-draft.tsx. `conversation`
 // shows a whole Turn folded, `opened` the same Turn with its run and one edit open.
 import { readerLines } from '@/components/files-panel/reader-code-draft'
 import { ChatFrame } from '@/fixtures/chat-frame'

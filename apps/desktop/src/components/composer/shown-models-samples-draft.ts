@@ -1,4 +1,4 @@
-// DRAFT (GEN-414), not approved. Lists as long as the real ones: on 2027-01-01 OpenCode reported
+// PLANNED (D-106): samples for the shown-models preview. Lists as long as the real ones: on 2027-01-01 OpenCode reported
 // about forty models from two sources, and a user with many sources gets thousands.
 import { providers } from '@/components/session-list/session-list-samples'
 import type { ProviderView } from '@/components/session-list/session-list-view'

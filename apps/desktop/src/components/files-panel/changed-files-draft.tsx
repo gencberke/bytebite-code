@@ -1,4 +1,4 @@
-// DRAFT, not approved (owner asked for it on 2027-01-01): uncommitted work lives in Files. One
+// PLANNED (D-109, approved by the owner 2027-01-01): uncommitted work lives in Files. One
 // button beside the search narrows the tree to what changed, whoever changed it.
 import { useState } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
