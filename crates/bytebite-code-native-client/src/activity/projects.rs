@@ -1,5 +1,6 @@
+use super::state::BackgroundWork;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bytebite_code_contracts::{Project, SessionSummary, Snapshot};
 
@@ -9,12 +10,15 @@ use crate::activity::{ActivityRow, Group};
 /// Borrow the actual rows so the desktop never needs to resolve IDs back
 /// into their source snapshot or allocate IDs for collapsed groups.
 pub fn project_rows(snapshot: &Snapshot) -> Vec<Group<ActivityRow<'_>>> {
-    let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
+    let background = BackgroundWork::indexed(snapshot);
     groups(snapshot, |index, session| ActivityRow {
         source: 0,
         index,
         session,
-        background: background.contains(&session.id),
+        background: background
+            .get(session.id.as_str())
+            .copied()
+            .unwrap_or_default(),
     })
 }
 

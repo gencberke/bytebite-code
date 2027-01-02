@@ -464,7 +464,13 @@ impl Model {
                 s.sessions.retain(|item| item.id != session_id);
                 s.restart_continuations
                     .retain(|item| item.session_id != session_id);
-                if let Some(ids) = &mut s.background_task_sessions {
+                for ids in [
+                    &mut s.background_task_sessions,
+                    &mut s.background_agent_sessions,
+                ]
+                .into_iter()
+                .flatten()
+                {
                     ids.retain(|id| id != &session_id);
                 }
             }
@@ -527,13 +533,21 @@ impl Model {
             }
             SessionControlChanged {
                 session_id,
-                has_background_tasks: Some(present),
+                has_background_tasks,
+                has_background_agents,
                 ..
             } => {
-                let ids = s.background_task_sessions.get_or_insert_default();
-                ids.retain(|id| id != &session_id);
-                if present {
-                    ids.push(session_id);
+                for (list, present) in [
+                    (&mut s.background_task_sessions, has_background_tasks),
+                    (&mut s.background_agent_sessions, has_background_agents),
+                ] {
+                    if let Some(present) = present {
+                        let ids = list.get_or_insert_default();
+                        ids.retain(|id| id != &session_id);
+                        if present {
+                            ids.push(session_id.clone());
+                        }
+                    }
                 }
             }
             RestartContinuationChanged {

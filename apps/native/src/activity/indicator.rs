@@ -1,6 +1,6 @@
 //! Rows, cards and tabs mark a state with one filled glyph and accessible label (D-104). Inside
 //! the conversation the same state keeps its line.
-use super::state::{ReadTimes, SessionState, session_state};
+use super::state::{BackgroundWork, ReadTimes, SessionState, session_state};
 use crate::theme::Palette;
 use bytebite_code_contracts::SessionSummary;
 use gpui::{prelude::*, *};
@@ -16,7 +16,7 @@ pub struct Indicator {
 impl Indicator {
     pub fn for_session(
         session: &SessionSummary,
-        background: bool,
+        background: BackgroundWork,
         now: i64,
         reads: &ReadTimes,
         p: Palette,
@@ -25,7 +25,11 @@ impl Indicator {
         let mut state = session_state(session, background);
         let expires = reads.expiry(session, state);
         if expires.is_some_and(|at| at <= now) {
-            state = if background { Background } else { Idle };
+            state = if background != BackgroundWork::None {
+                Background
+            } else {
+                Idle
+            };
         }
         Self::for_state(state, expires.filter(|&at| at > now), p)
     }

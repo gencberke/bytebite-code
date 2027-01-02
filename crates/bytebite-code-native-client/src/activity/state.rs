@@ -9,7 +9,6 @@ use bytebite_code_contracts::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
     Working,
-    #[allow(dead_code)]
     Background,
     NeedsApproval,
     NeedsAnswer,
@@ -123,13 +122,52 @@ pub(crate) fn shell_turn_status(session: &SessionSummary) -> TurnStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundWork {
+    #[default]
+    None,
+    Task,
+    Agent,
+}
+
+impl BackgroundWork {
+    pub fn for_session(snapshot: &Snapshot, id: &str) -> Self {
+        if snapshot
+            .background_agent_sessions
+            .iter()
+            .flatten()
+            .any(|s| s == id)
+        {
+            Self::Agent
+        } else if snapshot
+            .background_task_sessions
+            .iter()
+            .flatten()
+            .any(|s| s == id)
+        {
+            Self::Task
+        } else {
+            Self::None
+        }
+    }
+
+    pub fn indexed(snapshot: &Snapshot) -> HashMap<&str, Self> {
+        let tasks = snapshot
+            .background_task_sessions
+            .iter()
+            .flatten()
+            .map(|id| (id.as_str(), Self::Task));
+        let agents = snapshot
+            .background_agent_sessions
+            .iter()
+            .flatten()
+            .map(|id| (id.as_str(), Self::Agent));
+        tasks.chain(agents).collect()
+    }
+}
+
 /// The state a Session's rows, cards and tabs show, most pressing first.
-///
-/// `has_background_task` is the snapshot's `background_task_sessions` list.
-/// The engine snapshot names Sessions with live tasks without their kinds;
-/// like the client's initial snapshot map, it is treated as a running agent
-/// (Working) until a roster supplies the task kinds.
-pub fn session_state(session: &SessionSummary, has_background_task: bool) -> SessionState {
+pub fn session_state(session: &SessionSummary, background: BackgroundWork) -> SessionState {
     if session.pending_requests > 0 {
         return if session.pending_requests > session.pending_questions {
             SessionState::NeedsApproval
@@ -165,7 +203,7 @@ pub fn session_state(session: &SessionSummary, has_background_task: bool) -> Ses
     if status == TurnStatus::Failed {
         return SessionState::Failed;
     }
-    if has_background_task
+    if background == BackgroundWork::Agent
         || session
             .running_delegated_tasks
             .is_some_and(|tasks| tasks > 0)
@@ -177,6 +215,11 @@ pub fn session_state(session: &SessionSummary, has_background_task: bool) -> Ses
         && unavailable != PROFILE_RETIRED_REASON
     {
         return SessionState::Error;
+    }
+    // A command outlives its Turn. Keep the result until the user reads
+    // it, then show the task immediately instead of the usual Done grace.
+    if background == BackgroundWork::Task && !(status == TurnStatus::Completed && session.unread) {
+        return SessionState::Background;
     }
     if status == TurnStatus::Completed {
         SessionState::Done

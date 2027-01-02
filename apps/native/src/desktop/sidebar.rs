@@ -273,7 +273,7 @@ impl State {
     }
 }
 
-use activity::state::{SessionState, session_state};
+use activity::state::{BackgroundWork, SessionState, session_state};
 
 use serde_json::{Value, json};
 
@@ -304,7 +304,7 @@ pub(super) enum Row {
         source: usize,
         session: String,
         index: usize,
-        background: bool,
+        background: BackgroundWork,
         layout: &'static str,
     },
     Page {
@@ -323,7 +323,7 @@ pub(super) struct Folded {
     waiting: usize,
     /// The most pressing Session by its place in the snapshot, and whether
     /// tasks of it run in the background.
-    pressing: Option<(usize, bool)>,
+    pressing: Option<(usize, BackgroundWork)>,
 }
 
 impl Folded {
@@ -525,9 +525,9 @@ pub(super) fn activity_view(model: &Model) -> bool {
 
 pub(super) use bytebite_code_native::provider_mark::provider_mark;
 
-fn kept(session: &SessionSummary, background: bool) -> bool {
+fn kept(session: &SessionSummary, background: BackgroundWork) -> bool {
     use SessionState::*;
-    background
+    background != BackgroundWork::None
         || match session_state(session, background) {
             Idle | Done => false,
             Failed => session.unread,
@@ -1579,7 +1579,7 @@ impl Sidebar {
         &self,
         s: &SessionSummary,
         owner: Option<&crate::peer::ActivityComputer>,
-        (background, layout): (bool, &str),
+        (background, layout): (BackgroundWork, &str),
         control_id: String,
         anchor: Entity<std::rc::Rc<tip::Trigger>>,
         window: &mut Window,
@@ -2262,7 +2262,7 @@ mod tests {
                 source: 0,
                 session: (*id).into(),
                 index: snapshot.iter().position(|s| s == id).unwrap(),
-                background: false,
+                background: Default::default(),
                 layout: "compact",
             }));
         }
@@ -2409,7 +2409,7 @@ mod tests {
             source: 0,
             session: index.to_string(),
             index,
-            background: false,
+            background: Default::default(),
             layout: "compact",
         };
         shelf(
@@ -2447,7 +2447,7 @@ mod tests {
                     source: 0,
                     session: index.to_string(),
                     index,
-                    background: false,
+                    background: Default::default(),
                     layout: "compact",
                 },
             );

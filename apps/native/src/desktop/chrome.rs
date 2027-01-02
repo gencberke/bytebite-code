@@ -451,13 +451,10 @@ impl Desktop {
         for ((key, session, remote, title), hover) in faces.into_iter().zip(hovered) {
             let selected = key == current && !self.state(cx).library && !self.state(cx).settings;
             let status = session.and_then(|s| {
-                let background = self
-                    .model
-                    .read(cx)
-                    .snapshot
-                    .background_task_sessions
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(&s.id));
+                let background = crate::activity::state::BackgroundWork::for_session(
+                    &self.model.read(cx).snapshot,
+                    &s.id,
+                );
                 sidebar::Indicator::for_session(s, background, now, &self.model.read(cx).reads, p)
             });
             if let Some(at) = status.and_then(|mark| mark.expires) {

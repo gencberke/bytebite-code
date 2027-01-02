@@ -33,6 +33,7 @@ pub(super) struct RuntimeTasks {
     pub close_reason: BackgroundTaskEnd,
     // Both sets use durable task IDs. The provider's name is only a wire address.
     stop_all: HashSet<String>,
+    live_agents: HashSet<String>,
     stop_attempts: HashSet<String>,
     output_requests: HashMap<String, Instant>,
     pub final_outputs: HashSet<String>,
@@ -52,6 +53,7 @@ impl RuntimeTasks {
             controls,
             close_reason: BackgroundTaskEnd::Lost,
             stop_all: HashSet::new(),
+            live_agents: HashSet::new(),
             output_requests: HashMap::new(),
             final_outputs: HashSet::new(),
             continued: HashSet::new(),
@@ -120,6 +122,12 @@ pub(super) fn updated(session_id: &str, record: BackgroundTaskRecord) -> EntityU
 }
 
 impl State {
+    pub(super) fn has_background_agents(&self, session: &str) -> bool {
+        self.runtime(session)
+            .and_then(|runtime| runtime.attachment.as_ref())
+            .is_some_and(|attachment| !attachment.tasks.live_agents.is_empty())
+    }
+
     pub(super) fn has_background_tasks(&self, session: &str) -> bool {
         self.runtime(session)
             .and_then(|runtime| runtime.attachment.as_ref())
@@ -661,6 +669,20 @@ impl Engine {
         let dispatch = updates.iter().any(|update| {
             matches!(update, EntityUpdate::SessionChanged { session } if !session.queue.paused)
         });
+        // Only committed task transitions change the sidebar projection.
+        // Output chunks never need a roster read or a control update.
+        let agents: Vec<_> = updates
+            .iter()
+            .filter_map(|update| match update {
+                EntityUpdate::BackgroundTaskChanged { record, .. }
+                    if record.task.state.is_live()
+                        && record.task.kind == BackgroundTaskKind::Agent =>
+                {
+                    Some(record.task.id.clone())
+                }
+                _ => None,
+            })
+            .collect();
         let ended_tasks: Vec<_> = updates
             .iter()
             .filter_map(|update| match update {
@@ -730,7 +752,10 @@ impl Engine {
             .runtime_mut(session)
             .and_then(|r| r.attachment.as_mut())
         {
+            let agents_were_empty = attachment.tasks.live_agents.is_empty();
+            attachment.tasks.live_agents.extend(agents);
             for (task, provider_id) in ended_tasks {
+                attachment.tasks.live_agents.remove(&task);
                 attachment.tasks.output_requests.remove(&provider_id);
                 attachment.tasks.output_suffixes.remove(&provider_id);
                 attachment.tasks.stop_attempts.remove(&task);
@@ -742,6 +767,10 @@ impl Engine {
             if changed {
                 self.background_pin_changed(state, session);
                 return;
+            }
+            // The attachment is still pinned. Only its sidebar state changed.
+            if agents_were_empty != attachment.tasks.live_agents.is_empty() {
+                self.publish_control(state, session.into(), state.runtime_blocks(session));
             }
         }
         // The last pending member can either time out or confirm after
@@ -1349,6 +1378,45 @@ mod tests {
             .find(|task| task.label == "server")
             .unwrap()
             .id
+    }
+
+    #[tokio::test]
+    async fn a_command_can_outlive_a_provider_agent_in_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, session, generation) = jobs(dir.path()).await;
+        observe(&engine, &session, generation);
+        let snapshot = || engine.0.lock_state().unwrap().snapshot();
+        assert_eq!(snapshot().background_agent_sessions, Some(vec![]));
+        engine.ingest_background_task(
+            &session,
+            None,
+            generation,
+            BackgroundEvent::Observed(DescribedTask {
+                id: "review".into(),
+                item_reference: None,
+                kind: BackgroundTaskKind::Agent,
+                label: "review".into(),
+                output_while_running: false,
+            }),
+        );
+        assert_eq!(
+            snapshot().background_agent_sessions,
+            Some(vec![session.clone()])
+        );
+        engine.ingest_background_task(
+            &session,
+            None,
+            generation,
+            BackgroundEvent::Ended {
+                id: "review".into(),
+                exit_code: Some(0),
+                stopped: false,
+                request_continuation: false,
+            },
+        );
+        let remaining = snapshot();
+        assert_eq!(remaining.background_agent_sessions, Some(vec![]));
+        assert_eq!(remaining.background_task_sessions, Some(vec![session]));
     }
 
     #[tokio::test]

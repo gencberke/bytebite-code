@@ -1059,6 +1059,10 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub background_task_sessions: Option<Vec<String>>,
+    /// Sessions with a live provider agent, a subset of background_task_sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background_agent_sessions: Option<Vec<String>>,
     pub provider_updates: ProviderUpdates,
     #[serde(default)]
     pub provider_profiles: Vec<ProviderProfile>,
@@ -1284,6 +1288,9 @@ pub enum EngineUpdate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         has_background_tasks: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        has_background_agents: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         waiting_for_background_tasks: Option<bool>,

@@ -1,5 +1,6 @@
+use super::state::BackgroundWork;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bytebite_code_contracts::{SessionSummary, Snapshot, WorkspaceCheckout};
 
@@ -47,7 +48,7 @@ pub struct ActivityRow<'a> {
     pub source: usize,
     pub index: usize,
     pub session: &'a SessionSummary,
-    pub background: bool,
+    pub background: BackgroundWork,
 }
 
 /// Evaluate parent visibility, background work and filters per computer before
@@ -96,13 +97,16 @@ pub fn merged_with_checkouts<'a, 'r>(
     let mut rest: Vec<ActivityRow> = Vec::new();
 
     for (source, (computer, snapshot, reads)) in computers.into_iter().enumerate() {
-        let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
+        let background = BackgroundWork::indexed(snapshot);
         for (index, session) in indexed_sessions(snapshot) {
             let row = ActivityRow {
                 source,
                 index,
                 session,
-                background: background.contains(&session.id),
+                background: background
+                    .get(session.id.as_str())
+                    .copied()
+                    .unwrap_or_default(),
             };
             let mut state = state::session_state(session, row.background);
             let expiry = reads.expiry(session, state);

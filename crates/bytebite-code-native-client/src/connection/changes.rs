@@ -1,7 +1,7 @@
 //! Compare each event with the projection immediately preceding it. The
 //! borrowed facts expire before apply; only batch facts survive the event.
 use super::*;
-use crate::activity::state::{SessionState, is_working_state, session_state};
+use crate::activity::state::{BackgroundWork, SessionState, is_working_state, session_state};
 use crate::activity::{age_with_deadline, local_day_start_ms};
 use std::collections::HashSet;
 
@@ -122,7 +122,7 @@ fn only_line_or_wait_moved(old: &SessionSummary, next: &SessionSummary) -> bool 
 /// Whether the mark of this Session stays as it is when its activity goes on.
 /// Background work can outlive the Turn. A finished Session's news mark fades
 /// some time after its last activity.
-fn goes_on(session: &SessionSummary, background: bool) -> bool {
+fn goes_on(session: &SessionSummary, background: BackgroundWork) -> bool {
     session.latest_turn_status.is_active()
         || !matches!(
             session_state(session, background),
@@ -133,7 +133,7 @@ fn goes_on(session: &SessionSummary, background: bool) -> bool {
 /// Whether a later activity time can move the row of such a Session.
 /// Activity orders running work by the start of its Turn and the other rows by
 /// this time.
-fn placed_by_activity(session: &SessionSummary, background: bool) -> bool {
+fn placed_by_activity(session: &SessionSummary, background: BackgroundWork) -> bool {
     session.latest_turn_started_at_ms.is_none()
         || !is_working_state(session_state(session, background))
 }
@@ -171,9 +171,8 @@ pub struct Change<'a> {
 }
 
 impl Model {
-    fn has_background_work(&self, id: &str) -> bool {
-        let sessions = &self.snapshot.background_task_sessions;
-        sessions.iter().flatten().any(|listed| listed == id)
+    fn background_work(&self, id: &str) -> BackgroundWork {
+        BackgroundWork::for_session(&self.snapshot, id)
     }
 
     pub fn change<'a>(&self, event: &'a EngineEvent) -> Change<'a> {
@@ -182,7 +181,7 @@ impl Model {
         change.session = match &event.update {
             SessionChanged { session } => {
                 let previous = self.session(&session.id);
-                let background = self.has_background_work(&session.id);
+                let background = self.background_work(&session.id);
                 // Every durable event of a Turn repeats the summary with a
                 // later activity time.
                 let local = previous.filter(|old| {
@@ -232,7 +231,7 @@ impl Model {
             } => {
                 let old = self.session(session_id);
                 let moved = old.zip(last_activity_at_ms.as_ref());
-                let background = self.has_background_work(session_id);
+                let background = self.background_work(session_id);
                 if moved.is_some_and(|(old, _)| !goes_on(old, background)) {
                     change.summaries = true;
                 } else {
@@ -261,10 +260,15 @@ impl Model {
             SessionControlChanged {
                 session_id,
                 has_background_tasks,
+                has_background_agents,
                 ..
             } => {
-                let listed = self.has_background_work(session_id);
-                if has_background_tasks.is_some_and(|tasks| tasks != listed) {
+                let listed = self.background_work(session_id);
+                if has_background_tasks
+                    .is_some_and(|tasks| tasks != (listed != BackgroundWork::None))
+                    || has_background_agents
+                        .is_some_and(|agents| agents != (listed == BackgroundWork::Agent))
+                {
                     change.summaries = true;
                 } else {
                     change.reach = Reach::Session(session_id);

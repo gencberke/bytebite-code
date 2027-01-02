@@ -2,7 +2,7 @@
 //! subscription. The list owns the read and paints outside its scroll clip.
 use super::{
     Indicator, age_with_deadline,
-    state::{SessionState, session_state},
+    state::{BackgroundWork, SessionState, session_state},
 };
 use crate::{remote::Peer, theme::Palette};
 use bytebite_code_contracts::{SessionSummary, TurnStatus};
@@ -22,7 +22,7 @@ pub struct Key {
 
 pub struct Row<'a> {
     pub session: &'a SessionSummary,
-    pub background: bool,
+    pub background: BackgroundWork,
     pub sequence: u32,
     pub palette: Palette,
 }

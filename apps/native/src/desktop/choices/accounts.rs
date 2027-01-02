@@ -299,6 +299,7 @@ mod tests {
     fn snapshot(checks: Vec<ProviderCheck>, removed: &[&str], selected: &str) -> Snapshot {
         Snapshot {
             background_task_sessions: None,
+            background_agent_sessions: None,
             provider_updates: ProviderUpdates {
                 checks_enabled: false,
                 check_state: None,

@@ -180,6 +180,7 @@ mod tests {
             update: EngineUpdate::SessionControlChanged {
                 session_id: "session".into(),
                 runtime_present: false,
+                has_background_agents: None,
                 has_background_tasks: None,
                 waiting_for_background_tasks: None,
             },

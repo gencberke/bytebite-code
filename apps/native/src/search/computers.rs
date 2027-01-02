@@ -283,7 +283,7 @@ impl SearchView {
                             c.rows.insert(
                                 s.id.clone(),
                                 context::Row {
-                                    state: session_state(&s, false),
+                                    state: session_state(&s, Default::default()),
                                     title: s.title,
                                     provider: s.provider,
                                     project: c.label.clone(),

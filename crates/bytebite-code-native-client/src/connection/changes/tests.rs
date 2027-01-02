@@ -184,6 +184,35 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
 }
 
 #[tokio::test]
+async fn a_finished_reply_survives_a_command_until_read_but_an_agent_stays_working() {
+    let mut model = model();
+    let mut session = row();
+    let tasks = |agents| EngineUpdate::SessionControlChanged {
+        session_id: "one".into(),
+        runtime_present: true,
+        has_background_agents: Some(agents),
+        has_background_tasks: Some(true),
+        waiting_for_background_tasks: None,
+    };
+    let mark = |m: &Model| session_state(m.session("one").unwrap(), m.background_work("one"));
+    drawn(&mut model, changed(session.clone()));
+    assert!(drawn(&mut model, tasks(false)).1);
+    assert_eq!(mark(&model), SessionState::Working);
+    session.latest_turn_status = TurnStatus::Completed;
+    session.unread = true;
+    drawn(&mut model, changed(session.clone()));
+    assert_eq!(mark(&model), SessionState::Done);
+    assert!(drawn(&mut model, tasks(true)).1);
+    assert_eq!(mark(&model), SessionState::Working);
+    assert!(drawn(&mut model, tasks(false)).1);
+    assert_eq!(mark(&model), SessionState::Done);
+    session.unread = false;
+    assert!(drawn(&mut model, changed(session)).1);
+    assert_eq!(mark(&model), SessionState::Background);
+    assert!(!drawn(&mut model, tasks(false)).1);
+}
+
+#[tokio::test]
 async fn background_work_of_a_settled_session_leaves_the_rows_where_they_are() {
     let mut model = model();
     let now = chrono::Utc::now().timestamp_millis() as f64;
@@ -195,6 +224,7 @@ async fn background_work_of_a_settled_session_leaves_the_rows_where_they_are() {
     let tasks = |tasks| EngineUpdate::SessionControlChanged {
         session_id: "one".into(),
         runtime_present: true,
+        has_background_agents: None,
         has_background_tasks: Some(tasks),
         waiting_for_background_tasks: None,
     };
@@ -242,6 +272,7 @@ async fn history_reaches_its_own_session_and_an_unknown_kind_the_window() {
     let control = |tasks| EngineUpdate::SessionControlChanged {
         session_id: "one".into(),
         runtime_present: true,
+        has_background_agents: None,
         has_background_tasks: tasks,
         waiting_for_background_tasks: None,
     };

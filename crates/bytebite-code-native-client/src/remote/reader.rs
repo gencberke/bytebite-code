@@ -721,6 +721,7 @@ fn overview_snapshot(
         projects,
         sessions,
         background_task_sessions: None,
+        background_agent_sessions: None,
         provider_updates: ProviderUpdates {
             checks_enabled: false,
             check_state: None,

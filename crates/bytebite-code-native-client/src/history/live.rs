@@ -96,6 +96,7 @@ pub fn control_event(control: &mut SessionControl, event: &EngineEvent) {
             runtime_present,
             has_background_tasks,
             waiting_for_background_tasks,
+            ..
         } if session_id == id => {
             control.runtime_present = *runtime_present;
             if has_background_tasks.is_some() {

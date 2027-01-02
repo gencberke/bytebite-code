@@ -375,14 +375,21 @@ impl State {
         }
     }
     fn snapshot(&self) -> Snapshot {
+        let background: Vec<_> = self
+            .order
+            .iter()
+            .filter(|session| !self.archived(session) && self.has_background_tasks(session))
+            .cloned()
+            .collect();
         Snapshot {
-            background_task_sessions: Some(
-                self.order
+            background_agent_sessions: Some(
+                background
                     .iter()
-                    .filter(|session| !self.archived(session) && self.has_background_tasks(session))
+                    .filter(|session| self.has_background_agents(session))
                     .cloned()
                     .collect(),
             ),
+            background_task_sessions: Some(background),
             provider_updates: self.provider_updates(),
             restart_continuations: self
                 .order
@@ -2086,6 +2093,7 @@ impl Engine {
             sequence: state.sequence,
             update: EngineUpdate::SessionControlChanged {
                 has_background_tasks: Some(state.has_background_tasks(&session_id)),
+                has_background_agents: Some(state.has_background_agents(&session_id)),
                 waiting_for_background_tasks: Some(state.waiting_for_background_tasks(&session_id)),
                 session_id,
                 runtime_present,

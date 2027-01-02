@@ -20,7 +20,7 @@ fn card(id: &str) -> Row {
         source: 0,
         session: id.into(),
         index: 0,
-        background: false,
+        background: Default::default(),
         layout: "reply",
     }
 }

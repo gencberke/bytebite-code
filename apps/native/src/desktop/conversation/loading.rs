@@ -739,6 +739,7 @@ mod tests {
                 session_id: "session".into(),
                 runtime_present: true,
                 has_background_tasks: None,
+                has_background_agents: None,
                 waiting_for_background_tasks: None,
             },
         }

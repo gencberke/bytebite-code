@@ -110,10 +110,7 @@ impl SearchContext {
                             .unwrap_or_default()
                             .into()
                     });
-                let background = snap
-                    .background_task_sessions
-                    .as_ref()
-                    .is_some_and(|sessions| sessions.contains(&s.id));
+                let background = crate::activity::state::BackgroundWork::for_session(snap, &s.id);
                 (
                     s.id.clone(),
                     Row {
