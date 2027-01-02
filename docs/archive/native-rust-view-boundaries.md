@@ -1,9 +1,16 @@
 # Split what the native window redraws
 
-Status: active
+> Archived 2027-01-02 from `docs/plans/native-rust-view-boundaries.md`.
+> The owner closed step 5 on 31 December. The private trial and bundle
+> instructions below describe that stage. Use the
+> [shared branch](../plans/native-rust-desktop.md#switching-development-machines)
+> for development and the [remaining checks](../plans/native-rust-desktop.md#start-or-resume)
+> for platform qualification, upgrades and acceptance.
+
+Status: complete
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
-[Main plan](native-rust-desktop.md) ·
+[Main plan](../plans/native-rust-desktop.md) ·
 [Ownership map](../reference/native-rust-ownership.md) ·
 [Measurement procedure](../../tests/native-rust/README.md)
 

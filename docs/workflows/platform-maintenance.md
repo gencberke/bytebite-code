@@ -8,9 +8,11 @@ from its own last verified revision before release.
 
 ## During development
 
-Keep one desktop app, one Cargo workspace and one `main` branch. Use the
-[usual Git workflow](../working-agreement.md#git) for short-lived changes.
-Packaging and acceptance happen separately for each [release target](release.md).
+Keep one Cargo workspace across platforms. During the migration use the
+[shared Rust candidate](../platforms.md#rust-desktop-candidate) on `rust`
+for all GPUI work and `main` for the released Tauri desktop. Follow the
+[Git workflow](../working-agreement.md#git) and compare the same source
+revision on each target. Packaging and acceptance remain per platform.
 
 | Platform | What to preserve |
 | --- | --- |
@@ -120,6 +122,9 @@ unimplemented.
 The enforced file allowlist and remaining debt ledgers live in
 [`scripts/platform-seam-list.mjs`](../../scripts/platform-seam-list.mjs).
 Run `pnpm check:platform-seams` to verify changes (`node scripts/platform-seams.mjs --list`
-prints every Rust file naming a platform). Keep the allowlist narrow and
-remove debt entries once code becomes platform-neutral. The original 17-seam
+lists files with platform markers). This includes `apps/native` and the
+Linux helper in `apps/native-page`. A view listed under `testGatesOnly`
+may gate a test with `#[cfg(all(test, …))]`. A platform reference in the
+view's production code still fails. Keep the allowlist narrow and remove
+debt entries once code becomes platform-neutral. The original 17-seam
 design table is preserved in the [Windows phase plan](../plans/windows-phase.md#platform-seams).

@@ -1,5 +1,12 @@
 # Releasing ByteBite Code
 
+The signed workflows below package the Tauri desktop in `apps/desktop`.
+The [Rust candidate](../platforms.md#rust-desktop-candidate) on `rust`
+uses a separate test identity and manual updates. Its `0.5.0` version
+does not select a release channel. Before replacing the public app,
+complete [upgrade, rollback and acceptance](../plans/native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance)
+and verify the release workflow builds the approved executable.
+
 Maintain [three desktop platforms](platform-maintenance.md). The signed
 Stable and Beta workflows package macOS arm64, Windows x64 and Linux x86_64
 (Debian, Ubuntu and Arch). [Local packages](../platforms.md#local-linux-packages)

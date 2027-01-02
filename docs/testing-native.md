@@ -1,5 +1,8 @@
 # Native testing operations
 
+This guide's desktop commands target Tauri. For the GPUI app in
+`apps/native`, use the [Rust driver and scripted peers](../tests/native-rust/README.md#check-a-local-workflow).
+
 Read this guide when preparing or running native, provider, engine, or fixture
 acceptance. Start with [commands and prerequisites](#commands-and-prerequisites),
 then consult the relevant scenario: [Codex](#first-real-provider-gate),

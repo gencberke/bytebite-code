@@ -7,7 +7,11 @@ For other changes the implementer compares the result (D-96).
 
 ## Choose the reference
 
-- **Existing screens.** Compare with the latest installed release in the same
+For the GPUI migration compare with `0.4.1-beta.1`, the [approved changes](../plans/native-rust-desktop.md#approved-designs-1-january)
+and [visual checkpoint](../design/ui-implementation-checkpoint.md).
+Compare the same state in the actual GPUI window on each target.
+
+- **Other existing screens.** Compare with the latest installed release in the same
   state. Name its version and say if a newer release exists. Only look at the
   owner's installed app: send nothing and change no settings or data. For
   captures, prefer the same release with its own store and synthetic data.

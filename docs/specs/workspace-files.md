@@ -22,8 +22,9 @@ tracks verification of the large-preview limits and installed editor positioning
 
 ## Purpose
 
-Browse and read files beside the conversation in a saved Session. Files and
-each opened file can have their own tab. Files can narrow to
+Browse and read files beside the conversation in a saved Session. The native
+app reuses a [preview tab](#preview-tab-and-open-files) until the file is
+kept. Files can narrow to
 [uncommitted work](workspace-changes.md). A conversation file link
 opens at its position in the side panel by default, and the user can send the
 file to their chosen external editor. The composer also offers relative file and folder links in an editable draft
@@ -333,8 +334,9 @@ explicit editor action. One transient slot per Session presents this feedback
 and can replace its current tab even at the 32 saved-file limit. The side panel
 never probes the external path or automatically falls through to the editor. With the editor destination,
 activation directly invokes the existing `open_editor` command for that Session
-and path. Files opens its files in their own tabs. The
-destination autosaves, survives restart and takes effect when committed.
+and path. Opening a file from Files follows the [tab rules](#preview-tab-and-open-files)
+regardless of the link destination. The destination autosaves, survives
+restart and takes effect when committed.
 A failed save keeps the committed destination in use and offers Retry.
 An absent or unrecognized `general.fileLinkTarget` defaults to Side panel even
 with a saved editor.
@@ -463,8 +465,8 @@ The pinned source establishes the following defaults and boundaries.
 
 ## Implementation slices and checks
 
-Each slice can land on `main` with its current entry points working. Select
-checks using the [testing policy](../testing.md#change-to-check-selection).
+Keep current entry points working on the [target branch](../working-agreement.md#git).
+Select checks using the [testing policy](../testing.md#change-to-check-selection).
 Run `pnpm check --quick` for implementation slices. Announce and run only
 the affected native cases and use the [parity workflow](../workflows/ui-parity.md)
 for visible slices.

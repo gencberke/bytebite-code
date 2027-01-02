@@ -1,7 +1,9 @@
 # Testing
 
 D-20 favors a few acceptance checks against the running app. For setup,
-commands and case requirements see the [native guide](testing-native.md).
+commands and case requirements see the [Tauri guide](testing-native.md)
+or the [GPUI driver](../tests/native-rust/README.md#check-a-local-workflow).
+`pnpm test:native` exercises Tauri. Match evidence to the renderer and revision.
 
 ## Select checks by change impact
 
@@ -92,8 +94,9 @@ acceptance open. Record it on the [existing issue](workflows/tracking.md).
 Development and test builds keep incremental compilation, assertions, overflow
 checks and backtrace locations. For variable inspection, temporarily set
 `CARGO_PROFILE_DEV_DEBUG=full` for the affected command. Hosted packaging uses the
-runner's CPU count. The desktop release binary uses 64 code generation
-units with the normal release optimization level.
+runner's CPU count. [Cargo profiles](../Cargo.toml) give the Tauri host
+64 code generation units in release builds. The GPUI app, its helpers and
+its driver use `native-release` with thin LTO and one code generation unit.
 
 Reuse the checkout's `target`. Avoid routine `cargo clean`, per-agent builds
 and sharing writable targets between worktrees. Skip Rust builds for isolated
@@ -250,7 +253,8 @@ probe claims no native performance benefit.
 When the affected coverage is unknown, say so and choose checks deliberately;
 unknown coverage never silently selects zero checks.
 
-Native timings come from the release profile: `pnpm native:build --release
+Use the [native-release driver](../tests/native-rust/README.md#prepare-the-inputs)
+for GPUI timings. For Tauri, `pnpm native:build --release
 --stage` builds and stages it with an identity record, and `--release` makes
 the native runner use it ([release-profile build](testing-native.md#release-profile-build-for-measurements)).
 Debug-build timings are not performance evidence.

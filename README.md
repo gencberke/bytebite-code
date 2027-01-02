@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#install-bytebite-code">Install</a> ·
+  <a href="docs/platforms.md#rust-desktop-candidate">Rust candidate</a> ·
   <a href="#your-first-session">First session</a> ·
   <a href="#find-your-way-around">Code map</a> ·
   <a href="https://github.com/gencberke/bytebite-code/issues/new/choose">Give feedback</a> ·
@@ -74,6 +75,14 @@ runs as the host user. Grant it only to a device you control.
 
 ## Build from source
 
+**Working on the Rust desktop?** Use the [`rust` branch](https://github.com/gencberke/bytebite-code/tree/rust)
+and [GPUI build and test instructions](docs/platforms.md#rust-desktop-candidate)
+for macOS, Windows and Linux. The 0.5.0 candidate uses a separate application
+and data directory. Keep your installed copy for daily work.
+
+The instructions below run the Tauri desktop from `main`. On either branch,
+`pnpm dev` opens Tauri.
+
 For Windows, follow [Building on Windows](docs/platforms.md#building-on-windows).
 For Linux x86_64, follow [Building on Linux](docs/platforms.md#building-on-linux). Locally built packages use manual updates. To enable in-app updates, install an official release once.
 For macOS, use the steps below. Installed builds need no development toolchain.
@@ -120,8 +129,9 @@ and raw logs private. For security concerns use the [security policy](SECURITY.m
 
 | If you want to… | Start here |
 | --- | --- |
-| Change a screen or component | [React screens](apps/desktop/src/screens) · [UI components](apps/desktop/src/components) |
-| Follow a command from the window to Rust | [Desktop connection](apps/desktop/src/real-source) → [Tauri host](apps/desktop/src-tauri/src) → [Engine](crates/bytebite-code-engine/src) |
+| Work on the Rust desktop | [GPUI window](apps/native/src) · [Client](crates/bytebite-code-native-client/src) · [Ownership](docs/reference/native-rust-ownership.md) |
+| Change a Tauri screen or component | [React screens](apps/desktop/src/screens) · [UI components](apps/desktop/src/components) |
+| Follow a Tauri command to Rust | [Desktop connection](apps/desktop/src/real-source) → [Tauri host](apps/desktop/src-tauri/src) → [Engine](crates/bytebite-code-engine/src) |
 | Understand a provider | [Provider interface](crates/bytebite-code-provider) · [Adapter boundaries](docs/architecture.md) |
 | Inspect the data shared with the UI | [Rust contracts](crates/bytebite-code-contracts/src) · [Generated TypeScript](apps/desktop/src/generated/contracts.ts) |
 | Reproduce a bug or propose a change | [Contributing](CONTRIBUTING.md) · [Tests](tests) · [Documentation map](docs/README.md) |

@@ -16,6 +16,7 @@ file, not every document in a category.
 
 | Question | Start here |
 | --- | --- |
+| How do I continue Rust desktop work on another machine? | [Shared branch](plans/native-rust-desktop.md#switching-development-machines) → [GPUI ownership](reference/native-rust-ownership.md) → [build and test](platforms.md#rust-desktop-candidate) |
 | What needs attention today? | [Reading the board](workflows/tracking.md#reading-the-board) |
 | Who evaluates the complete experience? | [Roles](working-agreement.md#roles-and-delegation) → [whole-app audit](workflows/ui-review.md#whole-app-audit) → [subscription usage](testing.md#subscription-usage) |
 | What shipped and what is in scope now? | [Published builds](https://github.com/gencberke/bytebite-code/releases) → [current capabilities](status.md) → [scope](roadmap.md#later-milestone-work-in-linear) |
@@ -43,7 +44,7 @@ file, not every document in a category.
 | Design principles, visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
 | Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
-| Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
+| Check selection / execution details | [Testing policy](testing.md) / [Tauri](testing-native.md) / [GPUI](../tests/native-rust/README.md#check-a-local-workflow) |
 | What works on each desktop OS and how to build it | [Platforms](platforms.md) · [Windows](platforms.md#building-on-windows) · [Linux](platforms.md#building-on-linux) |
 | Pair a computer, run a private gateway or diagnose a disconnect | [Remote access](remote-access.md) |
 | Technical plan for dependencies, risk or handoffs | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
@@ -57,7 +58,10 @@ history and residual work through [documentation maintenance](workflows/document
 
 ## Development commands
 
-Run from the repository root. Test selection and commands live in testing.
+Run from the repository root. For the GPUI desktop see the
+[Rust candidate](platforms.md#rust-desktop-candidate).
+The desktop commands `pnpm dev`, `pnpm native:build`, `pnpm test:native`
+and `pnpm package` target Tauri. See [testing](testing.md) for check selection.
 
 | Command | Use |
 | --- | --- |
@@ -73,7 +77,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm remote:build` | Build the locked browser transport, web client and Linux gateway. See the [gateway runbook](../packaging/remote/README.md) for prerequisites. |
 | `CHROME_BIN=/absolute/path/to/chromium pnpm test:connected:linux` (also [macOS](../packaging/remote/README.md#verify-the-integrated-application) and Windows) | Check pairing, a shared Session, transfer, terminal and revocation with two acceptance desktops, a temporary gateway and isolated browsers. |
-| `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. On Windows see [platforms](platforms.md#building-on-windows) for the prerequisites and what the app cannot do yet. |
+| `pnpm dev` | Build the runtime launcher and run the Tauri app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. On Windows see [platforms](platforms.md#building-on-windows) for the prerequisites and what the app cannot do yet. |
 | `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher, MIT license and third-party notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
 | `pnpm release <beta\|stable>` | Prepare the next Beta (`X.Y.Z-beta.N`) or Stable (`X.Y.Z`) version across `Cargo.toml`, `apps/desktop/package.json`, `tauri.conf.json` and `Cargo.lock` without committing or pushing. Accepts optional `patch`, `minor`, `major` or an explicit version, plus `--dry-run`. |
 | `pnpm fixtures:affected` | List affected gallery previews without a browser. Add `--base <commit>` for a branch or release comparison. See [preview selection](workflows/ui-tooling.md#affected-previews). |

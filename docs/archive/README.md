@@ -15,6 +15,12 @@ a dated annotation or successor link, not silent rewriting of an observation.
 
 [Earlier visual references](design-pins-2026-12-13.md) preserve the original design revisions and comparisons.
 
+## Plans retired on 2027-01-02
+
+[Native redraw boundaries and recovery](native-rust-view-boundaries.md)
+records the step 5 trial. The [desktop plan](../plans/native-rust-desktop.md#start-or-resume)
+owns the remaining cross-platform checks and replacement decision.
+
 ## Plans retired on 2026-12-31
 
 | Delivery record | Current contract | Related work |

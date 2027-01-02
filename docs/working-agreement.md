@@ -196,8 +196,12 @@ and checks the decisive evidence on the assembled result.
 These rules apply to the owner’s shared checkout. External contributors
 follow [the PR workflow](../CONTRIBUTING.md).
 
-`main` is the shared daily checkout. Use `git worktree list` to find concurrent checkouts. Push, tag or open a PR
-only when asked.
+`main` remains the default for the released desktop. During
+[GEN-410](plans/native-rust-desktop.md#switching-development-machines),
+`rust` is the shared integration branch for the GPUI desktop on macOS,
+Windows and Linux. Use it in place of `main` in the rules below for this
+migration. Keep one candidate across machines. Use `git worktree list`
+to find its checkout. Push, tag or open a PR only when asked.
 
 - Commit your finished work yourself (D-48): the work the owner asked for is
   done and `pnpm check --quick` and the checks selected for the change pass. Then
@@ -214,8 +218,8 @@ only when asked.
   branch named after its issue, `gen-<number>-<short-name>` (Linear suggests
   one), in its own worktree. Other sessions stand on the shared checkout's
   branch, so the agent guard refuses to switch it. Merge back when the issue closes, then
-  delete the branch and remove the worktree. Do not keep long-lived side
-  branches.
+  delete the short-lived branch and remove its worktree. Keep no other
+  long-lived integration branches.
 - Commit your own changes, with an imperative subject of at most 72 characters
   prefixed `engine:`, `ui:`, `docs:` or `tooling:` (checks, runners and test
   repairs), and a body explaining why. Name the

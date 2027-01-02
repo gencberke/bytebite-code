@@ -47,6 +47,18 @@ and focus on the empty and filled message field. These are bounded checks.
 Full visual comparison, Windows and Linux verification and owner acceptance
 remain open. See the [candidate record](../plans/native-rust-desktop.md#macos-050-candidate-2-january).
 
+**App previews** from `ce9967d1` on macOS arm64, dark appearance, 1280 × 850
+at 2×. The [driver](../../tests/native-rust/README.md#check-a-local-workflow)
+uses synthetic Sessions. Compare the same states on the target desktop and
+check focus and interaction separately. The design decisions remain the
+acceptance reference.
+
+| App preview | Mac journey | Compare |
+| --- | --- | --- |
+| [Two running subagents](../images/gpui-mac-folded-agents.png) | `delegate-wait` | Folded work, parent draft, Session details and the Subagents panel |
+| [Files below a reply](../images/gpui-mac-file-cards.png) | `generated-files` | Preview row, Show more and focused message field |
+| [Activity status filter](../images/gpui-mac-activity-filter.png) | `activity-archive` | Sidebar switch, selected view, grouping and the nested status menu |
+
 ## Surface references
 
 **Filled state marks ([D-104](../decisions.md#d-104-state-marks-are-filled)).**
@@ -127,9 +139,11 @@ The owner accepted the compact tab strip with tool icons, Files search
 and tree, and frameless continuous reading on 2026-12-26 after checking
 local resource use. Pin `30466021` at 1280 × 850 in light and dark on macOS.
 Use `files-panel/files:tree`, `side-panel/panel-tabs:overflow320` and
-`overflow480` for the panel layouts. The native `workspace-files` and
-`file-previews` cases reproduce the connected views, including adjacent
-pages and expansion. The issue holds the captures and measured limits.
+`overflow480` for the panel layouts. The Tauri `workspace-files` and
+`file-previews` cases cover adjacent pages and expansion. The issue holds
+the captures and measured limits. For GPUI use the
+[preview tab rules](../specs/workspace-files.md#preview-tab-and-open-files)
+and the `panel-workspace-keys` journey.
 
 **Side chat ([GEN-398](https://linear.app/gencberke/issue/GEN-398)).**
 On 2026-12-26 the owner approved the side-by-side layout shown in

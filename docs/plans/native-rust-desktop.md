@@ -9,21 +9,22 @@ Status: active
 [Behavior inventory and paired comparison](../reference/native-rust-comparison.md) ·
 [Package ownership and review](../reference/native-rust-ownership.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
-[View boundaries and private trial in step 5](native-rust-view-boundaries.md) ·
+[Step 5 redraw and recovery evidence](../archive/native-rust-view-boundaries.md) ·
 [Structure phase, closed 31 December](../archive/native-rust-structure.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
-**Goal.** Preserve 100% of the local desktop screens and interactions in ByteBite Code
-`0.4.1-beta.1`. Run the native Rust UI and engine in one desktop process.
+**Goal.** Preserve the local desktop workflows of ByteBite Code
+`0.4.1-beta.1` with the [approved design changes](#approved-designs-1-january).
+Run the native Rust UI and engine in one desktop process.
 Provider processes remain independent. Ordinary use must never start a web
 context. A new layout for an existing
 workflow should leave its commands, persistence and recovery unchanged.
 Use clearly fewer resources than the beta, against the
 [owner's targets](#6-meet-the-resource-targets).
 
-**Order.** Reconcile, list the gaps, set the package boundaries, then move
-and complete one workflow at a time. Audit the integrated architecture
-after step 4. Reopen affected workflows for a
+**Order.** Steps 1–5 record reconciliation, the workflow inventory,
+package boundaries, implementation, review and comparison. Resume with
+[the current targets](#start-or-resume). Reopen affected workflows for a
 defect, an optimization or a substantiated cross-workflow finding. Rewrite
 a part only when a recorded finding shows that moving it is not enough.
 
@@ -34,44 +35,39 @@ Keep earlier measurements and inventory rows as historical evidence.
 Pairing, cross-computer features, browser and phone parity, and Remote
 qualification belong to the follow-up.
 
-**Decision.** The paired Mac results justify continuing privately. They
-do not establish final savings or parity. Keep the installed beta, live
-profiles and providers separate. Use disposable stores and scripted peers.
+**Decision.** Develop the candidate on the shared [`rust` branch](https://github.com/gencberke/bytebite-code/tree/rust).
+The paired Mac results do not establish savings or parity on other targets.
+Keep the installed beta, live profiles and providers separate. Use disposable stores and scripted peers.
 Prioritize reliable, uninterrupted local work and user control.
 The 24-hour endurance run and its pass criterion remain a separate task.
-The 28 December scope covered private test packages and isolated Linux
-cards. Check the current assignment before running them or starting CI.
+Local test packages have a separate identity. Check the current assignment
+before installing one or starting CI.
 Follow the [owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
 for design, data, cost and release decisions.
 
 ## Start or resume
 
-Read the current assignment, [GEN-410](https://linear.app/gencberke/issue/GEN-410)
-and its latest signed handoff. Check `git worktree list`, `git status -sb`
-and `git log -3` against the recorded checkout and revision. Use the plan
-in the active candidate. The original `main` plan and Windows recovery plan
-predate reconciliation. Follow [tracking](../workflows/tracking.md#working-an-issue)
-to take ownership. If work already exists, inspect it before replaying a
-patch or rerunning a check.
+Use [one branch across machines](#switching-development-machines).
+Check the assignment and latest signed handoff on
+[GEN-410](https://linear.app/gencberke/issue/GEN-410) before taking
+[ownership](../workflows/tracking.md#working-an-issue). The original
+`main` plan and Windows recovery instructions predate integration.
 
-GEN-410 tracks seven numbered steps and a separate
-[architecture audit](#architecture-audit-before-step-5). Finish all seven
-local workflows in step 4, then proceed directly to the audit and its fixes.
-**Step 5 is closed. Step 6 meets its targets on macOS and is open on Windows
-and Linux.** On 1 January the owner asked for both, for the packages of
-step 7 and for the [approved designs](#approved-designs-1-january). The
-owner then found many visible differences from the beta in daily use, so
-parity of looks and behavior counts only side by side in the same state. Keep publication and the final transfer separate.
-Update **Now** and leave a signed comment at each transition,
-handoff or pause. Record progress within long steps at completed batches.
+**Resume at steps 6 and 7.** The histories are reconciled and the owner
+closed step 5 on 31 December. Start from the
+[Mac candidate and target handoff](#macos-050-candidate-2-january).
+Compare local workflows with [approved designs](#approved-designs-1-january)
+in the same state on Windows x64 and Linux x86_64, including Arch.
+The [resource results](#6-meet-the-resource-targets) apply to the measured
+Mac revisions. Complete the other targets, then prove the
+[upgrade and rollback](#7-prove-upgrades-and-obtain-acceptance).
+Keep owner acceptance and publication separate. Record a signed handoff
+and update **Now** at each transition or pause.
 
-Progress is autonomous, and the owner must be able to follow it afterwards.
-Close each step, and each workflow in step 4, with a runnable build, one
-contiguous commit range and a half-page note on GEN-410 in Turkish. Say what
-changed, how to try it and what remains open, in product terms. Before the
-scheduled pause, ask only for a risk to user data, a new visual direction,
-missing authority or a
-resource target that cannot be met without a visible tradeoff.
+For each remaining step, record the tested build, commit range and a short
+Turkish handoff on GEN-410. Describe what changed, how to try it and what
+remains open. Escalate risks to user data, new visual directions, missing
+authority or a resource target that requires a visible tradeoff.
 
 | Record on GEN-410 | Include |
 | --- | --- |
@@ -89,33 +85,11 @@ spend live quota, move live data, push or publish.
 
 ## 1. Reconcile the two histories
 
-The main agent owns the combined result and serializes shared
-checks. Get the latest handoff and input hashes from GEN-410. Preserve both
-original checkouts. In a fresh comparison worktree, start from the Mac
-`gen-410-native-rust` history. Keep its packaging and test tooling.
-
-1. Locate the source handoff directory in the issue. Verify `SHA256SUMS`
-   and both bundles against beta.1, then follow its README in a clean tree.
-   Preserve the menu work in `7a773a41`. Check the 20 pending archive
-   files against `tray-f.diff` and the recorded tree ID. Never apply the
-   patch twice. Review and checkpoint the Mac work separately before
-   importing Windows changes.
-2. Windows `85e5ac3c` recovered 1,029 build inputs from Mac `8677ebe3`
-   over beta.1. Exclude that synthetic commit. Compare the 54 subsequent
-   commits through `3287105d` in `series.json` order. Start with account
-   selection (`9d1aa1bb`), then archive recovery (`a5e300f2`). Record the
-   resulting commit or why each change was already covered or superseded.
-   Keep both Windows evidence documents and reconcile their links here.
-3. Resolve overlaps by behavior. Preserve archive reading, copy,
-   paging, Undo and focus across a disconnect. A delayed Restore must only
-   affect its original archive entry. Keep keyboard controls, Stop and
-   saved panel layout working. Check the combined journeys, including
-   `archive-tray` and `archive-restore-offline`, on the available desktop.
-   Use `offline-followup` for a pending send and `offline-stop` for Stop.
-   Inspect the actual draft and dispatch counts alongside the UI.
-
-**Exit.** All 54 changes are accounted for. The combined flows pass on a
-clean integrated SHA. Record that SHA and target gaps before restructuring.
+**Completed on 30 December.** The [integration ledger](../reference/native-rust-integration.md)
+records the Mac base, the archive recovery at `385fd187`, all 54 Windows
+changes and combined checks. Preserve the original worktrees as evidence.
+Do not replay the recovery bundles, the synthetic Windows import or the
+archive patch onto the integrated branch.
 
 ### Windows recovery point, 2026-12-29
 
@@ -132,14 +106,32 @@ maps later changes to beta.1 and distinguishes driver, window and pending checks
 
 ### Switching development machines
 
-One machine owns the next change. Before switching, checkpoint finished
-work and record the base, tip, outstanding edits, evidence and next action
-on GEN-410. Transfer a Git bundle from a shared base, plus any unfinished
-patch and new files separately. Check hashes, prerequisites and ancestry
-at the destination. Restore in a clean worktree and verify the resulting
-tree before handing over. Preserve divergent work for reconciliation.
-Copy source and required evidence only. Recreate build outputs and private
-test profiles locally. An offline machine can resume its last verified copy.
+Use [`rust`](https://github.com/gencberke/bytebite-code/tree/rust) for
+the GPUI desktop on every platform. `main` remains the default branch.
+A new machine only needs Git for the source handoff.
+
+```sh
+git clone --branch rust https://github.com/gencberke/bytebite-code.git bytebite-rust
+cd bytebite-rust
+git status -sb
+git rev-parse HEAD
+```
+
+For an existing clone of the upstream repository, check `git worktree list`,
+`git status -sb` and `git fetch origin`. If there is no local `rust` branch,
+use `git worktree add --track -b rust ../bytebite-rust origin/rust` with
+an unused path. Otherwise use its existing checkout. On a clean `rust`
+branch, run `git pull --ff-only origin rust` and compare `git rev-parse HEAD`
+with `git rev-parse origin/rust` and the handoff. Preserve any local commits,
+patches, untracked files and target reports. Reconcile differences before
+applying or replacing work.
+
+Record the **tested commit**, target, unfinished work, evidence and next
+action on GEN-410 before switching. A local commit is available elsewhere
+only after an [authorized push](../working-agreement.md#git).
+[Build and check locally](../platforms.md#rust-desktop-candidate).
+Keep profiles, logs, build products and installers out of Git. A ZIP or
+bundle is unnecessary for normal development.
 
 ## 2. List the gaps and make the measurements comparable
 
@@ -575,29 +567,50 @@ and steadier menus: a model, effort or permission on its way to the engine no
 longer hides Import session or the project default, dims Send or moves the model
 card. [D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)
 adds one replaceable preview tab and a list of open files.
+Check [Project sorting](../decisions.md#d-111-each-project-chooses-how-its-sessions-are-sorted),
+[Turn file cards](../decisions.md#d-114-a-turn-ends-with-its-files-and-streamed-text-has-a-soft-edge)
+and the [sidebar switch](../decisions.md#d-115-one-icon-beside-search-switches-the-sidebar-view)
+against the [current visual checkpoint](../design/ui-implementation-checkpoint.md#native-050-candidate-on-macos-2-january).
 
 ### macOS 0.5.0 candidate, 2 January
 
 The local arm64 archive comes from clean commit `ce9967d1`. All 45 package
-checks passed. A private copy of the extracted app with the same program
+checks passed. The follow-up at `016d6e45` changed documentation and a
+driver journey only. Use the package commit for a like-for-like rebuild. A private copy of the extracted app with the same program
 opened a generated history of 2,000 Turns and quit normally. The installed
 app and its store were left alone. Six disposable migration tests passed,
 including interrupted copy and recovery. This is the ad-hoc native test channel
 with manual updates. The public release workflow still packages Tauri.
 
-The integrated driver exercised Session details, file previews, model
-selection, the sidebar, archive, queue, delegated reports and scrolling
-during a reply. The [UI checkpoint](../design/ui-implementation-checkpoint.md)
-records the scope of the visual check. The package has no driver. Retain
-the Mac app commit when comparing results across platforms.
+The Mac driver ran 17 foreground journeys (741 steps) across two
+revisions. At `68410bc7`, ten covered the panel, keyboard, queue, archive,
+model selection and streaming. At `ce9967d1`, seven covered delegation,
+Activity, generated files, Session details, the sidebar and a custom run.
+Sixteen journeys have named cases in [the driver](../../tests/native-rust/journeys.mjs).
+The 19-step `custom-views` run used local input. The `sidebar-peek`
+journey includes the focus check recorded at `016d6e45`.
+The [Mac app previews](../design/ui-implementation-checkpoint.md#native-050-candidate-on-macos-2-january)
+pair representative captures with their journeys. The package has no driver.
 
 For the Windows and Linux handoff, first review any local reports and patches
 in `gen-410/agent` on each target (Windows task `GEN410-agent`, Linux user
 unit `gen410-agent`). Compare them with this branch before
 applying outstanding changes. Rebuild the same revision on Windows x64 and
-on Arch and Debian x86_64. Prove the WebView2 transfer separately. Signing,
-the production identity, upgrades, rollback, the updater and owner acceptance
-are still open before replacing the public app.
+on Arch and Debian x86_64. Compare light and dark, narrow and wide windows.
+While text streams, scroll up, type a draft, return to the latest reply
+and stop it. Check focus in the empty and filled message field, sidebar
+scrolling, child reports and queue controls.
+
+- **Windows 11 x64:** check NSIS, display scaling and window controls.
+  Prove WebView2 data transfer separately from the SQLite path.
+- **Arch first, then Debian:** check the [native package](../platforms.md#rust-desktop-candidate),
+  focus, scrolling, input methods and isolated page rendering. Exercise
+  real Wayland and X11 sessions separately.
+- Record the revision, OS, display session, package digest, matching states
+  and remaining differences. Recheck affected targets after shared fixes.
+
+Production identity, signing, Mac notarization, upgrade, rollback, updater
+and owner acceptance are still open before replacing the public app.
 
 **Known differences from the beta:**
 
@@ -613,8 +626,9 @@ The [structure phase](../archive/native-rust-structure.md) closed on
 31 December at `d9349d25`. Conversations, the sidebar and engine command
 families now own their state and decisions. These items remain:
 
-- **Before step 7:** build and test the current revision on Windows and
-  Linux, then run the full `pnpm check`. Its Clippy step passes on macOS.
+- **Before release:** build and test the candidate on Windows and Linux.
+  Run the full `pnpm check` under the [testing rules](../testing.md#command-routes).
+  Its Tauri checks cannot establish GPUI acceptance.
 - **`ingest_turn_event`:** still 930 lines on the path of every streamed
   event. The form used for commands fits. Keep that change apart from
   tuning and measure streaming before and after.
@@ -627,6 +641,9 @@ families now own their state and decisions. These items remain:
 
 ## Implementation review
 
+- **State:** review required for changes since the step 5 comparison,
+  including performance and the Mac candidate through `ce9967d1`.
+  The checks below cover their named revisions.
 - **Step 5 closed on 31 December.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
   started at `c2a1bfb6`. The Mac diagnostic driver passed 17 targeted
   journeys at `14520386`. After the final receipt shortcut correction,
@@ -650,4 +667,5 @@ families now own their state and decisions. These items remain:
   Check later changes against the original failures. Use targeted
   independent QA when a new risk affects work, control or allowance.
   Keep visual discrepancies and unverified platforms visible in the
-  [current record](../reference/native-rust-checkpoint-2026-12-29.md).
+  [target handoff](#macos-050-candidate-2-january) and
+  [visual checkpoint](../design/ui-implementation-checkpoint.md#native-050-candidate-on-macos-2-january).

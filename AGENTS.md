@@ -13,12 +13,19 @@ Use the [map](docs/README.md) for lookup and [status](docs/status.md) for
 project catch-up. Earlier chats, private notes and sibling repos are optional.
 
 - **Contributing from a fork or clone?** Follow [Contributing](CONTRIBUTING.md).
-  Start a topic branch from the original repo’s latest `main`. Use the public
-  issue or PR. Skip private tracking,
+  Start a topic branch from the original repo’s latest `main`, or `rust`
+  for a public issue or PR targeting the GPUI desktop. Skip private tracking,
   maintainer Git rules, publishing and personal agent settings. Use this
   route if maintainer access or assignment is unclear.
 - **Maintaining the owner's checkout?** Follow the maintainer rules below.
   A task, plan, old approval or available tool grants no extra authority.
+
+For the **Rust desktop** on branch `rust`, start with the
+[shared source and handoff](docs/plans/native-rust-desktop.md#switching-development-machines)
+and [build and test routes](docs/platforms.md#rust-desktop-candidate).
+Edit the GPUI window in `apps/native`. The React components, CSS tokens,
+fixtures and Tauri commands below apply to `apps/desktop`, which remains a
+comparison reference. Check visible changes in the actual target window.
 
 ## Core rules
 

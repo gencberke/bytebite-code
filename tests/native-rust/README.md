@@ -1,4 +1,63 @@
-# Paired macOS measurement
+# Rust desktop testing
+
+## Check a local workflow
+
+Use the [GPUI candidate and platform prerequisites](../../docs/platforms.md#rust-desktop-candidate).
+From the repository root, record `git rev-parse HEAD` and `git status -sb`.
+Build the test driver and scripted Codex peer together. Choose the command
+for your host. Run one build at a time. Keep this driver out of packages.
+
+**Windows** in a Visual Studio developer shell
+
+```powershell
+cargo build --locked --profile native-release --target-dir target/native-measure --features bytebite-code-native/driver -p bytebite-code-native --bin bytebite-code-native -p bytebite-code-codex --bin bytebite-code-scripted-codex
+```
+
+**macOS and Linux** also need the launcher
+
+```sh
+cargo build --locked --profile native-release --target-dir target/native-measure \
+  --features bytebite-code-native/driver -p bytebite-code-native --bin bytebite-code-native \
+  -p bytebite-code-codex --bin bytebite-code-scripted-codex \
+  -p bytebite-code-runtime --bin bytebite-code-launcher
+```
+
+**All three platforms**
+
+```sh
+node tests/native-rust/flow.mjs --bin target/native-measure/native-release --check-build
+```
+
+The preflight checks markers and prints binary hashes without launching
+the app. For the first-run flow on an unlocked Mac or Windows desktop,
+announce the window first. The runner uses a new profile and a scripted peer.
+
+```sh
+node tests/native-rust/flow.mjs --bin target/native-measure/native-release --case welcome
+```
+
+On Linux run as a normal user with Bash, coreutils, procfs, Xvfb, xauth,
+mcookie and dbus-run-session. The runner prints a private run directory
+on its first line. Use the printed directory for the final check.
+
+```sh
+STEPS="$(mktemp -d)/welcome.json"
+node tests/native-rust/journey-input.mjs welcome linux --out "$STEPS"
+bash tests/native-rust/linux-flow.sh target/native-measure/native-release "$STEPS" welcome
+```
+
+After the run, replace the example path with the printed directory.
+
+```sh
+node tests/native-rust/journey-input.mjs welcome linux --check /tmp/bytebite-native-XXXXXXXX
+```
+
+This verifies one workflow. Select a [journey](journeys.mjs) matching the
+change for further evidence. Xvfb cannot verify Wayland behavior. Examples
+below using `target/release` assume a separate release driver. Pass the
+actual directory holding the matching binaries.
+
+## Paired macOS measurement
 
 Run from the candidate checkout on one unlocked Mac. Use a quiet foreground
 desktop with stable power, a display large enough for a 1280 × 850 client area,

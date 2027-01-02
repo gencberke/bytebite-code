@@ -6,6 +6,15 @@ Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). T
 
 ## Desktop application
 
+Both desktop implementations use the Rust engine. The GPUI candidate
+in [`apps/native`](../apps/native/src/main.rs) opens the engine in the same process
+through [`bytebite-code-native-client`](../crates/bytebite-code-native-client/src/lib.rs).
+See [native desktop ownership](reference/native-rust-ownership.md) for the
+window, client, storage and platform boundaries and
+[GPUI rendering](#live-layers-and-apple-metal-tuning-in-gpui) for redraws.
+
+### Tauri desktop
+
 Features use the real application and [pinned design references](design/ui-implementation-checkpoint.md). The foundation was rebuilt and consolidated
 into one checkout in November 2026; the
 [archived recovery plan](archive/architecture-recovery-2026-11-15.md) keeps that

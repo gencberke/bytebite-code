@@ -17,6 +17,39 @@ upgrade on either platform. [Linux x86_64](#building-on-linux) has experimental
 local packages for Debian, Ubuntu and Arch. For a new candidate use
 [per-target package and installation checks](workflows/release.md#verify-each-package).
 
+## Rust desktop candidate
+
+Use the [shared `rust` branch](plans/native-rust-desktop.md#switching-development-machines)
+for the GPUI app in [`apps/native`](../apps/native/src/main.rs). The Tauri development
+commands later on this page start `apps/desktop`. For a first
+behavior check, follow the [GPUI driver instructions](../tests/native-rust/README.md#check-a-local-workflow).
+To compare with the Mac package, pin the [same revision](plans/native-rust-desktop.md#macos-050-candidate-2-january).
+
+Use Git, Node.js and the [pinned Rust toolchain](../rust-toolchain.toml)
+on the target host. From a clean repository root, choose **one** package
+command for the platform. Run `node scripts/native-package.mjs --help`
+to inspect the options without starting a build.
+
+| Target | Build requirements | Local test package |
+| --- | --- | --- |
+| macOS arm64 | Xcode and the macOS SDK | `node scripts/native-package.mjs` |
+| Windows x64 | [MSVC, Windows SDK and WebView2](#windows-build-prerequisites), Git Bash tools on PATH, NSIS (`makensis`) | `node scripts/native-package.mjs` |
+| Arch x86_64 | [Linux prerequisites](#linux-build-prerequisites) plus the libraries below | `node scripts/native-package.mjs --format arch` |
+| Debian / Ubuntu x86_64 | [Linux prerequisites](#linux-build-prerequisites) plus the libraries below and `dpkg-deb` | `node scripts/native-package.mjs --format deb` |
+
+Linux also needs ALSA development headers, XKB, Wayland/X11 and a working
+graphics backend. The separate page helper uses bubblewrap, Xvfb, GTK 3,
+WebKitGTK 4.1 and libsoup 3. Check the [packager](../scripts/native-package.mjs)
+for the runtime dependencies and library checks for each format.
+
+The packager builds with the lockfile and the `native-release` profile.
+Review `package.json`, the individual checks and `SHA256SUMS` under
+`artifacts/native-packages/<timestamp>/`. The output is **ByteBite Code Native**
+(`dev.bytebite.code.native`), a local test app with its own store, no driver
+and manual updates. Packaging does not install or publish the app. Keep a
+separate record of real-window, installation, upgrade and rollback checks
+for each target. See [the release boundary](workflows/release.md).
+
 ## macOS performance baseline, 2026-12-25
 
 [GEN-394](https://linear.app/gencberke/issue/GEN-394) compared 52 scenarios on
@@ -144,13 +177,15 @@ pass:
 
 ## Building on Windows
 
-Prerequisites, once per machine:
+### Windows build prerequisites
 
 - Visual Studio 2022 Build Tools with the "Desktop development with C++"
   workload (MSVC and the Windows 11 SDK). Tauri supports only the MSVC target.
 - `rustup` with `x86_64-pc-windows-msvc` as the default host. The pinned
   toolchain in `rust-toolchain.toml` then installs itself.
 - Node and pnpm as on macOS; Git for Windows. WebView2 ships with Windows 11.
+
+### Tauri on Windows
 
 The checkout must have LF line endings, which `.gitattributes` sets for a new
 clone. A checkout made before that file existed keeps CRLF files until it is
@@ -168,6 +203,8 @@ cannot check the engine, the adapters' tests or the desktop host, which build
 SQLite, and it runs nothing: macOS behavior is verified only on macOS.
 
 ## Building on Linux
+
+### Linux build prerequisites
 
 The experimental x86_64 targets are Debian 13, Ubuntu 24.04 and 26.04,
 and current Arch Linux. Use a graphical user session with D-Bus, GTK 3,
@@ -192,6 +229,11 @@ sudo apt-get install build-essential git pkg-config curl file libssl-dev libdbus
 sudo pacman -S --needed base-devel git curl file openssl dbus gtk3 webkit2gtk-4.1 \
   librsvg patchelf xdg-utils tar zstd
 ```
+
+For GPUI, return to the [Rust package commands](#rust-desktop-candidate)
+or the [driver](../tests/native-rust/README.md#check-a-local-workflow).
+
+### Tauri on Linux
 
 From the repository root, run `pnpm install --frozen-lockfile` and then
 `pnpm dev`. Development uses the `dev.bytebite.code.dev` XDG data directory.
