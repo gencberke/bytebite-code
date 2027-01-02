@@ -24,7 +24,8 @@ The conversation moves left into free space for it, but never gets narrower; in
 a pane too narrow for both it lies over the conversation as an opaque card. Workspace, Subagents, Background tasks, Side chat,
 Attachments and Model follow each other with one row shape, and an empty one is
 left out. Finished subagents and tasks and a long list of attachments fold to
-one row. Beside the conversation it stands on the main frame without a surface
+one row. A subagent has its provider's mark with its state on the corner, as in
+the conversation, and how long it ran, or that it failed or was stopped. Beside the conversation it stands on the main frame without a surface
 of its own, and a conversation scene is as quiet behind it as behind the text
 ([D-112](../decisions.md#d-112-session-details-stand-on-the-main-frame)).
 Reconnecting replaces the device mark with a spinner. A known offline host

@@ -11,6 +11,7 @@ use bytebite_code_contracts::{
     BackgroundTask, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage, SubagentState,
     TurnContextUsage,
 };
+use bytebite_code_native::inspector::marks::{Badge, child_mark};
 use bytebite_code_native::inspector::{AgentLine, ChangeSummary, change_counts};
 use bytebite_code_native::tooltip::Tooltip;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
@@ -954,7 +955,9 @@ impl Details {
         }
     }
 
-    fn subagents(&self, p: Palette, clock: &mut bool, cx: &ViewCx) -> Option<Div> {
+    /// Each child stands under its provider's mark with its state on the corner,
+    /// as it does in the conversation.
+    fn subagents(&self, provider: &str, p: Palette, clock: &mut bool, cx: &ViewCx) -> Option<Div> {
         if self.agents_failed {
             let note = filled(
                 row().text_color(p.muted),
@@ -968,6 +971,14 @@ impl Details {
             return None;
         }
         let now = chrono::Utc::now().timestamp_millis() as f64;
+        let took = |agent: &AgentLine, until: f64| {
+            conversation::duration((until - agent.started_at_ms).max(0.) as u64 / 1000)
+        };
+        let colors = cx.global::<Appearance>().preferences.provider_colors;
+        let icon = |agent: &AgentLine, badge: Badge| {
+            let provider = agent.provider.as_deref().unwrap_or(provider);
+            Some(child_mark(provider, badge, colors, p).into_any_element())
+        };
         let control = |agent: &AgentLine, state: String| {
             let item = agent.item.clone();
             action(
@@ -983,11 +994,15 @@ impl Details {
             (self.agents.iter()).partition(|agent| !agent.state.is_terminal());
         for agent in running {
             *clock = true;
-            let time = (now - agent.started_at_ms).max(0.) as u64 / 1000;
-            let time = conversation::duration(time);
+            let time = took(agent, now);
+            let badge = if agent.background {
+                Badge::Background
+            } else {
+                Badge::Running
+            };
             list = list.child(filled(
                 control(agent, format!("running {time}")),
-                glyph("record", p),
+                icon(agent, badge),
                 agent.title.clone(),
                 value(time, p),
             ));
@@ -997,13 +1012,24 @@ impl Details {
             list = list.child(self.fold(Fold::Agents, label, glyph("check-circle", p), p, cx));
             if self.is_open(Fold::Agents) {
                 list = list.children(finished.into_iter().map(|agent| {
-                    let failed = agent.state == SubagentState::Failed;
-                    let state = if failed { "failed" } else { "finished" };
+                    // Only a reported end has a time of its own.
+                    let (badge, state, note) = match agent.state {
+                        SubagentState::Failed => (Badge::Failed, "failed", Some("Failed".into())),
+                        SubagentState::Completed => (
+                            Badge::Done,
+                            "finished",
+                            agent.ended_at_ms.map(|end| took(agent, end)),
+                        ),
+                        SubagentState::Stopped => {
+                            (Badge::Neutral, "stopped", Some("Stopped".into()))
+                        }
+                        _ => (Badge::Neutral, "finished", None),
+                    };
                     filled(
                         control(agent, state.to_owned()).text_color(p.muted),
-                        None,
+                        icon(agent, badge),
                         agent.title.clone(),
-                        failed.then(|| caption("Failed", p).flex_none().into_any_element()),
+                        note.and_then(|note: String| value(note, p)),
                     )
                 }));
             }
@@ -1188,7 +1214,7 @@ impl Details {
             .children(self.export_section(p, cx));
         let sections = [
             Some(self.workspace(tab, computer, p, cx)),
-            self.subagents(p, &mut clock, cx),
+            self.subagents(&session.provider, p, &mut clock, cx),
             self.activity(p, &mut clock, cx),
             side.map(|row| section("Side chat", p).child(row)),
             self.attachments(tab, p, cx),

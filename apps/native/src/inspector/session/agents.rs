@@ -8,8 +8,12 @@ use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin, Subage
 pub struct AgentLine {
     pub item: String,
     pub title: String,
+    /// Its own provider, when it runs on another one than its parent.
+    pub provider: Option<String>,
     pub state: SubagentState,
+    pub background: bool,
     pub started_at_ms: f64,
+    pub ended_at_ms: Option<f64>,
 }
 
 #[derive(Default)]
@@ -112,8 +116,11 @@ pub(in crate::inspector) async fn read(
                 } else {
                     super::list::title(&child.title, child.brief.as_deref())
                 },
+                provider: child.provider.clone(),
                 state: child.state,
+                background: child.background,
                 started_at_ms: child.started_at_ms,
+                ended_at_ms: child.ended_at_ms,
             });
             if child.state.is_terminal() {
                 done += 1

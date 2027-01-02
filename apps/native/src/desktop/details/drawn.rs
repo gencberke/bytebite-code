@@ -72,18 +72,39 @@ fn escape(shown: &mut Shown) {
 /// A Session with something in every section.
 fn busy(view: &mut Details) {
     let now = chrono::Utc::now().timestamp_millis();
-    let agent = |item: &str, title: &str, state, ago: i64| AgentLine {
+    let agent = |item: &str, title: &str, provider: &str, state, ago: i64| AgentLine {
         item: item.into(),
         title: title.into(),
+        provider: Some(provider.into()),
         state,
+        background: false,
         started_at_ms: (now - ago) as f64,
+        ended_at_ms: (state != SubagentState::Running).then_some(now as f64),
     };
     view.agents_failed = false;
     view.agent_items = Some(Default::default());
     view.agents = vec![
-        agent("a", "Map the payment callers", SubagentState::Completed, 0),
-        agent("b", "Read the retry rules", SubagentState::Failed, 0),
-        agent("c", "Review the migration", SubagentState::Running, 64_000),
+        agent(
+            "a",
+            "Map the payment callers",
+            "claude",
+            SubagentState::Completed,
+            312_000,
+        ),
+        agent(
+            "b",
+            "Read the retry rules",
+            "opencode",
+            SubagentState::Failed,
+            9_000,
+        ),
+        agent(
+            "c",
+            "Review the migration",
+            "codex",
+            SubagentState::Running,
+            64_000,
+        ),
     ];
     view.changes = Some(ChangeSummary {
         label: "7 files   +128   −14".into(),
