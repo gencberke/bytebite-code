@@ -873,14 +873,16 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             // OpenCode compacts on its own between two parts of one answer.
-            "compact-inline" | "compact-inline-failed" => {
+            "compact-inline" | "compact-inline-failed" | "compact-inline-unstarted" => {
                 let marker = |status: &str| {
                     notify(json!({"sessionUpdate":"session_info_update",
                         "_meta":{"opencode/compaction":{"status":status,
                             "messageId":"msg_compaction","reason":"auto"}}}));
                 };
                 notify(text("agent_message_chunk", "Before."));
-                marker("started");
+                if self.scenario != "compact-inline-unstarted" {
+                    marker("started");
+                }
                 marker(if self.scenario == "compact-inline" {
                     "completed"
                 } else {

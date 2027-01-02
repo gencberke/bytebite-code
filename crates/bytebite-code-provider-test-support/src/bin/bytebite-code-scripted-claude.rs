@@ -30,9 +30,11 @@
 //! ends first: `cancel_async_message` withdraws it, else it runs as its own
 //! Turn after about a second; at once to its own result with `steer-continues`;
 //! at once into a long command with `steer-runs-at-once`; never with
-//! `steer-never-starts`). `steer-result-fails` makes the Turn's own result a
-//! failure. Steers are journaled in `steers.jsonl`, withdrawals in
-//! `withdrawals.jsonl`, interrupt requests in `interrupts.jsonl`.
+//! `steer-never-starts`). `steer-compacts` compacts at the end of the Turn,
+//! never saying how it ended, and again in the next. `steer-result-fails`
+//! makes the Turn's own result a failure. Steers are journaled in
+//! `steers.jsonl`, withdrawals in `withdrawals.jsonl`, interrupt requests in
+//! `interrupts.jsonl`.
 //! `text` with a `report-parent` file (GEN-69) first sends that file's text to
 //! the Session's parent through the app's `send_message`, journals the reply
 //! in `agent-calls.jsonl` and replies once `release-report` exists.
@@ -2241,6 +2243,9 @@ impl Peer {
                 self.steers_started.push(uuid);
             }
         }
+        if self.directory.join("steer-compacts").exists() {
+            self.status(json!("compacting"))?;
+        }
         if self.directory.join("steer-result-fails").exists() {
             error_result(&self.session, "Claude stopped after an error", None)?;
         } else {
@@ -2264,12 +2269,22 @@ impl Peer {
         Ok(())
     }
 
+    fn status(&self, status: Value) -> Result<(), String> {
+        send(json!({"type":"system","subtype":"status","status":status,
+            "session_id":self.session}))
+    }
+
     /// A leftover steer begins at once as Claude's next turn, as Claude's
     /// queue does about 10 ms after the result, and runs to its own result.
     fn continue_with_steer(&mut self) -> Result<(), String> {
         let uuid = self.steers_queued.remove(0);
         self.lifecycle(&uuid, "started")?;
         self.init()?;
+        if self.directory.join("steer-compacts").exists() {
+            self.status(json!("compacting"))?;
+            send(json!({"type":"system","subtype":"compact_boundary",
+                "session_id":self.session,"compact_metadata":{"trigger":"auto"}}))?;
+        }
         send(
             json!({"type":"assistant","uuid":"steer-reply","session_id":self.session,"parent_tool_use_id":null,
             "message":{"id":"steer-reply","role":"assistant","model":self.options.model,

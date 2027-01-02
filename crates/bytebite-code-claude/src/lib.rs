@@ -1704,6 +1704,7 @@ async fn read_turn_frames(
                                     &selection.model,
                                 );
                                 tasks = turn_progress::Tasks::default();
+                                inline_compaction.discard(events);
                                 result = SteerResult::StartedNextTurn {
                                     previous_usage: end.usage,
                                 };
@@ -2065,7 +2066,7 @@ async fn read_turn_frames(
                 {
                     continue;
                 }
-                if kind == "system"
+                if matches!(kind, "system" | "assistant" | "stream_event")
                     && !compaction
                     && frame["session_id"].as_str() == Some(reference)
                     && frame["parent_tool_use_id"].is_null()

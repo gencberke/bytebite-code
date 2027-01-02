@@ -164,6 +164,11 @@ impl Conversation {
                 let row = self.item(item, pref, window, cx);
                 return row.unwrap_or_else(|| Empty.into_any_element());
             }
+            ItemKind::Notice => {
+                if let Some(row) = self.inline_compaction(item, window, cx) {
+                    return row;
+                }
+            }
             _ => {}
         }
         let words = match work::target(item) {

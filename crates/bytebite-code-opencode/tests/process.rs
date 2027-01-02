@@ -499,6 +499,17 @@ async fn a_compaction_inside_a_turn_keeps_its_place_and_the_turn_goes_on() {
     }
 }
 
+/// A failure OpenCode never announced shows no row, so it splits no answer.
+#[tokio::test]
+async fn a_compaction_that_only_fails_leaves_the_answer_whole() {
+    let fixture = Fixture::new("compact-inline-unstarted");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Before.After."]);
+}
+
 /// GEN-73: OpenCode's own marker settles a compaction, never the prompt's
 /// end alone.
 #[tokio::test]

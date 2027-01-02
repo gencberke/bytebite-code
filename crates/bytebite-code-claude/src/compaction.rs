@@ -119,6 +119,8 @@ impl Compacting {
 pub(crate) struct Inline {
     /// The reference of the compaction still running.
     running: Option<String>,
+    /// An empty status said the running one is over, but not yet how.
+    ending: bool,
     /// A result settled a compaction whose boundary is still to come.
     boundary_due: bool,
     /// Time for the Turn's `init`, which Claude can hold back while it compacts.
@@ -132,12 +134,19 @@ impl Inline {
         self.startup.deadline()
     }
 
-    /// Reads a root `system` frame of an ordinary Turn. Other readers still see
-    /// the frame, such as the check of a status's permission mode.
+    /// Reads a root frame of an ordinary Turn. Other readers still see the
+    /// frame, such as the check of a status's permission mode.
     pub(crate) fn frame(&mut self, frame: &Value, events: &mpsc::UnboundedSender<ProviderEvent>) {
+        // Claude writes again, so the last compaction has nothing more to say.
+        if matches!(frame["type"].as_str(), Some("assistant" | "stream_event")) {
+            self.boundary_due = false;
+            self.stop_ending(events);
+            return;
+        }
         let (reference, state) = match frame["subtype"].as_str() {
             Some("status") if frame["status"] == "compacting" => {
                 self.startup.progress(Instant::now());
+                self.stop_ending(events);
                 if self.running.is_some() {
                     return;
                 }
@@ -155,14 +164,19 @@ impl Inline {
                 {
                     return;
                 }
+                let Some(result) = result else {
+                    self.ending = self.running.is_some();
+                    return;
+                };
                 let Some(reference) = self.running.take() else {
                     return;
                 };
-                self.boundary_due = result == Some("success");
-                let state = match result {
-                    Some("success") => CompactionState::Completed,
-                    Some(_) => CompactionState::Failed,
-                    None => CompactionState::Stopped,
+                self.ending = false;
+                self.boundary_due = result == "success";
+                let state = if self.boundary_due {
+                    CompactionState::Completed
+                } else {
+                    CompactionState::Failed
                 };
                 (reference, state)
             }
@@ -170,6 +184,7 @@ impl Inline {
                 if std::mem::take(&mut self.boundary_due) {
                     return;
                 }
+                self.ending = false;
                 let reference = self.running.take().unwrap_or_else(new_reference);
                 (reference, CompactionState::Completed)
             }
@@ -180,12 +195,23 @@ impl Inline {
 
     /// The run so far was not this prompt's: what it left open ends with it.
     pub(crate) fn discard(&mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
-        if let Some(reference) = std::mem::take(self).running {
-            let _ = events.send(ProviderEvent::InlineCompaction {
-                reference,
-                state: CompactionState::Stopped,
-            });
+        stop(std::mem::take(self).running, events);
+    }
+
+    /// One that ended without a result or a boundary did not compact.
+    fn stop_ending(&mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
+        if std::mem::take(&mut self.ending) {
+            stop(self.running.take(), events);
         }
+    }
+}
+
+fn stop(running: Option<String>, events: &mpsc::UnboundedSender<ProviderEvent>) {
+    if let Some(reference) = running {
+        let _ = events.send(ProviderEvent::InlineCompaction {
+            reference,
+            state: CompactionState::Stopped,
+        });
     }
 }
 
@@ -272,15 +298,30 @@ mod tests {
             inline(&[compacting(), result("failed"), compacting(), boundary()]),
             [(0, Running), (0, Failed), (1, Running), (1, Completed)]
         );
-        // Another status does not end it; an empty one does.
+        // Another status does not end it. An empty one does, once Claude goes on.
+        let reply = || json!({"type":"stream_event"});
         assert_eq!(
             inline(&[
                 compacting(),
                 status(json!("requesting")),
                 json!({"subtype":"status","status":null,"permissionMode":"default"}),
-                status(Value::Null),
+                reply(),
             ]),
+            [(0, Running)]
+        );
+        assert_eq!(
+            inline(&[compacting(), status(Value::Null), reply()]),
             [(0, Running), (0, Stopped)]
+        );
+        // How it ended can follow the empty status.
+        assert_eq!(
+            inline(&[compacting(), status(Value::Null), boundary(), reply()]),
+            [(0, Running), (0, Completed)]
+        );
+        // A result without its boundary does not hide a later compaction.
+        assert_eq!(
+            inline(&[compacting(), result("success"), reply(), boundary()]),
+            [(0, Running), (0, Completed), (1, Completed)]
         );
         // Nothing ran, so nothing is shown.
         assert_eq!(inline(&[result("failed"), status(Value::Null)]), []);

@@ -5,7 +5,7 @@
 //! for it, and one Claude never begins (or a failed Turn's) withdrawn so it
 //! never runs on its own.
 use bytebite_code_claude::ClaudeProvider;
-use bytebite_code_contracts::{ItemKind, ModelSelection, WorkStatus};
+use bytebite_code_contracts::{CompactionState, ItemKind, ModelSelection, WorkStatus};
 use bytebite_code_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderRuntime, RuntimeGeneration, RuntimeLaunch,
     SteerOrigin, SteerPermit, TurnEnd, TurnRequest,
@@ -315,6 +315,41 @@ async fn late_user_steer_reports_the_boundary_and_separate_usage() {
     assert_eq!(replies(&seen, "Checked the tests too."), 1);
     assert_eq!(f.journal("steers.jsonl").len(), 1);
     f.stays_idle(&mut runtime).await;
+}
+
+/// A compaction the first Turn left open ends there. The next Turn's own is
+/// a row of its own.
+#[tokio::test]
+async fn a_late_user_steer_leaves_the_first_turns_compaction_behind() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-continues");
+    f.touch("steer-compacts");
+    let (_, _, seen, _runtime) = f.steered_turn(SteerOrigin::User, false).await;
+    let started = |event: &ProviderEvent| matches!(event, ProviderEvent::SteerResult { .. });
+    let boundary = seen.iter().position(started).expect("the next Turn began");
+    let reported = |events: &[ProviderEvent]| -> Vec<(String, CompactionState)> {
+        let compactions = events.iter().filter_map(|event| match event {
+            ProviderEvent::InlineCompaction { reference, state } => {
+                Some((reference.clone(), *state))
+            }
+            _ => None,
+        });
+        compactions.collect()
+    };
+    let (first, next) = (reported(&seen[..boundary]), reported(&seen[boundary..]));
+    let states = |rows: &[(String, CompactionState)]| -> Vec<CompactionState> {
+        rows.iter().map(|(_, state)| *state).collect()
+    };
+    assert_eq!(
+        states(&first),
+        [CompactionState::Running, CompactionState::Stopped]
+    );
+    assert_eq!(
+        states(&next),
+        [CompactionState::Running, CompactionState::Completed]
+    );
+    assert_ne!(first[0].0, next[0].0);
 }
 
 /// Stop during the turn a waiting steer began stops the Turn, as in any Turn.

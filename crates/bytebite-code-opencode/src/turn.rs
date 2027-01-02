@@ -630,8 +630,11 @@ impl Turn<'_> {
             Some("failed") => CompactionState::Failed,
             _ => return,
         };
-        // What the agent writes next belongs below the compaction.
-        if self.inline_compactions.insert(id.into()) {
+        // What the agent writes next belongs below the compaction. One that
+        // only reports its failure shows no row, so the answer stays whole.
+        if matches!(state, CompactionState::Running | CompactionState::Completed)
+            && self.inline_compactions.insert(id.into())
+        {
             self.streams.finish(self.events);
         }
         let _ = self.events.send(ProviderEvent::InlineCompaction {
