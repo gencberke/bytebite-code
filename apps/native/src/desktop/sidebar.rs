@@ -7,6 +7,7 @@ mod checkouts;
 mod choices;
 mod computers;
 mod filters;
+mod passed;
 pub(super) use activity::Indicator;
 use activity::preview as tip;
 use bytebite_code_native_client::session_preview::Request as PreviewRequest;
@@ -146,6 +147,7 @@ impl MenuItems for Sidebar {
 /// ticks, while keeping selection, engine changes and clocks on the sidebar.
 pub(super) struct SessionRows {
     sidebar: WeakEntity<Sidebar>,
+    glide: Option<passed::Glide>,
 
     #[cfg(feature = "driver")]
     pub(super) renders: u64,
@@ -156,6 +158,7 @@ impl SessionRows {
         let sidebar = cx.entity();
         cx.new(|_| Self {
             sidebar: sidebar.downgrade(),
+            glide: None,
 
             #[cfg(feature = "driver")]
             renders: 0,
@@ -164,7 +167,7 @@ impl SessionRows {
 }
 
 impl Render for SessionRows {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "driver")]
         {
             self.renders += 1;
@@ -177,6 +180,8 @@ impl Render for SessionRows {
         }) else {
             return div().into_any_element();
         };
+        self.glide(&state, window, cx);
+        let passed = (sidebar.update(cx, |view, cx| view.draw_passed(cx)).ok()).flatten();
         // The list draws in this view, so the bar that moves it does too. It
         // stands in the margin beside the rows.
         div()
@@ -192,6 +197,7 @@ impl Render for SessionRows {
                 .size_full(),
             )
             .vertical_scrollbar(&state)
+            .children(passed)
             .into_any_element()
     }
 }
