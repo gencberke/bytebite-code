@@ -684,8 +684,9 @@ mod tests {
     use super::*;
     use ::core::prelude::v1::test;
     use gpui::TestAppContext;
+    use std::{cell::Cell, rc::Rc};
 
-    struct Tray(ListState);
+    struct Tray(ListState, Rc<Cell<Pixels>>);
 
     impl Render for Tray {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -693,13 +694,16 @@ mod tests {
                 div().w_full().h(px(95.)).into_any_element()
             });
             // As the sidebar holds it: never squeezed by what is around it.
-            column().size_full().child(
-                column()
-                    .debug_selector(|| "tray".into())
-                    .flex_shrink_0()
-                    .child(div().h(px(32.)))
-                    .child(capped(rows, 300.)),
-            )
+            let height = self.1.clone();
+            column()
+                .size_full()
+                .child(
+                    column()
+                        .flex_shrink_0()
+                        .child(div().h(px(32.)))
+                        .child(capped(rows, 300.)),
+                )
+                .on_children_prepainted(move |bounds, _, _| height.set(bounds[0].size.height))
         }
     }
 
@@ -707,12 +711,13 @@ mod tests {
     fn the_fill_of_a_long_archive_ends_with_its_rows(cx: &mut TestAppContext) {
         let state =
             ListState::new(14, ListAlignment::Top, px(160.)).with_uniform_item_height(ROW_HEIGHT);
-        let (_, cx) = cx.add_window_view(|_, _| Tray(state));
+        // Debug selectors are disabled in the profile used for driver measurements.
+        let height = Rc::new(Cell::new(px(0.)));
+        let (_, cx) = cx.add_window_view(|_, _| Tray(state, height.clone()));
         for _ in 0..3 {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
-        let tray = cx.debug_bounds("tray").unwrap();
-        assert_eq!(tray.size.height, px(332.));
+        assert_eq!(height.get(), px(332.));
     }
 }

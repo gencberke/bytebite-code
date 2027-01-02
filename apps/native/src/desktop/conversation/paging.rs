@@ -553,26 +553,20 @@ mod tests {
             "desktop::conversation::paging::tests::a_read_of_earlier_work_draws_its_transcript_and_not_the_window",
             |shown| {
                 shown.work(1);
-                let desktop = shown.desktop.clone();
                 let drawn = |this: &Desktop, cx: &App| {
                     let tab = this.tabs[&this.state(cx).active].read(cx);
                     (tab.transcript_renders.get(), tab.composer_renders.get())
                 };
                 let before = shown.read(drawn);
                 // The answer cannot arrive before the window waits again.
-                shown
-                    .window
-                    .update(&mut shown.cx, |_, window, cx| {
-                        desktop.update(cx, |this, cx| {
-                            let active = this.state(cx).active;
-                            this.tabs[&active].update(cx, |tab, cx| {
-                                tab.history.as_mut().unwrap().before = Some(Boundary::Latest);
-                                tab.older(window, cx);
-                                assert!(tab.paging.is_some());
-                            });
-                        });
-                    })
-                    .unwrap();
+                shown.update(|this, window, cx| {
+                    let active = this.state(cx).active;
+                    this.tabs[&active].update(cx, |tab, cx| {
+                        tab.history.as_mut().unwrap().before = Some(Boundary::Latest);
+                        tab.older(window, cx);
+                        assert!(tab.paging.is_some());
+                    });
+                });
                 assert_eq!(shown.read(drawn), (before.0 + 1, before.1));
             },
         );
@@ -589,7 +583,8 @@ mod tests {
                     (tab.transcript_renders.get(), tab.composer_renders.get())
                 };
                 let before = shown.read(drawn);
-                shown.act(|this, window, cx| {
+                // Count the frame that installs the page, before unrelated timers fire.
+                shown.update(|this, window, cx| {
                     let active = this.state(cx).active;
                     this.tabs[&active].update(cx, |tab, cx| {
                         let history = tab.history.as_mut().unwrap();

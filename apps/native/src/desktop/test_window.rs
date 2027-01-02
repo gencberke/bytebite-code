@@ -70,7 +70,8 @@ impl Shown {
         self.settle();
     }
 
-    fn update(&mut self, act: impl FnOnce(&mut Desktop, &mut Window, &mut Cx)) {
+    /// Run an action through its immediate redraw without advancing the test clock.
+    pub fn update(&mut self, act: impl FnOnce(&mut Desktop, &mut Window, &mut Cx)) {
         let desktop = self.desktop.clone();
         self.window
             .update(&mut self.cx, |_, window, cx| {

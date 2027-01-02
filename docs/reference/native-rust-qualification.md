@@ -178,6 +178,41 @@ revision: the focused journeys, the moving scene, a matched beta run, a real
 touchpad and a display above 60 Hz. Copying a long reply is refused while the
 window is inactive, so those journeys need focus too.
 
+### macOS frame and preview checks, 2 January
+
+The changes in `bfa26281` were exercised with the native cards in `900fb48c`.
+The macOS headless run covered 96 cases, including the two focused reruns
+after fixing test timing and release-profile bounds capture. The inputs used
+scripted events. The app on the owner's Mac was unchanged.
+
+| Isolated check | Before | After |
+| --- | --- | --- |
+| Cross a former heading with a 24 px wheel event during a live reply | The tracked row moved −88 px | It moved 24 px |
+| Extra composer draws in the frame installing an older page | 1 | 0 |
+| Instructions per 382 × 139 scene grid across five scenes | 4.37–6.58 million | 3.92–6.07 million, down 7.4–10.2% per scene |
+| Sort 16,320 glyphs for a scene over a conversation | 207.48 µs | 109.36 µs |
+| Sort 7,770 glyphs for reading | 87.45 µs | 65.89 µs |
+| Live scheme handlers and IDs after 24 successful registrations | 24 of each | 0 of each |
+| Live scheme handlers and IDs after 24 rejected registrations | 24 of each | 0 of each |
+
+The first two checks use the same headless GPUI tests with and without the
+paging fix. Advancing the clock by 480 ms can draw the composer once even
+without a page. The frame assertion holds the clock still. In the earlier
+1280 × 850 driver run on `50c87690`, 19 of 27 groups of five 31 px steps
+moved only 83 px. Heading height depends on the content and layout.
+
+The scene and sort figures are microbenchmarks. The grid output matched
+and 1,400 comparisons preserved paint order. An already ordered screen took
+52.90 µs before and 52.73 µs after. The WebKit probe registered the vendored
+handler on a fresh `WKWebViewConfiguration` each time, then checked a weak
+reference and the ID allocation after draining the autorelease pool.
+
+A separate video run on the earlier driver left 12.7 MiB in helpers after
+closing. Three helpers on the installed build still held about 160 MiB four
+hours after launch. The small handler leak does not explain that difference.
+Repeat the physical scroll, video, typing and four-Session loads in a focused
+window before reporting whole-app CPU, memory, GPU or energy gains.
+
 ## Parity and designs, 1 January evening
 
 | Check | Revision | Result |
