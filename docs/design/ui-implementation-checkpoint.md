@@ -31,6 +31,22 @@ the parts they show. The owner has not accepted them in the running app, and no
 one has looked at them on Windows or Linux. PDF, image and the full folder tree
 in Files have no test picture.
 
+## Native 0.5.0 candidate on macOS, 2 January
+
+The integrated Mac driver at `68410bc7` exercised the panel and open files
+list. At `ce9967d1` the driver exercised the preview tab and its replacement
+(D-113), and verified Session details and line counts
+(D-112), file cards and their viewer (D-114), both sidebar views and the
+filter submenu (D-115). Real-window captures show the selection on Projects
+and Activity. The keyboard check covers Down and focus return separately.
+The first twelve cards can request previews. Later cards still open on click.
+A hover does not request a preview.
+
+The driver also exercised folded waits, the return from a delegated report
+and focus on the empty and filled message field. These are bounded checks.
+Full visual comparison, Windows and Linux verification and owner acceptance
+remain open. See the [candidate record](../plans/native-rust-desktop.md#macos-050-candidate-2-january).
+
 ## Surface references
 
 **Filled state marks ([D-104](../decisions.md#d-104-state-marks-are-filled)).**

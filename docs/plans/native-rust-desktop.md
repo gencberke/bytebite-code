@@ -573,17 +573,31 @@ tried because it spends much allowance.
 The owner's first use of this version led to [D-112](../decisions.md#d-112-session-details-stand-on-the-main-frame)
 and steadier menus: a model, effort or permission on its way to the engine no
 longer hides Import session or the project default, dims Send or moves the model
-card. This was changed from reading the source alone. It has not been compiled,
-tested or seen in the app; the next package has to do that first. The same holds
-for the side panel's preview tab and open files list
-([D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)) and for the
-journeys that were adapted to them.
+card. [D-113](../decisions.md#d-113-side-panel-files-open-in-one-preview-tab)
+adds one replaceable preview tab and a list of open files.
 
-**Work that goes on without the Mac.** Codex continues on the Linux laptop
-(user unit `gen410-agent`) and on the Windows PC (task `GEN410-agent`). Each
-keeps `STATUS.md`, `REPORT.md` and `changes.patch` in `gen-410/agent` in the
-home folder. The briefs and runners are in `artifacts/gen-410/cheaper/handoff`.
-Read both reports, review each patch and apply it here before the next package.
+### macOS 0.5.0 candidate, 2 January
+
+The local arm64 archive comes from clean commit `ce9967d1`. All 45 package
+checks passed. A private copy of the extracted app with the same program
+opened a generated history of 2,000 Turns and quit normally. The installed
+app and its store were left alone. Six disposable migration tests passed,
+including interrupted copy and recovery. This is the ad-hoc native test channel
+with manual updates. The public release workflow still packages Tauri.
+
+The integrated driver exercised Session details, file previews, model
+selection, the sidebar, archive, queue, delegated reports and scrolling
+during a reply. The [UI checkpoint](../design/ui-implementation-checkpoint.md)
+records the scope of the visual check. The package has no driver. Retain
+the Mac app commit when comparing results across platforms.
+
+For the Windows and Linux handoff, first review any local reports and patches
+in `gen-410/agent` on each target (Windows task `GEN410-agent`, Linux user
+unit `gen410-agent`). Compare them with this branch before
+applying outstanding changes. Rebuild the same revision on Windows x64 and
+on Arch and Debian x86_64. Prove the WebView2 transfer separately. Signing,
+the production identity, upgrades, rollback, the updater and owner acceptance
+are still open before replacing the public app.
 
 **Known differences from the beta:**
 
