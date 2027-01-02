@@ -251,17 +251,15 @@ test('a delegated child is followed, answered and opened from its parent, never 
   // One line in the parent's Turn: the task's title alone, with the child's own provider's mark.
   assert.match(line().textContent!, new RegExp(`^Claude${title}`), "the mark's name, then the title")
   assert.doesNotMatch(line().textContent!, /\bTask\b|\breview\b/, 'no kind or role before the title')
-  assert.match(line().textContent!, /running/)
-  assert.match(line().textContent!, /Brief · Review the pause/)
+  assert.match(line().textContent!, /running$/)
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
-  await act(() => changeEntry({ progress: 'Running /bin/zsh -lc pwd' }))
-  assert.match(line().textContent!, /Brief · Review the pause/)
   await act(() => changeEntry({ lastMessage: 'The queue resumes twice.' }))
+  assert.match(line().textContent!, /The queue resumes twice\.$/)
   await act(() => changeEntry({ progress: 'Reading crates/bytebite-code-queue/src/pause.rs' }))
-  assert.match(line().textContent!, /The queue resumes twice/)
-  assert.doesNotMatch(line().textContent!, /pause\.rs|zsh/)
+  assert.match(line().textContent!, /pause\.rs$/, 'its latest tool call says what it does now')
+  assert.doesNotMatch(line().textContent!, /resumes twice/)
 
   // The child waits on an approval: its parent waits, and shows the child's own Request.
   const approval: ApprovalRequest = {
@@ -312,7 +310,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
     changeSession((parent = { ...parent, childRequests: undefined }))
   })
   assert.equal(card(), null, 'the answered Request leaves the parent')
-  assert.match(line().textContent!, /running/)
+  assert.match(line().textContent!, /pause\.rs$/)
 
   // The line opens the child in the Subagents tab, which reads the child Session's own history.
   await click(line().querySelector('button')!)
@@ -887,7 +885,11 @@ test('children delegated one after another share one header, their delegate call
   })
   const ids = (selector: string) =>
     [...ui.container.querySelectorAll(selector)].map((row) => row.getAttribute('data-child-id'))
-  assert.deepEqual(ids('[data-slot="turn-work"] [data-slot="child-work-row"]'), ['child-b', 'follow'])
+  assert.deepEqual(
+    ids('[data-slot="turn-work"] [data-slot="child-work-row"]'),
+    ['child-a', 'child-b', 'follow'],
+    'the earlier task keeps its line'
+  )
   const panel = ui.container.querySelector('[data-slot="child-work-panel"]')!
   assert.match(panel.textContent!, /Check the revised patch/)
   await click(panel.querySelector('[aria-label="Back to subagents"]')!)

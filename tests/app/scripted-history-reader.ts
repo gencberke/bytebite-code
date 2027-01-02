@@ -295,7 +295,9 @@ export class ScriptedHistoryReader implements HistoryReader {
       // A subagent's own Items are read by the child, as the host reads them.
       const items = (this.history.items.get(turnId) ?? []).filter(
         (item) =>
-          !item.childItemId && (collection === 'all' || item.kind === (collection === 'notices' ? 'notice' : 'plan'))
+          !item.childItemId &&
+          (collection === 'all' ||
+            item.kind === ({ notices: 'notice', plans: 'plan', launches: 'subagent' } as const)[collection])
       )
       return this.page(sessionId, turnId, null, items, window, 100)
     })

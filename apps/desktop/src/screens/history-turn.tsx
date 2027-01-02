@@ -1,7 +1,7 @@
 import { FindSelection } from '@/components/session-search/find-highlight'
-import { useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { useContext, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
-import type { TurnOverview } from '@/generated/contracts'
+import type { SubagentWait, TurnOverview } from '@/generated/contracts'
 import { TurnFiles } from '@/components/session-timeline/turn-files'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
@@ -19,18 +19,20 @@ import { HistoryCollection } from './history-collection'
 import {
   useTurnNotices,
   limitEcho,
+  HistoryLaunches,
   HistoryNotices,
   HistoryOpeningNotice,
   HistoryPlans,
+  HistoryWaitMessage,
   HistoryWork,
-  KeptBackgroundTasks
+  KeptBackgroundTasks,
+  type LaunchGroups
 } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
 import {
   ChildRequestLine,
   DelegatedEndLines,
-  KeptSubagents,
   SessionSubagentIds,
   SessionSubagents,
   SessionChildTasks,
@@ -132,7 +134,8 @@ function FullHistoryTurn({
   inherited,
   replyActions,
   creatingWorktree = false,
-  onOpenChanges
+  onOpenChanges,
+  wait
 }: {
   history: SessionHistoryState
   afterLimit?: boolean
@@ -156,7 +159,10 @@ function FullHistoryTurn({
   /** The Session's new worktree is being made; the agent starts after it. */
   creatingWorktree?: boolean
   onOpenChanges?: () => void
+  /** The open Turn's agent waits for its subagents, or went on after it did. */
+  wait?: SubagentWait
 }) {
+  const launchGroups = useRef<LaunchGroups>(new Set()).current
   const match = useContext(FindSelection)
   const subagents = useContext(SessionSubagentIds)
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
@@ -266,21 +272,48 @@ function FullHistoryTurn({
             ...turnTokens(turn.progress?.usage),
             ...(creatingWorktree ? { phase: 'creatingWorktree' as const } : {})
           }}
-          work={
+          split={
+            wait && {
+              before: {
+                status,
+                phase: wait.resumedAtMs === undefined && status === 'working' ? 'waitingForSubagents' : 'beforeWait',
+                duration: { startedAtMs: turn.startedAtMs, settledAtMs: wait.startedAtMs }
+              },
+              ...(wait.resumedAtMs === undefined
+                ? {}
+                : { current: { status, duration: { startedAtMs: wait.resumedAtMs, settledAtMs: null } } })
+            }
+          }
+          launches={(shown) => (
             <>
-              <HistoryWork history={history} turn={turn} active={active} />
+              {shown && wait ? <HistoryWaitMessage history={history} turn={turn} before={wait.position} /> : null}
+              <HistoryLaunches
+                history={history}
+                turn={turn}
+                shown={shown}
+                before={wait?.position}
+                groups={launchGroups}
+              />
+            </>
+          )}
+          work={(open, line) => (
+            <>
+              <HistoryWork
+                history={history}
+                turn={turn}
+                active={active}
+                split={wait && { position: wait.position, open, line }}
+                launchGroups={launchGroups}
+              />
               <HistoryReceipts history={history} turn={turn} />
               {workFooter}
               {savedTasks}
             </>
-          }
+          )}
           kept={
             <>
               {!active && (
-                <>
-                  <KeptSubagents turnId={turn.id} />
-                  <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} subagents={subagents} />
-                </>
+                <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} subagents={subagents} />
               )}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />

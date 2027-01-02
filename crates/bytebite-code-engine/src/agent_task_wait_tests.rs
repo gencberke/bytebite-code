@@ -12,6 +12,7 @@ use bytebite_code_contracts::agent_calls::{
     AgentAnswer, AgentDelivery, AgentQuestionAnswer, AgentSendMode, AgentTaskAnswer,
     AgentTaskDelivery, AgentTaskStatus, AgentTaskWait, DelegateCall, TaskAnswerCall, TaskWaitCall,
 };
+use bytebite_code_contracts::{ItemKind, WorkItem, WorkStatus};
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
     DelegateCall {
@@ -834,4 +835,87 @@ async fn a_wait_excerpt_names_the_lookup_and_stays_within_the_reply_limit() {
     if lookup.result_truncated {
         assert!(lookup.next.unwrap().contains("read_session"));
     }
+}
+
+fn tool(reference: &str, title: &str, status: WorkStatus) -> ProviderEvent {
+    ProviderEvent::ItemUpdated {
+        reference: reference.into(),
+        item_kind: ItemKind::Tool,
+        text: String::new(),
+        completed: status != WorkStatus::Running,
+        work: Some(WorkItem {
+            title: title.into(),
+            status,
+            output: String::new(),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        }),
+    }
+}
+
+/// While a wait holds the parent's agent and it does nothing else, the
+/// parent says so, live only. A wait that ran out of time is about to be
+/// called again; other work, or a result, marks where the agent went on.
+#[tokio::test]
+async fn a_parent_shows_that_its_agent_only_waits_and_where_it_went_on() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let control = || fixture.engine.read_session_control(&parent).unwrap();
+    let wait = || control().summary.subagent_wait;
+    let turn = control().latest_turn.unwrap().id;
+    let ingest = |event| fixture.engine.ingest(&parent, &turn, event);
+    assert_eq!(wait(), None, "a running child alone is no wait");
+
+    // The wait's own call is no work, whichever way its provider names it.
+    ingest(tool(
+        "call",
+        "mcp__bytebite-code__task_wait",
+        WorkStatus::Running,
+    ));
+    let (first, ()) = tokio::join!(fixture.task_wait(&token, None, 1), async {
+        until(|| wait().is_some_and(|wait| wait.resumed_at_ms.is_none())).await;
+        let state = fixture.engine.0.lock_state().unwrap();
+        let saved = state.store.as_ref().unwrap().summaries().unwrap();
+        let saved = saved.iter().find(|summary| summary.id == parent).unwrap();
+        assert_eq!(saved.subagent_wait, None, "live only");
+    });
+    assert!(first.unwrap().timed_out);
+    ingest(tool(
+        "call",
+        "mcp__bytebite-code__task_wait",
+        WorkStatus::Succeeded,
+    ));
+    assert!(
+        wait().unwrap().resumed_at_ms.is_none(),
+        "a wait that timed out is called again"
+    );
+
+    ingest(tool("build", "Build", WorkStatus::Running));
+    let resumed = wait().unwrap();
+    assert!(resumed.resumed_at_ms.is_some(), "other work ends the wait");
+    let build = fixture.engine.0.lock_state().unwrap().sessions[&parent].next_item - 1;
+    assert_eq!(
+        u64::from(resumed.position),
+        build,
+        "the work that ended the wait comes after it"
+    );
+    ingest(tool("build", "Build", WorkStatus::Succeeded));
+    assert_eq!(wait(), Some(resumed), "work that ended is no wait");
+
+    let (second, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        until(|| wait().is_some_and(|wait| wait.resumed_at_ms.is_none())).await;
+        fixture.script.release("hold:child");
+    });
+    assert!(!second.unwrap().timed_out);
+    until(|| wait().is_some_and(|wait| wait.resumed_at_ms.is_some())).await;
+
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    assert_eq!(wait(), None, "the ended Turn is one Turn");
 }

@@ -369,6 +369,7 @@ impl Engine {
             archive_wait: None,
             prompt_unsent: false,
             running_delegated_tasks: None,
+            subagent_wait: None,
             remote_fork: None,
             fork: None,
             fork_markers: None,

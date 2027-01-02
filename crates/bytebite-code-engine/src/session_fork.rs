@@ -104,6 +104,7 @@ impl State {
         fork.delegated_by = None;
         fork.child_requests = None;
         fork.running_delegated_tasks = None;
+        fork.subagent_wait = None;
         fork.archive = None;
         fork.archive_wait = None;
         fork.restored_at_ms = None;

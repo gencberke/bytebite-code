@@ -94,6 +94,7 @@ mod settings;
 mod shared_runtime;
 mod side_chat;
 mod steering;
+mod subagent_wait;
 mod subagents;
 mod turn_changes;
 mod turn_start;
@@ -1126,6 +1127,7 @@ fn wait_session_summary(summary: &SessionSummary) -> SessionSummary {
         archive_wait: None,
         prompt_unsent: false,
         running_delegated_tasks: None,
+        subagent_wait: None,
     }
 }
 
@@ -1176,6 +1178,7 @@ fn wait_turn_overview(turn: &TurnOverview) -> TurnOverview {
         request_count: 0,
         notice_count: 0,
         plan_count: 0,
+        launch_count: None,
         has_unfinished_content: false,
         has_unfinished_message_content: false,
     }
@@ -2149,6 +2152,7 @@ impl Engine {
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let children = delegated_children::ChildChanges::of(state, &changes);
+        let waits = subagent_wait::WaitChanges::of(&changes);
         let notices = child_request_notices::NoticeChanges::of(
             state,
             &changes,
@@ -2167,6 +2171,7 @@ impl Engine {
             if committed {
                 self.show_running_tasks(state, task_parents);
                 self.show_delegated_children(state, children);
+                self.show_subagent_waits(state, waits);
                 self.tell_parents(state, notices);
             }
             return committed;
@@ -2199,6 +2204,7 @@ impl Engine {
             }
             self.show_running_tasks(state, task_parents);
             self.show_delegated_children(state, children);
+            self.show_subagent_waits(state, waits);
             self.tell_parents(state, notices);
         }
         committed
@@ -4054,6 +4060,7 @@ mod tests {
             archive_wait: None,
             prompt_unsent: false,
             running_delegated_tasks: None,
+            subagent_wait: None,
         }
     }
 

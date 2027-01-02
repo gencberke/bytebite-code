@@ -20,18 +20,9 @@ function nextRead(page: HistoryPageState<HistoryItem>) {
   return undefined
 }
 
-/**
- * Reads the Session's subagents across its Turns (GEN-308) without rendering on their changes:
- * the timeline's lines and the Session popover select from the list what they show.
- */
-export function useSubagentList(history: SessionHistoryState) {
-  const page = useHistoryChild(
-    history,
-    'subagents',
-    () => history.subagents(),
-    (expected) => history.releaseSubagents(expected)
-  )
-  const next = useSyncExternalStore(page.subscribe, () => nextRead(page))
+/** Reads a page of subagents to its cap, from its latest on, without rendering on its changes. */
+function useWholeRead(history: SessionHistoryState, page: HistoryPageState<HistoryItem>, enabled = true) {
+  const next = useSyncExternalStore(page.subscribe, () => (enabled ? nextRead(page) : undefined))
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -58,7 +49,37 @@ export function useSubagentList(history: SessionHistoryState) {
   // The inspector has no Retry action while the first list is unavailable.
   // Resume that unfinished window once. Completed lists have no next read.
   useEffect(() => history.onReconnect(retry), [history, retry])
-  return { list: page as SubagentList, error, retry, reading: !!next }
+  // Another reader of the same page can finish what failed here.
+  return { error: next ? error : undefined, retry, reading: !!next }
+}
+
+/**
+ * Reads the Session's subagents across its Turns (GEN-308) without rendering on their changes:
+ * the timeline's lines and the Session popover select from the list what they show.
+ */
+export function useSubagentList(history: SessionHistoryState) {
+  const page = useHistoryChild(
+    history,
+    'subagents',
+    () => history.subagents(),
+    (expected) => history.releaseSubagents(expected)
+  )
+  return { list: page as SubagentList, ...useWholeRead(history, page) }
+}
+
+/**
+ * The subagents a Turn launched, read whole rather than page by page in view: a folded group counts
+ * them all. `launched` is false for a Turn that launched none, which reads nothing.
+ */
+export function useTurnLaunches(history: SessionHistoryState, turnId: string, launched: boolean) {
+  const page = useHistoryChild(
+    history,
+    `launches:${turnId}`,
+    () => history.items(turnId, 'launches'),
+    (expected) => history.releaseItems(turnId, 'launches', expected)
+  )
+  const read = useWholeRead(history, page, launched)
+  return { launches: useSyncExternalStore(page.subscribe, page.entries), ...read }
 }
 
 /** A detail observes only its child. Returning to the list reads the latest snapshot. */

@@ -773,7 +773,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           // never as a background task row.
           const pong = app.browser.$('[data-slot="child-work-row"]*=Pong')
           await pong.waitForDisplayed()
-          assert.match(await pong.getText(), /running/)
+          // The badge says it runs; the line's words are its current activity.
+          assert.ok(await pong.$('[data-slot="child-work-mark"][data-state="running"]').isExisting())
           assert.equal(
             await app.browser.$('[data-background-task-id]').isExisting(),
             false,
@@ -832,8 +833,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             if (await collapsed.isExisting()) await collapsed.click()
             const ping = restoredGroup.$('button*=Ping')
             await ping.waitForDisplayed()
-            assert.match(await ping.getText(), /The reader stops at line 88\./)
-            assert.match(await restoredGroup.$('button*=Pong').getText(), /Two pause tests are flaky\./)
+            assert.match(await ping.getText(), /done/)
+            assert.match(await restoredGroup.$('button*=Pong').getText(), /done/)
             await app.appearance('subagents-chat-results')
             await ping.click()
             const panel = app.browser.$('[data-slot="child-work-panel"]')

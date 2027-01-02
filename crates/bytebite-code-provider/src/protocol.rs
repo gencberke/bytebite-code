@@ -4,6 +4,9 @@ use bytebite_code_contracts::{
 };
 use serde::{Deserialize, Serialize};
 
+/// The title of a provider's own call that holds until its subagents report.
+pub const SUBAGENT_WAIT_TITLE: &str = "Wait for subagents";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {

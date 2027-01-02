@@ -14,7 +14,6 @@ import {
   childWorkKind,
   childWorkOutcomeNote,
   childWorkPlainLine,
-  childWorkPreview,
   childWorkReportedPhrase,
   childWorkSettled,
   childWorkShowsElapsed,
@@ -40,7 +39,10 @@ const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 const lineClass = 'min-h-control-md'
 
 /** The most marks a group's header stacks: one per child, up to five (owner, 2026-12-09). */
-const STACKED_MARKS = 5
+export const STACKED_MARKS = 5
+
+/** Groups up to this size start open; a wider fan-out starts folded, so the reply stays near. */
+const OPEN_GROUP = 3
 
 /**
  * The leading subagent icon (GEN-308): the provider's harness mark (RobotIcon where
@@ -119,29 +121,6 @@ export function ChildWorkMeta({
       {childWorkShowsElapsed(child.state) && (elapsed ?? child.elapsedLabel) ? (
         <span>{elapsed ?? child.elapsedLabel}</span>
       ) : null}
-    </span>
-  )
-}
-
-function ChildWorkSummary({ child, elapsed }: { child: ChildWorkView; elapsed?: ReactNode }) {
-  const role = childWorkKind(child)
-  const preview = childWorkPreview(child)
-  return (
-    <span className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          {role ? (
-            <span className="max-w-1/3 truncate" title={role}>
-              {role}
-            </span>
-          ) : null}
-          <span title={child.title} className="truncate font-medium text-chat-foreground">
-            {child.title}
-          </span>
-        </span>
-        <ChildWorkMeta child={child} elapsed={elapsed} />
-      </span>
-      {preview ? <span className="text-fade text-xs text-chat-foreground">{preview}</span> : null}
     </span>
   )
 }
@@ -264,13 +243,19 @@ export function ChildWorkDetails({
   )
 }
 
-/** One button per child. Its full activity opens in the right panel. */
+/** In the chat a child reads the same whether or not its provider runs it in the background. */
+const lineBadge = (child: ChildWorkView) => childWorkBadge({ ...child, background: false })
+
+/**
+ * One task on one line, which opens its full activity in the side panel: what it does while it
+ * runs, then how it ended and how long it took (owner, 2027-01-02). Its words change; its height
+ * does not.
+ */
 export function ChildWorkRow({
   child,
   selected = false,
   onSelect,
-  providerMark,
-  elapsed
+  providerMark
 }: {
   child: ChildWorkView
   /** True when this subagent is currently open in the right side panel. */
@@ -279,9 +264,12 @@ export function ChildWorkRow({
   onSelect?: () => void
   /** The provider's harness mark the state badge sits on. */
   providerMark?: ReactNode
-  /** A running child's ticking clock, in place of `elapsedLabel`. */
-  elapsed?: ReactNode
 }) {
+  const kind = childWorkKind(child)
+  // The badge already says it runs, so the line says what it does. A stop on its way, and a child
+  // that has reported nothing yet, keep the state word.
+  const activity =
+    child.state === 'running' && !child.stop && child.activity ? childWorkPlainLine(child.activity) : undefined
   return (
     <div data-slot="child-work-row" data-child-id={child.id} className="flex flex-col">
       <RowButton
@@ -289,13 +277,36 @@ export function ChildWorkRow({
         data-current={selected || undefined}
         onClick={onSelect}
         className={cn(
-          'group/child min-w-0 gap-2 px-1 py-1.5 text-sm text-chat-foreground-faint hover:text-chat-foreground',
-          lineClass,
+          'group/child h-control-md min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={childWorkBadge(child)} providerMark={providerMark} className="mt-0.5 self-start" />
-        <ChildWorkSummary child={child} elapsed={elapsed} />
+        <ChildWorkMark state={lineBadge(child)} providerMark={providerMark} />
+        {kind ? (
+          <span className="max-w-1/3 shrink-0 truncate" title={kind}>
+            {kind}
+          </span>
+        ) : null}
+        <span title={child.title} className="min-w-0 truncate text-chat-foreground">
+          {child.title}
+        </span>
+        {activity ? (
+          // Takes only the room that is left, so a new step never moves the title.
+          <span
+            data-slot="child-work-activity"
+            title={activity}
+            className="min-w-16 flex-1 basis-0 truncate text-left text-xs"
+          >
+            {activity}
+          </span>
+        ) : (
+          <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
+            <ChildWorkStateText child={child} />
+            {childWorkSettled(child.state) && childWorkShowsElapsed(child.state) && child.elapsedLabel ? (
+              <span>{child.elapsedLabel}</span>
+            ) : null}
+          </span>
+        )}
         <ChevronRightMdIcon
           aria-hidden="true"
           className={cn(
@@ -315,18 +326,13 @@ export type ChildWorkGroupItem = {
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
-  elapsed?: ReactNode
 }
 
-function groupBadge(children: ChildWorkView[]): ChildWorkBadge {
-  const waiting =
-    children.find((child) => child.state === 'waiting' && child.waitingFor === 'approval') ??
-    children.find((child) => child.state === 'waiting')
-  if (waiting) return childWorkBadge(waiting)
-  if (children.some((child) => child.state === 'running' && !child.background)) return 'running'
-  if (children.some((child) => child.state === 'running')) return 'background'
-  if (children.some((child) => child.state === 'failed')) return 'failed'
-  return children.every((child) => child.state === 'completed') ? 'done' : 'neutral'
+/** The stacked marks carry one badge, for the state a reader acts on first. */
+export function childWorkGroupBadge(children: ChildWorkView[]): ChildWorkBadge {
+  const states = children.map(lineBadge)
+  const order = ['needs-approval', 'needs-answer', 'running', 'failed', 'neutral', 'done'] as const
+  return order.find((state) => states.includes(state)) ?? 'neutral'
 }
 
 /**
@@ -353,29 +359,27 @@ export function ChildWorkStack({ marks, state }: { marks: ReactNode[]; state: Ch
 }
 
 /**
- * Adjacent subagents launched together, under one header: "3 subagents" with 4-state counts,
- * each child a compact row on the rail below that opens in the right side panel on click.
+ * Adjacent subagents launched together, under one header: "3 subagents" with what is open or
+ * needs a look, each child a line on the rail below. It folds and opens only when the reader
+ * asks, never because a child or the Turn ended.
  */
 export function ChildWorkGroup({
   items,
   defaultExpanded
 }: {
   items: ChildWorkGroupItem[]
-  /**
-   * Until the user folds or opens it: open unless the group was already settled when it appeared.
-   * It never folds or opens under the reader.
-   */
+  /** Until the user folds or opens it. By its size when it appeared, unless a caller sets it. */
   defaultExpanded?: boolean
 }) {
   const children = items.map((item) => item.child)
   const live = children.some((child) => !childWorkSettled(child.state))
-  const [openAtMount] = useState(defaultExpanded ?? live)
+  const [openAtMount] = useState(defaultExpanded ?? items.length <= OPEN_GROUP)
   const [expanded, setExpanded] = useRememberedFold(
     children.map((child) => child.id),
     openAtMount
   )
   const counts = childWorkGroupCounts(children)
-  const badge = groupBadge(children)
+  const badge = childWorkGroupBadge(children)
   return (
     <div data-slot="child-work-group" className="flex flex-col">
       <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)} className={lineClass}>
@@ -392,7 +396,6 @@ export function ChildWorkGroup({
               selected={item.selected}
               onSelect={item.onSelect}
               providerMark={item.providerMark}
-              elapsed={item.elapsed}
             />
           ))}
         </div>

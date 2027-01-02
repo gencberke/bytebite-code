@@ -96,6 +96,7 @@ fn session(id: &str) -> SessionSummary {
         archive_wait: None,
         prompt_unsent: false,
         running_delegated_tasks: None,
+        subagent_wait: None,
     }
 }
 

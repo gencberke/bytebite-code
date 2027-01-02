@@ -1015,6 +1015,20 @@ itemId: string, requests: number,
  */
 questions: number, };
 
+export type SubagentWait = { turnId: string,
+/**
+ * When the latest wait began, so the work before it keeps its duration.
+ */
+startedAtMs: number,
+/**
+ * Items before this position are the work before the latest wait.
+ */
+position: number,
+/**
+ * When the agent went on; absent while it waits.
+ */
+resumedAtMs?: number, };
+
 export type SessionSummary = {
 /**
  * Present only on a host's restricted history projection.
@@ -1084,7 +1098,12 @@ archiveWait?: ArchiveWait,
  * own Turn has ended, its row shows them as background work. Live only,
  * never saved: the running tasks are read again at startup.
  */
-runningDelegatedTasks?: number, };
+runningDelegatedTasks?: number,
+/**
+ * Set once the working Turn's agent had nothing left to do but wait for
+ * its subagents. Live only, never saved: history shows one Turn.
+ */
+subagentWait?: SubagentWait, };
 
 export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "removedProvidersChanged", removed: Array<RemovedProvider>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionPreviewChanged", sessionId: string, preview: string | null, lastActivityAtMs?: number, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "extensionProposalChanged", sessionId: string, proposal: ExtensionProposal | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, } | { "kind": "resourceUsageChanged", sample: ResourceUsageSample, };
 
@@ -1096,7 +1115,7 @@ export type HistoryWindow = { "kind": "first" } | { "kind": "latest" } | { "kind
 
 export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, } | { "kind": "livePrefix", byteOffset: string, };
 
-export type HistoryItemCollection = "all" | "notices" | "plans";
+export type HistoryItemCollection = "all" | "notices" | "plans" | "launches";
 
 export type HistoryPage<T> = { epoch: string, sequence: number, sessionId: string, parentId: string | null, collectionRevision: string | null, entries: Array<T>, beforeCursor: string | null, afterCursor: string | null, hasOlder: boolean, hasNewer: boolean, };
 
@@ -1171,7 +1190,12 @@ limit?: TurnLimit,
 /**
  * GEN-72: present on a Turn that continues a limited one.
  */
-limitContinuation?: LimitContinuation, userMessage: HistoryItem | null, openingNotice?: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+limitContinuation?: LimitContinuation, userMessage: HistoryItem | null, openingNotice?: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number,
+/**
+ * How many subagents the Turn launched; absent for none, and from a host that
+ * cannot page them.
+ */
+launchCount?: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
 export type SessionControl = { restartContinuation?: RestartContinuation, extensionProposal?: ExtensionProposal, checkout?: WorkspaceCheckout, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, pendingRequests: Array<ApprovalRequest>, };
 

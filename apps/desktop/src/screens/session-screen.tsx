@@ -977,10 +977,8 @@ function SessionContent({
   )
   const subagentsTab = sidePanel.tabs.find((tab) => tab.kind === 'subagents')
   // The child the Subagents tab shows while it is in front, so its line reads as selected.
-  const selectedSubagentId =
-    sidePanel.open && sidePanel.activeTabId === 'subagents' && subagentsTab?.kind === 'subagents'
-      ? subagentsTab.childId
-      : undefined
+  const subagentsOpen = sidePanel.open && sidePanel.activeTabId === 'subagents'
+  const selectedSubagentId = subagentsOpen && subagentsTab?.kind === 'subagents' ? subagentsTab.childId : undefined
   const onOpenChanges = useMemo(
     () => (workspaceChanges ? () => sidePanel.showTool('changes') : undefined),
     [workspaceChanges, sidePanel.showTool]
@@ -1116,6 +1114,7 @@ function SessionContent({
                             onOpenChanges={onOpenChanges}
                             onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
                             selectedSubagentId={selectedSubagentId}
+                            subagentsOpen={subagentsOpen}
                             savedMessageAttachments={attachments.savedMessageAttachments}
                             onInspect={attachments.inspect}
                             versionWarnings={versionWarnings}

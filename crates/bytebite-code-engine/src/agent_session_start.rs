@@ -506,6 +506,7 @@ impl Engine {
             archive_wait: None,
             prompt_unsent: false,
             running_delegated_tasks: None,
+            subagent_wait: None,
         };
         Ok((summary, started, reply))
     }

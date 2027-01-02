@@ -375,94 +375,42 @@ export function ModeToggles({
 }
 
 /**
- * The provider filter, drawn outside a `relative` card's left edge: a small tab, and the column it
- * pulls out from behind the card. The card must not clip its overflow.
+ * The provider filter: a column that always stands outside a `relative` card's left edge, as if it
+ * came from behind the card. The card must not clip its overflow.
  */
 export function ProviderFilter({
   list,
   filters,
-  open,
-  onOpenChange,
   onToggle
 }: {
   list: DraftProvider[]
   filters: string[]
-  open: boolean
-  onOpenChange: (open: boolean) => void
   onToggle: (id: string) => void
 }) {
-  const root = useRef<HTMLDivElement>(null)
-  const column = useRef<HTMLDivElement>(null)
-  const byKeyboard = useRef(false)
-  useEffect(() => {
-    if (!open) return
-    if (byKeyboard.current) column.current?.querySelector('button')?.focus()
-    byKeyboard.current = false
-    // A finger has no way to leave the column, so a touch elsewhere puts it away.
-    const away = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
-  }, [open, onOpenChange])
-
   return (
-    <div
-      ref={root}
-      // One pixel out, so the card's own hairline stays in front.
-      className="pointer-events-none absolute inset-y-0 right-full mr-px flex items-center"
-      onPointerLeave={(event) => event.pointerType !== 'touch' && onOpenChange(false)}
-      onBlur={(event) => {
-        if (open && event.relatedTarget && !root.current?.contains(event.relatedTarget)) onOpenChange(false)
-      }}
-    >
-      <button // ui-check-ignore raw-button: a bare edge tab, smaller than any control step
-        type="button"
-        aria-label={filters.length ? `Filter by provider, ${filters.length} on` : 'Filter by provider'}
-        aria-expanded={open}
-        tabIndex={open ? -1 : undefined}
-        className={cn(
-          'pointer-events-auto absolute right-0 flex h-12 w-3 items-center justify-center surface-floating rounded-r-none border-r-0 bg-secondary shadow-xs transition-opacity focus-ring',
-          // Reaches past its own edge, for a finger.
-          'before:absolute before:-inset-y-2 before:right-0 before:-left-3',
-          open && 'opacity-0'
-        )}
-        onPointerEnter={(event) => event.pointerType !== 'touch' && onOpenChange(true)}
-        onClick={(event) => {
-          byKeyboard.current = event.detail === 0
-          onOpenChange(true)
-        }}
+    // One pixel out, so the card's own hairline stays in front. Clipped there, so no shadow falls on the card.
+    <div className="pointer-events-none absolute inset-y-0 right-full mr-px flex items-center overflow-x-clip pl-6">
+      <div
+        role="group"
+        aria-label="Filter by provider"
+        className="pointer-events-auto relative flex flex-col gap-1 surface-floating rounded-l-xl rounded-r-none border-r-0 bg-secondary p-2 shadow-xs"
       >
-        <span className={cn('h-4 w-0.5 rounded-full', filters.length ? 'bg-foreground' : 'bg-muted-foreground/60')} />
-      </button>
-      {/* Clipped at the card's edge, so the column comes out from behind it. */}
-      <div inert={!open} className="overflow-hidden py-6 pl-6">
-        <div
-          ref={column}
-          role="group"
-          aria-label="Filter by provider"
-          className={cn(
-            'relative flex flex-col gap-1 surface-floating rounded-l-xl rounded-r-none border-r-0 bg-secondary p-2 shadow-xs transition-transform duration-(--motion-slow) ease-out motion-reduce:transition-none',
-            open ? 'pointer-events-auto' : 'translate-x-full'
-          )}
-        >
-          {list.map((entry) => (
-            <IconButton
-              key={entry.id}
-              side="left"
-              label={entry.unavailable ? `${entry.provider.name} · ${entry.unavailable}` : entry.provider.name}
-              aria-pressed={filters.includes(entry.id)}
-              onClick={() => onToggle(entry.id)}
-            >
-              <ProviderMark provider={entry.provider} className={cn(entry.unavailable && 'opacity-50')} />
-            </IconButton>
-          ))}
-          {/* The card's shadow on the column. */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-linear-to-l from-scrim to-transparent opacity-50"
-          />
-        </div>
+        {list.map((entry) => (
+          <IconButton
+            key={entry.id}
+            side="left"
+            label={entry.unavailable ? `${entry.provider.name} · ${entry.unavailable}` : entry.provider.name}
+            aria-pressed={filters.includes(entry.id)}
+            onClick={() => onToggle(entry.id)}
+          >
+            <ProviderMark provider={entry.provider} className={cn(entry.unavailable && 'opacity-50')} />
+          </IconButton>
+        ))}
+        {/* The card's shadow on the column. */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-linear-to-l from-scrim to-transparent opacity-50"
+        />
       </div>
     </div>
   )

@@ -798,6 +798,27 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub running_delegated_tasks: Option<u32>,
+    /// Set once the working Turn's agent had nothing left to do but wait for
+    /// its subagents. Live only, never saved: history shows one Turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subagent_wait: Option<Box<SubagentWait>>,
+}
+
+/// A working Turn whose agent waits for its subagents, or went on after it
+/// did. The Turn stays open either way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentWait {
+    pub turn_id: String,
+    /// When the latest wait began, so the work before it keeps its duration.
+    pub started_at_ms: f64,
+    /// Items before this position are the work before the latest wait.
+    pub position: u32,
+    /// When the agent went on; absent while it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resumed_at_ms: Option<f64>,
 }
 
 /// The open Requests of one delegated child, as its parent shows them
@@ -906,6 +927,7 @@ impl Session {
             archive_wait: None,
             prompt_unsent: false,
             running_delegated_tasks: None,
+            subagent_wait: None,
             latest_turn_status: turn.status,
             latest_turn_started_at_ms: Some(turn.started_at_ms),
             latest_turn_compaction: turn.compaction,
@@ -2550,6 +2572,7 @@ pub fn typescript() -> String {
         ForkMarker::decl(&config),
         DelegatedBy::decl(&config),
         ChildRequests::decl(&config),
+        SubagentWait::decl(&config),
         SessionSummary::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),

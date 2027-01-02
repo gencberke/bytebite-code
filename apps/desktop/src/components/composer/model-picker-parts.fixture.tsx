@@ -100,15 +100,12 @@ export const modes = defineFixture({
 function FilterSample({
   label,
   list = catalog,
-  initialOpen = false,
   initialFilters = []
 }: {
   label: string
   list?: DraftProvider[]
-  initialOpen?: boolean
   initialFilters?: string[]
 }) {
-  const [open, setOpen] = useState(initialOpen)
   const [filters, setFilters] = useState(initialFilters)
   const shown = filters.length ? list.filter((entry) => filters.includes(entry.id)) : list
   return (
@@ -118,8 +115,6 @@ function FilterSample({
           <ProviderFilter
             list={list}
             filters={filters}
-            open={open}
-            onOpenChange={setOpen}
             onToggle={(id) =>
               setFilters((current) =>
                 current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
@@ -150,9 +145,8 @@ function FilterSample({
 export const providerFilter = defineFixture({
   render: () => (
     <Row>
-      <FilterSample label="Closed" />
-      <FilterSample label="Open" initialOpen />
-      <FilterSample label="Open, one on, one signed out" initialOpen list={signedOut} initialFilters={['claude']} />
+      <FilterSample label="Every provider" />
+      <FilterSample label="One on, one signed out" list={signedOut} initialFilters={['claude']} />
     </Row>
   )
 })

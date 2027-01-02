@@ -190,6 +190,7 @@ impl Engine {
             archive_wait: None,
             prompt_unsent: false,
             running_delegated_tasks: None,
+            subagent_wait: None,
         };
         let turn_id = turn.id.clone();
         // The next new Session starts without what this one was given.

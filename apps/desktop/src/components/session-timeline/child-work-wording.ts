@@ -5,7 +5,10 @@ export const missingChildDetail = 'Could not find this subagent in the conversat
 /** Recover a short task heading for a one-word native name without guessing from progress or results. */
 export function childWorkTitle(title: string, brief?: string): string {
   if (!brief || /\s/.test(title)) return title
-  const first = brief.trimStart().split(/\r?\n|[.!?](?:\s|$)/, 1)[0]!.trim()
+  const first = brief
+    .trimStart()
+    .split(/\r?\n|[.!?](?:\s|$)/, 1)[0]!
+    .trim()
   const heading = first.replace(/^(?:#{1,6}\s+|(?:task|title|görev|başlık):\s*)/iu, '')
   const words = heading.split(/\s+/)
   if (heading.length > 52 || words.length < 2 || words.length > 6 || !/^[\p{L}\p{M}\p{N} '’_-]+$/u.test(heading))
@@ -27,7 +30,7 @@ export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'
 
 /**
  * The badge on a child's mark: the visual state, except that only a completed child is green; a
- * stopped, unreported or lost child reads "done" beside a neutral ring (owner, 2026-12-06).
+ * stopped, unreported or lost child has a neutral ring beside its own word (owner, 2027-01-02).
  */
 export type ChildWorkBadge =
   'running' | 'background' | 'needs-answer' | 'needs-approval' | 'done' | 'neutral' | 'failed'
@@ -46,10 +49,9 @@ export function childWorkVisualState(state: ChildWorkState): ChildWorkVisualStat
 }
 
 /**
- * The state word at the row's end, following the 4-state model (GEN-308): "running",
- * "awaiting approval" / "awaiting answer", "done", or "failed". Stopped, unreported, and
- * restart-lost subagents show muted "done" on the row and explain the exact reason in the
- * right side panel. Never says "running in background".
+ * The state word of a child: "running", "awaiting approval" / "awaiting answer", "done" or
+ * "failed". Each other ending has its own words, so a stopped or lost child never reads as done
+ * (owner, 2027-01-02); the side panel explains why. Never says "running in background".
  */
 export function childWorkStateLabel(
   child: Pick<ChildWorkView, 'state' | 'waitingFor' | 'background' | 'stop'>
@@ -61,6 +63,9 @@ export function childWorkStateLabel(
   if (child.state === 'running') return 'running'
   if (child.state === 'waiting') return child.waitingFor === 'answer' ? 'awaiting answer' : 'awaiting approval'
   if (child.state === 'failed') return 'failed'
+  if (child.state === 'stopped') return 'stopped'
+  if (child.state === 'unknown') return 'outcome unknown'
+  if (child.state === 'ended') return 'outcome not reported'
   return 'done'
 }
 
@@ -164,18 +169,17 @@ export function childWorkGroupSummary(children: Pick<ChildWorkView, 'state'>[]):
 }
 
 /**
- * A group's counts, in the order a reader acts on them: "1 awaiting approval, 1 running, 1
- * finished" while any runs. A settled group names only what needs a look ("1 failed"), and
- * nothing when every child finished, as a clean settled tool run.
+ * A group's counts, in the order a reader acts on them: "1 awaiting approval, 2 running, 1
+ * failed". What finished is not counted, so a clean settled group says nothing more, as a clean
+ * settled tool run.
  */
 export function childWorkGroupCounts(
   children: Pick<ChildWorkView, 'state' | 'waitingFor' | 'background' | 'stop'>[]
 ): string | undefined {
-  const live = children.some((child) => !childWorkSettled(child.state))
   const counts = new Map<string, number>()
   for (const child of children) {
-    if (!live && childWorkVisualState(child.state) === 'done') continue
-    const label = child.state === 'running' && !child.stop ? 'running' : childWorkStateLabel(child)
+    if (child.state === 'completed') continue
+    const label = childWorkStateLabel(child)
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
   const rank = ['awaiting approval', 'awaiting answer', 'stop not confirmed', 'stopping', 'running', 'failed']

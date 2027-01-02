@@ -12,6 +12,8 @@ import { OpenSessionTimeline } from './open-session-timeline'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { shownBlock } from './session-composer'
 import { SenderSessions } from './message-sender'
+import { SessionBackgroundTasks } from './session-background-tasks'
+import { SessionSubagentNotch } from './session-subagent-notch'
 import { useSessionFind, type FindOpening } from '@/app/use-session-find'
 import { SessionFind } from '@/components/session-search/session-find'
 import { useSessionPaging } from './use-session-paging'
@@ -31,6 +33,7 @@ export const OpenSession = memo(function OpenSession({
   onOpenChanges,
   onOpenSubagent,
   selectedSubagentId,
+  subagentsOpen,
   savedMessageAttachments,
   onInspect,
   versionWarnings,
@@ -51,6 +54,8 @@ export const OpenSession = memo(function OpenSession({
   /** Opens the side panel's Subagents tab on a child, or on its list (GEN-308). */
   onOpenSubagent?: (childItemId?: string) => void
   selectedSubagentId?: string
+  /** The Subagents tab is in front. */
+  subagentsOpen: boolean
   savedMessageAttachments: (message: HistoryItem, inheritedFrom?: string) => ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
   versionWarnings: VersionWarnings
@@ -114,6 +119,19 @@ export const OpenSession = memo(function OpenSession({
               modelLabel={modelLabel}
               questions={questions}
               versionNotice={versionNotice}
+              notch={
+                view.timeline && onOpenSubagent ? (
+                  <SessionBackgroundTasks.Provider value={controller}>
+                    <SessionSubagentNotch
+                      controller={controller}
+                      history={view.timeline}
+                      control={view.control}
+                      tabOpen={subagentsOpen}
+                      onOpen={() => onOpenSubagent()}
+                    />
+                  </SessionBackgroundTasks.Provider>
+                ) : undefined
+              }
               onInspect={onInspect}
             />
           }

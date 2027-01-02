@@ -455,7 +455,16 @@ export class ScriptedEngine implements EngineTransport {
   }
 
   latestTurn(sessionId: string) {
-    return this.turns.get(sessionId)?.at(-1) ?? null
+    const turn = this.turns.get(sessionId)?.at(-1)
+    return turn ? this.counted(turn) : null
+  }
+
+  /** Like the host: a Turn counts the subagents it launched, and says nothing for none. */
+  private counted(turn: TurnOverview): TurnOverview {
+    const launchCount = (this.items.get(turn.id) ?? []).filter(
+      (item) => item.kind === 'subagent' && !item.childItemId
+    ).length
+    return launchCount ? { ...turn, launchCount } : turn
   }
 
   /** Publishes an update as the next event of the stream. */
@@ -471,7 +480,7 @@ export class ScriptedEngine implements EngineTransport {
       turn.sessionId,
       [...turns, turn].sort((a, b) => a.position - b.position)
     )
-    this.emit({ kind: 'turnChanged', sessionId: turn.sessionId, turn })
+    this.emit({ kind: 'turnChanged', sessionId: turn.sessionId, turn: this.counted(turn) })
   }
 
   /** A stream gap: the connection reconnects and reads the current snapshot. */
@@ -562,7 +571,11 @@ export class ScriptedEngine implements EngineTransport {
         const items = (this.items.get(args.turnId) ?? []).filter(
           (item) =>
             !item.childItemId &&
-            (args.collection === 'all' || item.kind === (args.collection === 'notices' ? 'notice' : 'plan'))
+            (args.collection === 'all' ||
+              item.kind ===
+                ({ notices: 'notice', plans: 'plan', launches: 'subagent' } as const)[
+                  args.collection as 'notices' | 'plans' | 'launches'
+                ])
         )
         return this.page(args.sessionId, args.turnId, items, args.window, 100)
       }
@@ -693,7 +706,7 @@ export class ScriptedEngine implements EngineTransport {
     const turns = this.turns.get(sessionId)
     if (!turns || !(this.snapshot.sessions.some((session) => session.id === sessionId) || this.archived.has(sessionId)))
       throw readError('sessionNotFound', 'Session not found', sessionId)
-    return turns
+    return turns.map((turn) => this.counted(turn))
   }
 
   /** The Session's current controls: its summary, latest Turn and scripted fields. */

@@ -57,6 +57,8 @@ the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 [light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
 `composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
 the preview; the app needs one.
+On 2027-01-02 the owner asked for the provider filter to stay open. The picker's
+pictures show it from pin `a9a5189f`.
 On 2027-01-01 the owner approved choosing a provider's shown models. Pin `49a91f81`,
 neutral, 2×, in [dark](../images/shown-models-dark.png) and
 [light](../images/shown-models-light.png). Use `composer/shown-models-draft:providersPage`,
@@ -248,13 +250,15 @@ states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResult
 The model line in `subagentsTabModels`, task names and disclosure cues in
 `subagentsTabTasks` and the centered tool group in `side-panel/panel-tabs:newTabTools`
 are provisional follow-ups.
-The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
-`delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
-So is `severalAfterTurn`: running children in one folded group and the
-unfinished task list last, after the Turn (requested 2026-12-22).
-The native page follows `delegatedChild`, `splitPanelSettled` and
-`splitPanelAfterTurn` in source (owner's request of 2027-01-02, after it had shown
-plain lines of code). It has not been compared in the app.
+The detail header in `delegatedChild` and `splitPanelSettled` is provisional pending owner review.
+So is the unfinished task list last, after the Turn, in `severalAfterTurn` (requested 2026-12-22).
+The native page follows `delegatedChild`, `splitPanelSettled` and `splitPanelAfterTurn`
+in source following the owner's request of 2027-01-02.
+
+The owner approved one-line chat rows, the composer notch and a Turn that folds around its
+launches on 2027-01-02 (`session-timeline/subagent-turn`). The original macOS comparison
+in the TypeScript desktop used `C9-subagents`, `CS11-subagents`, `delegation` and
+`delegation-push` in the dark theme. The Rust desktop needs its own comparison.
 
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an

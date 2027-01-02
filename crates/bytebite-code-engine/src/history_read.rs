@@ -1105,6 +1105,7 @@ impl HistoryStore {
             last_assistant_length,
             plans,
             unfinished_message,
+            launches,
         ): (
             OverviewLinks,
             Option<String>,
@@ -1113,6 +1114,7 @@ impl HistoryStore {
             Option<i64>,
             u32,
             bool,
+            u32,
         ) = self
             .connection
             .prepare_cached(
@@ -1126,7 +1128,8 @@ impl HistoryStore {
                         (SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1),
                         (SELECT COALESCE(length(CAST(id AS BLOB)), -1) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1),
                         (SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"' AND child_item_id IS NULL),
-                        EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"','\"plan\"') AND completed=0 AND child_item_id IS NULL)
+                        EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"','\"plan\"') AND completed=0 AND child_item_id IS NULL),
+                        (SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"subagent\"' AND child_item_id IS NULL)
                  FROM paging_turns t WHERE t.session_id=?1 AND t.id=?2",
             )
             .and_then(|mut stmt| {
@@ -1148,6 +1151,7 @@ impl HistoryStore {
                         r.get(11)?,
                         r.get(12)?,
                         r.get(13)?,
+                        r.get(14)?,
                     ))
                 })
             })
@@ -1258,6 +1262,7 @@ impl HistoryStore {
             request_count: requests,
             notice_count: notices,
             plan_count: plans,
+            launch_count: (launches > 0).then_some(launches),
             has_unfinished_content: unfinished > 0,
             has_unfinished_message_content: unfinished_message,
         })
@@ -1396,6 +1401,10 @@ impl HistoryStore {
             HistoryItemCollection::Plans => {
                 ("plans", "AND kind='\"plan\"' AND child_item_id IS NULL")
             }
+            HistoryItemCollection::Launches => (
+                "launches",
+                "AND kind='\"subagent\"' AND child_item_id IS NULL",
+            ),
         };
         self.projected_page_map(
             session,

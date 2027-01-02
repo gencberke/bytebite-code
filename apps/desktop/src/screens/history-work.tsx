@@ -28,9 +28,9 @@ import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } 
 import { inlineCompaction } from './compaction-notice-mapping'
 import { useQuestionReceipts } from './history-receipts'
 import { isSteerItem } from './steer-mapping'
-import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
-import { currentChild } from './subagent-index'
-import { DelegatedEndLines, LatestDelegated, SubagentLines } from './subagent-lines'
+import { childRunning, delegatedTaskOf, pushedRequest, pushedResult, subagentWaitCall } from './child-work-mapping'
+import { DelegatedEndLines, KeptSubagents, SubagentLines } from './subagent-lines'
+import { useTurnLaunches } from './use-session-subagents'
 
 const groupedTool = (item: HistoryItem) =>
   !!item.work &&
@@ -461,14 +461,27 @@ function BackgroundWorkItem({
   )
 }
 
+/**
+ * Where an open Turn is split by its agent's latest wait for its subagents: the work from
+ * `position` on came after it, and `open` shows the work before it too, above `line`.
+ */
+export type WorkSplit = { position: number; open: boolean; line: React.ReactNode }
+
+/** The first subagent of each group the work showed, so folding keeps the groups as they were. */
+export type LaunchGroups = Set<string>
+
 export function HistoryWork({
   history,
   turn,
-  active
+  active,
+  split,
+  launchGroups
 }: {
   history: SessionHistoryState
   turn: TurnOverview
   active: boolean
+  split?: WorkSplit
+  launchGroups?: LaunchGroups
 }) {
   const questions = useQuestionReceipts(history, turn)
   const unsettled = turn.status === 'working' || turn.status === 'stopping'
@@ -479,11 +492,17 @@ export function HistoryWork({
     (expected) => history.releaseItems(turn.id, 'all', expected)
   )
   return (
-    <HistoryCollection page={page} first={unsettled ? 'latest' : 'first'}>
+    <HistoryCollection
+      page={page}
+      first={unsettled ? 'latest' : 'first'}
+      from={split && !split.open ? split.position : undefined}
+    >
       {(rows) => (
         <WorkRows
           history={history}
           questions={questions}
+          split={split}
+          launchGroups={launchGroups}
           owner={{ turnId: turn.id, finalId: turn.finalAssistantMessage?.id }}
           page={page}
           rows={rows}
@@ -530,8 +549,10 @@ function WorkRows({
   owner,
   questions,
   page,
-  rows,
-  active
+  rows: resident,
+  active,
+  split,
+  launchGroups
 }: {
   history: SessionHistoryState
   questions?: ReturnType<typeof useQuestionReceipts>
@@ -539,7 +560,12 @@ function WorkRows({
   page: HistoryPageState<HistoryItem>
   rows: HistoryItem[]
   active: boolean
+  split?: WorkSplit
+  launchGroups?: LaunchGroups
 }) {
+  // The work before the wait is folded, and the page that holds the rest also holds its end.
+  const from = split && !split.open ? split.position : undefined
+  const rows = from === undefined ? resident : resident.filter((item) => item.position >= from)
   const checkedItems = useRef(new WeakSet<HistoryItem>())
   const taskItems = useBackgroundTaskItems(history.scope.sessionId, owner.turnId)
   const runningTask = (item: HistoryItem) => {
@@ -561,7 +587,6 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
-  const latest = useContext(LatestDelegated)
   const childTasks = new Set<string>()
   for (const item of rows) {
     const child = item.subagent
@@ -585,13 +610,21 @@ function WorkRows({
     insertions.set(index, [...(insertions.get(index) ?? []), ...receipts])
   }
   // Older histories have no anchor. Preserve their Request order at the start of work.
-  insertQuestions(null)
-  if (questions?.size) {
+  if (from === undefined) insertQuestions(null)
+  let splitAt: number | undefined
+  const insertSplit = () => {
+    adjacentWork = adjacentChildren = false
+    splitAt = groups.length
+    insertions.set(splitAt, [...(insertions.get(splitAt) ?? []), split!.line])
+  }
+  // Receipts of Items out of view belong to the work above, which is folded while only its rest shows.
+  if (questions?.size && from === undefined) {
     const mounted = new Set(rows.map((item) => item.id))
     for (const id of questions.keys()) if (id !== null && !mounted.has(id)) insertQuestions(id)
   }
   for (const [index, item] of rows.entries()) {
     if (index) insertQuestions(rows[index - 1]!.id)
+    if (split && splitAt === undefined && item.position >= split.position) insertSplit()
     // A subagent's own work is read by the child, in the Subagents tab (GEN-308); a child never
     // lists itself, so a malformed self-reference cannot loop.
     if (item.childItemId !== owner.childItemId || item.id === owner.childItemId) continue
@@ -605,14 +638,10 @@ function WorkRows({
     // after another still share one header.
     const delegated = delegatedTaskOf(item)
     if (delegated && childTasks.has(delegated)) continue
-    // Children launched together share one header, as a tool run's calls do. A settled Turn's
-    // running child stays below the folded work instead (`KeptSubagents`).
+    if (subagentWaitCall(item)) continue
+    // Children launched together share one header, as a tool run's calls do. A follow-up task to
+    // the same child is a launch of its own, so the earlier task keeps its line.
     if (item.kind === 'subagent') {
-      if (currentChild(item, latest) !== item) continue
-      if (!active && !owner.childItemId && childRunning(item)) {
-        adjacentChildren = false
-        continue
-      }
       if (adjacentChildren) groups.at(-1)!.push(item)
       else groups.push([item])
       adjacentChildren = true
@@ -637,6 +666,7 @@ function WorkRows({
     adjacentWork = inRun
   }
   if (rows.length) insertQuestions(rows.at(-1)!.id)
+  if (split && splitAt === undefined) insertSplit()
   const claimed = new Set<string>()
   const identified = groups.map((items) => {
     const first = items[0]!,
@@ -654,6 +684,12 @@ function WorkRows({
   })
   useLayoutEffect(() => {
     previous.current = identified.filter((group) => group.tools).map(({ key, first, last }) => ({ key, first, last }))
+    if (!launchGroups) return
+    for (const { items } of identified)
+      if (items[0]!.kind === 'subagent')
+        for (const [index, item] of items.entries())
+          if (index) launchGroups.delete(item.id)
+          else launchGroups.add(item.id)
   })
   const rendered = identified.map((group) => {
     const first = group.items[0]!
@@ -753,6 +789,82 @@ export function HistoryOpeningNotice({
       <HistoryMessage history={history} item={item} sequence={sequence} active={false} />
     </HistoryEntry>
   )
+}
+
+/**
+ * The subagents a Turn launched, in place of its folded work: the lines its work shows, in the same
+ * groups, each with its live state. The Turn reads them apart from its work, so a fold needs none
+ * of it, and ahead of the fold, so no line is ever missing between the two.
+ */
+export function HistoryLaunches({
+  history,
+  turn,
+  shown,
+  before = Infinity,
+  groups
+}: {
+  history: SessionHistoryState
+  turn: TurnOverview
+  shown: boolean
+  /** Later launches stand with the work since the agent's wait. */
+  before?: number
+  groups: LaunchGroups
+}) {
+  const { launches, error, retry } = useTurnLaunches(history, turn.id, !!turn.launchCount)
+  if (!shown) return null
+  if (!turn.launchCount) return <KeptSubagents turnId={turn.id} />
+  const shownGroups: HistoryItem[][] = []
+  for (const item of launches) {
+    if (item.position >= before) continue
+    if (!shownGroups.length || groups.has(item.id)) shownGroups.push([item])
+    else shownGroups.at(-1)!.push(item)
+  }
+  return (
+    <HistoryContent view={{ pending: false, error }} onRetry={retry}>
+      {shownGroups.length ? (
+        <div data-slot="turn-launches" className="flex flex-col gap-1">
+          {shownGroups.map((items) => (
+            <HistoryEntry
+              key={items[0]!.id}
+              id={items[0]!.id}
+              through={items.length > 1 ? items.at(-1)!.id : undefined}
+            >
+              <SubagentLines items={items} />
+            </HistoryEntry>
+          ))}
+        </div>
+      ) : null}
+    </HistoryContent>
+  )
+}
+
+/** What the agent last said before it waited, in sight above its subagents until the Turn ends. */
+export function HistoryWaitMessage({
+  history,
+  turn,
+  before
+}: {
+  history: SessionHistoryState
+  turn: TurnOverview
+  before: number
+}) {
+  const page = useHistoryChild(
+    history,
+    `items:${turn.id}`,
+    () => history.items(turn.id, 'all'),
+    (expected) => history.releaseItems(turn.id, 'all', expected)
+  )
+  useSyncExternalStore(page.subscribe, page.version)
+  const found = page
+    .entries()
+    .findLast((item) => item.kind === 'assistantMessage' && !item.childItemId && item.position < before)
+  // Its page can leave while the work since the wait grows. The words stay.
+  const last = useRef(found)
+  useLayoutEffect(() => {
+    if (found) last.current = found
+  })
+  const message = found ?? last.current
+  return message ? <LiveReply history={history} page={page} item={message} active={false} /> : null
 }
 
 export function useTurnNotices(history: SessionHistoryState, turn: TurnOverview) {

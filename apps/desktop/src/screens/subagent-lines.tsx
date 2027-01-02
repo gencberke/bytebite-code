@@ -15,13 +15,7 @@ import type { TaskListView } from '@/components/session-timeline/timeline-view'
 import type { BackgroundTask, ChildRequestNotice, HistoryItem } from '@/generated/contracts'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { elapsedLabel } from './background-task-mapping'
-import {
-  SubagentNavigation,
-  childRunning,
-  childWorkView,
-  delegatedChild,
-  type SubagentNavigationValue
-} from './child-work-mapping'
+import { SubagentNavigation, childWorkView, delegatedChild, type SubagentNavigationValue } from './child-work-mapping'
 import { providerDisplayName } from './provider-mapping'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { useSubagentList, type SubagentList } from './use-session-subagents'
@@ -69,8 +63,6 @@ export const SessionSubagentIds = createContext<ReadonlySet<string>>(new Set())
  */
 export const SessionChildTasks = createContext<ReadonlyMap<string, BackgroundTask>>(new Map())
 
-export const LatestDelegated = createContext<ReadonlyMap<string, HistoryItem>>(new Map())
-
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
   const { list } = useSubagentList(history)
   const tasks = useChildTasks(history.scope.sessionId)
@@ -87,11 +79,9 @@ export function SessionSubagentsProvider({ history, children }: { history: Sessi
   return (
     <SessionSubagents.Provider value={list}>
       <SessionSubagentIds.Provider value={ids}>
-        <LatestDelegated.Provider value={latest}>
-          <SubagentNavigation.Provider value={resolved}>
-            <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
-          </SubagentNavigation.Provider>
-        </LatestDelegated.Provider>
+        <SubagentNavigation.Provider value={resolved}>
+          <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
+        </SubagentNavigation.Provider>
       </SessionSubagentIds.Provider>
     </SessionSubagents.Provider>
   )
@@ -136,8 +126,7 @@ export function SubagentLines({ items, defaultExpanded }: { items: HistoryItem[]
         child,
         selected: navigation.selectedChildId === item.id,
         onSelect: navigation.open ? () => navigation.open?.(item.id) : undefined,
-        providerMark: childMark(item, navigation),
-        elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined
+        providerMark: childMark(item, navigation)
       }
     ]
   })
@@ -152,14 +141,14 @@ function useRunningChildren(turnId: string) {
 }
 
 /**
- * A settled Turn's children that still run stay in sight below its folded work, under one header
- * when there are several. The group starts folded, so the reply stays in view.
+ * The running children below folded work on a host that cannot page a Turn's launches
+ * (`HistoryLaunches`): an older paired computer, which counts none.
  */
 export function KeptSubagents({ turnId }: { turnId: string }) {
   const running = useRunningChildren(turnId)
   return running ? (
     <HistoryEntry id={running[0]!.id}>
-      <SubagentLines items={running} defaultExpanded={false} />
+      <SubagentLines items={running} />
     </HistoryEntry>
   ) : null
 }

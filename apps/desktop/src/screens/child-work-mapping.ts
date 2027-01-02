@@ -106,6 +106,23 @@ export const pushedResult = (item: HistoryItem) => item.kind === 'notice' && !!i
  */
 export const pushedRequest = (item: HistoryItem) => item.kind === 'notice' && !!item.childRequest
 
+/**
+ * A call that only waits for subagents: the app's own, under each provider's name for it, or the
+ * provider's. It is no work, and their lines say what it waits for, so it has no row (owner,
+ * 2027-01-02). One that failed keeps its row.
+ */
+const waitCalls = [
+  'Wait for subagents',
+  'bytebite-code.task_wait',
+  'mcp__bytebite-code__task_wait',
+  'mcp_bytebite-code_task_wait',
+  'bytebite-code_task_wait'
+]
+export const subagentWaitCall = (item: HistoryItem) =>
+  (item.kind === 'tool' || item.kind === 'mcpToolCall') &&
+  item.work?.status !== 'failed' &&
+  waitCalls.includes(item.work?.title.preview ?? '')
+
 /** Whether a child still works: its clock ticks and it counts as active. */
 export const childRunning = (item: HistoryItem) => item.subagent?.state === 'running'
 
@@ -156,6 +173,8 @@ export function childWorkView(
         ? undefined
         : elapsedLabel(child.startedAtMs, child.endedAtMs),
     progress: child.lastMessage,
+    // Its latest tool call, or its latest message before it made one.
+    activity: child.state === 'running' ? child.progress || child.lastMessage : undefined,
     brief: child.brief,
     result: child.result,
     failure: child.failure,

@@ -17,12 +17,15 @@ const statusText: Record<TurnBarView['status'], readonly [label: string, beforeD
   failed: ['Failed', 'after']
 }
 
+/** What follows the duration while the agent only waits for its subagents. */
+const waitingForSubagents = 'waiting for subagents'
+
 /** A first Turn whose new worktree Git is still making (GEN-74). */
 const creatingWorktree = ['Creating worktree', 'for'] as const
 
 type TurnLineProps = {
   bar: TurnBarView
-  /** Settled Turns fold their work behind the line. Omit both to render a static line. */
+  /** Work that folds does so behind the line. Omit both to render a static line, as live work has. */
   expanded?: boolean
   onToggle?: () => void
   /** Holds the token tooltip open, for a fixture that shows it. */
@@ -66,15 +69,19 @@ function TurnTokens({
  * pointer. Only a failed or limited Turn carries a mark: "Worked for" already says it finished.
  */
 export function TurnLine({ bar, expanded = false, onToggle, tokensOpen }: TurnLineProps) {
-  const live = bar.status === 'working' || bar.status === 'stopping'
+  const pausedWork = bar.phase === 'waitingForSubagents' || bar.phase === 'beforeWait'
+  const live = !pausedWork && (bar.status === 'working' || bar.status === 'stopping')
   const { duration } = bar
   const now = usePresentationTime('tick', duration?.settledAtMs === null)
   const durationLabel = duration
     ? turnDurationLabel(Math.max(0, Math.floor(((duration.settledAtMs ?? now) - duration.startedAtMs) / 1000)))
     : bar.durationLabel
   const [label, beforeDuration] =
-    bar.status === 'working' && bar.phase === 'creatingWorktree' ? creatingWorktree : statusText[bar.status]
+    bar.status === 'working' && bar.phase === 'creatingWorktree'
+      ? creatingWorktree
+      : statusText[pausedWork ? 'completed' : bar.status]
   const parts = [durationLabel ? `${label} ${beforeDuration} ${durationLabel}` : label]
+  if (bar.phase === 'waitingForSubagents') parts.push(waitingForSubagents)
   if (!live && bar.model) parts.push(bar.model)
   const text = (
     <span className="min-w-0 truncate">

@@ -190,13 +190,25 @@ its detail; the app never derives it from a title, a guess or a private file.
   on no adapter, host or UI type.
 
 **What the user sees** ([design](#presentation)): each child is one row
-in the parent's Turn where it was launched, with its title, time, state and latest work;
+in the parent's Turn where it was launched, with its title and, while it runs, what it
+does now, then its outcome and time;
 it opens in the side panel's Subagents tab to the brief, any result or
 failure, its activity and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
-child, and the Session counts as waiting for the user. A background child's
-line stays in view under its folded Turn while it runs; several share one
-header, folded at first, and the Session shows Working until they end.
+child, and the Session counts as waiting for the user. The row stays in view
+when its Turn folds, whether the child still runs or ended, and the Session
+shows Working until they all end.
+
+**While the agent only waits** (owner, 2027-01-02). When the working Turn's
+agent is held by a wait for its subagents (Codex's `wait`, or the app's
+`task_wait` or a waiting `delegate`) and does nothing else, its work so far
+folds under "Worked for … · waiting for subagents" with its last words and the
+subagents below. The Turn stays open: Stop and the queue work as before. What
+the agent does afterwards stands below them under its own "Working for …". The
+Turn's end folds everything under its one line. The engine says when this is
+so in the Session summary's live `subagentWait`; it is never saved, so history
+has one Turn. A wait that ran out of time counts as waiting until the agent
+does other work. A wait call has no row of its own unless it failed.
 
 ## Invariants
 
@@ -311,8 +323,16 @@ governs appearance; the owner settled the flow on 2026-12-06:
   or result in the chat timeline. The right side panel (`PanelTabs`, alongside
   Changes and Files) has a single **`Subagents`** tab. The Session popover
   shows live counts and opens this tab. Chat rows show the reported role when
-  present, title, state and duration above a full-width preview. Clicking a
-  chat row opens the child's full detail directly.
+  present and the title on one line of fixed height (owner, 2027-01-02). A running
+  child adds its current activity; one that waits, is being stopped or has
+  reported nothing adds its state; a settled one adds its outcome and duration.
+  Clicking a chat row opens the child's full detail directly.
+- **Composer notch** (owner, 2027-01-02): `components/composer/subagent-notch.tsx` stands on the
+  composer's top left corner with the stacked marks of the children at work and one badge:
+  approval, answer, running, failed, another ending, then done. The tooltip names each child and its state.
+  It opens the Subagents tab. A child that ends stays on it until the user opens that
+  tab or their next message starts a Turn. This memory lasts for the app run. If the
+  list cannot be read, the notch says so and keeps the last known children.
 - **Task names (GEN-319):** The [agent introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
   asks for a short task name. For a single-word native name, chat and panel
   may use a short opening line or sentence of the brief that starts with
@@ -329,7 +349,10 @@ governs appearance; the owner settled the flow on 2026-12-06:
   It identifies the provider and state and shows the available excerpt.
   `View activity` opens the detail. Back returns to the list and preserves
   the open report when it is still present.
-- **Preview content:** A running child shows its last
+- **Current activity in chat** (owner, 2027-01-02): the latest tool call, or the latest
+  completed message before any. A delegated child's command still arrives wrapped in its shell, so
+  the message shows instead until the engine sends the command alone.
+- **Preview content in the panel:** A running child shows its last
   completed, nonempty assistant message for this task, or the labeled brief
   until one arrives. Tool activity, reasoning and streaming fragments never
   replace it. A settled child shows its failure, result or known outcome.
@@ -339,7 +362,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   name and effort under its title. Missing settings are identified in the
   tooltip and accessible labels. If both are missing it reads "Not reported".
 - **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
-  lines and keeps a settled Turn's running children below its folded work;
+  lines. `HistoryLaunches` shows them in place of folded work from the Turn's
+  `launches` collection, in the groups its work showed. An older paired computer
+  counts no launches, so there only the running children stay;
   `screens/subagents-pane.tsx` maps the Session's children (read once for the
   Session) to the tab, and only the open child reads its activity, page by
   page. A running child's elapsed time is its own ticking label; a line, its
@@ -368,28 +393,27 @@ governs appearance; the owner settled the flow on 2026-12-06:
   a long-running/detached subagent as a background task, the UI presents it as
   subagent work (never as a generic background task).
 - **Four visible states:** `running`, `waiting` (awaiting approval or answer),
-  `done`, and `failed`. Non-standard settled outcomes (`stopped`, `ended` with
-  outcome not reported, or `unknown` after a restart) group visually under muted
-  `done` on the row and are explained in the right side-panel detail.
+  `done`, and `failed`. Other endings keep a neutral ring and their own words (owner,
+  2027-01-02): `stopped`, `outcome not reported` and `outcome unknown`. The
+  right side-panel detail explains them.
 - **Unified icon language:** Each subagent, and a group's header, uses its
   provider's full-size monochrome harness mark (`ProviderMark`) on the leading
   side (`RobotIcon` only where a provider has no mark), with a small state
   badge at the bottom-right corner, cut out of the mark (`badge-cutout`) so it
   reads on translucent surfaces. Use the Session rings for running, background,
   approval, answer, completed and failed states. A neutral empty ring identifies
-  a child that stopped, ended unreported or was lost (its label stays `done`). In the chat, the trailing side shows the 4-state label (`running`,
-  `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
-  elapsed duration.
+  a child that stopped, ended unreported or was lost. In the chat a background child uses
+  the running badge.
 
 ### Owner decisions (2026-12-06, GEN-308)
 
 - **Badge colors:** the green dot is for a completed child only. A stopped,
-  ended-unreported or lost child has a neutral dot; its label stays `done`.
+  ended-unreported or lost child has a neutral dot.
 - **Group header mark:** a group's header carries its children's harness mark,
   not the robot glyph. Since 2026-12-09 (owner) it stacks one mark per child,
   up to five: the first child's in front with the group's state badge, each
   next one behind it with only its left edge showing (`stack-cutout`).
-- **Line height** (owner, 2026-12-09): a chat subagent row has two lines. A group's header and
+- **Line height** (owner, 2026-12-09; one line since 2027-01-02): a chat subagent row, a group's header and
   a child's end line are one step taller than a transcript line
   (`control-md`), so a child reads apart from the tool calls around it.
 - **No separate Stop:** the owner asked to remove the separate Stop and make it

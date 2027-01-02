@@ -25,11 +25,13 @@ pub(super) struct SavedHistory {
 /// A Session's summary as saved: its delegated children's open Requests are
 /// live only, since a restart expires every Request, and so is a request to
 /// archive it once its delegated tasks end, which a restart drops, and the
-/// count of its running tasks, read again at startup (GEN-69).
+/// count of its running tasks, read again at startup (GEN-69). A wait for its
+/// subagents ends with the process.
 fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
     if summary.child_requests.is_none()
         && summary.archive_wait.is_none()
         && summary.running_delegated_tasks.is_none()
+        && summary.subagent_wait.is_none()
     {
         return Cow::Borrowed(summary);
     }
@@ -38,6 +40,7 @@ fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
         archive_wait: None,
         prompt_unsent: false,
         running_delegated_tasks: None,
+        subagent_wait: None,
         ..summary.clone()
     })
 }

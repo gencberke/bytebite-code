@@ -31,7 +31,7 @@ const researcher = {
 const antigravityUnreported = { providerName: 'Antigravity', facts: ['messages', 'outcome'] } as const
 
 export const childWork = {
-  pingRunning: { ...ping, state: 'running', elapsedLabel: '38s', progress: 'Running cargo test' },
+  pingRunning: { ...ping, state: 'running', elapsedLabel: '38s', activity: 'Running cargo test' },
   pingWaiting: { ...ping, state: 'waiting', waitingFor: 'approval', elapsedLabel: '52s' },
   pingCompleted: {
     ...ping,
@@ -53,27 +53,27 @@ export const childWork = {
     ...ping,
     state: 'running',
     elapsedLabel: '1m 40s',
-    progress: 'Running cargo test -p bytebite-code-engine'
+    activity: 'Running cargo test -p bytebite-code-engine'
   },
   pingLongNarrow: {
     ...ping,
     title: 'Check every restart path of the queue against the spec and list the ones without a test',
     state: 'running',
     elapsedLabel: '2m 4s',
-    progress: 'Reading crates/bytebite-code-queue/tests/restart_after_pause_with_held_head.rs'
+    activity: 'Reading crates/bytebite-code-queue/tests/restart_after_pause_with_held_head.rs'
   },
   exploreRunning: {
     ...explore,
     state: 'running',
     elapsedLabel: '1m 4s',
-    progress: 'Reading src/pty/reader.ts'
+    activity: 'Reading src/pty/reader.ts'
   },
   exploreBackground: {
     ...explore,
     state: 'running',
     background: true,
     elapsedLabel: '3m 40s',
-    progress: 'Searching for resume'
+    activity: 'Searching for resume'
   },
   exploreStopping: { ...explore, state: 'running', background: true, stop: 'sent', elapsedLabel: '3m 52s' },
   exploreStopUnconfirmed: {
@@ -107,7 +107,7 @@ export const childWork = {
     ...researcher,
     state: 'running',
     elapsedLabel: '24s',
-    progress: 'Reading tests/pause.rs',
+    activity: 'Reading tests/pause.rs',
     unreported: antigravityUnreported
   },
   researcherEnded: { ...researcher, state: 'ended', unreported: antigravityUnreported },
@@ -127,7 +127,7 @@ export const childWork = {
     title: 'Review the queue change',
     state: 'running',
     elapsedLabel: '2m 15s',
-    progress: 'Reading crates/bytebite-code-queue/src/pause.rs',
+    activity: 'Reading crates/bytebite-code-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
     model: 'claude-opus-5-5',
     effortLabel: 'High'
@@ -138,7 +138,7 @@ export const childWork = {
     title: 'Review the pause and resume change for missed restart cases',
     state: 'running',
     elapsedLabel: '2m 15s',
-    progress: 'Reading crates/bytebite-code-queue/src/pause_and_resume_after_restart.rs'
+    activity: 'Reading crates/bytebite-code-queue/src/pause_and_resume_after_restart.rs'
   }
 } satisfies Record<string, ChildWorkView>
 
@@ -346,9 +346,9 @@ export const parentAnswers = {
 /** A Turn that ended while the agents it launched, and so its current step, are still at work. */
 export const afterTurn = {
   children: [
-    { id: 'queue', title: 'Queue crate', state: 'running', elapsedLabel: '1m 43s', progress: 'Reading src/queue.rs' },
-    { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 42s', progress: 'Reading src/turn.rs' },
-    { id: 'runtime', title: 'Runtime crate', state: 'running', elapsedLabel: '1m 42s', progress: 'Running cargo test' }
+    { id: 'queue', title: 'Queue crate', state: 'running', elapsedLabel: '1m 43s', activity: 'Reading src/queue.rs' },
+    { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 42s', activity: 'Reading src/turn.rs' },
+    { id: 'runtime', title: 'Runtime crate', state: 'running', elapsedLabel: '1m 42s', activity: 'Running cargo test' }
   ] satisfies ChildWorkView[],
   answer: {
     text: 'Three agents are reviewing the crates. I will summarize their findings when they finish.',
@@ -366,7 +366,7 @@ export const afterTurn = {
 /** Three children launched together on Codex, for the group states. */
 export const severalLive: ChildWorkView[] = [
   { id: 'queue', title: 'Queue crate', state: 'waiting', waitingFor: 'approval', elapsedLabel: '1m 2s' },
-  { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 2s', progress: 'Reading src/turn.rs' },
+  { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 2s', activity: 'Reading src/turn.rs' },
   { id: 'runtime', title: 'Runtime crate', state: 'completed', elapsedLabel: '48s', result: 'No findings.' }
 ]
 
@@ -506,7 +506,7 @@ export const childEvents = {
     ...eventsChild,
     state: 'running',
     elapsedLabel: '2m 40s',
-    progress: 'Reading crates/bytebite-code-queue/src/resume.rs'
+    activity: 'Reading crates/bytebite-code-queue/src/resume.rs'
   } satisfies ChildWorkView,
   completed: {
     ...eventsChild,

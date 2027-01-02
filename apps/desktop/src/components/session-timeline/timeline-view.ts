@@ -74,8 +74,19 @@ export type TurnBarView = {
   tokensLabel?: string
   /** What the tokens were, shown when the reader points at the count. */
   tokensBreakdown?: readonly { label: string; value: string }[]
-  /** A working Turn that waits for its new worktree before the agent starts (GEN-74). */
-  phase?: 'creatingWorktree'
+  /**
+   * `creatingWorktree`: a working Turn that waits for its new worktree before the agent starts
+   * (GEN-74). The other two head the work an open Turn did before its agent waited for its
+   * subagents: while it waits, and once it went on below.
+   */
+  phase?: 'creatingWorktree' | 'waitingForSubagents' | 'beforeWait'
+}
+
+/** An open Turn split at its agent's latest wait for its subagents. Live only: it ends as one Turn. */
+export type TurnSplitView = {
+  before: TurnBarView
+  /** The line of the work since the wait; absent while the agent waits. */
+  current?: TurnBarView
 }
 
 export type DiffLineView = {

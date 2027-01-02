@@ -48,6 +48,9 @@ pub enum HistoryItemCollection {
     All,
     Notices,
     Plans,
+    /// The subagents the Turn itself launched, one per task, so a folded Turn shows
+    /// them without its work.
+    Launches,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -257,6 +260,11 @@ pub struct TurnOverview {
     pub request_count: u32,
     pub notice_count: u32,
     pub plan_count: u32,
+    /// How many subagents the Turn launched; absent for none, and from a host that
+    /// cannot page them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_count: Option<u32>,
     pub has_unfinished_content: bool,
     pub has_unfinished_message_content: bool,
 }

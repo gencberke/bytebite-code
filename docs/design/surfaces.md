@@ -205,12 +205,19 @@ A provider's own subagent is one row in the parent's Turn where it was
 launched, as delivered under [GEN-68](https://linear.app/gencberke/issue/GEN-68)
 and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 ([spec](../specs/provider-subagents.md)): its provider's mark with a state
-badge, its reported role and title, and its state and elapsed time on the right.
+badge, its reported role and title, and on the same line what it does now, or
+its outcome and time once it settled (owner, 2027-01-02).
 Selecting the row opens the detail in the side panel's single Subagents tab.
 It includes the brief, outcome, activity and what the provider cannot report.
-The parent controls Stop. Back returns to the list. Chat reserves the second
-line for the last completed public message, the labeled brief before it speaks,
-or the settled outcome.
+The parent controls Stop. Back returns to the list. A stopped, unreported or
+lost child says so and never reads as done. A follow-up task has its own row.
+
+A notch on the composer's top left corner carries the stacked marks of the
+children at work with one badge, and opens the Subagents tab. An end stays on it
+until the user opens that tab or sends the next message (owner, 2027-01-02).
+A Turn that folds keeps its rows, and it folds its work so far while its agent
+only waits for them. Fixture: `session-timeline/subagent-turn` (`journey`,
+`agentWaits`, `agentGoesOn`, `turnEnded`).
 
 The owner selected option B for the panel on 2026-12-23
 ([GEN-319](https://linear.app/gencberke/issue/GEN-319)). The Subagents tab
@@ -243,11 +250,11 @@ Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the
 folded Turn as a subagent line, never as a background task. Several share
-one header there too, folded at first so the reply stays in view. A group
-the user folds or opens stays that way for the app run, through scrolling,
+one header there too. A group of up to three starts open and a larger one
+folded. A group the user folds or opens stays that way for the app run, through scrolling,
 Session switches and the end of the Turn (owner, 2026-12-22). Session
-details lists them, and choosing one opens its activity; one running
-after its Turn lights the details' trigger. A child's
+details lists them, and choosing one opens its activity. A child running
+after its Turn lights the details trigger. A child's
 approval or question takes the shared card in the composer's place with the
 child's name. Fixtures: `session-timeline/child-work`, and
 `session-inspector/session-inspector` (`subagents`).

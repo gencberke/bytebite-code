@@ -490,9 +490,17 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const group = app.browser.$('[data-slot="child-work-group"]')
     await group.waitForDisplayed()
     assert.match(await group.getText(), /2 subagents/)
+    // The parent has nothing left but to wait: its work folds and the wait call has no row.
+    const lines = () => app.browser.$$('[data-slot="turn-line"]').map((line) => line.getText())
+    await until(async () => /^Worked for .* · waiting for subagents$/.test((await lines())[0]), 'the parent waits')
+    assert.equal((await lines()).length, 1)
+    assert.doesNotMatch(await app.text(), /Wait for subagents/)
+    assert.ok(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), 'the Turn is still open')
     await app.capture('child-awaiting-approval')
     await app.choose('Run once')
     await app.terminal('completed')
+    assert.equal((await lines()).length, 1, 'the Turn ends as one')
+    assert.doesNotMatch((await lines())[0], /waiting/)
     // Found again: the settled group may be a new node, and WebView2 reads a stale one as empty.
     assert.match(
       await app.browser.$('[data-slot="child-work-group"]').getText(),
