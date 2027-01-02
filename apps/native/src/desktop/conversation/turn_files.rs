@@ -542,6 +542,13 @@ mod drawn {
                 assert!(!this.show_inspector, "the side panel opened");
             });
             picture(shown, "over-slides");
+            let page = |shown: &mut Shown| {
+                shown.read(|this, cx| this.file_viewer.driver_state(cx).unwrap()["page"].clone())
+            };
+            assert_eq!(page(shown), 1);
+            shown.key("pagedown");
+            shown.settle();
+            assert_eq!(page(shown), 2, "the keys do not reach the slides");
             shown.key("escape");
             shown.read(|this, cx| {
                 assert!(!this.file_viewer.is_open(), "Escape left the file open");

@@ -1833,26 +1833,31 @@ export const journeys = {
     steps: [
       ...completedSession(),
       {
-        ...wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'show all'], editor: true }),
+        ...wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'show all'], editor: true }),
         timeout_ms: 4500
       },
       { op: 'text', text: 'keep' },
       wait({ draft_bytes: 4 }),
       capture,
       { op: 'click_generated', file: 'show all' },
-      wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv'] }),
+      wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv', 'show all'] }),
       capture,
       { op: 'click_generated', file: 'z/report.csv' },
+      // The file opens over the window and leaves the side panel alone.
       wait({
-        panel_kind: 'file',
-        panel_loaded: true,
-        panel_error: false,
-        file_open: 'z/report.csv',
-        table_sample: [
-          ['output', 'value'],
-          ['z/report.csv', '42']
-        ]
+        file_open: null,
+        file_viewer: {
+          file: 'z/report.csv',
+          loaded: true,
+          table: [
+            ['output', 'value'],
+            ['z/report.csv', '42']
+          ]
+        }
       }),
+      capture,
+      press('escape'),
+      wait({ file_viewer: null, file_open: null }),
       wait({ turns: 1, queued: 0, sending: false, draft_bytes: 4 }),
       { op: 'check_draft', text: 'keep' },
       capture

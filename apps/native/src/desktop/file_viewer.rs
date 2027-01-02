@@ -72,6 +72,11 @@ impl FileViewer {
         (self.is_open() && self.view.entity_id() == id).then_some(&self.view)
     }
 
+    #[cfg(feature = "driver")]
+    pub(super) fn driver_state(&self, cx: &App) -> Option<serde_json::Value> {
+        (self.is_open()).then(|| self.view.read(cx).driver_state(cx))
+    }
+
     pub(super) fn element(&self) -> Option<AnyElement> {
         // It covers the window and takes no room from it.
         self.is_open().then(|| {

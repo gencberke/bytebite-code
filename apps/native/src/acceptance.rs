@@ -3081,6 +3081,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "file_expanded".into(),
                 json!(d.inspector.read(cx).expanded_file()),
             ),
+            (
+                "file_viewer".into(),
+                json!(d.file_viewer.driver_state(cx).map(|shown| json!({
+                    "file":shown["file_open"],"loaded":shown["loaded"],"table":shown["table_sample"]
+                }))),
+            ),
             ("panel_tab_focused".into(), json!(panel_tab_focused(w))),
             ("panel".into(), panel),
             (
