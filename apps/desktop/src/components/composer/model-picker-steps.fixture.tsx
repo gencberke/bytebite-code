@@ -34,7 +34,6 @@ type Step = 'effort' | 'models'
 type StepsProps = PickerOptions & {
   initialStep?: Step
   initialFilters?: string[]
-  filterOpen?: boolean
   /** A started Session keeps its provider (D-6): only its models, and nothing to filter. */
   startedWith?: string
 }
@@ -104,14 +103,12 @@ function EffortStep({
 function ModelStep({
   picker,
   initialFilters = [],
-  filterOpen = false,
   startedWith,
   takeFocus,
   onChoose
 }: StepsProps & { picker: PickerState; takeFocus: boolean; onChoose: (model: DraftModel) => void }) {
   const { list, owner, model } = picker
   const [filters, setFilters] = useState(initialFilters)
-  const [open, setOpen] = useState(filterOpen)
   const rows = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const box = rows.current
@@ -137,8 +134,6 @@ function ModelStep({
         <ProviderFilter
           list={list}
           filters={filters}
-          open={open}
-          onOpenChange={setOpen}
           onToggle={(id) =>
             setFilters((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]))
           }
@@ -149,16 +144,11 @@ function ModelStep({
           <CommandInput
             autoFocus={takeFocus}
             placeholder="Search models"
-            className={cn(filters.length > 0 && 'pr-24')}
+            className={cn(filters.length > 0 && 'pr-8')}
           />
           {filters.length > 0 ? (
-            // With the column away, the field still says that the list is narrowed.
-            <span className="absolute inset-y-0 right-1.5 flex items-center gap-1.5">
-              {list
-                .filter((entry) => filters.includes(entry.id))
-                .map((entry) => (
-                  <ProviderMark key={entry.id} provider={entry.provider} />
-                ))}
+            // The column shows which providers are on; this turns them all off.
+            <span className="absolute inset-y-0 right-1.5 flex items-center">
               <IconButton
                 size="xs"
                 label="Show every provider"
@@ -277,6 +267,8 @@ function ChipPicker(props: StepsProps) {
       <PopoverContent
         side="top"
         align="end"
+        // Room for the filter, which stands outside the card.
+        collisionPadding={props.startedWith ? undefined : { top: 8, right: 8, bottom: 8, left: 64 }}
         className="flex max-h-(--radix-popover-content-available-height) w-72 flex-col p-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onFocusOutside={(event) => event.preventDefault()}
@@ -312,18 +304,17 @@ const Row = ({ children }: { children: ReactNode }) => (
   <div className="flex items-start gap-6 bg-chat-canvas p-6 text-foreground">{children}</div>
 )
 
-/** The two steps, then the filter out with one provider on. */
+/** The two steps, then the filter with one provider on. */
 export const overview = defineFixture({
   render: () => (
     <Row>
       <OpenPicker label="Opens on the model's effort" />
       <OpenPicker label="Its name opens the models" initialStep="models" />
       <OpenPicker
-        label="Filter out, Codex on"
+        label="Codex on in the filter"
         initialStep="models"
         initialModel="codex-large"
         initialFilters={['codex']}
-        filterOpen
       />
     </Row>
   )
@@ -376,7 +367,7 @@ const NewSessionWindow = (props: StepsProps) => (
   />
 )
 export const inNewSession = defineFixture({ width: 1160, render: () => <NewSessionWindow /> })
-/** The same window one step on, to judge the list and the filter's tab in place. */
+/** The same window one step on, to judge the list and the filter in place. */
 export const inNewSessionModels = defineFixture({
   width: 1160,
   render: () => <NewSessionWindow initialStep="models" />
