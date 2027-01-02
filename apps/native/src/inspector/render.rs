@@ -307,15 +307,8 @@ impl Inspector {
         } else {
             line = line.w_full().overflow_hidden();
         }
-        match row.style {
-            Style::Heading => {
-                line = line
-                    .text_color(p.muted)
-                    .text_size(px((p.ui_size - 2.).max(11.)))
-                    .font_weight(FontWeight::MEDIUM)
-            }
-            Style::Muted => line = line.text_color(p.muted),
-            Style::Code | Style::Normal | Style::File | Style::Folder | Style::Deleted => (),
+        if matches!(row.style, Style::Muted) {
+            line = line.text_color(p.muted);
         }
         line = line.child(
             div()

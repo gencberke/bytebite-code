@@ -122,7 +122,6 @@ enum Action {
 enum Style {
     #[default]
     Normal,
-    Heading,
     Muted,
     File,
     Folder,

@@ -309,7 +309,7 @@ impl Inspector {
         }
         let owner = cx.weak_entity();
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.editor = Some(cx.new(|cx| CommentEditor {
+        self.editor = Some(cx.new::<CommentEditor>(|cx| CommentEditor {
             owner,
             path,
             place,
@@ -320,7 +320,9 @@ impl Inspector {
             back,
             _typing: cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    let _ = (this.owner).update(cx, |owner, cx| owner.keep_current_file(cx));
+                    let _ = this
+                        .owner
+                        .update(cx, |owner, cx| owner.keep_current_file(cx));
                     cx.notify();
                 }
             }),
