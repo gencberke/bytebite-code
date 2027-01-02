@@ -283,6 +283,9 @@ impl Inspector {
             .role(gpui::Role::Dialog)
             .aria_label(label)
             .capture_key_down(cx.listener(Self::document_escape))
+            .when(self.document_index().is_some(), |stage| {
+                stage.on_key_down(cx.listener(Self::document_key))
+            })
             .child(band)
             .child(body)
             .focus_trap("inspector", &self.preview_focus);

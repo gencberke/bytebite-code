@@ -690,7 +690,8 @@ impl Inspector {
             if covers && let Some(play) = self.play_again(p, cx) {
                 return root.child(message(p).child(play));
             }
-            if self.document_index().is_some() {
+            // Over the window the stage has the focus and so the keys.
+            if !covers && self.document_index().is_some() {
                 root = root.on_key_down(cx.listener(Self::document_key));
             }
             root = root.children(self.position_bar(cx));
