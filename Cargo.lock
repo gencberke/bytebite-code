@@ -1233,7 +1233,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "bytebite-code-acp"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "bytebite-code-contracts",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-agent-endpoint"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-agent-endpoint-conformance"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-agent-endpoint",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-antigravity"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-acp",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-checkpoint"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-owned-process",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-claude"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-codex"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-contracts"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-desktop"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "auto-launch",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-desktop-platform"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-provider",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-directory"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-engine"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native-client"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-native-page"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-channel",
  "gtk",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-opencode"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-acp",
@@ -1629,14 +1629,14 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-owned-process"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "bytebite-code-provider"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-provider-test-support"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -1667,14 +1667,14 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-queue"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "bytebite-code-contracts",
 ]
 
 [[package]]
 name = "bytebite-code-remote"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-engine",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-remote-io"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "bytebite-code-checkpoint",
@@ -1715,14 +1715,14 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-remote-wire"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "miniz_oxide 0.9.1",
 ]
 
 [[package]]
 name = "bytebite-code-runtime"
-version = "0.4.1-beta.2"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
