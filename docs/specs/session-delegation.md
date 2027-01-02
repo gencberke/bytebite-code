@@ -1010,8 +1010,8 @@ The child entry is the provider subagents entry
   not copied into the parent's (T3: a delegated child is a thread of its own).
   The detail in the Subagents tab reads the child Session's history page by
   page; Open Session goes to the child Session.
-- **After the parent's Turn.** A child still running when the parent's Turn
-  settles stays in view under the folded Turn and lights the Session
+- **After the parent's Turn.** Each child's row stays in view when the parent's
+  Turn folds, and one still running lights the Session
   popover's trigger, as a provider child running after its Turn does. Unlike a
   provider child it pins no runtime of the parent's.
 - **Requests.** A pending Request in the child Session, or in any of its
@@ -1044,9 +1044,10 @@ As built (GEN-69 slice 7; `crates/bytebite-code-engine/src/delegated_children.rs
 and the desktop's child-work screens), where the rules above leave a detail
 open:
 
-- **Progress.** The title of the work Item a running child Session last
-  changed is its entry's progress, live only, as a provider child's; a
-  settled task's entry carries none.
+- **Progress.** What the work Item a running child Session last changed does
+  is its entry's progress, live only, as a provider child's: its action in
+  words ("Running cargo test"), or its title when it names none. A settled
+  task's entry carries none.
 - **Requests.** The parent's summary carries `child_requests`: per child
   Session, its entry and its open Requests and questions, its own
   children's included, while the child's task runs. It is live only and
@@ -1073,14 +1074,17 @@ open:
   state and elapsed time on the right. The title wraps independently.
 - **Model and effort.** The pinned detail header uses the child provider's
   model label and its starting effort. The tooltip identifies missing fields.
-- **After the parent's Turn** a running child stays below the folded Turn
-  and counts in the Session popover's trigger. The parent's summary counts
+- **After the parent's Turn** a running child counts in the Session popover's
+  trigger. The parent's summary counts
   the tasks it delegated that still run (`running_delegated_tasks`, live
   only, read again at startup), so once the parent's own Turn has ended its
   sidebar row and tab still show Working (owner, 2026-12-22, replacing the
   background-task mark of 2026-12-07). A child's approval or question still
   shows the parent needing approval or an answer, which wins over Working.
-  Several running children share one header, folded at first.
+  Children launched together share one header, open at first for up to three.
+- **While the agent only waits** for its tasks, the parent's Turn folds the work
+  so far, as for a provider's own subagents
+  ([what the user sees](provider-subagents.md)).
 - **What the agent received, in the working Turn** (the owner's choice of
   2026-12-08, variant C; `eventLinesReceivedC`). A result pushed into the
   parent's working Turn shows as the child's end line among that Turn's

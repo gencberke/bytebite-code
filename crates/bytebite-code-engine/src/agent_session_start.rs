@@ -492,6 +492,7 @@ impl Engine {
             child_requests: None,
             archive_wait: None,
             running_delegated_tasks: None,
+            subagent_wait: None,
         };
         Ok((summary, started, reply))
     }

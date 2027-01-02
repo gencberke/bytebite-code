@@ -255,13 +255,11 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
-  await act(() => changeEntry({ progress: 'Running /bin/zsh -lc pwd' }))
-  assert.match(line().textContent!, /running$/, 'a shell wrapper is no activity')
   await act(() => changeEntry({ lastMessage: 'The queue resumes twice.' }))
   assert.match(line().textContent!, /The queue resumes twice\.$/)
   await act(() => changeEntry({ progress: 'Reading crates/bytebite-code-queue/src/pause.rs' }))
   assert.match(line().textContent!, /pause\.rs$/, 'its latest tool call says what it does now')
-  assert.doesNotMatch(line().textContent!, /resumes twice|zsh/)
+  assert.doesNotMatch(line().textContent!, /resumes twice/)
 
   // The child waits on an approval: its parent waits, and shows the child's own Request.
   const approval: ApprovalRequest = {

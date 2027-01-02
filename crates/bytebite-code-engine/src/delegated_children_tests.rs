@@ -6,7 +6,10 @@ use super::agent_delegate_tests::delegate_call;
 use super::*;
 use crate::delegated_tasks::TaskState;
 use bytebite_code_contracts::agent_calls::DelegateCall;
-use bytebite_code_contracts::{ChildRequests, HistoryItem, SubagentState};
+use bytebite_code_contracts::{
+    ChildRequests, HistoryItem, ItemKind, SubagentState, ToolAction, ToolActionKind, WorkItem,
+    WorkStatus,
+};
 
 fn asking(title: &str) -> DelegateCall {
     DelegateCall {
@@ -174,6 +177,27 @@ async fn a_childs_work_and_request_show_in_its_parent_until_one_answer() {
         Some("I found a duplicate retry.")
     );
     assert_eq!(entry.progress.as_deref(), Some("Read src/lib.rs"));
+    // A command shows as itself, not as the shell line that wraps it.
+    fixture.engine.ingest(
+        &child,
+        &request.turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "tests".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: String::new(),
+            work: Some(WorkItem {
+                title: "/bin/zsh -lc 'cargo test'".into(),
+                status: WorkStatus::Running,
+                output: String::new(),
+                output_dropped_bytes: 0,
+                changes: vec![],
+                action: Some(ToolAction::new(ToolActionKind::Command, "cargo test", None)),
+            }),
+        },
+    );
+    let entry = fixture.read_entries(&parent).remove(0).subagent.unwrap();
+    assert_eq!(entry.progress.as_deref(), Some("Running cargo test"));
     let receipt = fixture.engine.dispatch(Command::AnswerRequest {
         command_id: id(),
         session_id: child.clone(),

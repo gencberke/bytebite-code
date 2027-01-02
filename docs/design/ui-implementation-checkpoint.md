@@ -236,9 +236,9 @@ The detail header in `delegatedChild` and `splitPanelSettled` is provisional pen
 So is the unfinished task list last, after the Turn, in `severalAfterTurn` (requested 2026-12-22).
 
 The owner approved one-line chat rows, the composer notch and a Turn that folds around its
-launches on 2027-01-02 (`session-timeline/subagent-launch-draft`). The rows and the notch are
-connected in source and component tests. Native verification is pending. The folding Turn and the
-waiting state need the engine's launch list and wait state first.
+launches on 2027-01-02 (`session-timeline/subagent-turn`). All three are connected in source, engine
+and component tests, and verified in the macOS app on 2027-01-02 (`C9-subagents`, `CS11-subagents`,
+`delegation`, `delegation-push`) in the dark theme. Light in the app, Windows and Linux are unverified.
 
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an

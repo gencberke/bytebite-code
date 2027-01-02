@@ -141,8 +141,8 @@ function useRunningChildren(turnId: string) {
 }
 
 /**
- * A settled Turn's children that still run stay in sight below its folded work, under one header
- * when there are several.
+ * The running children below folded work on a host that cannot page a Turn's launches
+ * (`HistoryLaunches`): an older paired computer, which counts none.
  */
 export function KeptSubagents({ turnId }: { turnId: string }) {
   const running = useRunningChildren(turnId)

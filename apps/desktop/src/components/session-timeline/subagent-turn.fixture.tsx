@@ -1,5 +1,5 @@
-// PROPOSED, waiting for the owner: see subagent-launch-draft.tsx. Start with `journey`, which walks
-// one conversation through every step; the other states hold one step or an edge case still.
+// A Turn and the subagents it launched (owner, 2027-01-02). `journey` walks one conversation through
+// every step; the other states hold one step or an edge case still.
 import { useState, type ReactNode } from 'react'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
 import { SubagentNotch } from '@/components/composer/subagent-notch'
@@ -10,11 +10,12 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { cn } from '@/lib/class-names'
 import { AssistantMessage } from './assistant-message'
-import { ChildWorkEndLine, type ChildWorkGroupItem } from './child-work-row'
+import { ChildWorkEndLine, ChildWorkGroup, ChildWorkRow, type ChildWorkGroupItem } from './child-work-row'
 import { childApproval, childEvents, parentBars, parentDocsRun } from './child-work-samples'
 import type { ChildWorkView } from './child-work-view'
 import { childRequestTitle } from './child-work-wording'
-import { SubagentLaunches, SubagentTurn } from './subagent-launch-draft'
+import { SessionTurn } from './session-turn'
+import type { TurnBarView } from './timeline-view'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
 
@@ -84,6 +85,71 @@ const replies = {
     text: 'The queue review found one missed restart case, so I gave the same agent the fix. The engine review found nothing.',
     timeLabel: '4:45 PM'
   }
+}
+
+/** The tasks started at one point of a Turn: one line, or two and more under a header. */
+function Launches({ items, defaultExpanded }: { items: ChildWorkGroupItem[]; defaultExpanded?: boolean }) {
+  if (items.length === 1) return <ChildWorkRow {...items[0]!} />
+  return <ChildWorkGroup items={items} defaultExpanded={defaultExpanded} />
+}
+
+/** The app's Turn, with its work around the subagents it launched. */
+function SubagentTurn({
+  user,
+  bar,
+  message,
+  launches,
+  after,
+  waiting = false,
+  current,
+  answer,
+  defaultExpanded
+}: {
+  user: ReactNode
+  bar: TurnBarView
+  message?: ReactNode
+  launches: ChildWorkGroupItem[]
+  after?: ReactNode
+  waiting?: boolean
+  current?: { bar: TurnBarView; work: ReactNode }
+  answer?: ReactNode
+  defaultExpanded?: boolean
+}) {
+  const split = waiting || !!current
+  return (
+    <SessionTurn
+      user={user}
+      bar={bar}
+      split={
+        split
+          ? { before: { ...bar, phase: waiting ? 'waitingForSubagents' : 'beforeWait' }, current: current?.bar }
+          : undefined
+      }
+      launches={(shown) =>
+        shown ? (
+          <>
+            {split ? message : null}
+            <Launches items={launches} />
+          </>
+        ) : null
+      }
+      work={(open, line) => (
+        <>
+          {open ? (
+            <>
+              {message}
+              <Launches items={launches} />
+              {after}
+            </>
+          ) : null}
+          {line}
+          {current?.work}
+        </>
+      )}
+      answer={answer}
+      defaultExpanded={defaultExpanded}
+    />
+  )
 }
 
 /** A conversation above the real demo composer, with the notch on top of whatever its tray holds. */
@@ -171,7 +237,7 @@ function WaitingTurn({
       bar={
         part === 'done'
           ? { ...parentBars.severalSettled, durationLabel: '4m 51s' }
-          : { status: part === 'working' ? 'working' : 'completed', durationLabel: '2m 8s' }
+          : { status: 'working', durationLabel: '2m 8s' }
       }
       message={<AssistantMessage message={replies.splitting} />}
       launches={launches}
@@ -328,7 +394,7 @@ export const everyState = defineFixture({
           launch('unknown', 'Desktop shell', 'unknown', '40s'),
           launch('ended', 'Release notes', 'ended', '1m 5s', undefined, 'claude')
         ].map((item) => (
-          <SubagentLaunches key={item.child.id} items={[item]} />
+          <Launches key={item.child.id} items={[item]} />
         ))}
       </div>
     </ChatFrame>
@@ -348,9 +414,9 @@ const fanOut = [
 export const groupFolded = defineFixture({
   render: () => (
     <ChatFrame>
-      <SubagentLaunches items={[queue.running, engine.running]} defaultExpanded={false} />
-      <SubagentLaunches items={[queue.done, engine.later]} defaultExpanded={false} />
-      <SubagentLaunches items={[queue.done, engine.done]} defaultExpanded={false} />
+      <Launches items={[queue.running, engine.running]} defaultExpanded={false} />
+      <Launches items={[queue.done, engine.later]} defaultExpanded={false} />
+      <Launches items={[queue.done, engine.done]} defaultExpanded={false} />
     </ChatFrame>
   )
 })
@@ -359,8 +425,8 @@ export const groupFolded = defineFixture({
 export const wideFanOut = defineFixture({
   render: () => (
     <SessionFrame live={fanOut}>
-      <SubagentLaunches items={fanOut} />
-      <SubagentLaunches items={fanOut} defaultExpanded />
+      <Launches items={fanOut} />
+      <Launches items={fanOut} defaultExpanded />
     </SessionFrame>
   )
 })

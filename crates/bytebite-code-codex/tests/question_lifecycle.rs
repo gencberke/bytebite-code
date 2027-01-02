@@ -742,6 +742,16 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     let request = &session.requests[0];
     assert_eq!(request.child_item_id.as_deref(), Some(ping.id.as_str()));
     assert_eq!(session.turns[0].status, TurnStatus::Working);
+    // Codex's own `wait` holds the parent, whose work has ended; a child's Request is no work of it.
+    let held = h
+        .engine
+        .read_session_control(&session.id)
+        .unwrap()
+        .summary
+        .subagent_wait
+        .expect("the parent only waits");
+    assert_eq!(held.turn_id, session.turns[0].id);
+    assert_eq!(held.resumed_at_ms, None);
     let receipt = h.engine.dispatch(Command::AnswerRequest {
         command_id: "allow-child".into(),
         session_id: session.id.clone(),

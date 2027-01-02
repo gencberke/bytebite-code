@@ -79,6 +79,7 @@ mod session_worktrees;
 mod shared_runtime;
 mod side_chat;
 mod steering;
+mod subagent_wait;
 mod subagents;
 mod turn_changes;
 mod turn_start;
@@ -1707,6 +1708,7 @@ impl Engine {
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let children = delegated_children::ChildChanges::of(state, &changes);
+        let waits = subagent_wait::WaitChanges::of(&changes);
         let notices = child_request_notices::NoticeChanges::of(
             state,
             &changes,
@@ -1725,6 +1727,7 @@ impl Engine {
             if committed {
                 self.show_running_tasks(state, task_parents);
                 self.show_delegated_children(state, children);
+                self.show_subagent_waits(state, waits);
                 self.tell_parents(state, notices);
             }
             return committed;
@@ -1757,6 +1760,7 @@ impl Engine {
             }
             self.show_running_tasks(state, task_parents);
             self.show_delegated_children(state, children);
+            self.show_subagent_waits(state, waits);
             self.tell_parents(state, notices);
         }
         committed
@@ -3510,6 +3514,7 @@ impl Engine {
                                 child_requests: None,
                                 archive_wait: None,
                                 running_delegated_tasks: None,
+                                subagent_wait: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([

@@ -1691,6 +1691,10 @@ async fn serve() {
                             } else {
                                 requests.send(thread, thread_state.namespace_requests, json!({"id":"child-approval","method":"item/commandExecution/requestApproval","params":{"threadId":"child-a","turnId":"turn-child-a","itemId":"child-command","startedAtMs":0,"command":"cargo test","cwd":thread_state.workspace}})).await;
                             }
+                            // The parent has nothing left to do but wait, until its children report.
+                            notify("item/completed",parent_item(item("work","commandExecution",&thread_state.workspace,"completed"))).await;
+                            notify("item/started",parent_item(json!({"id":"wait","type":"collabAgentToolCall","tool":"wait","status":"inProgress","senderThreadId":thread,
+                                "receiverThreadIds":["child-a","child-b"],"agentsStates":{}}))).await;
                             thread_state.foreign_sent=true;journal(&dir,"subagents-sent",json!({}));
                         }
                         if thread_state.answered.is_none() {continue;}

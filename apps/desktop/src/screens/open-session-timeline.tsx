@@ -195,6 +195,7 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                           afterLimit={afterLimit.has(row.id)}
                           onOpenChanges={onOpenChanges}
                           active={active}
+                          wait={active && session?.subagentWait?.turnId === row.id ? session.subagentWait : undefined}
                           creatingWorktree={
                             active && row.id === latest?.id && session?.worktree?.state === 'provisioning'
                           }

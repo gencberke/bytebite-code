@@ -88,20 +88,64 @@ impl ReportedRequests {
 /// tasks it watches, `None` for all of its own. Kept in memory: a restart
 /// ends every call.
 #[derive(Default)]
-pub(super) struct OpenTaskWaits(HashMap<String, (String, Option<Vec<String>>)>);
+pub(super) struct OpenTaskWaits {
+    calls: HashMap<String, OpenCall>,
+    /// The parents whose last wait only ran out of time: their agents wait
+    /// again next, so they count as waiting until they do other work.
+    timed_out: HashSet<String>,
+}
+
+struct OpenCall {
+    parent: String,
+    watched: Option<Vec<String>>,
+    /// Its first read had nothing to return, so the call holds the agent.
+    holding: bool,
+}
 
 impl OpenTaskWaits {
     /// Whether a wait of `parent` is open.
     #[cfg(test)]
     pub(super) fn open_for(&self, parent: &str) -> bool {
-        self.0.values().any(|(session, _)| session == parent)
+        self.calls.values().any(|call| call.parent == parent)
+    }
+
+    /// Whether `parent`'s agent is held by a wait, or about to wait again.
+    pub(super) fn holds(&self, parent: &str) -> bool {
+        self.timed_out.contains(parent)
+            || self
+                .calls
+                .values()
+                .any(|call| call.holding && call.parent == parent)
+    }
+
+    /// `parent`'s agent does other work, or its Turn ended.
+    pub(super) fn worked(&mut self, parent: &str) {
+        self.timed_out.remove(parent);
+    }
+
+    /// One read of the call `id`: with no reply it holds the agent.
+    fn read(&mut self, id: &str, reply: Option<&AgentTaskWait>) {
+        let Some(call) = self.calls.get_mut(id) else {
+            return;
+        };
+        let held = std::mem::replace(&mut call.holding, reply.is_none());
+        match reply {
+            Some(reply) if reply.timed_out && held => {
+                self.timed_out.insert(call.parent.clone());
+            }
+            Some(reply) if !reply.timed_out => {
+                self.timed_out.remove(&call.parent);
+            }
+            _ => {}
+        }
     }
 
     /// Whether an open wait of `parent` covers any of `tasks`.
     pub(super) fn cover(&self, parent: &str, tasks: &[DelegatedTask]) -> bool {
-        self.0.values().any(|(session, watched)| {
-            session == parent
-                && watched
+        self.calls.values().any(|call| {
+            call.parent == parent
+                && call
+                    .watched
                     .as_ref()
                     .is_none_or(|watched| tasks.iter().any(|task| watched.contains(&task.id)))
         })
@@ -158,10 +202,14 @@ impl OpenWait {
         watched: Option<Vec<String>>,
     ) {
         if !ended.load(Ordering::SeqCst) {
-            state
-                .open_task_waits
-                .0
-                .insert(id, (parent.to_string(), watched));
+            state.open_task_waits.calls.insert(
+                id,
+                OpenCall {
+                    parent: parent.to_string(),
+                    watched,
+                    holding: false,
+                },
+            );
         }
     }
 }
@@ -179,8 +227,9 @@ impl Drop for OpenWait {
                 return;
             };
             ended.store(true, Ordering::SeqCst);
-            if let Some((parent, _)) = state.open_task_waits.0.remove(&id) {
-                engine.push_deliveries(&mut state, &parent);
+            if let Some(call) = state.open_task_waits.calls.remove(&id) {
+                engine.show_subagent_wait(&mut state, &call.parent);
+                engine.push_deliveries(&mut state, &call.parent);
             }
         };
         match tokio::runtime::Handle::try_current() {
@@ -356,14 +405,22 @@ impl Engine {
         let mut events = self.0.updates.subscribe();
         let watched = ids.clone();
         let (wait_id, ended) = (open.id.clone(), open.ended.clone());
+        let held_id = open.id.clone();
         let (turn_id, seconds, mut read) = self
             .locked(credential, move |engine, state, scope| {
                 let turn = working_turn(state, &scope.session_id)?.id;
                 // Read once: the cap of the provider the call came from.
                 let seconds = wait_seconds(state, scope, timeout_seconds);
-                OpenWait::open(state, wait_id, &ended, &scope.session_id, watched.clone());
+                OpenWait::open(
+                    state,
+                    wait_id.clone(),
+                    &ended,
+                    &scope.session_id,
+                    watched.clone(),
+                );
                 let read =
                     engine.task_wait_read(state, scope, &turn, watched.as_deref(), all, false)?;
+                engine.note_wait_read(state, &scope.session_id, &wait_id, &read);
                 Ok((turn, seconds, read))
             })
             .await?;
@@ -381,13 +438,28 @@ impl Engine {
                 },
                 () = tokio::time::sleep_until(deadline) => true,
             };
-            let (turn_id, watched) = (turn_id.clone(), ids.clone());
+            let (turn_id, watched, wait_id) = (turn_id.clone(), ids.clone(), held_id.clone());
             read = self
                 .locked(credential, move |engine, state, scope| {
-                    engine.task_wait_read(state, scope, &turn_id, watched.as_deref(), all, last)
+                    let read = engine.task_wait_read(
+                        state,
+                        scope,
+                        &turn_id,
+                        watched.as_deref(),
+                        all,
+                        last,
+                    )?;
+                    engine.note_wait_read(state, &scope.session_id, &wait_id, &read);
+                    Ok(read)
                 })
                 .await?;
         }
+    }
+
+    /// Show in the parent's chat whether the call holds its agent after this read.
+    fn note_wait_read(&self, state: &mut State, parent: &str, wait_id: &str, read: &Read) {
+        state.open_task_waits.read(wait_id, read.reply.as_ref());
+        self.show_subagent_wait(state, parent);
     }
 
     /// One read under the lock: nothing while the watched tasks all run

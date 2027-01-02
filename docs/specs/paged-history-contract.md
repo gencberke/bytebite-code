@@ -63,7 +63,7 @@ write no command receipt or selection/read marker.
 | --- | --- | --- |
 | `read_session_control` | `sessionId` | `SessionControl` |
 | `read_session_history` | `sessionId`, `window` | `HistoryPage<TurnOverview>` |
-| `read_turn_items` | `sessionId`, `turnId`, `collection` (`all`, `notices` or `plans`), `window` | `HistoryPage<HistoryItem>` |
+| `read_turn_items` | `sessionId`, `turnId`, `collection` (`all`, `notices`, `plans` or `launches`), `window` | `HistoryPage<HistoryItem>` |
 | `read_turn_requests` | `sessionId`, `turnId`, `window` | `HistoryPage<HistoryRequest>` |
 | `read_request_questions` | `sessionId`, `requestId`, `window` | `HistoryPage<HistoryQuestionAnswer>` |
 | `read_question_selections` | `sessionId`, `requestId`, `questionId`, `window` | `HistoryPage<HistoryQuestionSelection>` |
@@ -131,6 +131,8 @@ that preview. Request previews still take priority while a Request is pending.
 - `itemCount`, `requestCount`, `noticeCount`, `planCount`, `hasUnfinishedContent`, and
   `hasUnfinishedMessageContent` (unfinished assistant, reasoning or Plan Items). These are
   authoritative across the entire Turn and updated transactionally when needed.
+- `launchCount`: how many subagents the Turn itself launched, absent for none. A client
+  reads `launches` only when it is present, so an older host is never asked for it.
 
 Counts and message references must be available without reading all Item bodies.
 They prevent a partial work page from choosing the wrong final reply, hiding an

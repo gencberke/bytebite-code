@@ -150,12 +150,15 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   page,
   first = 'first',
   turnWide = false,
+  from,
   children
 }: {
   page: HistoryPageState<T>
   first?: 'first' | 'latest'
   /** Requests can have markers in both folded work and the always-visible receipts. */
   turnWide?: boolean
+  /** Only the rows from this position on are shown: an edge among those before it is out of view. */
+  from?: number
   children(rows: T[]): ReactNode
 }) {
   const version = useSyncExternalStore(page.subscribe, page.version)
@@ -414,6 +417,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   // here would move a pinned viewport twice even when the new tool stays in its folded group.
   const liveEnd = first === 'latest' && (layout?.following() ?? following.current)
   const showPending = pending === 'initial' || pending === 'after'
+  const showsOlderEdge = from === undefined || (rows[0]?.position ?? from) >= from
   const retry = () => {
     if (!failure) return
     // Look up the current row again. Its earlier DOM may have folded or been evicted.
@@ -426,7 +430,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   }
   return (
     <HistoryRange ref={content} page={`${shape}:${pending ?? (failure ? 'failed' : '')}`}>
-      {edges.first?.hasOlder ? <HistoryContinuation ref={beginning} /> : null}
+      {edges.first?.hasOlder && showsOlderEdge ? <HistoryContinuation ref={beginning} /> : null}
       {pending === 'before' || failure?.window.kind === 'before' ? (
         <HistoryContent view={{ pending: pending === 'before', error: failure?.message }} onRetry={retry} />
       ) : null}

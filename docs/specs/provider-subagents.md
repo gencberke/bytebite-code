@@ -195,9 +195,20 @@ does now, then its outcome and time;
 it opens in the side panel's Subagents tab to the brief, any result or
 failure, its activity and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
-child, and the Session counts as waiting for the user. A background child's
-line stays in view under its folded Turn while it runs; several share one
-header, and the Session shows Working until they end.
+child, and the Session counts as waiting for the user. The row stays in view
+when its Turn folds, whether the child still runs or ended, and the Session
+shows Working until they all end.
+
+**While the agent only waits** (owner, 2027-01-02). When the working Turn's
+agent is held by a wait for its subagents (Codex's `wait`, or the app's
+`task_wait` or a waiting `delegate`) and does nothing else, its work so far
+folds under "Worked for … · waiting for subagents" with its last words and the
+subagents below. The Turn stays open: Stop and the queue work as before. What
+the agent does afterwards stands below them under its own "Working for …". The
+Turn's end folds everything under its one line. The engine says when this is
+so in the Session summary's live `subagentWait`; it is never saved, so history
+has one Turn. A wait that ran out of time counts as waiting until the agent
+does other work. A wait call has no row of its own unless it failed.
 
 ## Invariants
 
@@ -351,7 +362,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   name and effort under its title. Missing settings are identified in the
   tooltip and accessible labels. If both are missing it reads "Not reported".
 - **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
-  lines and keeps a settled Turn's running children below its folded work;
+  lines. `HistoryLaunches` shows them in place of folded work from the Turn's
+  `launches` collection, in the groups its work showed. An older paired computer
+  counts no launches, so there only the running children stay;
   `screens/subagents-pane.tsx` maps the Session's children (read once for the
   Session) to the tab, and only the open child reads its activity, page by
   page. A running child's elapsed time is its own ticking label; a line, its

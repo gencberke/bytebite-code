@@ -202,8 +202,9 @@ lost child says so and never reads as done. A follow-up task has its own row.
 A notch on the composer's top left corner carries the stacked marks of the
 children at work with one badge, and opens the Subagents tab. An end stays on it
 until the user opens that tab or sends the next message (owner, 2027-01-02).
-Fixture: `session-timeline/subagent-launch-draft`, whose folding Turn and waiting
-states (`agentWaits`, `agentGoesOn`, `turnEnded`) are approved but not connected.
+A Turn that folds keeps its rows, and it folds its work so far while its agent
+only waits for them. Fixture: `session-timeline/subagent-turn` (`journey`,
+`agentWaits`, `agentGoesOn`, `turnEnded`).
 
 The owner selected option B for the panel on 2026-12-23
 ([GEN-319](https://linear.app/gencberke/issue/GEN-319)). The Subagents tab

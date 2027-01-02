@@ -217,7 +217,7 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
         model: 'sonnet',
         state: 'running',
         background: true,
-        progress: 'Running /bin/zsh -lc x',
+        progress: 'Running cargo test',
         lastMessage: `Checking [main.rs](https://example.org/${'x'.repeat(250)}) ${'a'.repeat(222)}😀more`,
         brief: 'Investigate the reader.'
       })
@@ -334,7 +334,6 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   const detail = panel().querySelector('[data-slot="child-work-panel"][data-child-id="ping"]')!
   assert.ok(detail, "on that child's detail")
   assert.match(detail.querySelector('dl')!.getAttribute('title')!, /Model · sonnet\nEffort · Not reported/)
-  assert.doesNotMatch(row('ping').textContent!, /zsh/)
   assert.deepEqual(
     activityReads().map(({ args }) => args.childItemId),
     ['ping'],
@@ -570,8 +569,9 @@ test('the newest child stays reachable at the list limit and another child canno
   for (let round = 0; round < 6; round++) await ui.act(() => settle())
   const reads = () => engine.calls.filter(({ name }) => name === 'read_session_subagents').length
   assert.equal(reads(), 5)
-  assert.ok(
-    ui.container.querySelector('[data-slot="child-work-row"][data-child-id="old-0"]'),
+  assert.match(
+    ui.container.querySelector('[data-slot="subagent-notch"]')?.getAttribute('aria-label') ?? '',
+    /Still running: running/,
     'a cold selection shows running children before their next notification'
   )
   const launch = (id: string, position: number) =>
@@ -1190,7 +1190,7 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
     })
   )
   assert.equal(ui.container.querySelectorAll('[data-slot="child-work-group"]').length, 1)
-  assert.equal(groupToggle().closest('[data-slot="turn-work"]'), null, 'below the folded work')
+  assert.equal(groupToggle().closest('[data-slot="turn-work"]'), null, 'in place of the folded work')
   assert.equal(open(groupToggle()), 'false', 'and as the reader left it')
   const tasks = () => find('[data-slot="task-list"]')!
   const answer = [...ui.container.querySelectorAll('p')].find((p) => /agents are running/.test(p.textContent!))!
@@ -1214,8 +1214,119 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
     engine.items.set(turn.id, [...ended, reply])
     for (const item of ended) engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
   })
-  assert.equal(find('[data-slot="child-work-group"]'), null, 'ended children fold with the work')
+  assert.match(
+    find('[data-slot="child-work-group"]')!.textContent!,
+    /3 subagents/,
+    'their lines stay where they were once they ended'
+  )
   assert.ok(tasks().querySelector('[aria-label="Completion not reported"]'), 'no agent works on the step any more')
+})
+
+test('the work folds while the agent only waits for its subagents, and the Turn ends as one', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('waits', {
+    status: 'working',
+    summary: { workspace: '/projects/waits', provider: 'Codex' }
+  })
+  const turn = { ...engine.latestTurn(session.id)!, startedAtMs: Date.now() - 200_000 }
+  const at = (id: string, position: number, patch: Partial<HistoryItem>) =>
+    historyItem(session.id, turn.id, id, position, patch)
+  const call = (id: string, position: number, title: string, status: 'running' | 'succeeded') =>
+    at(id, position, {
+      kind: 'tool',
+      completed: status !== 'running',
+      work: {
+        title: textValue(`${id}-title`, title),
+        status,
+        output: textValue(`${id}-output`, ''),
+        outputDroppedBytes: 0,
+        changeCount: 0
+      }
+    })
+  const child = (id: string, position: number, state: Subagent['state'] = 'running') =>
+    at(id, position, {
+      kind: 'subagent',
+      completed: state !== 'running',
+      subagent: subagent({ title: id, state, ...(state === 'running' ? {} : { endedAtMs: Date.now() }) })
+    })
+  const said = at('said', 1, { text: textValue('said-text', 'Each crate gets its own agent.') })
+  const wait = (position: number, status: 'running' | 'succeeded') =>
+    call(`wait-${position}`, position, 'bytebite-code.task_wait', status)
+  const items = new Map<string, HistoryItem>()
+  const put = (...next: HistoryItem[]) => {
+    for (const item of next) items.set(item.id, item)
+    engine.items.set(
+      turn.id,
+      [...items.values()].sort((a, b) => a.position - b.position)
+    )
+  }
+  put(said, child('Queue', 2), child('Engine', 3), call('docs', 4, 'Update the docs', 'succeeded'))
+  put(child('Provider', 5), child('Runtime', 6), wait(7, 'running'))
+  engine.changeTurn(turn)
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  const act = (change: () => unknown) =>
+    ui.act(async () => {
+      await change()
+      for (let step = 0; step < 4; step++) await settle()
+    })
+  await act(() => app.controller.select(session.id))
+  const view = () => ui.container.querySelector<HTMLElement>(`[data-turn-id="${turn.id}"]`)!
+  const lines = () => [...view().querySelectorAll('[data-slot="turn-line"]')].map((line) => line.textContent!)
+  const launched = () =>
+    [...view().querySelectorAll('[data-slot="child-work-row"]')].map((row) => row.getAttribute('data-child-id'))
+  const four = ['Queue', 'Engine', 'Provider', 'Runtime']
+  const change = (...next: HistoryItem[]) => {
+    put(...next)
+    for (const item of next) engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+  }
+  const waits = (subagentWait?: SessionSummary['subagentWait']) =>
+    engine.emit({ kind: 'sessionChanged', session: { ...session, subagentWait } })
+
+  assert.match(view().textContent!, /Used 1 tool/, 'work in progress is open')
+  assert.doesNotMatch(view().textContent!, /task_wait/, 'a wait is no work')
+  assert.deepEqual(launched(), four)
+
+  const startedAtMs = turn.startedAtMs + 128_000
+  await act(() => waits({ turnId: turn.id, startedAtMs, position: 7 }))
+  assert.deepEqual(lines(), ['Worked for 2m 8s · waiting for subagents'])
+  assert.doesNotMatch(view().textContent!, /Used 1 tool/, 'the work so far folds')
+  assert.match(view().textContent!, /Each crate gets its own agent\./, 'the last words stay')
+  assert.deepEqual(launched(), four, 'and every line, in two groups that stay open')
+  assert.ok(ui.container.querySelector('button[aria-label="Stop the agent"]'), 'the Turn is still open')
+
+  await act(() => {
+    change(wait(7, 'succeeded'), child('Queue', 2, 'completed'), call('fix', 8, 'Fix the restart case', 'running'))
+    waits({ turnId: turn.id, startedAtMs, position: 7, resumedAtMs: Date.now() })
+  })
+  assert.equal(lines()[0], 'Worked for 2m 8s')
+  assert.match(lines()[1]!, /^Working for/, 'the work since the wait has its own line')
+  assert.match(view().textContent!, /Fix the restart case/)
+  assert.doesNotMatch(view().textContent!, /Used 1 tool/)
+  await act(() => view().querySelector<HTMLElement>('[data-slot="turn-line"]')!.click())
+  assert.match(view().textContent!, /Used 1 tool.*Working for.*Fix the restart case/, 'opened, the work is in order')
+  assert.deepEqual(launched(), four, 'with each line once')
+  await act(() => view().querySelector<HTMLElement>('[data-slot="turn-line"]')!.click())
+
+  const answer = at('answer', 9, { text: textValue('answer-text', 'All four are done.') })
+  await act(() => {
+    change(call('fix', 8, 'Fix the restart case', 'succeeded'), answer)
+    engine.changeTurn({
+      ...turn,
+      status: 'completed',
+      settledAtMs: turn.startedAtMs + 190_000,
+      finalAssistantMessage: answer
+    })
+    waits()
+  })
+  assert.equal(lines().length, 1, 'the ended Turn is one Turn')
+  assert.match(lines()[0]!, /^Worked for 3m 10s/)
+  assert.doesNotMatch(view().textContent!, /Used \d tools?|Each crate gets/)
+  assert.deepEqual(launched(), four, 'its subagents stand where they did')
 })
 
 test("the composer's notch follows subagents at work and keeps an end until the user has seen it", async (t) => {

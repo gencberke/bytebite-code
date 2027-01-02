@@ -165,6 +165,7 @@ fn session_summary(state: &State, v: &SessionSummary, remote: &RemoteSession) ->
         child_requests: v.child_requests.clone(),
         archive_wait: None,
         running_delegated_tasks: v.running_delegated_tasks,
+        subagent_wait: v.subagent_wait.clone(),
     }
 }
 

@@ -3,7 +3,7 @@
 //! own `turn/completed` report its state, and the child thread's Items are its activity.
 
 use bytebite_code_contracts::{ItemKind, SubagentState, WorkItem, WorkStatus};
-use bytebite_code_provider::protocol::{ProviderEvent, SubagentEvent};
+use bytebite_code_provider::protocol::{ProviderEvent, SUBAGENT_WAIT_TITLE, SubagentEvent};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -292,7 +292,7 @@ impl Subagents {
 /// the parent.
 fn collaboration_activity(id: &str, tool: &str, native: &Value, completed: bool) -> ProviderEvent {
     let title = match tool {
-        "wait" => "Wait for subagents",
+        "wait" => SUBAGENT_WAIT_TITLE,
         "sendInput" => "Send input to a subagent",
         "closeAgent" => "Close a subagent",
         "resumeAgent" => "Resume a subagent",

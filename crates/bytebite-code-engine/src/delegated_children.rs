@@ -7,7 +7,9 @@
 //! waiting for the user. They stay the child's Requests: answering one in
 //! either Session answers the one Request.
 use super::{Engine, State, history_canonical, subagents};
-use bytebite_code_contracts::{ChildRequests, EntityUpdate, Item, ItemKind, SubagentState};
+use bytebite_code_contracts::{
+    ChildRequests, EntityUpdate, Item, ItemKind, SubagentState, ToolActionKind, WorkItem,
+};
 
 /// What a committed change may show differently in a parent: a child
 /// Session whose summary changed (its open Requests) or that went, and a
@@ -21,6 +23,26 @@ pub(super) struct ChildChanges {
 enum Preview {
     Work(String),
     Message(String),
+}
+
+/// What a call does, in the words of a provider child's progress. A command's
+/// title is the whole shell line that wraps it; its action names the command.
+fn work_line(work: &WorkItem) -> String {
+    match &work.action {
+        Some(action) if !action.target.is_empty() => {
+            let verb = match action.kind {
+                ToolActionKind::Command => "Running",
+                ToolActionKind::Read => "Reading",
+                ToolActionKind::List => "Listing",
+                ToolActionKind::Search => "Searching for",
+                ToolActionKind::Edit => "Editing",
+                ToolActionKind::Create => "Creating",
+                ToolActionKind::Web | ToolActionKind::Mcp => return work.title.clone(),
+            };
+            format!("{verb} {}", action.target)
+        }
+        _ => work.title.clone(),
+    }
 }
 
 impl ChildChanges {
@@ -56,7 +78,7 @@ impl ChildChanges {
                         } else if item.child_item_id.is_none() {
                             item.work
                                 .as_ref()
-                                .and_then(|work| subagents::progress_line(&work.title))
+                                .and_then(|work| subagents::progress_line(&work_line(work)))
                                 .map(Preview::Work)
                         } else {
                             None

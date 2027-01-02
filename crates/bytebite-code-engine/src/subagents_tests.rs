@@ -2,7 +2,7 @@ use super::super::history_paging_tests::{live_engine_fixture, start_live_turn};
 use super::super::{Engine, TurnStatus};
 use bytebite_code_contracts::SubagentState;
 use bytebite_code_contracts::{
-    HistoryItemCollection, HistoryWindow, ItemKind, Question, SubagentFact,
+    HistoryItemCollection, HistoryWindow, ItemKind, Question, SubagentFact, WorkItem, WorkStatus,
 };
 use bytebite_code_provider::protocol::{Outcome, ProviderEvent, SubagentEvent};
 use rusqlite::Connection;
@@ -410,6 +410,23 @@ fn tool(reference: &str, text: &str) -> ProviderEvent {
         item_kind: ItemKind::Tool,
         text: text.into(),
         work: None,
+    }
+}
+
+fn command(reference: &str, status: WorkStatus) -> ProviderEvent {
+    ProviderEvent::ItemUpdated {
+        completed: status != WorkStatus::Running,
+        reference: reference.into(),
+        item_kind: ItemKind::CommandExecution,
+        text: String::new(),
+        work: Some(WorkItem {
+            title: "cargo test".into(),
+            status,
+            output: String::new(),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        }),
     }
 }
 
@@ -1417,4 +1434,83 @@ fn child_preview_keeps_only_the_current_runs_completed_public_message() {
     assert_eq!(preview().as_deref(), Some("Found the cause."));
     engine.ingest(&session, &turn, update("a", |event| event.reopen = true));
     assert_eq!(preview(), None);
+}
+
+/// A folded Turn reads the subagents it launched apart from its work, each
+/// with its live state, and its overview says how many there are.
+#[test]
+fn a_turns_launches_read_apart_from_its_work() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    let overview = || {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+    };
+    assert_eq!(overview().launch_count, None);
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(&session, &turn, command("between", WorkStatus::Succeeded));
+    engine.ingest(&session, &turn, observed("b", "Pong"));
+    engine.ingest(
+        &session,
+        &turn,
+        child("a", command("nested", WorkStatus::Running)),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("b", |event| event.progress = Some("Reading a.rs".into())),
+    );
+    assert_eq!(overview().launch_count, Some(2));
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn,
+            HistoryItemCollection::Launches,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let launches: Vec<_> = page
+        .entries
+        .iter()
+        .map(|item| item.subagent.as_ref().unwrap())
+        .map(|child| (child.title.as_str(), child.progress.as_deref()))
+        .collect();
+    assert_eq!(launches, [("Ping", None), ("Pong", Some("Reading a.rs"))]);
+}
+
+/// Codex waits for its own subagents in a call of the parent's Turn.
+#[test]
+fn a_providers_own_wait_shows_the_parent_waiting() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    let wait = || {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .subagent_wait
+    };
+    let call = |status| ProviderEvent::ItemUpdated {
+        reference: "wait".into(),
+        item_kind: ItemKind::Tool,
+        text: String::new(),
+        completed: status != WorkStatus::Running,
+        work: Some(WorkItem {
+            title: bytebite_code_provider::protocol::SUBAGENT_WAIT_TITLE.into(),
+            status,
+            output: String::new(),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        }),
+    };
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(&session, &turn, command("tests", WorkStatus::Running));
+    engine.ingest(&session, &turn, call(WorkStatus::Running));
+    assert_eq!(wait(), None, "a command still runs beside the wait");
+    engine.ingest(&session, &turn, command("tests", WorkStatus::Succeeded));
+    assert!(wait().unwrap().resumed_at_ms.is_none());
+    engine.ingest(&session, &turn, call(WorkStatus::Succeeded));
+    assert!(wait().unwrap().resumed_at_ms.is_some());
 }

@@ -35,6 +35,18 @@ function turnText(turn: TurnOverview): HistoryTextValue[] {
   ]
 }
 
+/** The one kind each smaller collection of a Turn holds. */
+const collectionKind: Record<Exclude<HistoryItemCollection, 'all'>, HistoryItem['kind']> = {
+  notices: 'notice',
+  plans: 'plan',
+  launches: 'subagent'
+}
+const inCollection = (item: HistoryItem, collection: HistoryItemCollection) =>
+  collection === 'all' || item.kind === collectionKind[collection]
+
+/** The most subagents kept at once; the running ones stay past it. */
+const subagentTail = { limit: 500, active: (item: HistoryItem) => item.subagent?.state === 'running' }
+
 type TurnCollections = {
   items: Map<HistoryItemCollection, HistoryPageState<HistoryItem>>
   requests?: HistoryPageState<HistoryRequest>
@@ -156,19 +168,12 @@ export class SessionHistoryState {
         (update, lookup) => {
           // A subagent's own Items are its activity, read by the child (GEN-308).
           if (update.kind === 'itemChanged')
-            return update.item.turnId === turnId &&
-              !update.item.childItemId &&
-              (collection === 'all' || update.item.kind === (collection === 'notices' ? 'notice' : 'plan'))
+            return update.item.turnId === turnId && !update.item.childItemId && inCollection(update.item, collection)
               ? update.item
               : undefined
           if (update.kind !== 'contentAppended') return undefined
           const item = lookup(update.itemId)
-          if (
-            !item ||
-            item.turnId !== turnId ||
-            (collection !== 'all' && item.kind !== (collection === 'notices' ? 'notice' : 'plan'))
-          )
-            return undefined
+          if (!item || item.turnId !== turnId || !inCollection(item, collection)) return undefined
           if (update.field === 'text') return { ...item, text: update.value }
           if (!item.work) return undefined
           return {
@@ -179,7 +184,10 @@ export class SessionHistoryState {
               outputDroppedBytes: update.outputDroppedBytes ?? item.work.outputDroppedBytes
             }
           }
-        }
+        },
+        undefined,
+        // A Turn's launches are read whole, as the Session's list is.
+        collection === 'launches' ? subagentTail : undefined
       )
       children.items.set(collection, page)
     }
@@ -197,7 +205,7 @@ export class SessionHistoryState {
       (window) => this.reader.subagents(this.scope.sessionId, window, view === 'list'),
       (update) => (update.kind === 'itemChanged' && update.item.kind === 'subagent' ? update.item : undefined),
       undefined,
-      view === 'list' ? { limit: 500, active: (item) => item.subagent?.state === 'running' } : undefined
+      view === 'list' ? subagentTail : undefined
     )
     this.subagentPages.set(view, page)
     return page
