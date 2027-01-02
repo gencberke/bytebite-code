@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { HistoryReader } from '../src/app-source/history-reader'
-import type { HistoryItem, HistoryItemCollection, HistoryTextValue, TurnOverview } from '../src/generated/contracts'
+import type { CompactionState, HistoryItem, HistoryItemCollection, HistoryTextValue, TurnOverview } from '../src/generated/contracts'
 
 const text = (id: string, preview: string): HistoryTextValue => ({
   preview,
@@ -21,6 +21,13 @@ const item = (id: string, position: number, kind: HistoryItem['kind'], body: str
   createdAtMs: 10 + position,
   text: text(`${id}:text`, body),
   work: null
+})
+
+/** The provider's own compaction inside the Turn, by its state; an unfinished one has no saved words. */
+const compaction = (id: string, position: number, state: CompactionState): HistoryItem => ({
+  ...item(id, position, 'notice', state === 'running' ? '' : 'Context compacted'),
+  completed: state !== 'running',
+  inlineCompaction: state
 })
 
 test('steering, request receipts and inline compactions stay in order and fold with their Turn', async () => {
@@ -68,7 +75,7 @@ test('steering, request receipts and inline compactions stay in order and fold w
     refused,
     item('compact', 5, 'notice', 'Context compacted'),
     item('later', 6, 'assistantMessage', 'Running checks'),
-    item('again', 7, 'notice', 'Context compacted')
+    compaction('again', 7, 'running')
   ]
   const turn: TurnOverview = {
     id: 'turn',
@@ -181,7 +188,19 @@ test('steering, request receipts and inline compactions stay in order and fold w
       container.querySelector('[data-question-receipt="answered"]')!.textContent!,
       /Which profile\?: Release/
     )
-    assert.equal(container.querySelectorAll('[data-slot="inline-compaction"]').length, 2)
+    // One saved before the state existed, and one still at work.
+    const dividers = () => Array.from(container.querySelectorAll('[data-slot="inline-compaction"]'))
+    assert.deepEqual(
+      dividers().map((row) => row.textContent),
+      ['Context compacted', 'Compacting context']
+    )
+    const running = container.querySelector('[data-item-id="again"]')
+    await React.act(async () =>
+      history.event(2, { kind: 'itemChanged', sessionId: 'session', item: compaction('again', 7, 'completed') })
+    )
+    assert.deepEqual(order(), expected, 'the row keeps its place')
+    assert.equal(container.querySelector('[data-item-id="again"]'), running, 'the same row settles')
+    assert.equal(dividers()[1]!.textContent, 'Context compacted')
     assert.equal(steerRows().length, 1, 'the guidance appears once')
     const bubble = steerRows()[0]!.querySelector('[data-slot="user-message"]')
     assert.ok(bubble, 'the guidance is a user message')

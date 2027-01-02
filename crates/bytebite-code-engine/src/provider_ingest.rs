@@ -3,9 +3,9 @@ use super::session_preview;
 use super::session_state::SessionState;
 use super::{Engine, close_requests, has_proposed_response, id, now, question, revoke};
 use bytebite_code_contracts::{
-    ApprovalRequest, ContentField, EntityUpdate, HistoryItem, Item, ItemKind, QuestionRequest,
-    RequestStatus, SessionSummary, Turn, TurnOrigin, TurnProgress, TurnStatus, TurnTasks,
-    TurnUsageCoverage, WorkItem, WorkStatus,
+    ApprovalRequest, CompactionState, ContentField, EntityUpdate, HistoryItem, Item, ItemKind,
+    QuestionRequest, RequestStatus, SessionSummary, Turn, TurnOrigin, TurnProgress, TurnStatus,
+    TurnTasks, TurnUsageCoverage, WorkItem, WorkStatus,
 };
 use bytebite_code_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
 use bytebite_code_provider::protocol::{Outcome, ProviderEvent};
@@ -338,7 +338,8 @@ impl Engine {
             ProviderEvent::Text { .. } | ProviderEvent::TextCompleted { .. } => Some(None),
             ProviderEvent::ItemDelta { reference, .. }
             | ProviderEvent::OutputDelta { reference, .. }
-            | ProviderEvent::ItemUpdated { reference, .. } => Some(Some(reference.as_str())),
+            | ProviderEvent::ItemUpdated { reference, .. }
+            | ProviderEvent::InlineCompaction { reference, .. } => Some(Some(reference.as_str())),
             ProviderEvent::Approval { item_reference, .. } => Some(Some(item_reference.as_str())),
             _ => None,
         };
@@ -447,6 +448,43 @@ impl Engine {
                 changes.push(EntityUpdate::ItemChanged {
                     session_id: session_id.into(),
                     item,
+                });
+            }
+            ProviderEvent::InlineCompaction { reference, state: reported } => {
+                let old = match referenced_item(
+                    session,
+                    turn_id,
+                    Some(&reference),
+                    saved_item.as_ref(),
+                    false,
+                ) {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.fail_storage_read(&mut state, &error);
+                        return;
+                    }
+                };
+                let item = match (old, reported) {
+                    // A settled compaction stays as it ended, and a repeated start is no news.
+                    (Some(item), _) if item.completed || item.inline_compaction == Some(reported) => {
+                        return;
+                    }
+                    (Some(item), _) => item,
+                    (None, CompactionState::Running | CompactionState::Completed) => {
+                        match new_item(session, turn_id, ItemKind::Notice, Some(reference)) {
+                            Ok(item) => item,
+                            Err(error) => {
+                                self.fail_storage(&mut state, &error);
+                                return;
+                            }
+                        }
+                    }
+                    // One that was never shown has nothing to settle.
+                    (None, CompactionState::Failed | CompactionState::Stopped) => return,
+                };
+                changes.push(EntityUpdate::ItemChanged {
+                    session_id: session_id.into(),
+                    item: super::compaction::inline(item, reported),
                 });
             }
             ProviderEvent::TasksUpdated { tasks } => {
@@ -887,6 +925,7 @@ impl Engine {
                 if turn.status == TurnStatus::Interrupted && cessation_confirmed {
                     interrupt_open_calls(session, turn_id, &mut changes);
                 }
+                super::compaction::stop_inline(session, turn_id, &mut changes);
                 let compaction = turn.compaction.is_some().then(|| {
                     super::compaction::settle(
                         &mut turn,
@@ -1188,6 +1227,7 @@ fn referenced_item(
             child_item_id: item.child_item_id.clone(),
             sender_session_id: item.sender_session_id.clone(),
             compaction: item.compaction.clone(),
+            inline_compaction: item.inline_compaction,
             delegated_task_ids: item.delegated_task_ids.clone(),
         }));
     }
@@ -1216,6 +1256,7 @@ fn referenced_item(
         child_item_id: saved.child_item_id.clone(),
         sender_session_id: saved.sender_session_id.clone(),
         compaction: saved.compaction.clone(),
+        inline_compaction: saved.inline_compaction,
         delegated_task_ids: saved.delegated_task_ids.clone().map(Vec::into_boxed_slice),
     }))
 }
@@ -1425,5 +1466,6 @@ fn new_item(
         child_item_id: None,
         sender_session_id: None,
         compaction: None,
+        inline_compaction: None,
     })
 }

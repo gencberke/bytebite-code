@@ -588,6 +588,11 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub compaction: Option<Compaction>,
+    /// Where the provider's own compaction inside an ordinary Turn stands. It
+    /// never makes the Turn a compaction Turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inline_compaction: Option<CompactionState>,
     /// The delegated tasks whose results this notice pushed into its
     /// working Turn (GEN-69, D-79). Boxed, which keeps an Item update small.
     #[serde(default, skip_serializing_if = "Option::is_none")]

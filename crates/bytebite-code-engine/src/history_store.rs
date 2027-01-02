@@ -61,6 +61,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         child_item_id: item.child_item_id.clone(),
         sender_session_id: item.sender_session_id.clone(),
         compaction: item.compaction.clone(),
+        inline_compaction: item.inline_compaction,
         delegated_task_ids: item.delegated_task_ids.clone(),
         work: item.work.as_ref().map(|work| WorkItem {
             title: work.title.clone(),
@@ -1791,6 +1792,7 @@ mod tests {
             child_item_id: None,
             sender_session_id: None,
             compaction: None,
+            inline_compaction: None,
         };
         let child = Item {
             subagent: Some(bytebite_code_contracts::Subagent {

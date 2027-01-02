@@ -243,6 +243,7 @@ fn child_item(session: &SessionState, saved: Option<HistoryItem>, item_id: &str)
         child_item_id: saved.child_item_id,
         sender_session_id: None,
         compaction: None,
+        inline_compaction: None,
     })
 }
 
@@ -541,6 +542,7 @@ impl Engine {
                 child_item_id: parent.map(|parent| parent.item_id),
                 sender_session_id: None,
                 compaction: None,
+                inline_compaction: None,
             };
             (turn_id, item)
         };

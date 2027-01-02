@@ -36,8 +36,8 @@ stale ("When you return"), and compacting an idle Session shortly before its
 prompt cache expires ("While you're away", stored as `beforeCacheExpires`). The saved conversation is never replaced:
 only the provider's context shrinks.
 
-Not here: the provider's own compaction inside a working Turn (shown as today,
-a notice inside that Turn), reading or changing a provider's auto-compaction
+A provider's own compaction inside a working Turn is only
+[shown](#a-providers-own-compaction-inside-a-turn). Not here: reading or changing a provider's auto-compaction
 threshold, and summarising history in the app.
 
 ## Terms
@@ -64,7 +64,7 @@ threshold, and summarising history in the app.
 
 | Provider | How it starts | What proves it finished | Tokens shown | Cache expiry | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Codex | `thread/compact/start {threadId}`, which answers `{}`; the shared host adopts the native Turn whose `turn/started` follows as the compaction Turn (`crates/bytebite-code-codex/src/turn_connection.rs`, `start_compaction`). | A `contextCompaction` Item completes, then `turn/completed`. A failed compaction can end the Turn without completing the Item (T3 Code handles it); the Item is then failed. | None shown: Codex reports no context after a compaction, and the compaction Turn's `thread/tokenUsage/updated` is the compaction request's own usage (CPL1), so the completed line has no counts, as Antigravity's. | None reported. | Verified live: about 5 s, the conversation continued and remembered. Built: only exactly `/compact`, without attachments or Skills, compacts; the slash menu's row comes from the operation table. A `contextCompaction` inside an ordinary Turn is still the notice "Context compacted". |
+| Codex | `thread/compact/start {threadId}`, which answers `{}`; the shared host adopts the native Turn whose `turn/started` follows as the compaction Turn (`crates/bytebite-code-codex/src/turn_connection.rs`, `start_compaction`). | A `contextCompaction` Item completes, then `turn/completed`. A failed compaction can end the Turn without completing the Item (T3 Code handles it); the Item is then failed. | None shown: Codex reports no context after a compaction, and the compaction Turn's `thread/tokenUsage/updated` is the compaction request's own usage (CPL1), so the completed line has no counts, as Antigravity's. | None reported. | Verified live: about 5 s, the conversation continued and remembered. Built: only exactly `/compact`, without attachments or Skills, compacts; the slash menu's row comes from the operation table. A `contextCompaction` inside an ordinary Turn is [the provider's own](#a-providers-own-compaction-inside-a-turn). |
 | Claude Code | The user message `/compact` (optional instructions after it), sent like any message. | `system/status` with `compact_result: "success"` and `system/compact_boundary` with `compact_metadata {trigger, pre_tokens, post_tokens}`; `compact_result: "failed"` with `compact_error` fails it (`crates/bytebite-code-claude/src/compaction.rs`). A Turn that ends without either is failed. | `pre_tokens` and `post_tokens`. | From `usage.cache_creation`: tokens written with a one-hour lifetime mean one hour, otherwise five-minute ones mean five minutes, read by the adapter (`turn_progress.rs`). See [Prompt cache lifetimes](#prompt-cache-lifetimes). | Verified live: 29,516 to 9,196 tokens in 8 s. Built against the scripted peer. |
 | Antigravity | The prompt `/compact` (exactly). | Nothing explicit: the prompt ends with `end_turn` and no message text. The app takes that as completed. A reply with message text means the agent answered `/compact` as ordinary input (older agy did, per T3 Code's comment); the compaction is then failed with "Antigravity did not compact the conversation." and the stop reason behind Details. Any other stop reason fails it with "Antigravity stopped: …". | Before: the latest Turn's reported context. After: none, since agy reports no usage of its own for `/compact`; the next Turn's `usage_update` shows the smaller context. | None reported. | Verified live on agy 1.5.24: 12,641 tokens before; the next Turn sent 11,762 with no cached read and still recalled the word. T3 Code switches compaction off for Antigravity because of older agy. |
 | OpenCode | The prompt `/compact` (exactly). Only the user may send it with instructions, which run as an ordinary Turn (`is_user_compaction_command`). | The `opencode/compaction` marker on `session_info_update`: `completed`, or `failed` with its error (`crates/bytebite-code-opencode/src/turn.rs`). A prompt that ends without either fails with "OpenCode did not compact the conversation." | None shown: the marker carries no counts. | None reported. | Read from the source of 2.4.2, 2.4.5 and 2.6.7 and the installed 2.6.7 binary. Built against the scripted peer; not run live. |
@@ -73,9 +73,7 @@ Each provider also compacts by itself when its context fills: Codex at a
 limit it does not report (reported), Claude Code by its auto-compaction. Claude
 Code 2.1.330 also has its own idle compaction (`idleCompaction`,
 `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, "Compacted while idle"; strings
-verified, on by default per its documentation, reported). A provider's own
-compaction inside a working Turn shows as a notice in that Turn, as Codex's
-does today. Whether Claude's idle compaction runs in the print mode the adapter
+verified, on by default per its documentation, reported). Whether Claude's idle compaction runs in the print mode the adapter
 uses is unknown (Probe C1). It cannot conflict with the app's rules: once
 either compacts, the context is below 200,000 tokens and the app's rules do
 nothing. Because the app releases a quiet Claude runtime after 30 minutes
@@ -273,11 +271,33 @@ minutes while the app is quit, then relaunching. CPL1 is
   request, Codex's `turn/interrupt` and ACP `session/cancel`; what each reports
   and whether the conversation stays usable afterwards.
 
+## A provider's own compaction inside a Turn
+
+The Turn stays an ordinary one. Its notice carries `inlineCompaction`, the
+state alone, and never `compaction`, which belongs to a compaction Turn. An
+adapter reports `ProviderEvent::InlineCompaction` with one reference from start
+to end. The engine keeps one Item for it: repeated and late reports change
+nothing, an end without a start adds a completed notice, and one still running
+as its Turn ends, a steer starts the next Turn or the app restarts is stopped.
+A failed one does not fail the Turn.
+
+| Provider | What it reports |
+| --- | --- |
+| Codex | The `contextCompaction` Item's start and completion. A subagent's own stays a completed notice in that subagent's work. |
+| Claude Code | `system/status` `compacting`, then `compact_result` or `compact_boundary`. A prepared summary can report the boundary alone. Before the Turn's `init`, progress extends the 15-second start limit to 90 silent seconds and five minutes in all; a verified Turn has no such limit. |
+| OpenCode | The `opencode/compaction` marker: `started`, then `completed` or `failed`. This includes the user's `/compact` with instructions. |
+| Antigravity | Nothing known, so nothing is shown. |
+
+Evidence: the scripted peers, Codex's 0.180.0 schema, the installed Claude Code
+2.1.358 and OpenCode 2.6.7 binaries and T3 Code's adapters. Not observed live
+inside a Turn through the app. Histories saved before the state existed keep
+Codex's notice, recognized by its words "Context compacted".
+
 ## What is visible
 
 | Surface | Built as |
 | --- | --- |
-| Compaction in the conversation | One quiet divider with inward chevrons in every state but failed, the one a provider's own compaction inside a Turn already had (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`). It replaces variant A's faint line and still clock at the owner's request of 2026-12-25; the new look awaits the owner's acceptance. Running: "Compacting context", or "Compacting context before sending" on return, with the elapsed time unless the Turn line already shows it (a manual Turn). Completed: "Context compacted", "Context compacted while you were away" or "Context compacted before sending", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code). Stopped: "Context compaction stopped". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A divider seen running is a status region, so its settling is announced; its elapsed time is not, and a settled one read back from history is not a status region. |
+| Compaction in the conversation | One quiet divider with inward chevrons in every state but failed, the one a provider's own compaction inside a Turn already had (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`). It replaces variant A's faint line and still clock at the owner's request of 2026-12-25; the new look awaits the owner's acceptance. Running: "Compacting context", or "Compacting context before sending" on return, with the elapsed time unless the Turn line already shows it (a manual Turn). Completed: "Context compacted", "Context compacted while you were away" or "Context compacted before sending", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code). Stopped: "Context compaction stopped". Failed: the toned notice "Context compaction failed" with the reason and Details. A provider's own inside a Turn (`noticeInline`) uses the same words for its state, without a time or tokens, in its place in the Turn's work, and folds with it. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A divider seen running is a status region, so its settling is announced; its elapsed time is not, and a settled one read back from history is not a status region. |
 | Setting "Compact idle sessions" | Settings → Sessions, Conversation group, after "Messages sent while the agent works" (`settings/compaction-setting:*`): the choice row "Compacts sessions over 200,000 tokens before their prompt cache expires, when you return, or never." with While you're away, When you return and Never. |
 | A message waiting behind a compaction | The existing queue tray: the message waits there with Edit and Delete and no Steer, on every provider, and starts when the compaction settles. The row adds no note: the tray and the running notice already show that it waits. No Compact/Keep choice and no change to Send (D-78). |
 | `/compact` in the slash menu | The provider's own entries; Codex's row from the operation table (`slash-menu.md`), with the refusal removed. |
@@ -328,8 +348,8 @@ Routine choices:
   tokens.
 - A compaction Turn at a usage limit sets no Session limit.
 - Compaction Turns are not offered for restart continuation.
-- A provider's own compaction inside a working Turn stays a notice in that
-  Turn, as Codex's already is.
+- A provider's own compaction inside a working Turn is a notice in that Turn
+  and controls nothing: the Turn, its queue and steering go on around it.
 - `/compact` as a Session's first message is sent as text: only an existing
   conversation compacts.
 - `/compact` sent as a Steer is queued instead, since it never steers.

@@ -155,6 +155,11 @@ pub struct HistoryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub compaction: Option<super::Compaction>,
+    /// Where the provider's own compaction inside an ordinary Turn stands. It
+    /// never makes the Turn a compaction Turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inline_compaction: Option<super::CompactionState>,
     /// The delegated tasks whose results a pushed notice delivered (GEN-69).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

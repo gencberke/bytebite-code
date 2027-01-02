@@ -154,6 +154,9 @@ enum Scenario {
     Compact,
     /// GEN-73: `/compact` that Claude Code reports as failed.
     CompactFailed,
+    /// GEN-73: Claude compacts on its own before it answers, holding `init` back
+    /// as `/compact` does, then replies. `hold-compaction` works as in `compact`.
+    InlineCompact,
     /// GEN-69: guidance written into a working Turn.
     Steer,
 }
@@ -215,6 +218,7 @@ impl Scenario {
             Ok("agent-endpoint-leak") => Ok(Self::AgentEndpointLeak),
             Ok("compact") => Ok(Self::Compact),
             Ok("compact-failed") => Ok(Self::CompactFailed),
+            Ok("inline-compact") => Ok(Self::InlineCompact),
             Ok("steer") => Ok(Self::Steer),
             _ => Err("set a supported BYTEBITE_CODE_CLAUDE_SCENARIO".into()),
         }
@@ -825,7 +829,7 @@ impl Peer {
     /// The compaction's outcome: success with Claude's tokens, or `compact-failed`'s failure.
     fn finish_compaction(&mut self) -> Result<(), String> {
         self.compaction_held = false;
-        if self.scenario == Scenario::Compact {
+        if self.scenario != Scenario::CompactFailed {
             send(json!({"type":"system","subtype":"status","status":null,
                 "compact_result":"success","session_id":self.session}))?;
         } else {
@@ -834,12 +838,23 @@ impl Peer {
                 "session_id":self.session}))?;
         }
         self.init()?;
-        if self.scenario == Scenario::Compact {
+        if self.scenario != Scenario::CompactFailed {
+            let trigger = if self.scenario == Scenario::Compact {
+                "manual"
+            } else {
+                "auto"
+            };
             send(
                 json!({"type":"system","subtype":"compact_boundary","session_id":self.session,
-                "compact_metadata":{"trigger":"manual","pre_tokens":29516,"post_tokens":9196,
+                "compact_metadata":{"trigger":trigger,"pre_tokens":29516,"post_tokens":9196,
                     "duration_ms":8000}}),
             )?;
+        }
+        if self.scenario == Scenario::InlineCompact {
+            text_start(&self.session)?;
+            finish_text(&self.session, &self.options.model)?;
+            self.finished = true;
+            return Ok(());
         }
         send(
             json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
@@ -1021,8 +1036,9 @@ impl Peer {
             )?;
         }
         // Claude Code 2.1.358 sends init after compact_result, even on failure.
-        if !matches!(self.scenario, Scenario::Compact | Scenario::CompactFailed)
-            || !prompt_text(frame).starts_with("/compact")
+        if self.scenario != Scenario::InlineCompact
+            && (!matches!(self.scenario, Scenario::Compact | Scenario::CompactFailed)
+                || !prompt_text(frame).starts_with("/compact"))
         {
             self.init()?;
         }
@@ -1120,14 +1136,14 @@ impl Peer {
                 self.reply_over_the_floor()?;
                 self.finished = true;
             }
-            Scenario::Compact | Scenario::CompactFailed => {
+            Scenario::Compact | Scenario::CompactFailed | Scenario::InlineCompact => {
                 send(
                     json!({"type":"system","subtype":"status","status":"compacting",
                     "session_id":self.session}),
                 )?;
                 // Touch `hold-compaction` to keep it running until `release-compaction`
                 // (or an interrupt with `terminal`) ends it.
-                if self.scenario == Scenario::Compact
+                if self.scenario != Scenario::CompactFailed
                     && self.directory.join("hold-compaction").exists()
                 {
                     self.compaction_held = true;

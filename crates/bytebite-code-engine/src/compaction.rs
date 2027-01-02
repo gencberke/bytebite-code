@@ -209,6 +209,7 @@ pub(super) fn new_notice(
             tokens_before,
             ..Compaction::running(trigger)
         }),
+        inline_compaction: None,
     }
 }
 
@@ -224,6 +225,42 @@ pub(super) fn confirmed(item: &Item, before: Option<u32>, after: Option<u32>) ->
     compaction.tokens_before = before.or(compaction.tokens_before);
     compaction.tokens_after = after.or(compaction.tokens_after);
     Some(item)
+}
+
+/// The notice of the provider's own compaction inside an ordinary Turn. It
+/// controls nothing: the Turn, its queue and its steering go on around it.
+/// Its words are for readers that do not know the state.
+pub(super) fn inline(item: Item, state: CompactionState) -> Item {
+    Item {
+        completed: state != CompactionState::Running,
+        text: match state {
+            CompactionState::Running => "Compacting context",
+            CompactionState::Completed => "Context compacted",
+            CompactionState::Failed => "Context compaction failed",
+            CompactionState::Stopped => "Context compaction stopped",
+        }
+        .into(),
+        inline_compaction: Some(state),
+        ..item
+    }
+}
+
+/// The Turn ends while the provider's own compaction still runs: nothing
+/// confirmed it, so it stopped with the Turn.
+pub(super) fn stop_inline(session: &SessionState, turn_id: &str, changes: &mut Vec<EntityUpdate>) {
+    changes.extend(
+        session
+            .detail
+            .items
+            .iter()
+            .filter(|item| {
+                item.turn_id == turn_id && item.inline_compaction == Some(CompactionState::Running)
+            })
+            .map(|item| EntityUpdate::ItemChanged {
+                session_id: session.summary.id.clone(),
+                item: inline(item.clone(), CompactionState::Stopped),
+            }),
+    );
 }
 
 /// How a compaction Turn's end settles its Turn and notice.

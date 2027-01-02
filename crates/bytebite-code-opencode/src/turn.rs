@@ -10,8 +10,8 @@ use bytebite_code_acp::{
     permission_selected, prompt_blocks, session_update, tool_item, withdrawn_request,
 };
 use bytebite_code_contracts::{
-    ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
-    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
+    CompactionState, ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks,
+    TurnUsage, TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
 };
 use bytebite_code_provider::{
     ProviderControl, TurnEnd, TurnRequest,
@@ -129,6 +129,7 @@ pub(crate) async fn run_turn(
         last_tasks: None,
         produced: false,
         compaction: request.compaction.then_some(Compaction::Unconfirmed),
+        inline_compactions: HashSet::new(),
         stopping: false,
         steers: attached.steers && !request.compaction,
         steering_ready: false,
@@ -215,6 +216,8 @@ struct Turn<'a> {
     produced: bool,
     /// Present on a compaction Turn.
     compaction: Option<Compaction>,
+    /// The compactions OpenCode marked inside an ordinary Turn, by message id.
+    inline_compactions: HashSet<String>,
     /// Whether Stop was sent. OpenCode still reports the calls it ends after
     /// the cancel, before its result (observed).
     stopping: bool,
@@ -678,10 +681,11 @@ impl Turn<'_> {
     /// OpenCode marks each compaction on `session_info_update` for a client
     /// without ACP's own compaction updates (read from 2.4.2 to 2.6.7).
     fn compaction_marker(&mut self, update: &Value) {
+        let marker = &update["_meta"]["opencode/compaction"];
         let Some(compaction) = &mut self.compaction else {
+            self.inline_compaction(marker);
             return;
         };
-        let marker = &update["_meta"]["opencode/compaction"];
         match marker["status"].as_str() {
             Some("completed") => *compaction = Compaction::Completed,
             Some("failed") => {
@@ -693,6 +697,37 @@ impl Turn<'_> {
             }
             _ => {}
         }
+    }
+
+    /// A compaction inside an ordinary Turn: OpenCode's own, or the user's
+    /// `/compact` with instructions. The Turn goes on around it.
+    fn inline_compaction(&mut self, marker: &Value) {
+        let Some(id) = marker["messageId"].as_str().filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let state = match marker["status"].as_str() {
+            Some("started") => CompactionState::Running,
+            Some("completed") => CompactionState::Completed,
+            // OpenCode's two words for a compaction it was told to end.
+            Some("failed")
+                if matches!(
+                    marker["error"]["type"].as_str(),
+                    Some("aborted" | "compaction.interrupted")
+                ) =>
+            {
+                CompactionState::Stopped
+            }
+            Some("failed") => CompactionState::Failed,
+            _ => return,
+        };
+        // What the agent writes next belongs below the compaction.
+        if self.inline_compactions.insert(id.into()) {
+            self.streams.finish(self.events);
+        }
+        let _ = self.events.send(ProviderEvent::InlineCompaction {
+            reference: format!("compaction:{id}"),
+            state,
+        });
     }
 
     /// A compaction Turn's end, from what OpenCode marked.

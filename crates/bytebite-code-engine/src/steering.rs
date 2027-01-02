@@ -367,6 +367,7 @@ impl Engine {
             child_item_id: None,
             sender_session_id,
             compaction: None,
+            inline_compaction: None,
             delegated_task_ids,
         };
         let control = ProviderControl::Steer {
@@ -596,6 +597,7 @@ impl Engine {
                 turn: previous,
             },
         ];
+        super::compaction::stop_inline(session, turn_id, &mut changes);
         super::close_requests(session, turn_id, RequestStatus::Expired, &mut changes);
         let settled = super::subagents::settle_children(session, turn_id, &mut changes);
         changes.extend([

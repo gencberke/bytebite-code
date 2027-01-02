@@ -4,7 +4,7 @@
 /** One compaction Item: who started it, where it stands and what the provider reported. */
 export type CompactionNoticeView = {
   state: 'running' | 'completed' | 'stopped' | 'failed'
-  /** `manual`: the user's `/compact`; the others are the app's automatic triggers. */
+  /** `manual`: the user's `/compact`, or the provider's own inside a Turn; the others are the app's automatic triggers. */
   trigger: 'manual' | 'onReturn' | 'beforeCacheExpires'
   /** When it started, for the time a running one shows. */
   startedAtMs?: number

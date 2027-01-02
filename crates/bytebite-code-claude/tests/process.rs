@@ -1,6 +1,7 @@
 use bytebite_code_claude::{ClaudeProvider, ExecutableSearch};
 use bytebite_code_contracts::{
-    InteractionMode, ModelSelection, ToolActionKind, WorkModes, WorkStatus,
+    CompactionState, InteractionMode, ItemKind, ModelSelection, ToolActionKind, WorkModes,
+    WorkStatus,
 };
 use bytebite_code_provider::{
     AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnRequest,
@@ -2198,6 +2199,42 @@ async fn compaction_can_outlast_the_normal_init_deadline() {
     let (compacted, outcome, _) = compaction_events(&mut events).await;
     assert_eq!(compacted, Some((Some(29_516), Some(9_196))));
     assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+}
+
+/// Claude can compact on its own before a Turn's `init`, for longer than an
+/// idle start may take. The Turn waits, shows it once and answers.
+#[tokio::test]
+async fn a_turn_outlasts_the_compaction_claude_starts_it_with() {
+    let f = Fixture::new("inline-compact");
+    std::fs::write(f.root.join("hold-compaction"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    wait_for_compaction(&f).await;
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    std::fs::write(f.root.join("release-compaction"), "").unwrap();
+    let (mut reported, mut replied) = (Vec::new(), false);
+    let outcome = loop {
+        match next(&mut events).await {
+            ProviderEvent::InlineCompaction { reference, state } => {
+                assert!(!replied, "the compaction came before the reply");
+                reported.push((reference, state));
+            }
+            ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::AssistantMessage,
+                ..
+            } => replied = true,
+            ProviderEvent::Compacted { .. } => panic!("this is no compaction Turn"),
+            ProviderEvent::Terminal { outcome } => break outcome,
+            _ => {}
+        }
+    };
+    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert!(replied);
+    assert_eq!(
+        reported.iter().map(|(_, state)| *state).collect::<Vec<_>>(),
+        [CompactionState::Running, CompactionState::Completed]
+    );
+    assert_eq!(reported[0].0, reported[1].0, "one compaction, one row");
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 use super::*;
+use bytebite_code_contracts::CompactionState;
 use rusqlite::{Connection, params};
 
 pub(crate) fn turn(session: &str, position: u32) -> Turn {
@@ -57,6 +58,7 @@ pub(crate) fn item(
         child_item_id: None,
         sender_session_id: None,
         compaction: None,
+        inline_compaction: None,
     }
 }
 pub(crate) fn populated(store: &mut HistoryStore) -> (String, Item, String) {
@@ -1844,6 +1846,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         child_item_id: None,
         sender_session_id: None,
         compaction: None,
+        inline_compaction: None,
     }
 }
 
@@ -4478,6 +4481,127 @@ fn b2_corrupt_position_counters_fail_before_startup_recovery_writes() {
     );
     assert!(engine.subscribe().snapshot.storage.unwrap().error.is_some());
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// The provider's own compactions inside a Turn: each Item's words, state and
+/// whether it is finished, in order.
+fn inline_compactions(
+    engine: &Engine,
+    session: &str,
+    turn: &str,
+) -> Vec<(String, CompactionState, bool)> {
+    let detail = engine.detail(session).unwrap();
+    detail
+        .session
+        .items
+        .iter()
+        .filter(|item| item.turn_id == turn)
+        .filter_map(|item| Some((item.id.clone(), item.inline_compaction?, item.completed)))
+        .collect()
+}
+
+#[test]
+fn a_compaction_inside_a_turn_settles_its_own_row_and_nothing_else() {
+    use CompactionState::{Completed, Failed, Running, Stopped};
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let report = |reference: &str, state| {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::InlineCompaction {
+                reference: reference.into(),
+                state,
+            },
+        )
+    };
+    let states = || {
+        inline_compactions(&engine, &session, &turn_id)
+            .into_iter()
+            .map(|(_, state, completed)| (state, completed))
+            .collect::<Vec<_>>()
+    };
+    report("first", Running);
+    report("first", Running);
+    assert_eq!(states(), [(Running, false)]);
+    let turn = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(turn.has_unfinished_content && !turn.has_unfinished_message_content);
+    assert!(turn.compaction.is_none(), "the Turn is an ordinary one");
+    let id = inline_compactions(&engine, &session, &turn_id)[0].0.clone();
+
+    report("first", Completed);
+    // Late and repeated reports change nothing.
+    report("first", Failed);
+    report("first", Running);
+    assert_eq!(states(), [(Completed, true)]);
+    assert_eq!(inline_compactions(&engine, &session, &turn_id)[0].0, id);
+
+    // A prepared one only reports its end; one never shown has none to report.
+    report("prepared", Completed);
+    report("unseen", Failed);
+    report("unseen", Stopped);
+    report("failed", Running);
+    report("failed", Failed);
+    report("open", Running);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: bytebite_code_provider::protocol::Outcome::Completed,
+        },
+    );
+    assert_eq!(
+        states(),
+        [
+            (Completed, true),
+            (Completed, true),
+            (Failed, true),
+            (Stopped, true)
+        ]
+    );
+    let turn = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert!(!turn.has_unfinished_content);
+    assert_eq!(turn.notice_count, 4);
+}
+
+#[test]
+fn a_restart_stops_the_compaction_a_turn_was_running() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::InlineCompaction {
+            reference: "open".into(),
+            state: CompactionState::Running,
+        },
+    );
+    drop(engine);
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    let compactions = inline_compactions(&reopened, &session, &turn_id);
+    assert!(
+        matches!(compactions[..], [(_, CompactionState::Stopped, true)]),
+        "{compactions:?}"
+    );
+    let turn = reopened
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(!turn.has_unfinished_content);
 }
 
 #[test]

@@ -1740,6 +1740,18 @@ async fn serve() {
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
                         thread_state.active=false;journal(&dir,"terminal",json!(outcome));continue;
                     }
+                    // Codex compacts on its own inside the Turn, answers, and replays the Item.
+                    if scenario == "inline-compaction" {
+                        let compaction=json!({"type":"contextCompaction","id":"auto-compaction"});
+                        for method in ["item/started","item/completed"] {
+                            notify(method,json!({"threadId":thread,"turnId":turn,"item":compaction})).await;
+                        }
+                        let mut answer=item("after-compaction","agentMessage",&thread_state.workspace,"completed");answer["text"]=json!("Still working.");
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":answer})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[compaction,answer]}})).await;
+                        thread_state.active=false;
+                        continue;
+                    }
                     if scenario == "question-async-prose" {
                         for id in ["finished", "empty", "partial", "replayed"] {
                             let mut item=json!({"type":"agentMessage","id":id,"delivery":"async","text":""});
