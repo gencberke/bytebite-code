@@ -319,6 +319,12 @@ impl Preferences {
         panel
     }
 
+    fn pictured_column(&self, app: bool) -> f32 {
+        // The 1240 px app picture includes a 280 px sidebar and pane gutters.
+        let limit = crate::theme::conversation_column(self.appearance.conversation_width);
+        if app { limit.min(936.) } else { limit }
+    }
+
     pub(super) fn preview_message(&self, scale: f32, launch: bool, app: bool, cx: &App) -> Div {
         let p = Palette::current(cx);
         let mut view = div()
@@ -340,10 +346,8 @@ impl Preferences {
             .font_weight(FontWeight::NORMAL)
             .w(px(if launch {
                 896.
-            } else if app {
-                640.
             } else {
-                736.
+                self.pictured_column(app)
             } * scale))
             .text_size(px(p.chat_size * scale))
             .line_height(px(24. * scale))
@@ -565,7 +569,10 @@ impl Preferences {
                         // A still of the scene's first moment, at the picture's own size.
                         .child(SceneBackdrop::new(
                             &self.scene,
-                            Place::Picture { zoom: scale },
+                            Place::Picture {
+                                zoom: scale,
+                                column: self.pictured_column(true),
+                            },
                         ))
                         .child(self.preview_message(scale, false, true, cx)),
                 ),

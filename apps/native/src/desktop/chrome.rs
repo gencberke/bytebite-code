@@ -1008,6 +1008,7 @@ impl Desktop {
             let shown = !replaces && !self.state(cx).conversation_replaced();
             self.follow_details(shown, window, cx);
         }
+        let limit = conversation::column_limit(cx);
         let card = (self.details.is_some() && key == self.state(cx).active).then(|| {
             // The body was measured with the last frame.
             let body = pane.body.bounds().size.height.as_f32();
@@ -1021,7 +1022,7 @@ impl Desktop {
                 key,
                 width,
                 height: body - 10.,
-                beside: details::stands_beside(width),
+                beside: details::stands_beside(width, limit),
             }
         });
         let mut find = (self.search.clone())
@@ -1037,7 +1038,7 @@ impl Desktop {
         if !replaces {
             let session = self.tab(key, cx).is_some_and(|t| t.session.is_some());
             let beside = card.is_some_and(|card| card.beside);
-            let (before, after) = card.map_or((0., 0.), |card| details::margins(card.width));
+            let (before, after) = card.map_or((0., 0.), |card| details::margins(card.width, limit));
             let room = width - right - rail - before - after;
             // The scene counts the middle of the text from the pane's left edge.
             let scene_room = room + before * 2.;
@@ -1078,7 +1079,7 @@ impl Desktop {
                     el.child(
                         SceneBackdrop::new(
                             &self.scene,
-                            conversation::pane_scene_place(true, scene_room, beside),
+                            conversation::pane_scene_place(true, scene_room, beside, limit),
                         )
                         .in_use(active_pane),
                     )

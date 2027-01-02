@@ -420,10 +420,9 @@ mod window {
                 tab.list.viewport_bounds()
             });
             // The column is centered, 12px wider on each side than the text.
-            let width = area
-                .size
-                .width
-                .min(px(crate::desktop::conversation::COLUMN + 24.));
+            let width = area.size.width.min(px(crate::theme::conversation_column(
+                Default::default(),
+            ) + 24.));
             let x = area.center().x - width / 2. + px(12. + super::INSET + 16.);
             let found = (0..16).any(|step| {
                 press(view, point(x, area.bottom() + px(3. * step as f32)));

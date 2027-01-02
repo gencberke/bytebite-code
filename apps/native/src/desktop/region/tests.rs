@@ -645,6 +645,71 @@ fn the_composer_outline_follows_focus_in_the_first_frame() {
 }
 
 #[test]
+fn conversation_width_refits_the_reply_and_composer_then_rests() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::conversation_width_refits_the_reply_and_composer_then_rests",
+        );
+    }
+    child(|shown| {
+        shown.stream(
+            "reply",
+            &"A long sentence to wrap in this pane. ".repeat(80),
+        );
+        shown.finish_turn();
+        let measure = |shown: &mut Shown| {
+            shown.read(|this, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                assert!(tab.list.is_following_tail());
+                (
+                    tab.input.read(cx).text_bounds().unwrap().size.width,
+                    tab.list.bounds_for_item(0).unwrap().size.height,
+                )
+            })
+        };
+        let width = |name: &str| {
+            json!({
+                "kind":"settingChanged","setting":{"key":"appearance","value":{
+                    "mode":"light", "motion":"reduced", "conversationWidth":name
+                }}
+            })
+        };
+        let initial = measure(shown);
+        shown.event(width("narrow"));
+        let narrow = measure(shown);
+        shown.event(width("wide"));
+        let wide = measure(shown);
+        assert!(
+            narrow.0 < initial.0 && initial.0 < wide.0,
+            "{narrow:?} {initial:?} {wide:?}"
+        );
+        assert!(
+            narrow.1 > initial.1 && initial.1 > wide.1,
+            "{narrow:?} {initial:?} {wide:?}"
+        );
+        shown.matches_a_full_frame("wider transcript");
+        shown.act(|this, _, cx| {
+            this.window_state
+                .update(cx, |state, _| state.sidebar_width = 500.);
+            App::notify(cx, this.frame.entity_id());
+        });
+        shown.matches_a_full_frame("sidebar resized");
+        let fitted = measure(shown);
+        assert!(
+            fitted.0 < initial.0 && fitted.1 > initial.1,
+            "{fitted:?} {initial:?} {wide:?}"
+        );
+        shown.event(width("default"));
+        assert_eq!(measure(shown), fitted);
+        shown.matches_a_full_frame("pane narrower than both limits");
+        shown.settle();
+        let before = shown.renders();
+        shown.settle();
+        assert_eq!(before, shown.renders());
+    });
+}
+
+#[test]
 fn reduced_motion_stops_a_focused_caret_and_full_restores_it() {
     if std::env::var_os(CHILD).is_none() {
         return in_child(

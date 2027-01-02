@@ -103,7 +103,7 @@ impl Picture {
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     drawable: bool,
-    preview: Option<bool>,
+    preview: Option<(bool, f32)>,
     kept: f32,
     ink: [f32; 3],
     field: [f32; 3],
@@ -152,7 +152,7 @@ pub struct Scene {
     field_rgb: [f32; 3],
     field_strength: f32,
     ink_strength: f32,
-    preview: Option<bool>,
+    preview: Option<(bool, f32)>,
     moment: Option<usize>,
     mono_family: SharedString,
     task: Option<Task<()>>,
@@ -269,8 +269,8 @@ impl Scene {
 
     /// The chooser previews a 1200 × 500 window scaled to its own bounds.
     /// Configure restores the live surface, so a preview cannot affect the next tab.
-    pub fn set_preview(&mut self, session: bool, cx: &mut Context<Self>) {
-        self.preview = Some(session);
+    pub fn set_preview(&mut self, session: bool, column: f32, cx: &mut Context<Self>) {
+        self.preview = Some((session, column));
         cx.notify();
     }
 

@@ -62,6 +62,7 @@ export const appearanceSample: AppearanceSettingsValue = {
   translucency: 'off',
   font: 'system',
   uiFontSize: 14,
+  conversationWidth: 'default',
   conversationFont: 'system',
   conversationFontSize: 14,
   codeFont: 'system',

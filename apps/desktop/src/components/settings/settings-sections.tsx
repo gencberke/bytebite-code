@@ -48,6 +48,7 @@ export type AppearanceSettingsValue = {
   /** The face and size of the interface, the conversation and code; every text size follows them. */
   font: FontSetting
   uiFontSize: number
+  conversationWidth: 'narrow' | 'default' | 'wide'
   conversationFont: ConversationFontSetting
   conversationFontSize: number
   codeFont: CodeFontSetting

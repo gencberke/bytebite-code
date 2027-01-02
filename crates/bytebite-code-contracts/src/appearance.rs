@@ -95,6 +95,16 @@ pub enum InterfaceFont {
     Geist,
 }
 
+/// The maximum width of an open conversation and its composer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ConversationWidth {
+    Narrow,
+    #[default]
+    Default,
+    Wide,
+}
+
 /// The face of the conversation and its composer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -218,6 +228,7 @@ pub struct AppearancePreferences {
     pub font: InterfaceFont,
     /// One of [`UI_FONT_SIZES`].
     pub ui_font_size: u8,
+    pub conversation_width: ConversationWidth,
     pub conversation_font: ConversationFont,
     /// One of [`CONVERSATION_FONT_SIZES`].
     pub conversation_font_size: u8,
@@ -244,6 +255,7 @@ impl Default for AppearancePreferences {
             scene_in_sessions: false,
             font: InterfaceFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
+            conversation_width: ConversationWidth::default(),
             conversation_font: ConversationFont::default(),
             conversation_font_size: DEFAULT_UI_FONT_SIZE,
             code_font: CodeFont::default(),
@@ -335,6 +347,9 @@ impl AppearancePreferences {
         if let Some(size) = number(object, "uiFontSize", UI_FONT_SIZES) {
             preferences.ui_font_size = size;
         }
+        if let Some(Ok(width)) = field("conversationWidth").map(serde_json::from_value) {
+            preferences.conversation_width = width;
+        }
         // The conversation had the interface's type before it had its own.
         match field("conversationFont") {
             Some(font) => {
@@ -380,6 +395,22 @@ fn number(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn conversation_width_survives_saving_and_defaults_independently() {
+        for (stored, width) in [
+            ("narrow", ConversationWidth::Narrow),
+            ("wide", ConversationWidth::Wide),
+            ("unknown", ConversationWidth::Default),
+        ] {
+            let prefs = AppearancePreferences::from_setting(&json!({
+                "conversationWidth": stored, "motion": "reduced"
+            }));
+            assert_eq!(prefs.conversation_width, width);
+            assert_eq!(prefs.motion, MotionPreference::Reduced);
+            assert_eq!(AppearancePreferences::from_setting(&json!(prefs)), prefs);
+        }
+    }
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {

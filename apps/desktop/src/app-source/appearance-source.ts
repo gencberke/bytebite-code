@@ -34,6 +34,7 @@ export const defaultAppearance: AppearancePreferences = {
   sceneInSessions: false,
   font: 'system',
   uiFontSize: 14,
+  conversationWidth: 'default',
   conversationFont: 'system',
   conversationFontSize: 14,
   codeFont: 'system',
@@ -52,6 +53,7 @@ const choices = {
   sceneBehindText: ['clear', 'faded', 'visible'],
   sceneInSessions: [true, false],
   font: ['system', 'geist'],
+  conversationWidth: ['narrow', 'default', 'wide'],
   conversationFont: ['system', 'geist', 'serif'],
   codeFont: ['system', 'classic']
 } as const
@@ -86,6 +88,7 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     'sceneBehindText',
     'sceneInSessions',
     'font',
+    'conversationWidth',
     'conversationFont',
     'codeFont'
   ] as const) {

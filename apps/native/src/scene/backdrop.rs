@@ -33,17 +33,16 @@ pub enum Place {
     /// A conversation: the text column, centered in the first `room` pixels of the view and taller
     /// than it, so the scene fades toward the sides and never at the top or bottom. With Session
     /// details `beside` it, the quiet goes on to the right edge.
-    Conversation { room: f32, beside: bool },
+    Conversation {
+        room: f32,
+        beside: bool,
+        column: f32,
+    },
     /// Nothing at all, as beside the first-run steps.
     Open,
     /// The picture of the app in Appearance: a window drawn at `zoom`, holding still.
-    Picture { zoom: f32 },
+    Picture { zoom: f32, column: f32 },
 }
-
-/// The widest a conversation's text column gets.
-const TEXT_COLUMN: f32 = 736.0;
-/// The same column in the picture of the app.
-const PICTURED_COLUMN: f32 = 640.0;
 
 /// Draws `scene` over the whole of its parent, behind what follows it.
 #[derive(IntoElement)]
@@ -124,7 +123,7 @@ struct Measured {
     size: Size<Pixels>,
     scale: f32,
     place: Place,
-    preview: Option<bool>,
+    preview: Option<(bool, f32)>,
     kept: f32,
     family: SharedString,
 }
@@ -535,7 +534,7 @@ impl Surface {
         };
         let font_size = if thumbnail {
             size / 4.0
-        } else if let Place::Picture { zoom } = self.place {
+        } else if let Place::Picture { zoom, .. } = self.place {
             (size * zoom).max(1.0)
         } else if preview.is_some() {
             (size * width / 1200.0).max(1.0)
@@ -655,11 +654,15 @@ impl Surface {
     }
 
     /// Where the scene stays quiet, in pixels from its top left corner.
-    fn zone(&self, preview: Option<bool>, width: f32, height: f32) -> Option<QuietRect> {
+    fn zone(&self, preview: Option<(bool, f32)>, width: f32, height: f32) -> Option<QuietRect> {
         match self.place {
             Place::Open => None,
-            Place::Conversation { room, beside } => {
-                let half = room.clamp(0.0, TEXT_COLUMN) / 2.0 + QUIET_MARGIN;
+            Place::Conversation {
+                room,
+                beside,
+                column,
+            } => {
+                let half = room.clamp(0.0, column) / 2.0 + QUIET_MARGIN;
                 let left = room / 2.0 - half;
                 let right = if beside {
                     width + QUIET_MARGIN
@@ -673,16 +676,16 @@ impl Surface {
                     half_height: 1.5 * height + QUIET_MARGIN,
                 })
             }
-            Place::Picture { zoom } => Some(QuietRect {
+            Place::Picture { zoom, column } => Some(QuietRect {
                 center_x: width / 2.0,
                 center_y: height / 2.0,
-                half_width: (PICTURED_COLUMN / 2.0 + QUIET_MARGIN) * zoom,
+                half_width: (column / 2.0 + QUIET_MARGIN) * zoom,
                 half_height: height / 2.0 + QUIET_MARGIN * zoom,
             }),
             // The chooser previews a 1200 x 500 window scaled to its own bounds.
             Place::Launch => Some(match preview {
                 None => frame::default_quiet_rect(width, height),
-                Some(session) => {
+                Some((session, column)) => {
                     let zoom = width / 1200.0;
                     QuietRect {
                         center_x: width / 2.0,
@@ -691,7 +694,8 @@ impl Surface {
                         } else {
                             height - (48.0 + 100.0) * zoom
                         },
-                        half_width: ((if session { 368.0 } else { 448.0 }) + QUIET_MARGIN) * zoom,
+                        half_width: ((if session { column / 2. } else { 448.0 }) + QUIET_MARGIN)
+                            * zoom,
                         half_height: if session {
                             1.5 * height + QUIET_MARGIN * zoom
                         } else {
@@ -930,6 +934,7 @@ mod tests {
         // The text column fills a pane this narrow.
         let narrow = Place::Conversation {
             room: 300.,
+            column: 736.,
             beside: false,
         };
         let (split, scene, cx) = open(Some(narrow), Some(Place::Launch), cx);
@@ -1360,7 +1365,14 @@ mod tests {
 
     #[gpui::test]
     fn the_picture_of_the_app_holds_still(cx: &mut TestAppContext) {
-        let (_split, scene, cx) = open(None, Some(Place::Picture { zoom: 0.5 }), cx);
+        let (_split, scene, cx) = open(
+            None,
+            Some(Place::Picture {
+                zoom: 0.5,
+                column: 736.,
+            }),
+            cx,
+        );
         assert!(!moves(&scene, cx));
     }
 
@@ -1369,7 +1381,12 @@ mod tests {
         let (_split, scene, cx) = open(None, None, cx);
         let (room, width) = (1000.0, 1300.0);
         for beside in [false, true] {
-            let place = Place::Conversation { room, beside };
+            let column = 736.;
+            let place = Place::Conversation {
+                room,
+                beside,
+                column,
+            };
             let surface = cx.new(|cx| Surface::new(scene.clone(), place, true, cx));
             cx.draw(point(px(0.), px(0.)), size(px(width), px(700.)), |_, _| {
                 surface.clone().into_any_element()
@@ -1377,7 +1394,7 @@ mod tests {
             let glyphs = cx.update(|_, cx| glyphs(&surface, cx));
             // The text keeps to the middle of the room, at any height. Session details stand
             // in the rest.
-            let text = (room - TEXT_COLUMN) / 2.0..(room + TEXT_COLUMN) / 2.0;
+            let text = (room - column) / 2.0..(room + column) / 2.0;
             let quiet = text.start..if beside { width } else { text.end };
             let at = |glyph: &SceneGlyph| f32::from(glyph.origin.x);
             // At the edges of the wider zone the characters are only nearly gone.

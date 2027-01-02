@@ -5,6 +5,15 @@ use bytebite_code_contracts::HistoryWindow;
 /// At most this many Turns have a mark.
 const MARKS: f32 = 9.;
 
+pub(super) fn has_marks(history: &History) -> bool {
+    !history.turns.is_empty()
+        && history
+            .control
+            .latest_turn
+            .as_ref()
+            .is_some_and(|turn| turn.position > 0)
+}
+
 fn positions(current: u32, last: u32) -> std::ops::RangeInclusive<u32> {
     let first = current.saturating_sub(4).min(last.saturating_sub(8));
     first..=first.saturating_add(8).min(last)
@@ -563,13 +572,13 @@ impl Conversation {
     ) -> Option<Div> {
         let key = self.key;
         let last = h.control.latest_turn.as_ref()?.position;
-        if last == 0 || h.turns.is_empty() {
+        if !has_marks(h) {
             return None;
         }
 
         let generation = self.generation;
         let reading = current(self, h, last);
-        let left = ((width - COLUMN) / 2. - 48.).max(0.);
+        let left = ((width - column_limit(cx)) / 2. - 48.).max(0.);
         // Centered on the whole conversation with its composer, which both end
         // at the window's foot. So a composer that grows does not move the marks,
         // until it would cover them.

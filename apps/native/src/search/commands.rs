@@ -234,7 +234,7 @@ pub(super) fn commands(
         (
             Page::Scene,
             "image",
-            "settings appearance animation ocean orbit background drawing own",
+            "settings appearance animation motion reduced full conversation width narrow wide ocean orbit background drawing own",
         ),
         (Page::Notifications, "bell", "settings alerts sound"),
         (

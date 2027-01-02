@@ -93,6 +93,8 @@ export type CustomScenes = { folder: string, files: Array<CustomSceneFile>, };
 
 export type InterfaceFont = "system" | "geist";
 
+export type ConversationWidth = "narrow" | "default" | "wide";
+
 export type ConversationFont = "system" | "geist" | "serif";
 
 export type CodeFont = "system" | "classic";
@@ -117,7 +119,7 @@ sceneInSessions: boolean, font: InterfaceFont,
 /**
  * One of [`UI_FONT_SIZES`].
  */
-uiFontSize: number, conversationFont: ConversationFont,
+uiFontSize: number, conversationWidth: ConversationWidth, conversationFont: ConversationFont,
 /**
  * One of [`CONVERSATION_FONT_SIZES`].
  */

@@ -245,13 +245,25 @@ impl GalleryOrder {
     }
 }
 
-pub(super) const COLUMN: f32 = 736.;
+pub(super) fn column_limit(cx: &App) -> f32 {
+    theme::conversation_column(cx.global::<Appearance>().preferences.conversation_width)
+}
+
+/// A Turn has 12 px of padding on either side. The marks take another
+/// 36 px on the left, balanced on the right only when there is room.
+fn text_width(room: f32, limit: f32, marks: bool) -> f32 {
+    (room - if marks { 60. } else { 24. }).clamp(0., limit)
+}
 
 /// Where a pane's scene stands: behind the greeting, or around the transcript column and
 /// Session details `beside` it.
-pub(super) fn pane_scene_place(session: bool, room: f32, beside: bool) -> Place {
+pub(super) fn pane_scene_place(session: bool, room: f32, beside: bool, column: f32) -> Place {
     if session {
-        Place::Conversation { room, beside }
+        Place::Conversation {
+            room,
+            beside,
+            column,
+        }
     } else {
         Place::Launch
     }
@@ -523,7 +535,7 @@ impl Desktop {
             .overflow_hidden()
             .child(SceneBackdrop::new(
                 &self.scene,
-                pane_scene_place(false, width, false),
+                pane_scene_place(false, width, false, column_limit(cx)),
             ))
             .child(self.tab_content(key, width, window, cx))
     }
@@ -590,12 +602,23 @@ impl Desktop {
     }
 }
 impl Conversation {
+    fn begin_column(&self, width: f32, cx: &App) -> f32 {
+        let marked = self.history.as_ref().is_some_and(navigator::has_marks);
+        let limit = column_limit(cx);
+        let text = text_width(width, limit, marked);
+        self.conversation
+            .parts
+            .borrow_mut()
+            .begin(text, limit, &self.list);
+        text
+    }
+
     fn transcript_body(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
         self.begin_frame(window, cx);
         self.watch_parts(cx);
-        self.conversation.parts.borrow_mut().begin(width);
+        let text = self.begin_column(width, cx);
         self.conversation.rows.borrow_mut().begin(rows::Look {
-            width,
+            width: text,
             scale: window.scale_factor(),
             palette: Palette::current(cx),
             fonts: [
@@ -635,7 +658,7 @@ impl Conversation {
         cx: &mut ViewCx,
     ) -> Div {
         if let Some(nav) = self.turn_navigator(history, width, window, cx) {
-            let right = (width - COLUMN - 48.).clamp(12., 48.);
+            let right = (width - column_limit(cx) - 48.).clamp(12., 48.);
             area = area
                 .child(
                     column()
@@ -1061,10 +1084,14 @@ impl Desktop {
         }
         let tab = self.tabs[&key].read(cx);
         let rows = tab.writing_field().read(cx).fitted_rows();
-        let foot = Foot { key, width, rows };
+        let foot = Foot {
+            key,
+            width: width.min(column_limit(cx) + 24.),
+            rows,
+        };
         let style = StyleRefinement::default()
             .w_full()
-            .max_w(px(COLUMN + 24.))
+            .max_w(px(column_limit(cx) + 24.))
             .flex_shrink_0();
         let foot = Region::mount(&tab.foot, foot, style, window, cx);
         let side = tab.is_side(cx);
@@ -1181,7 +1208,7 @@ impl Desktop {
     }
 }
 impl Conversation {
-    fn workspace_notice(&self, p: Palette, _: &App) -> Option<Div> {
+    fn workspace_notice(&self, p: Palette, cx: &App) -> Option<Div> {
         let key = self.key;
 
         let control = self.control()?;
@@ -1195,10 +1222,11 @@ impl Conversation {
             return None;
         }
         let path = SharedString::from(session.workspace.clone());
+        let limit = column_limit(cx);
         Some(
             row()
                 .w_full()
-                .max_w(px(COLUMN))
+                .max_w(px(limit))
                 .gap(px(6.))
                 .child(mark("folder", 12., faint(p)))
                 .child(
@@ -1220,7 +1248,7 @@ impl Conversation {
                         .text_color(faint(p))
                         .tooltip(move |w, cx| {
                             bytebite_code_native::tooltip::Tooltip::new(path.clone())
-                                .max_w(px(COLUMN))
+                                .max_w(px(limit))
                                 .build(w, cx)
                         }),
                 ),
@@ -1313,7 +1341,7 @@ impl Conversation {
         let first = heading.len();
         let body = column()
             .w_full()
-            .max_w(px(COLUMN))
+            .max_w(px(width))
             .gap(px(12.))
             .text_size(px(p.chat_size))
             .line_height(relative(1.6))
@@ -3038,12 +3066,13 @@ mod gallery_tests {
     #[test]
     fn session_panes_use_the_conversation_scene_place() {
         assert_eq!(
-            pane_scene_place(true, 640., true),
+            pane_scene_place(true, 640., true, 608.),
             Place::Conversation {
                 room: 640.,
+                column: 608.,
                 beside: true
             }
         );
-        assert_eq!(pane_scene_place(false, 640., false), Place::Launch);
+        assert_eq!(pane_scene_place(false, 640., false, 608.), Place::Launch);
     }
 }

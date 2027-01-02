@@ -7,8 +7,8 @@ use super::{
 };
 use bytebite_code_contracts::{
     APPEARANCE_SETTING_KEY, AppearanceMode, CODE_FONT_SIZES, CONVERSATION_FONT_SIZES, CodeFont,
-    ColorTheme, ConversationFont, InterfaceFont, MotionPreference, NewSessionScene,
-    SceneBehindText, SceneMovement, SceneStrength, Translucency, UI_FONT_SIZES,
+    ColorTheme, ConversationFont, ConversationWidth, InterfaceFont, MotionPreference,
+    NewSessionScene, SceneBehindText, SceneMovement, SceneStrength, Translucency, UI_FONT_SIZES,
 };
 use std::{borrow::Cow, ops::RangeInclusive};
 
@@ -380,7 +380,7 @@ impl Preferences {
             ))
             .child(self.choices(
                 "Motion",
-                "Reduced turns off animations and shows replies as they arrive.",
+                "Reduced stops animations, keeps the cursor steady and shows replies immediately.",
                 self.appearance.motion,
                 &[
                     (MotionPreference::System, "System"),
@@ -421,6 +421,18 @@ impl Preferences {
                     (ConversationFont::Serif, "Serif"),
                 ],
                 cx,
+            ))
+            .child(self.choices(
+                "Conversation width",
+                "Messages and the composer fit the space in each pane.",
+                typography.conversation_width,
+                &[
+                    (ConversationWidth::Narrow, "Narrow"),
+                    (ConversationWidth::Default, "Default"),
+                    (ConversationWidth::Wide, "Wide"),
+                ],
+                cx,
+                |this, width, cx| this.appearance_change(cx, |a| a.conversation_width = width),
             ))
             .child(self.area(
                 "Code",

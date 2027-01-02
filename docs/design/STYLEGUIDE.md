@@ -129,6 +129,13 @@ The conversation's content uses three sizes and no others. Controls inside the s
 
 Message prose sits on 24px lines with 16px between paragraphs (owner, 2026-11-23); headings and tables inside it keep its size. The composer's draft takes the reading size on a proportional 1.4 line (15/21 by default; `composer-draft`, GEN-281), so the caret stays close to the letters. Other text keeps its step's line height; do not loosen it with `leading-relaxed`.
 
+### Native conversation width
+
+Settings → Appearance → Text sets the maximum column for an open conversation
+and its composer. Narrow, Default and Wide use 608, 736 and 1024 logical
+pixels. Each pane fits within the room left by the sidebar, docked panels and
+Turn marks. New session keeps its greeting layout.
+
 ## Typography
 
 One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size. Every size derives from three Appearance settings ([D-102](../decisions.md#d-102-three-colors-and-text-by-area)): the interface size (10–17px, `--ui-font-size`), the conversation size (10–20px, `--conversation-font-size`), both 14 by default, and the code size (10–18px, 12 by default, `--code-font-size`). `data-text-area="conversation"` marks the Session view and New session, where the same text steps follow the conversation's size and face. Never write a size in pixels or rem.

@@ -12,7 +12,7 @@
 
 use bytebite_code_contracts::{
     APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, CodeFont, ColorTheme,
-    ConversationFont, InterfaceFont, SettingsSnapshot, ThemeColors,
+    ConversationFont, ConversationWidth, InterfaceFont, SettingsSnapshot, ThemeColors,
 };
 use gpui::{BoxShadow, Hsla, Rgba, black, px};
 
@@ -429,6 +429,15 @@ pub fn appearance_from_settings(settings: &SettingsSnapshot) -> AppearancePrefer
         .find(|setting| setting.key.as_str() == APPEARANCE_SETTING_KEY)
         .map(|setting| AppearancePreferences::from_setting(&setting.value))
         .unwrap_or_default()
+}
+
+/// Logical pixels. A pane can always shrink below this limit.
+pub const fn conversation_column(width: ConversationWidth) -> f32 {
+    match width {
+        ConversationWidth::Narrow => 608.,
+        ConversationWidth::Default => 736.,
+        ConversationWidth::Wide => 1024.,
+    }
 }
 
 /// Motion durations in milliseconds (`--motion-fast`, `--motion-base`, `--motion-slow`).

@@ -33,13 +33,13 @@ impl Conversation {
     pub(super) fn archive_timeline(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
         self.begin_frame(window, cx);
         self.watch_parts(cx);
-        self.conversation.parts.borrow_mut().begin(width);
+        let text = self.begin_column(width, cx);
         let Some(history) = &self.history else {
             return div();
         };
         let weak = cx.weak_entity();
         let timeline = list(self.list.clone(), move |index, window, cx| {
-            weak.update(cx, |this, cx| this.archive_turn(index, width, window, cx))
+            weak.update(cx, |this, cx| this.archive_turn(index, text, window, cx))
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| div().into_any_element())
@@ -300,7 +300,7 @@ impl Conversation {
         );
         let mut body = column()
             .w_full()
-            .max_w(px(COLUMN))
+            .max_w(px(width))
             .gap(px(12.))
             .text_size(px(p.chat_size))
             .line_height(relative(1.6));

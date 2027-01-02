@@ -138,9 +138,6 @@ impl Conversation {
         let p = transcript(Palette::current(cx));
         let generation = self.generation;
         let fold = format!("turn-files-{}-{generation}-{}", self.key, turn.id);
-        // The navigator and the margins take at least this much. The cards share
-        // the room that is really left, so this only sizes their previews.
-        let width = (width - 60.).min(COLUMN);
         let columns = if width >= 420. { 3 } else { 2 };
         let all = self.expanded.contains(&fold);
         let shown = if all {

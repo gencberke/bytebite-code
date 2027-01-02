@@ -418,7 +418,11 @@ impl Preferences {
                 cx,
             );
             if preview && visible {
-                scene.set_preview(self.look.session, cx);
+                scene.set_preview(
+                    self.look.session,
+                    crate::theme::conversation_column(self.appearance.conversation_width),
+                    cx,
+                );
             }
         });
     }

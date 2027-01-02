@@ -2395,6 +2395,7 @@ pub fn typescript() -> String {
         CustomSceneFile::decl(&config),
         CustomScenes::decl(&config),
         InterfaceFont::decl(&config),
+        ConversationWidth::decl(&config),
         ConversationFont::decl(&config),
         CodeFont::decl(&config),
         AppearancePreferences::decl(&config),

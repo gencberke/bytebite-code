@@ -116,6 +116,7 @@ type PartRegion = Entity<Region<Conversation, Part>>;
 #[derive(Default)]
 pub(super) struct Parts {
     frame: u64,
+    limit: f32,
     width: f32,
     changes: u64,
     /// The parts of this frame that can stay as they are.
@@ -133,7 +134,13 @@ pub(super) struct Parts {
 }
 
 impl Parts {
-    pub(super) fn begin(&mut self, width: f32) {
+    pub(super) fn begin(&mut self, width: f32, limit: f32, list: &ListState) {
+        // GPUI handles viewport resizes. A new cap can reflow the same
+        // viewport, including the offscreen rows of a kept or archived tab.
+        if self.frame > 0 && self.limit != limit && self.width != width {
+            list.remeasure();
+        }
+        self.limit = limit;
         let last = self.frame;
         self.regions.retain(|_, (frame, _)| *frame == last);
         self.settled.retain(|_, (frame, _)| *frame == last);
