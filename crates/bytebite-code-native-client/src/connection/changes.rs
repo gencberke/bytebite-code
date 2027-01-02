@@ -337,7 +337,7 @@ pub struct Drawn {
     pub readout: bool,
     pub sessions: HashSet<String>,
     /// List lines of Sessions at work.
-    pub previews: bool,
+    pub previews: HashSet<String>,
     pub ages: bool,
     /// Its activity is on another day, so a date filter can list it now.
     pub days: bool,
@@ -377,7 +377,12 @@ impl Changes {
             } => {
                 self.drawn.lines = true;
                 self.drawn.places |= place;
-                self.drawn.previews |= preview;
+                if preview
+                    && let Some(id) = change.session
+                    && !self.drawn.previews.contains(id)
+                {
+                    self.drawn.previews.insert(id.to_owned());
+                }
                 self.drawn.ages |= age;
                 self.drawn.days |= day;
             }

@@ -802,18 +802,19 @@ impl Sidebar {
         let dated = !self.sidebar_state.filters.date.is_empty();
         let regroup = drawn.places || (drawn.days && dated);
         let moved = regroup && self.rebuild_sidebar(cx);
+        // Cards have a fixed height. Offscreen quotes pick up their latest
+        // text from the snapshot as soon as scrolling brings them into view.
         let quoted = || {
-            self.sidebar_rows.iter().any(|row| {
-                matches!(
-                    row,
-                    Row::Session {
-                        layout: "reply",
-                        ..
-                    }
-                )
+            let visible = self
+                .sidebar_list
+                .visible_range()
+                .unwrap_or(0..self.sidebar_rows.len());
+            self.sidebar_rows[visible].iter().any(|row| {
+                matches!(row, Row::Session { source: 0, layout: "reply", session, .. }
+                    if drawn.previews.contains(session))
             })
         };
-        if moved || drawn.ages || (drawn.previews && quoted()) {
+        if moved || drawn.ages || (!drawn.previews.is_empty() && quoted()) {
             App::notify(cx, self.session_rows.entity_id());
         }
     }
@@ -2250,9 +2251,10 @@ mod tests {
         assert_eq!(top(), (0, px(0.)));
     }
 
-    struct Rows(ListState);
+    struct Rows(ListState, usize);
     impl Render for Rows {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.1 += 1;
             div().size_full().child(
                 list(self.0.clone(), |_, _, _| {
                     div().h(px(34.)).into_any_element()
@@ -2263,13 +2265,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn momentum_at_a_sidebar_edge_stops_drawing_but_can_reverse(cx: &mut TestAppContext) {
+        let list =
+            ListState::new(50, ListAlignment::Top, px(240.)).with_uniform_item_height(px(34.));
+        let (rows, cx) = cx.add_window_view(|_, _| Rows(list.clone(), 0));
+        cx.simulate_resize(size(px(300.), px(400.)));
+        cx.run_until_parked();
+        let wheel = |cx: &mut gpui::VisualTestContext, delta| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(100.), px(100.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        for edge in [1., -1.] {
+            wheel(cx, edge * 4000.);
+            let before = rows.read_with(cx, |rows, _| rows.1);
+            let at_edge = list.scroll_px_offset_for_scrollbar();
+            for _ in 0..4 {
+                wheel(cx, edge * 5.);
+            }
+            assert_eq!(rows.read_with(cx, |rows, _| rows.1), before);
+            wheel(cx, -edge * 3.);
+            assert_eq!(
+                list.scroll_px_offset_for_scrollbar().y,
+                at_edge.y - px(edge * 3.)
+            );
+            assert!(rows.read_with(cx, |rows, _| rows.1) > before);
+        }
+    }
+
+    #[gpui::test]
     fn a_quick_scroll_goes_past_the_rows_that_were_drawn(cx: &mut TestAppContext) {
         let ids: Vec<_> = (0..200).map(|id| id.to_string()).collect();
         let ids: Vec<_> = ids.iter().map(String::as_str).collect();
         let rows = listed(&ids, &[("recent", &ids)]);
         let state = ListState::new(0, ListAlignment::Top, px(240.));
         assert!(replace_rows(&state, &[], &rows));
-        let (_, cx) = cx.add_window_view(|_, _| Rows(state.clone()));
+        let (_, cx) = cx.add_window_view(|_, _| Rows(state.clone(), 0));
         cx.simulate_resize(size(px(300.), px(400.)));
         cx.run_until_parked();
         cx.simulate_event(ScrollEvent {

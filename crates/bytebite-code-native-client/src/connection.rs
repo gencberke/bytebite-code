@@ -354,14 +354,19 @@ fn replace<T>(items: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
 impl Model {
     pub fn session(&self, id: &str) -> Option<&SessionSummary> {
         let sessions = &self.snapshot.sessions;
-        if let Some(session) = sessions.get(self.found.get())
-            && session.id == id
-        {
-            return Some(session);
+        Self::session_index(sessions, &self.found, id).map(|index| &sessions[index])
+    }
+
+    // Classifying an incoming update already located its Session. Recheck the
+    // ID in case removal or a new snapshot moved it before applying the update.
+    fn session_index(sessions: &[SessionSummary], found: &Cell<usize>, id: &str) -> Option<usize> {
+        let index = found.get();
+        if sessions.get(index).is_some_and(|row| row.id == id) {
+            return Some(index);
         }
-        let index = sessions.iter().position(|session| session.id == id)?;
-        self.found.set(index);
-        Some(&sessions[index])
+        let index = sessions.iter().position(|row| row.id == id)?;
+        found.set(index);
+        Some(index)
     }
 
     /// Capture at render time. A click may arrive after the row has changed.
@@ -406,7 +411,8 @@ impl Model {
             SessionChanged { session } => {
                 // Hash only on a queue change. Text fragments, timers and
                 // repaints must never rescan a queue of large prompts.
-                let old = s.sessions.iter_mut().find(|row| row.id == session.id);
+                let old = Self::session_index(&s.sessions, &self.found, &session.id)
+                    .map(|index| &mut s.sessions[index]);
                 if old.as_ref().and_then(|s| s.archive_wait.as_ref())
                     != session.archive_wait.as_ref()
                 {
@@ -443,7 +449,8 @@ impl Model {
                 preview,
                 last_activity_at_ms,
             } => {
-                if let Some(row) = s.sessions.iter_mut().find(|row| row.id == session_id) {
+                if let Some(index) = Self::session_index(&s.sessions, &self.found, &session_id) {
+                    let row = &mut s.sessions[index];
                     row.latest_turn_preview = preview;
                     if let Some(at) = last_activity_at_ms {
                         row.last_activity_at_ms = at;
