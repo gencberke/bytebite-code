@@ -45,6 +45,8 @@ the effort at every Codex level in [dark](../images/effort-current-dark.png) and
 [light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
 `composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
 the preview; the app needs one.
+On 2027-01-02 the owner asked for the provider filter to stay open. The picker's
+pictures show it from pin `a9a5189f`.
 On 2027-01-01 the owner approved choosing a provider's shown models. Pin `49a91f81`,
 neutral, 2×, in [dark](../images/shown-models-dark.png) and
 [light](../images/shown-models-light.png). Use `composer/shown-models-draft:providersPage`,
