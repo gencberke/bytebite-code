@@ -3,7 +3,7 @@ use super::{
     names::{file_glyph, file_name},
     session::Detail,
     tabs::strip::{control, glyph},
-    viewer::{message, pending, scroll_area, tool},
+    viewer::{message, pending, scroll_area, tool, without_highlight},
 };
 use crate::tooltip::Tooltip;
 use crate::{
@@ -343,7 +343,7 @@ impl Inspector {
         let open = control(
             "open-picture",
             format!("Open image: {name}"),
-            p,
+            without_highlight(p),
             cx,
             move |_, this, window, cx| {
                 if this.generation == generation && !this.document_expanded {
@@ -353,7 +353,6 @@ impl Inspector {
         )
         .flex_shrink(1.)
         .max_w_full()
-        .hover(|open| open.bg(gpui::transparent_black()))
         .child(
             img(pixels)
                 .object_fit(ObjectFit::Contain)

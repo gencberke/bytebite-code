@@ -504,7 +504,8 @@ impl Inspector {
             "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
             "file_first_line":if kind == "file" && !self.loading && self.error.is_none() {
                 page.source.as_ref().filter(|_| !page.deleted)
-                    .and_then(|source| source.code.lines.first())
+                    // Removed lines can precede the file's first line in a diff.
+                    .and_then(|source| source.code.lines.iter().find(|line| line.change != Some(code::Change::Removed)))
                     .map(|line| line.text().as_ref())
                     .or_else(|| page.rows.first().map(|row| row.text.as_ref()))
                     .map(|text| text.chars().take(96).collect::<String>())

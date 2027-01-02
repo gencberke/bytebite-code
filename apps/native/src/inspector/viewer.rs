@@ -35,6 +35,16 @@ pub(super) fn scroll_area<H: ScrollbarHandle + Clone>(body: impl IntoElement, ha
         .vertical_scrollbar(handle)
 }
 
+/// Choose the interaction colors before building a control. GPUI allows
+/// only one hover style per element.
+pub(super) fn without_highlight(p: Palette) -> Palette {
+    Palette {
+        hover: gpui::transparent_black(),
+        pressed: gpui::transparent_black(),
+        ..p
+    }
+}
+
 /// A control with a tooltip that says what it does. `pressed` is given by one
 /// that stays on.
 fn tool_box(
@@ -49,7 +59,9 @@ fn tool_box(
     control(id, label.clone(), p, cx, move |_, this, w, cx| {
         handler(this, w, cx)
     })
-    .active(move |tool| tool.bg(p.pressed))
+    .when(!p.pressed.is_transparent(), |button| {
+        button.active(move |tool| tool.bg(p.pressed))
+    })
     .when(pressed == Some(true), |tool| tool.bg(p.hover))
     .when_some(pressed, |tool, on| {
         tool.aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -380,17 +392,18 @@ impl Inspector {
         let (count, unit) = (doc.count, doc.unit);
         let generation = self.generation;
         let step = |id, icon, label: String, to: Option<usize>| {
+            let p = if to.is_some() {
+                p
+            } else {
+                without_highlight(p)
+            };
             let button = tool(id, icon, label, None, p, cx, move |this, w, cx| {
                 if let Some(to) = to.filter(|_| this.generation == generation) {
                     this.document_part(to, w, cx);
                 }
             })
             .rounded_full()
-            .when(to.is_none(), |step| {
-                step.opacity(0.5)
-                    .tab_stop(false)
-                    .hover(|step| step.bg(gpui::transparent_black()))
-            });
+            .when(to.is_none(), |step| step.opacity(0.5).tab_stop(false));
             #[cfg(feature = "driver")]
             let button = button.when(id == "doc-next", |step| step.key_context("DriverNextPage"));
             button

@@ -503,6 +503,7 @@ function disconnectedStop(alreadyPressed) {
 const fileAction = (focus, ...keys) => [{ op: focus }, press('space'), ...keys.map(press), press('popup_enter')]
 
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
+const refreshFiles = () => click(1226, 54)
 const crowdedTabs = ['Files', 'bravo.txt', 'baker.txt', 'alpha.txt', 'romero.txt']
 // Otherwise the next file takes this one's tab.
 const keepTab = (tab) => [
@@ -2606,9 +2607,9 @@ export const journeys = {
       wait({ document_percent: 75, visible_document: [2, 2] }),
       capture,
       // Select the second page's title in the scaled PDF, using the private clipboard sink.
-      { op: 'pointer', action: 'press', x: 457, y: 179 },
-      { op: 'pointer', action: 'drag', x: 630, y: 179 },
-      { op: 'pointer', action: 'release', x: 630, y: 179 },
+      pointer('press', 451, 146),
+      pointer('drag', 630, 146),
+      pointer('release', 630, 146),
       press('copy_document'),
       { ...wait({ copy_sha256: createHash('sha256').update('Weekly activity').digest('hex') }), timeout_ms: 1600 },
       press('escape'),
@@ -2789,14 +2790,19 @@ export const journeys = {
       panel('files'),
       { op: 'mark', name: 'restore-file' },
       { op: 'await_signal', name: 'file-restored' },
-      click(1258, 54),
+      refreshFiles(),
       panel('files'),
       { op: 'focus_file_tree' },
       press('home'),
       wait({ tree_name: 'review.txt' }),
       press('space'),
       panel('file'),
-      wait({ file_open: 'review.txt', file_first_line: 'Recreated in the workspace.', turns: 1 }),
+      wait({
+        file_open: 'review.txt',
+        file_first_line: 'Recreated in the workspace.',
+        panel_diffs: [['review.txt', ['-initial', '+Recreated in the workspace.']]],
+        turns: 1
+      }),
       capture
     ]
   },
@@ -2826,7 +2832,7 @@ export const journeys = {
       press('down'),
       { op: 'mark', name: 'rename-selection' },
       { op: 'await_signal', name: 'selection-renamed' },
-      click(1258, 54),
+      refreshFiles(),
       panel('files'),
       { op: 'focus_panel_search' },
       capture,

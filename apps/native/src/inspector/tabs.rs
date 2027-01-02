@@ -802,7 +802,11 @@ impl Inspector {
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.visible && matches!(this.screen.location, Location::Root(Tab::Files)) {
                     this.install_listing(read);
-                    this.search_changed(window, cx);
+                    // Git supplies the results only for Changed. Refilter those
+                    // by path without resetting a selection made during the read.
+                    if this.tabs.only_changed() && !this.screen.file_query.trim().is_empty() {
+                        this.refresh_file_search(window, cx);
+                    }
                     cx.notify();
                 }
             });
