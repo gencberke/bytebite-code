@@ -157,6 +157,7 @@ impl Engine {
             child_item_id: None,
             sender_session_id: new.sender_session_id,
             compaction: None,
+            inline_compaction: None,
         });
         let effect = Effect::Start {
             session_id: new.session_id,

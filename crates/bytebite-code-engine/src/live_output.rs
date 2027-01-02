@@ -232,6 +232,7 @@ mod tests {
             child_item_id: None,
             sender_session_id: None,
             compaction: None,
+            inline_compaction: None,
         };
         let (item, tail) = LiveOutputTail::split_item_owned(item);
         assert!(item.work.unwrap().output.is_empty());

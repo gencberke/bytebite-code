@@ -1,5 +1,7 @@
 use bytebite_code_codex::{CodexProvider, ExecutableSearch};
-use bytebite_code_contracts::{InteractionMode, ItemKind, ModelSelection, WorkModes};
+use bytebite_code_contracts::{
+    CompactionState, InteractionMode, ItemKind, ModelSelection, WorkModes,
+};
 use bytebite_code_provider::{
     AttachmentStatus, Provider, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     protocol::{Outcome, ProviderEvent},
@@ -708,6 +710,52 @@ async fn a_compaction_codex_ends_without_completing_its_item_is_not_confirmed() 
     assert!(events.iter().any(|event| matches!(event,
         ProviderEvent::Terminal { outcome: Outcome::Failed { message, .. } }
             if message == "Codex could not compact the conversation.")));
+}
+
+/// The Turn's own compaction shows while it runs, and the Item Codex replays
+/// as the Turn ends adds nothing.
+#[tokio::test]
+async fn a_compaction_inside_a_turn_is_reported_as_it_starts_and_ends() {
+    let (dir, provider) = setup("inline-compaction");
+    let (result, events) = run(
+        &provider,
+        dir.path(),
+        "workspace-write",
+        InteractionMode::Default,
+        None,
+    )
+    .await;
+    result.unwrap();
+    let reported: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::InlineCompaction { reference, state } => {
+                Some((reference.as_str(), *state))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("auto-compaction", CompactionState::Running),
+            ("auto-compaction", CompactionState::Completed),
+        ]
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::Compacted { .. }
+            | ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::Notice,
+                ..
+            }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed
+        }
+    )));
 }
 
 #[tokio::test]

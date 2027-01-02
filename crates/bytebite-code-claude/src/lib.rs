@@ -1452,6 +1452,7 @@ async fn read_turn_frames(
     let root_exit = rt.root_exit.clone();
     let mut exit_deadline = None;
     let mut compacting = compaction::Compacting::default();
+    let mut inline_compaction = compaction::Inline::default();
     // A successful result came while steers still waited: until when Claude may start
     // one as this Turn's next turn, and the end reported if it does not (D-79).
     let mut awaiting_steer: Option<(Instant, TurnEnd)> = None;
@@ -1477,7 +1478,12 @@ async fn read_turn_frames(
             control=controls.recv() => Incoming::Control(control),
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
             _=async {if let Some((d, _))=&awaiting_steer {time::sleep_until(*d).await} else {std::future::pending::<()>().await}}, if awaiting_steer.is_some() => Incoming::SteerWait,
-            _=time::sleep_until(compacting.deadline().unwrap_or(startup_deadline)),
+            _=time::sleep_until(
+                compacting
+                    .deadline()
+                    .or(inline_compaction.startup_deadline())
+                    .unwrap_or(startup_deadline),
+            ),
                 if !stopping && (!verified || compacting.deadline().is_some()) => Incoming::TurnDeadline,
             frame=async {
                 match wake_init.take().or_else(|| first_frame.take()) {
@@ -1615,7 +1621,11 @@ async fn read_turn_frames(
             }
             Incoming::TurnDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"bytebite-code:interrupt","request":{"subtype":"interrupt"}})).await;
-                if compacting.deadline().is_some() {
+                if compacting
+                    .deadline()
+                    .or(inline_compaction.startup_deadline())
+                    .is_some()
+                {
                     return Err("Claude did not finish compacting the conversation in time".into());
                 }
                 return Err("Claude did not confirm the workspace and model in time".into());
@@ -1747,6 +1757,7 @@ async fn read_turn_frames(
                         limits.next_prompt();
                         permit_user_init = true;
                         init_may_be_wake = false;
+                        inline_compaction.discard(events);
                         let _ = events.send(ProviderEvent::AwaitingPrompt);
                         rt.tasks.clear_wake_candidate();
                         continue;
@@ -2053,6 +2064,17 @@ async fn read_turn_frames(
                     && compacting.frame(&frame, events)
                 {
                     continue;
+                }
+                if kind == "system"
+                    && !compaction
+                    && frame["session_id"].as_str() == Some(reference)
+                    && frame["parent_tool_use_id"].is_null()
+                    && prompt.as_ref().is_none_or(|p| {
+                        p.owner(&frame, reference, *echoes_prompt_uuids)
+                            == prompt_result::Owner::Turn
+                    })
+                {
+                    inline_compaction.frame(&frame, events);
                 }
                 if kind == "system" && frame["subtype"] == "commands_changed" {
                     let (commands, workspace, config) = (

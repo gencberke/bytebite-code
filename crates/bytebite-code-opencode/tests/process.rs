@@ -1,8 +1,8 @@
 //! The OpenCode adapter against the scripted peer, through real owned
 //! processes: its checks, and Turns over the production ACP client.
 use bytebite_code_contracts::{
-    InteractionMode, ItemKind, ModelSelection, ProviderCompatibility, QuestionAnswer,
-    ToolActionKind, TurnUsageCoverage, TurnUsageSource, WorkModes, WorkStatus,
+    CompactionState, InteractionMode, ItemKind, ModelSelection, ProviderCompatibility,
+    QuestionAnswer, ToolActionKind, TurnUsageCoverage, TurnUsageSource, WorkModes, WorkStatus,
 };
 use bytebite_code_opencode::OpenCodeProvider;
 use bytebite_code_provider::{
@@ -462,6 +462,41 @@ async fn lines_split_across_writes_and_sharing_a_write_read_whole() {
     assert_eq!(result, Ok(()));
     assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(replies(&events), ["Hello, world."]);
+}
+
+/// A compaction OpenCode starts itself splits the answer around its own row
+/// and never decides how the Turn ends.
+#[tokio::test]
+async fn a_compaction_inside_a_turn_keeps_its_place_and_the_turn_goes_on() {
+    for (scenario, end) in [
+        ("compact-inline", CompactionState::Completed),
+        ("compact-inline-failed", CompactionState::Failed),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let (_controls, events, task) = fixture.start();
+        let (events, result) = finish(events, task).await;
+        assert_eq!(result, Ok(()), "{scenario}");
+        assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+        assert_eq!(replies(&events), ["Before.", "After."], "{scenario}");
+        let reported: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match event {
+                ProviderEvent::InlineCompaction { reference, state } => {
+                    Some((index, reference.as_str(), *state))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(start, first, running), (_, second, settled)] = reported[..] else {
+            panic!("{scenario}: {reported:?}");
+        };
+        assert_eq!(first, second);
+        assert_eq!((running, settled), (CompactionState::Running, end));
+        // The first part is finished before the row, so the rest starts a new one.
+        assert!(events[..start].iter().any(|event| matches!(event,
+            ProviderEvent::ItemUpdated { completed: true, text, .. } if text == "Before.")));
+    }
 }
 
 /// GEN-73: OpenCode's own marker settles a compaction, never the prompt's

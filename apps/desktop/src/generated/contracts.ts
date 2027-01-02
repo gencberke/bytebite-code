@@ -805,6 +805,11 @@ childRequest?: ChildRequestNotice,
  */
 compaction?: Compaction,
 /**
+ * Where the provider's own compaction inside an ordinary Turn stands. It
+ * never makes the Turn a compaction Turn.
+ */
+inlineCompaction?: CompactionState,
+/**
  * The delegated tasks whose results this notice pushed into its
  * working Turn (GEN-69, D-79). Boxed, which keeps an Item update small.
  */
@@ -1123,6 +1128,11 @@ childRequest?: ChildRequestNotice,
  * Present on a compaction notice (GEN-73).
  */
 compaction?: Compaction,
+/**
+ * Where the provider's own compaction inside an ordinary Turn stands. It
+ * never makes the Turn a compaction Turn.
+ */
+inlineCompaction?: CompactionState,
 /**
  * The delegated tasks whose results a pushed notice delivered (GEN-69).
  */

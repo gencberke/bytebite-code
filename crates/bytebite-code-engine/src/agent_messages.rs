@@ -180,6 +180,7 @@ fn check_reciprocal_cycle(
 
 /// At most three indexed Turn headers per Session. A user's steer is a Notice,
 /// and any Request, notice or visible independent work breaks the proof. The
+/// provider's own compaction is no work, so its notice does not. The
 /// optional third Turn seeded the exchange and can contain the original work.
 fn recent_exchange_turns(
     connection: &rusqlite::Connection,
@@ -190,7 +191,13 @@ fn recent_exchange_turns(
     // Only a single identifiable send fits the exchange. Two tool Items
     // suffice to rule out that proof without walking the rest of the Turn.
     let Ok(mut statement) = connection.prepare_cached(
-        r#"SELECT recent.id, recent.status, recent.notice_count=0 AND recent.request_count=0,
+        r#"SELECT recent.id, recent.status,
+                  (recent.notice_count=0 OR recent.notice_count=(
+                       SELECT COUNT(*) FROM paging_items
+                       WHERE session_id=?1 AND turn_id=recent.id AND kind='"notice"'
+                       AND child_item_id IS NULL
+                       AND json_extract(header, '$.inlineCompaction') IS NOT NULL))
+                      AND recent.request_count=0,
                   EXISTS(SELECT 1 FROM paging_items
                          WHERE session_id=?1 AND turn_id=recent.id
                          AND kind IN ('"commandExecution"','"fileChange"','"webSearch"','"plan"','"subagent"')),

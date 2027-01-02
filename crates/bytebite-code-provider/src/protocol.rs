@@ -1,6 +1,6 @@
 use bytebite_code_contracts::{
-    ApprovalOption, ItemKind, Question, SubagentFact, SubagentState, TurnContextUsage, TurnTasks,
-    TurnUsage, UsageWindow, WorkItem,
+    ApprovalOption, CompactionState, ItemKind, Question, SubagentFact, SubagentState,
+    TurnContextUsage, TurnTasks, TurnUsage, UsageWindow, WorkItem,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,13 @@ pub enum ProviderEvent {
         tokens_before: Option<u32>,
         #[serde(default)]
         tokens_after: Option<u32>,
+    },
+    /// The provider compacts its context on its own inside an ordinary Turn.
+    /// One `reference` names the same compaction from start to end; a repeated
+    /// report changes nothing.
+    InlineCompaction {
+        reference: String,
+        state: CompactionState,
     },
     /// The slash menu list of the Turn's provider instance and workspace folder
     /// changed (GEN-75). `None` says the list is stale and should be read again.

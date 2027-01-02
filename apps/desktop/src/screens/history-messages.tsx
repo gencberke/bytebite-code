@@ -91,10 +91,11 @@ export const HistoryMessage = memo(function HistoryMessage({
         />
       </div>
     )
-  if (inlineCompaction(item))
+  const inline = inlineCompaction(item)
+  if (inline)
     return (
       <div data-item-id={item.id}>
-        <InlineCompaction />
+        <InlineCompaction state={inline} />
       </div>
     )
   if (!item.completed && item.text.byteLength === '0') return null

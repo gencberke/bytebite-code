@@ -29,7 +29,7 @@ mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    FileChange, InteractionMode, ItemKind, ModelInfo, ModelMode, PermissionLevel,
+    CompactionState, FileChange, InteractionMode, ItemKind, ModelInfo, ModelMode, PermissionLevel,
     ProviderAvailability, ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog,
     WorkModes, WorkStatus, automatic_effort,
 };
@@ -1724,6 +1724,20 @@ impl RunState {
             | "item/reasoning/summaryTextDelta"
             | "item/reasoning/textDelta" => self.on_text_delta(events, method, params)?,
             "item/commandExecution/outputDelta" => self.on_output_delta(events, params)?,
+            // Codex shortened the conversation on its own inside this Turn. A compaction
+            // Turn's Item confirms that Turn instead (`on_item`).
+            "item/started" | "item/completed"
+                if !self.compaction && params["item"]["type"] == "contextCompaction" =>
+            {
+                let _ = events.send(ProviderEvent::InlineCompaction {
+                    reference: str_field(&params["item"], "id")?.to_string(),
+                    state: if method == "item/completed" {
+                        CompactionState::Completed
+                    } else {
+                        CompactionState::Running
+                    },
+                });
+            }
             "item/started" | "item/completed" => self.on_item(events, method, params)?,
             "turn/completed" => return self.on_turn_completed(events, params).map(Some),
             "error" if params["willRetry"] == false => {
@@ -2311,8 +2325,9 @@ fn normalize_item(
             String::new(),
             Some(image_view(native, workspace)),
         )),
-        // Codex shortened the conversation it sends to the model, as T3 Code shows. A notice
-        // is complete when it appears, so it is written once the compaction has finished.
+        // A subagent's own compaction, in that subagent's work. A notice is complete when it
+        // appears, so it is written once the compaction has finished. The Turn's own is an
+        // `InlineCompaction`, and its replay as the Turn ends adds nothing.
         "contextCompaction" => {
             completion_event.then(|| (ItemKind::Notice, "Context compacted".into(), None))
         }

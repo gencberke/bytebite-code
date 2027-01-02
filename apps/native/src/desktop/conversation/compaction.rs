@@ -4,14 +4,20 @@ use super::*;
 use bytebite_code_contracts::{Compaction, CompactionState, CompactionTrigger};
 use notices::{Said, Tone, toned};
 
-/// Codex reports a compaction inside a Turn as an ordinary notice.
+/// Where the provider's own compaction inside a Turn stands. Histories saved
+/// before the state existed hold Codex's as an ordinary completed notice.
+fn inline_state(item: &HistoryItem) -> Option<CompactionState> {
+    if item.kind != ItemKind::Notice || item.child_item_id.is_some() || item.compaction.is_some() {
+        return None;
+    }
+    item.inline_compaction.or_else(|| {
+        (item.completed && item.text.complete && item.text.preview == "Context compacted")
+            .then_some(CompactionState::Completed)
+    })
+}
+
 pub(super) fn inline(item: &HistoryItem) -> bool {
-    item.kind == ItemKind::Notice
-        && item.child_item_id.is_none()
-        && item.compaction.is_none()
-        && item.completed
-        && item.text.complete
-        && item.text.preview == "Context compacted"
+    inline_state(item).is_some()
 }
 
 /// The notice says how the Turn ended, failure and stop included.
@@ -69,11 +75,21 @@ fn divider(content: AnyElement, p: Palette) -> Div {
         .child(rule())
 }
 
-pub(super) fn inline_notice(p: Palette) -> AnyElement {
-    divider("Context compacted".into_any_element(), p).into_any_element()
-}
-
 impl Conversation {
+    /// The provider's own compaction inside a Turn, whose line already counts.
+    pub(super) fn inline_compaction(
+        &self,
+        item: &HistoryItem,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> Option<AnyElement> {
+        let compaction = Compaction {
+            state: inline_state(item)?,
+            ..Compaction::running(CompactionTrigger::Manual)
+        };
+        Some(self.compaction_notice(item, &compaction, window, cx))
+    }
+
     pub(super) fn compaction_notice(
         &self,
         item: &HistoryItem,
@@ -141,7 +157,7 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Compaction, CompactionState, CompactionTrigger, words};
+    use super::{Compaction, CompactionState, CompactionTrigger, HistoryItem, inline_state, words};
 
     #[test]
     fn a_notice_says_how_the_compaction_stands() {
@@ -171,6 +187,47 @@ mod tests {
         assert_eq!(
             notice(OnReturn, Stopped, Some(1)),
             "Context compaction stopped"
+        );
+    }
+
+    #[test]
+    fn a_compaction_inside_a_turn_is_read_from_its_state_or_its_old_words() {
+        let notice = |text: &str, more: serde_json::Value| -> HistoryItem {
+            let mut item = serde_json::json!({
+                "id": "i", "sessionId": "s", "turnId": "t", "position": 1, "kind": "notice",
+                "completed": true, "createdAtMs": 0.0, "work": null,
+                "text": {"preview": text, "complete": true, "byteLength": "0",
+                    "textRef": {"id": "text", "revision": "1"}}
+            });
+            let item_fields = item.as_object_mut().unwrap();
+            item_fields.extend(more.as_object().unwrap().clone());
+            serde_json::from_value(item).unwrap()
+        };
+        let state = |text, more| inline_state(&notice(text, more));
+        // A running one has no saved words yet.
+        assert_eq!(
+            state(
+                "",
+                serde_json::json!({"completed": false, "inlineCompaction": "running"})
+            ),
+            Some(CompactionState::Running)
+        );
+        assert_eq!(
+            state("", serde_json::json!({"inlineCompaction": "stopped"})),
+            Some(CompactionState::Stopped)
+        );
+        assert_eq!(
+            state("Context compacted", serde_json::json!({})),
+            Some(CompactionState::Completed)
+        );
+        assert_eq!(state("Model switched", serde_json::json!({})), None);
+        // A subagent's stays in that subagent's own work.
+        assert_eq!(
+            state(
+                "Context compacted",
+                serde_json::json!({"childItemId": "child"})
+            ),
+            None
         );
     }
 }

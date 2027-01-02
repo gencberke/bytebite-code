@@ -126,12 +126,14 @@ impl SearchState {
 // delegated Request and generated notices replace the message text.
 fn displays_text(item: &bytebite_code_contracts::HistoryItem) -> bool {
     item.compaction.is_none()
+        && item.inline_compaction.is_none()
         && item.delegated_task_ids.is_none()
         && (item.child_request.is_none() || item.sender_session_id.is_none())
 }
 
 // The final target checks use the same predicate without hydrating a body.
 const DISPLAYED_TEXT: &str = "json_extract(header,'$.compaction') IS NULL
+    AND json_extract(header,'$.inlineCompaction') IS NULL
     AND json_extract(header,'$.delegatedTaskIds') IS NULL
     AND (json_extract(header,'$.childRequest') IS NULL
          OR json_extract(header,'$.senderSessionId') IS NULL)";

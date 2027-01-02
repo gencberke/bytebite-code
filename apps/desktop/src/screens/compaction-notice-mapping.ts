@@ -1,4 +1,4 @@
-import type { Compaction, CompactionTrigger, HistoryItem } from '@/generated/contracts'
+import type { Compaction, CompactionState, CompactionTrigger, HistoryItem } from '@/generated/contracts'
 import type { CompactionNoticeView } from '@/components/session-timeline/compaction-notice-view'
 
 const count = new Intl.NumberFormat('en-US')
@@ -22,10 +22,16 @@ export function compactionNoticeView(compaction: Compaction, startedAtMs: number
 export const automaticCompaction = (trigger: CompactionTrigger | null | undefined) =>
   trigger === 'onReturn' || trigger === 'beforeCacheExpires'
 
-// Codex emits an ordinary completed notice for compaction inside an ongoing Turn.
-export const inlineCompaction = (item: HistoryItem) =>
-  item.kind === 'notice' &&
+/**
+ * Where the provider's own compaction inside a Turn stands; undefined for every other Item.
+ * Histories saved before the state existed hold Codex's as an ordinary completed notice.
+ */
+export const inlineCompaction = (item: HistoryItem): CompactionState | undefined =>
+  item.inlineCompaction ??
+  (item.kind === 'notice' &&
   !item.compaction &&
   item.completed &&
   item.text.complete &&
   item.text.preview === 'Context compacted'
+    ? 'completed'
+    : undefined)

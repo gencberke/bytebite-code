@@ -872,6 +872,23 @@ impl Peer {
                 }
                 self.end(id, "end_turn");
             }
+            // OpenCode compacts on its own between two parts of one answer.
+            "compact-inline" | "compact-inline-failed" => {
+                let marker = |status: &str| {
+                    notify(json!({"sessionUpdate":"session_info_update",
+                        "_meta":{"opencode/compaction":{"status":status,
+                            "messageId":"msg_compaction","reason":"auto"}}}));
+                };
+                notify(text("agent_message_chunk", "Before."));
+                marker("started");
+                marker(if self.scenario == "compact-inline" {
+                    "completed"
+                } else {
+                    "failed"
+                });
+                notify(text("agent_message_chunk", "After."));
+                self.end(id, "end_turn");
+            }
             "approval" => self.approval(id),
             "agent-endpoint" | "agent-endpoint-leak" => self.agent_endpoint_turn(id),
             "agent-endpoint-stop" if !self.loaded => self.agent_endpoint_stop(),

@@ -217,6 +217,7 @@ impl Engine {
             child_item_id: None,
             sender_session_id: None,
             compaction: None,
+            inline_compaction: None,
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;

@@ -124,6 +124,7 @@ pub(super) fn messages(
             child_item_id: None,
             sender_session_id: None,
             compaction: None,
+            inline_compaction: None,
         });
     }
     Ok((turns, items))

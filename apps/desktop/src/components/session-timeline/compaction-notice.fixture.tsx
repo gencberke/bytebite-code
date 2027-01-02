@@ -6,7 +6,7 @@ import { ComposerDemo } from '@/components/composer/composer-demo'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { PresentationClock } from '@/lib/presentation-clock'
-import { CompactionNotice } from './compaction-notice'
+import { CompactionNotice, InlineCompaction } from './compaction-notice'
 import { compactionNotices, compactionNow } from './compaction-notice-samples'
 import type { CompactionNoticeView } from './compaction-notice-view'
 import { SessionTurn } from './session-turn'
@@ -98,5 +98,25 @@ export const noticeNarrow = defineFixture({
         </State>
       </div>
     </PresentationClock.Provider>
+  )
+})
+
+/** The provider's own compaction inside a working Turn: one row, which settles in place. */
+export const noticeInline = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <State name="Running">
+        <InlineCompaction state="running" />
+      </State>
+      <State name="Completed">
+        <InlineCompaction state="completed" />
+      </State>
+      <State name="Stopped with its Turn">
+        <InlineCompaction state="stopped" />
+      </State>
+      <State name="Failed, while the Turn goes on">
+        <InlineCompaction state="failed" />
+      </State>
+    </ChatFrame>
   )
 })

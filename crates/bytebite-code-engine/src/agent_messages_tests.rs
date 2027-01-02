@@ -308,6 +308,21 @@ async fn identical_reciprocal_messages_stop_until_new_work_or_user_input() {
         "bytebite-code.send_message",
         None,
     );
+    // The provider compacting its context is no new work.
+    let turn = fixture
+        .engine
+        .read_session_control(&caller)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    fixture.engine.ingest(
+        &caller,
+        &turn.id,
+        ProviderEvent::InlineCompaction {
+            reference: "compaction".into(),
+            state: bytebite_code_contracts::CompactionState::Completed,
+        },
+    );
     let outbound = RECIPROCAL_ASK;
     let inbound = RECIPROCAL_REPLY;
     let count = |text| reciprocal_count(&fixture, text);
@@ -1216,9 +1231,36 @@ async fn a_late_steer_still_replays_as_applied_after_the_next_steer() {
     let prompt = "hold:steerable-late";
     let (target, _) = fixture.session(prompt).await;
     fixture.steerable(&target).await;
+    let turn = fixture
+        .engine
+        .read_session_control(&target)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    fixture.engine.ingest(
+        &target,
+        &turn.id,
+        ProviderEvent::InlineCompaction {
+            reference: "compaction".into(),
+            state: bytebite_code_contracts::CompactionState::Running,
+        },
+    );
     let first = send_call(&target, "first", None);
     let sent = fixture.send(&token, first.clone()).await.unwrap();
     assert_eq!(sent.steer, Some(SteerStatus::Applied));
+    // The steer ended that Turn, and the compaction still running in it.
+    let detail = fixture.engine.detail(&target).unwrap();
+    let compaction = detail
+        .session
+        .items
+        .iter()
+        .find(|item| item.turn_id == turn.id && item.inline_compaction.is_some())
+        .unwrap();
+    assert_eq!(
+        compaction.inline_compaction,
+        Some(bytebite_code_contracts::CompactionState::Stopped)
+    );
+    assert!(compaction.completed);
     let next = fixture
         .send(&token, send_call(&target, "next", None))
         .await

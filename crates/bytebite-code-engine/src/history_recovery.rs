@@ -395,9 +395,18 @@ pub(super) fn startup_with_registry(
             continue;
         }
         // A compaction still running at the restart was stopped with its Turn (GEN-73).
-        if let Some(compaction) = &mut item.compaction {
-            if compaction.state == bytebite_code_contracts::CompactionState::Running {
-                compaction.state = bytebite_code_contracts::CompactionState::Stopped;
+        if item.compaction.is_some() || item.inline_compaction.is_some() {
+            use bytebite_code_contracts::CompactionState::{Running, Stopped};
+            for state in item
+                .compaction
+                .as_mut()
+                .map(|compaction| &mut compaction.state)
+                .into_iter()
+                .chain(&mut item.inline_compaction)
+            {
+                if *state == Running {
+                    *state = Stopped;
+                }
             }
             item.completed = true;
             tx.execute(

@@ -601,6 +601,7 @@ mod tests {
             sender_session_id: None,
             child_request: None,
             compaction: None,
+            inline_compaction: None,
             delegated_task_ids: None,
         };
         assert!(matches_hit(&item, &hit));

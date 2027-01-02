@@ -2112,7 +2112,7 @@ impl Conversation {
                 return Some(self.compaction_notice(item, compaction, window, cx));
             }
             ItemKind::Notice if compaction::inline(item) => {
-                return Some(compaction::inline_notice(p));
+                return self.inline_compaction(item, window, cx);
             }
             ItemKind::Notice if steer::read(item).is_some() => {
                 return Some(self.user_bubble(item, window, cx));

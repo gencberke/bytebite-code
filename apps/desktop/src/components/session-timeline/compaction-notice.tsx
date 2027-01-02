@@ -64,11 +64,11 @@ export function CompactionNotice({ view, turnLineShown = false }: NoticeProps) {
   )
 }
 
-/** The provider's own compaction inside a working Turn. */
-export function InlineCompaction() {
+/** The provider's own compaction inside a Turn, whose line already shows the time. */
+export function InlineCompaction({ state }: { state: CompactionNoticeView['state'] }) {
   return (
     <div data-slot="inline-compaction">
-      <CompactionDivider>Context compacted</CompactionDivider>
+      <CompactionNotice view={{ state, trigger: 'manual' }} turnLineShown />
     </div>
   )
 }
