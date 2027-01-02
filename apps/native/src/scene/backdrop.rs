@@ -2,7 +2,7 @@
 //! and the clock. A place owns what depends on where it stands: the character grid, the quiet zone,
 //! whether it can move there, and the drawn frame. All of that goes away when the place does.
 //!
-//! A frame is made in two steps. [`Surface::compute`] brings the characters to the scene's time and
+//! A frame is made in two steps. [`Raster::render`] brings the characters to the scene's time and
 //! needs no window, only the grid that the last layout measured. Painting hands them to GPUI as a
 //! live layer. A tick of the clock changes only the cells of it that differ, in the window's last
 //! frame: no view is drawn for it. A redraw for another reason replays the painted view with its
@@ -14,8 +14,8 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FontId, FontWeight, GlyphId,
     GlyphPainter, Hsla, IntoElement, LiveLayer, ParentElement, Pixels, Point, Render, RenderOnce,
-    Rgba, SharedString, Size, StyleRefinement, Styled, Subscription, TextRun, Window, canvas, div,
-    font, point, px, size,
+    Rgba, SharedString, Size, StyleRefinement, Styled, Subscription, Task, TextRun, Window, canvas,
+    div, font, point, px, size,
 };
 
 use super::{
@@ -146,6 +146,60 @@ struct Painted {
     origin: Point<Pixels>,
 }
 
+/// Only the numeric work of a frame. It can run without a window or access to the app.
+#[derive(Default)]
+struct Raster {
+    grid: Option<Grid>,
+    land: Option<worm_road::Land>,
+    /// Worm Road lists its characters first.
+    marks: Vec<Mark>,
+    cells: Cells,
+    #[cfg(feature = "driver")]
+    elapsed_ns: u64,
+}
+
+impl Raster {
+    fn render(
+        &mut self,
+        picture: &Picture,
+        time: f64,
+        metrics: CellMetrics,
+        quiet: Option<&SceneQuiet>,
+    ) -> bool {
+        self.cells.resize(metrics.cols, metrics.rows);
+        match picture {
+            Picture::BuiltIn(id) => frame::render_cells(
+                &mut self.grid,
+                super::definition::scene_definition(*id),
+                shapes::shapes_for(*id),
+                time,
+                &metrics,
+                quiet,
+                &mut self.cells,
+            ),
+            Picture::Custom(drawing) => {
+                let Some(sheet) = drawing.sheet.get() else {
+                    return false;
+                };
+                frame::render_cells(
+                    &mut self.grid,
+                    &drawing.definition,
+                    sheet,
+                    time,
+                    &metrics,
+                    quiet,
+                    &mut self.cells,
+                )
+            }
+            Picture::WormRoad => {
+                worm_road::render(&mut self.land, time, &metrics, quiet, &mut self.marks);
+                self.cells.put_all(&self.marks);
+            }
+        }
+        true
+    }
+}
+
 pub struct Surface {
     scene: Entity<Scene>,
     place: Place,
@@ -159,11 +213,10 @@ pub struct Surface {
     visit: u64,
     picture: Option<Picture>,
     layout: Option<Layout>,
-    grid: Option<Grid>,
-    land: Option<worm_road::Land>,
-    /// Worm Road lists its characters first.
-    marks: Vec<Mark>,
+    /// The last frame stays available for redraws while the next one is being prepared.
     cells: Cells,
+    raster: Raster,
+    pending: Option<Task<()>>,
     /// The time `cells` were computed for in this layout.
     computed: Option<f64>,
     /// The time and the look of the last frame.
@@ -184,14 +237,28 @@ impl Surface {
     fn new(scene: Entity<Scene>, place: Place, in_use: bool, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&scene, |surface, _, cx| {
             if !surface.current(cx) {
+                // A palette change recolors the same cells. Only a new picture
+                // or geometry makes the pending computation obsolete.
+                let scene = surface.scene.read(cx);
+                let look = scene.shown();
+                if surface.visit != scene.visit
+                    || surface.drawn.as_ref().is_none_or(|(_, old)| {
+                        old.drawable != look.drawable
+                            || old.kept != look.kept
+                            || old.preview != look.preview
+                            || old.mono_family != look.mono_family
+                    })
+                {
+                    surface.pending = None;
+                }
                 surface.draw_again(cx);
             }
         });
         let ticked = cx.subscribe(&scene, |surface, _, _: &Ticked, cx| {
             // The clock can run for another place. A still place has no later frame, and one that
             // is clipped away has none at all.
-            if surface.moving.get() && !surface.current(cx) && !surface.show_next(cx) {
-                surface.draw_again(cx);
+            if surface.moving.get() && !surface.current(cx) {
+                surface.prepare_next(cx);
             }
         });
         let moving = Rc::new(Cell::new(false));
@@ -209,9 +276,8 @@ impl Surface {
             visit,
             picture: None,
             layout: None,
-            grid: None,
-            land: None,
-            marks: Vec::new(),
+            raster: Raster::default(),
+            pending: None,
             cells: Cells::default(),
             computed: None,
             drawn: None,
@@ -231,6 +297,70 @@ impl Surface {
         cx.notify();
     }
 
+    /// A slow frame never queues another one. A change of grid, picture or visit drops the
+    /// continuation so its cells can never replace a more recent drawing.
+    fn prepare_next(&mut self, cx: &mut Context<Self>) {
+        if self.pending.is_some() || self.told {
+            return;
+        }
+        let (Some(layout), Some(picture), Some(_)) = (&self.layout, &self.picture, &self.painted)
+        else {
+            self.draw_again(cx);
+            return;
+        };
+        let time = self.time(self.scene.read(cx).time);
+        let (metrics, quiet, picture) = (layout.metrics, layout.quiet, picture.clone());
+        let mut raster = std::mem::take(&mut self.raster);
+        raster.cells.resume_from(&self.cells);
+        let next = cx.background_executor().spawn(async move {
+            #[cfg(feature = "driver")]
+            let start = std::time::Instant::now();
+            let ready = raster.render(&picture, time, metrics, quiet.as_ref());
+            #[cfg(feature = "driver")]
+            {
+                raster.elapsed_ns = start.elapsed().as_nanos() as u64;
+            }
+            ready.then_some(raster)
+        });
+        self.pending = Some(cx.spawn(async move |this, cx| {
+            let next = next.await;
+            let _ = this.update(cx, |surface, cx| {
+                surface.pending = None;
+                let Some(raster) = next else {
+                    surface.draw_again(cx);
+                    return;
+                };
+                surface.raster = raster;
+                let scene = surface.scene.read(cx);
+                if !surface.moving.get()
+                    || surface.visit != scene.visit
+                    || !scene.animation_active()
+                {
+                    return;
+                }
+                let behind = time != surface.time(scene.time);
+                surface.accept(time, scene.shown());
+                if !surface.show_next(cx) {
+                    surface.draw_again(cx);
+                } else if behind {
+                    // More than one tick may have elapsed. Catch up directly
+                    // to the latest one, without replaying skipped frames.
+                    surface.prepare_next(cx);
+                }
+            });
+        }));
+    }
+
+    fn accept(&mut self, time: f64, shown: Shown) {
+        std::mem::swap(&mut self.cells, &mut self.raster.cells);
+        self.computed = Some(time);
+        self.drawn = Some((time, shown));
+        #[cfg(test)]
+        {
+            self.computations += 1;
+        }
+    }
+
     /// Puts the frame for the scene's present time into the last frame of the window. Returns
     /// whether the window could take it.
     fn show_next(&mut self, cx: &mut Context<Self>) -> bool {
@@ -242,16 +372,14 @@ impl Surface {
             .update(cx, |_, window, cx| {
                 #[cfg(feature = "driver")]
                 let start = std::time::Instant::now();
-                if !self.compute(cx) {
-                    return false;
-                }
                 let (Some(layout), Some((_, look))) = (&self.layout, &self.drawn) else {
                     return false;
                 };
-                #[cfg(feature = "driver")]
-                let listed = start.elapsed();
                 let (layer, cells) = (&painted.layer, &self.cells);
                 let only_cells = painted.shown == *look && painted.origin == layout.origin;
+                if only_cells && !cells.has_changes() {
+                    return true;
+                }
                 let changed = only_cells
                     && window.change_live_layer(layer, cx, |painter| {
                         layout.paint(cells, cells.changed(), look, painter)
@@ -269,8 +397,8 @@ impl Surface {
                     self.scene.update(cx, |scene, _| {
                         scene.work.frames += 1;
                         scene.work.live_frames += 1;
-                        scene.work.layouts_ns += listed.as_nanos() as u64;
-                        scene.work.paints_ns += (start.elapsed() - listed).as_nanos() as u64;
+                        scene.work.layouts_ns += self.raster.elapsed_ns;
+                        scene.work.paints_ns += start.elapsed().as_nanos() as u64;
                     });
                 }
                 (painted.shown, painted.origin) = (look.clone(), layout.origin);
@@ -289,7 +417,10 @@ impl Surface {
         let scene = self.scene.read(cx);
         self.visit == scene.visit
             && match &self.drawn {
-                Some((time, shown)) => *time == self.time(scene.time) && *shown == scene.shown(),
+                Some((time, shown)) => {
+                    (self.pending.is_some() || *time == self.time(scene.time))
+                        && *shown == scene.shown()
+                }
                 None => scene.drawable().is_none(),
             }
     }
@@ -313,6 +444,7 @@ impl Surface {
         if moving {
             self.behind = shared - self.held;
         } else {
+            self.pending = None;
             self.held = self.time(shared);
         }
         self.moving.set(moving);
@@ -344,13 +476,14 @@ impl Surface {
         };
         if self.visit != scene.visit {
             // Another scene or another moment starts afresh everywhere.
+            self.pending = None;
             self.visit = scene.visit;
             self.held = scene.time;
             self.behind = 0.0;
         }
         if !same {
-            self.grid = None;
-            self.land = None;
+            self.pending = None;
+            self.raster = Raster::default();
             self.layout = None;
             self.cells = Cells::default();
             self.computed = None;
@@ -391,6 +524,7 @@ impl Surface {
             layout.origin = bounds.origin;
             return true;
         }
+        self.pending = None;
         self.computed = None;
         self.drawn = None;
         let (alphabet, size) = if matches!(picture, Picture::WormRoad) {
@@ -481,51 +615,23 @@ impl Surface {
         let Some(layout) = &self.layout else {
             return false;
         };
-        let time = self.time(scene.time);
+        // A redraw during a tick uses the existing picture, even if the pane moved.
+        let time = self
+            .computed
+            .filter(|_| self.pending.is_some())
+            .unwrap_or_else(|| self.time(scene.time));
         if self.computed != Some(time) {
-            let quiet = layout.quiet.as_ref();
-            self.cells.resize(layout.metrics.cols, layout.metrics.rows);
-            match &self.picture {
-                Some(Picture::BuiltIn(id)) => frame::render_cells(
-                    &mut self.grid,
-                    super::definition::scene_definition(*id),
-                    shapes::shapes_for(*id),
-                    time,
-                    &layout.metrics,
-                    quiet,
-                    &mut self.cells,
-                ),
-                Some(Picture::Custom(drawing)) => {
-                    let Some(sheet) = drawing.sheet.get() else {
-                        return false;
-                    };
-                    frame::render_cells(
-                        &mut self.grid,
-                        &drawing.definition,
-                        sheet,
-                        time,
-                        &layout.metrics,
-                        quiet,
-                        &mut self.cells,
-                    )
-                }
-                Some(Picture::WormRoad) => {
-                    worm_road::render(
-                        &mut self.land,
-                        time,
-                        &layout.metrics,
-                        quiet,
-                        &mut self.marks,
-                    );
-                    self.cells.put_all(&self.marks);
-                }
-                None => return false,
-            }
-            self.computed = Some(time);
-            #[cfg(test)]
+            let Some(picture) = &self.picture else {
+                return false;
+            };
+            if !self
+                .raster
+                .render(picture, time, layout.metrics, layout.quiet.as_ref())
             {
-                self.computations += 1;
+                return false;
             }
+            self.accept(time, scene.shown());
+            return true;
         }
         self.drawn = Some((time, scene.shown()));
         true
@@ -882,6 +988,46 @@ mod tests {
         }
         // Both panes follow the one clock.
         assert_eq!(count(cx), (renders, (frames + 16, live + 16)));
+    }
+
+    #[gpui::test]
+    fn changing_the_scene_before_paint_discards_the_old_tick(cx: &mut TestAppContext) {
+        let (_, scene, cx) = open(None, Some(Place::Launch), cx);
+        assert!(moves(&scene, cx));
+        let frames =
+            |cx: &mut VisualTestContext| scene.read_with(cx, |scene, _| scene.work.live_frames);
+        let before = frames(cx);
+        // The user chooses another moment before the window gets its next frame.
+        scene.update(cx, |scene, cx| {
+            scene.time += 0.125;
+            cx.emit(Ticked);
+        });
+        scene.update(cx, |scene, cx| scene.set_moment(Some(1), cx));
+        cx.run_until_parked();
+        assert_eq!(frames(cx), before, "a superseded frame was presented");
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_millis(125));
+            cx.run_until_parked();
+        }
+        assert!(frames(cx) > before, "the new scene must keep moving");
+    }
+
+    #[gpui::test]
+    fn several_ticks_before_the_next_frame_do_not_queue_a_replay(cx: &mut TestAppContext) {
+        let (_, scene, cx) = open(None, Some(Place::Launch), cx);
+        assert!(moves(&scene, cx));
+        let frames =
+            |cx: &mut VisualTestContext| scene.read_with(cx, |scene, _| scene.work.live_frames);
+        let before = frames(cx);
+        for _ in 0..5 {
+            scene.update(cx, |scene, cx| {
+                scene.time += 0.125;
+                cx.emit(Ticked);
+            });
+        }
+        cx.run_until_parked();
+        // At most the frame in flight and the latest frame are useful.
+        assert!((1..=2).contains(&(frames(cx) - before)));
     }
 
     #[gpui::test]

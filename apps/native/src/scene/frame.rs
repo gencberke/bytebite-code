@@ -291,7 +291,13 @@ pub(super) fn render_cells(
             }
         };
         let py = (row as f32 + 0.5) / metrics.rows as f32;
-        figures.draw(py, grid.ground.xs(), &mut grid.glyphs, &mut grid.inks);
+        figures.draw(
+            py,
+            grid.ground.xs(),
+            &bare,
+            &mut grid.glyphs,
+            &mut grid.inks,
+        );
         for range in [0..bare.start, bare.end..cols] {
             grid.ground
                 .draw(row, range, time, &mut grid.glyphs, &mut grid.inks);

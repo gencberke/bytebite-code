@@ -138,12 +138,29 @@ impl<'a> Figures<'a> {
 
     /// Covers the open cells of the row at `py`: a figure's glyph with its ink, or `COVERED` alone
     /// where its halo hides what lies behind.
-    pub(super) fn draw(&self, py: f32, xs: &[f32], glyphs: &mut [u8], inks: &mut [f32]) {
+    pub(super) fn draw(
+        &self,
+        py: f32,
+        xs: &[f32],
+        bare: &std::ops::Range<usize>,
+        glyphs: &mut [u8],
+        inks: &mut [f32],
+    ) {
         // Three vectors of four keep the hot loops vectorized without paying for
         // a large partial group at the end of every short body span.
         const LANES: usize = 12;
         for body in &self.bodies {
-            let span = body.columns(py, self.cell_x, xs.len());
+            let mut span = body.columns(py, self.cell_x, xs.len());
+            // The quiet zone already gave these cells zero ink. A figure
+            // under the conversation cannot change them, including its halo.
+            if bare.contains(&span.start) {
+                span.start = bare.end;
+            } else if span.end <= bare.end {
+                span.end = span.end.min(bare.start);
+            }
+            if span.is_empty() {
+                continue;
+            }
             let (xs, tail_x) = xs[span.clone()].as_chunks::<LANES>();
             let (glyphs, tail_glyphs) = glyphs[span.clone()].as_chunks_mut::<LANES>();
             let (inks, tail_inks) = inks[span].as_chunks_mut::<LANES>();
@@ -637,7 +654,7 @@ mod tests {
                     let draw = |figures: &Figures| {
                         let mut glyphs = vec![0; xs.len()];
                         let mut inks = vec![1.0; xs.len()];
-                        figures.draw(y, &xs, &mut glyphs, &mut inks);
+                        figures.draw(y, &xs, &(xs.len()..xs.len()), &mut glyphs, &mut inks);
                         (glyphs, inks)
                     };
                     let drawn = draw(&narrowed);

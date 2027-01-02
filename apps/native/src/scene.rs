@@ -516,7 +516,7 @@ impl Scene {
             return;
         }
         // The first step shows the time since now, not this same frame again.
-        self.last_tick = Some(Instant::now());
+        self.last_tick = Some(cx.background_executor().now());
         let interval = Duration::from_millis(1000 / FRAMES_PER_SECOND as u64);
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut next = cx.background_executor().now() + interval;
@@ -537,7 +537,7 @@ impl Scene {
                         scene.last_tick = None;
                         return false;
                     }
-                    scene.advance(Instant::now());
+                    scene.advance(fired);
                     cx.emit(Ticked);
                     true
                 });
