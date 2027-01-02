@@ -523,7 +523,13 @@ impl Desktop {
         });
     }
 
-    fn reveal_details(&mut self, key: TabId, id: &str, w: &mut Window, cx: &mut Cx) -> bool {
+    pub(super) fn reveal_details(
+        &mut self,
+        key: TabId,
+        id: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
         if !self.dismiss(cx) {
             return false;
         }

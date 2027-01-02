@@ -511,6 +511,23 @@ impl Conversation {
         }
     }
 
+    /// An explicit retry, without moving a reader to the end or superseding
+    /// an in-flight navigation. A second failure never starts a retry loop.
+    pub(super) fn retry_children(&mut self, window: &Window, cx: &mut ViewCx) {
+        if self.history.is_some()
+            && self.opening.is_none()
+            && self.paging.is_none()
+            && self.loading.replay.is_none()
+            && self.loading.pending.is_none()
+            && self.services.submissions.read(cx).online
+            && !self.closing(cx)
+        {
+            let anchor = self.reader_anchor().map(|(position, _)| position);
+            self.enqueue(anchor, None, None, true, cx);
+            self.start_history(window, cx);
+        }
+    }
+
     fn schedule_catch_up(&mut self, window: &Window, cx: &mut ViewCx) {
         if !self.loading.behind
             || !self.services.submissions.read(cx).online

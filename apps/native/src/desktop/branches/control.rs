@@ -116,6 +116,9 @@ impl Conversation {
                 .or(self.fallback_control.as_deref());
             preserve_newer(&mut history.control, current);
         }
+        if let Some(previous) = self.history.as_mut() {
+            history.retain_known_children(previous);
+        }
         self.retained_stop = None;
         self.fallback_control = None;
         self.history = Some(history);

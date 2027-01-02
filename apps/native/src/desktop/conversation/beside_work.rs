@@ -251,8 +251,9 @@ fn what_outlives_a_turn_stays_below_its_folded_work() {
             let active = this.state(cx).active;
             this.tabs[&active].update(cx, |tab, cx| {
                 tab.expanded.clear();
-                tab.expanded
-                    .insert(format!("kept-children-{}-turn", tab.key));
+                tab.conversation
+                    .details
+                    .insert(format!("children-{}-Queue", tab.key), true);
                 tab.conversation.child_shown = Some("Queue".into());
                 cx.notify();
             });
@@ -279,5 +280,104 @@ fn a_plain_message_of_the_user_can_be_selected() {
                 .unwrap()
         };
         assert!(press_until(shown, down, 2, selected));
+    });
+}
+
+#[test]
+fn waiting_folds_the_earlier_work_without_closing_the_turn_or_hiding_new_work() {
+    let name = "desktop::conversation::beside_work::waiting_folds_the_earlier_work_without_closing_the_turn_or_hiding_new_work";
+    on_a_window(name, |shown| {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut ask = item("ask", "userMessage", "Check the queue and the sidebar.");
+        ask["position"] = json!(0);
+        let early = item("early", "assistantMessage", "I’ll read the queue code.");
+        let mut words = item("before", "assistantMessage", "Two checks are running.");
+        words["position"] = json!(2);
+        let queue = child(
+            "Queue handling",
+            3,
+            "running",
+            json!({
+                "startedAtMs":now - 20_000, "provider":"claude", "progress":"Reading queue.rs"
+            }),
+        );
+        let sidebar = child(
+            "Sidebar order",
+            4,
+            "running",
+            json!({
+                "startedAtMs":now - 18_000, "role":"Explore", "lastMessage":"Comparing project names"
+            }),
+        );
+        let wait = json!({"turnId":"turn", "position":5, "startedAtMs":now-15_000});
+        show(
+            shown,
+            json!({"status":"working","userMessage":ask,"startedAtMs":now-46_000,
+            "settledAtMs":null}),
+            json!({"subagentWait":wait}),
+            vec![ask, early, words],
+            Value::Null,
+        );
+        for item in [queue, sidebar] {
+            shown.event(json!({"kind":"itemChanged","sessionId":"one","item":item}));
+        }
+        let painted = |shown: &mut Shown, id: &str| {
+            tab(shown, |tab, _| {
+                tab.conversation
+                    .parts
+                    .borrow()
+                    .states
+                    .contains_key(&format!("item-{}-{id}", tab.key))
+            })
+        };
+        assert!(!painted(shown, "early"), "earlier work is folded");
+        assert!(painted(shown, "before"), "keep the last words");
+        assert!(
+            tab(shown, |tab, _| tab.active_turn().is_some()),
+            "Stop is still available"
+        );
+        for mode in ["light", "dark"] {
+            shown.event(json!({"kind":"settingChanged", "setting":{"key":"appearance","value":{"mode":mode}}}));
+            picture(shown, &format!("waiting-{mode}"));
+        }
+        let mut steer = item(
+            "steer",
+            "notice",
+            "Steering was refused\n\nPlease check the ordering too.",
+        );
+        steer["position"] = json!(5);
+        shown.event(json!({"kind":"itemChanged","sessionId":"one","item":steer}));
+        assert!(
+            tab(shown, |tab, _| tab
+                .conversation
+                .parts
+                .borrow()
+                .states
+                .contains_key(&format!("user-{}-steer", tab.key))),
+            "keep the refused message in sight during the wait"
+        );
+        assert!(!painted(shown, "early"));
+        picture(shown, "wait-steer-dark");
+        let mut summary = tab(shown, |tab, _| tab.control().unwrap().summary.clone());
+        summary.subagent_wait.as_mut().unwrap().resumed_at_ms = Some((now - 2_000) as f64);
+        shown.event(json!({"kind":"sessionChanged","session":summary}));
+        let mut next = item(
+            "after",
+            "assistantMessage",
+            "Both checks found the same order.",
+        );
+        next["position"] = json!(6);
+        shown.event(json!({"kind":"itemChanged","sessionId":"one","item":next}));
+        assert!(painted(shown, "after"), "new work below the folded part");
+        assert!(!painted(shown, "early"));
+        picture(shown, "resumed-dark");
+        let down = |view: Bounds<Pixels>, step| {
+            point(view.center().x - px(262.), view.top() + px(step * 7.))
+        };
+        assert!(
+            press_until(shown, down, 1, |shown| painted(shown, "early")),
+            "the earlier work must still open"
+        );
+        picture(shown, "expanded-wait-dark");
     });
 }

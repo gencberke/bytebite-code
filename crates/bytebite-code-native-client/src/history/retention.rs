@@ -90,6 +90,7 @@ impl History {
     fn forget_turns(&mut self, range: std::ops::Range<usize>) {
         for turn in self.turns.drain(range).collect::<Vec<_>>() {
             self.fences.remove(&turn.id);
+            self.children.forget(&turn.id);
             self.item_before.remove(&turn.id);
             self.requests.remove(&turn.id);
             if self.truncated_items.as_ref() == Some(&turn.id) {

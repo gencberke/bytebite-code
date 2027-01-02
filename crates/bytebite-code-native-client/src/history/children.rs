@@ -1,6 +1,9 @@
 //! Session-wide child identities survive transcript paging. Keep only the
 //! identity and bounded line excerpts, never full message or output bodies.
-use super::{History, HistoryItem, HistoryWindow, LocalWorkspace, child_words};
+use super::{
+    History, HistoryItem, HistoryItemCollection, HistoryPage, HistoryWindow, LocalWorkspace,
+    TurnOverview, child_words,
+};
 use bytebite_code_contracts::{BackgroundTaskKind, ItemKind, SubagentOrigin, SubagentState};
 use std::collections::HashMap;
 
@@ -36,19 +39,159 @@ fn excerpt(value: &str) -> String {
     out
 }
 
+impl Child {
+    fn project(item: &HistoryItem, sequence: u32) -> Option<Self> {
+        if item.kind != ItemKind::Subagent || item.child_item_id.is_some() {
+            return None;
+        }
+        let agent = item.subagent.as_ref()?;
+        let delegated = agent
+            .child_session_id
+            .as_deref()
+            .filter(|id| agent.origin == Some(SubagentOrigin::Delegated) && !id.is_empty());
+        let own = agent.origin != Some(SubagentOrigin::Delegated);
+        let title = match own {
+            true => child_words::title(&agent.title, agent.brief.as_deref()),
+            false => agent.title.clone(),
+        };
+        Some(Self {
+            sequence,
+            position: item.position,
+            turn: item.turn_id.clone(),
+            delegated: delegated.map(str::to_owned),
+            task: agent.task_id.clone(),
+            state: agent.state,
+            title: excerpt(&title),
+            role: (agent.role.as_deref())
+                .filter(|role| own && !role.is_empty())
+                .map(excerpt),
+            background: agent.background,
+            started_at_ms: agent.started_at_ms,
+            ended_at_ms: agent.ended_at_ms,
+            provider: agent.provider.as_deref().map(excerpt),
+            preview: agent
+                .progress
+                .as_deref()
+                .filter(|s| agent.state == SubagentState::Running && !s.trim().is_empty())
+                .or_else(|| {
+                    agent
+                        .last_message
+                        .as_deref()
+                        .filter(|_| agent.state == SubagentState::Running)
+                })
+                .map(child_words::plain_line)
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// Projected off the UI thread. A short Turn needs no extra read. When its
+/// Items have another page, read just missing launches, never child output.
+#[derive(Default)]
+pub(super) struct Launches(Vec<(String, Child)>);
+
+impl Launches {
+    pub(super) fn include(&mut self, items: &HistoryPage<HistoryItem>) {
+        for item in &items.entries {
+            if let Some(child) = Child::project(item, items.sequence) {
+                self.0.push((item.id.clone(), child));
+            }
+        }
+    }
+
+    pub(super) fn missing(
+        &mut self,
+        workspace: &LocalWorkspace,
+        turn: &TurnOverview,
+        items: &HistoryPage<HistoryItem>,
+    ) {
+        let have = items
+            .entries
+            .iter()
+            .filter(|item| item.kind == ItemKind::Subagent && item.child_item_id.is_none())
+            .count();
+        if turn.launch_count.unwrap_or(0) as usize <= have {
+            return;
+        }
+        self.walk(turn, items, |window| {
+            workspace
+                .read_turn_items(
+                    &turn.session_id,
+                    &turn.id,
+                    HistoryItemCollection::Launches,
+                    window,
+                )
+                .ok()
+        });
+    }
+
+    pub(super) fn walk(
+        &mut self,
+        turn: &TurnOverview,
+        items: &HistoryPage<HistoryItem>,
+        mut read: impl FnMut(HistoryWindow) -> Option<HistoryPage<HistoryItem>>,
+    ) {
+        let mut window = HistoryWindow::Latest;
+        let mut edge = None;
+        // Failure leaves an incomplete count. The Turn still opens and can retry.
+        while self.0.len() < CAPACITY {
+            let Some(page) = read(window) else {
+                break;
+            };
+            if page.epoch != items.epoch
+                || page.session_id != turn.session_id
+                || page.parent_id.as_deref() != Some(turn.id.as_str())
+                || page.entries.is_empty()
+                || page
+                    .entries
+                    .windows(2)
+                    .any(|pair| pair[0].position >= pair[1].position)
+                || page.entries.iter().any(|item| {
+                    item.turn_id != turn.id
+                        || item.session_id != turn.session_id
+                        || item.kind != ItemKind::Subagent
+                        || item.subagent.is_none()
+                        || item.child_item_id.is_some()
+                        || edge.is_some_and(|position| item.position >= position)
+                })
+            {
+                break;
+            }
+            edge = page.entries.first().map(|item| item.position);
+            for item in page.entries.iter().rev().take(CAPACITY - self.0.len()) {
+                if let Some(child) = Child::project(item, page.sequence) {
+                    self.0.push((item.id.clone(), child));
+                }
+            }
+            let Some(cursor) = page.before_cursor.filter(|_| page.has_older) else {
+                break;
+            };
+            window = HistoryWindow::Before { cursor };
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Children {
+    older: HashMap<String, Child>,
     rows: HashMap<String, Child>,
     first_read: Option<u32>,
-    active: usize,
+    working: Vec<String>,
+    /// A partial read must never be mistaken for a complete empty list.
+    unread: bool,
     latest: HashMap<String, String>,
     by_task: HashMap<String, String>,
     running_by_turn: HashMap<String, Vec<String>>,
+    /// A follow-up supersedes the child in the inspector, never its original launch.
+    launches: HashMap<String, Vec<String>>,
 }
 
 impl Children {
     pub(super) fn read(workspace: &LocalWorkspace, session: &str, epoch: &str) -> Self {
-        let mut children = Self::default();
+        let mut children = Self {
+            unread: true,
+            ..Self::default()
+        };
         let mut window = HistoryWindow::Latest;
         let mut edge = None;
         // The priority list selects up to 500 children across all Turns. The
@@ -83,6 +226,7 @@ impl Children {
                 }
             }
             if !page.has_older || children.rows.len() == CAPACITY {
+                children.unread = page.has_older;
                 break;
             }
             let Some(cursor) = page.before_cursor.filter(|_| edge.is_some()) else {
@@ -94,7 +238,12 @@ impl Children {
         children
     }
 
-    pub(super) fn change(&mut self, item: &HistoryItem, sequence: u32) {
+    pub(super) fn change(
+        &mut self,
+        item: &HistoryItem,
+        sequence: u32,
+        resident: impl Fn(&str) -> bool,
+    ) {
         // The first page fences unseen launches. Later pages fence only
         // their own rows, since a settlement can race the page walk.
         if self.first_read.is_some_and(|s| sequence <= s) || !self.record(item, sequence) {
@@ -116,55 +265,88 @@ impl Children {
                 })
                 .map(|(id, _)| id.clone())
                 .unwrap();
-            self.rows.remove(&oldest);
+            if let Some(row) = self.rows.remove(&oldest)
+                && resident(&row.turn)
+            {
+                self.remember(oldest, row);
+            }
         }
         self.recount();
     }
 
     fn record(&mut self, item: &HistoryItem, sequence: u32) -> bool {
-        let Some(agent) = &item.subagent else {
+        let known = self.row(&item.id);
+        if known.is_some_and(|row| {
+            sequence <= row.sequence || item.position != row.position || item.turn_id != row.turn
+        }) {
+            return false;
+        }
+        let Some(child) = Child::project(item, sequence) else {
             return false;
         };
-        let delegated = agent
-            .child_session_id
-            .as_deref()
-            .filter(|id| agent.origin == Some(SubagentOrigin::Delegated) && !id.is_empty());
-        let mut recount = true;
-        if let Some(row) = self.rows.get(&item.id) {
-            if sequence <= row.sequence || item.position != row.position || item.turn_id != row.turn
+        let recount = self.rows.get(&item.id).is_none_or(|row| {
+            row.state.is_terminal() != child.state.is_terminal()
+                || row.delegated != child.delegated
+                || row.task != child.task
+        });
+        self.older.remove(&item.id);
+        self.rows.insert(item.id.clone(), child);
+        recount
+    }
+
+    fn row(&self, id: &str) -> Option<&Child> {
+        self.rows.get(id).or_else(|| self.older.get(id))
+    }
+
+    /// Outside the Session list a line is still part of its loaded Turn.
+    /// It must not change the active task, counts or the composer's marks.
+    fn remember(&mut self, id: String, row: Child) -> bool {
+        if let Some(current) = self.rows.get_mut(&id) {
+            if row.sequence <= current.sequence {
+                return false;
+            }
+            *current = row;
+        } else {
+            if self
+                .older
+                .get(&id)
+                .is_some_and(|known| known.sequence >= row.sequence)
+                || (self.older.len() >= CAPACITY && !self.older.contains_key(&id))
             {
                 return false;
             }
-            recount = row.state.is_terminal() != agent.state.is_terminal()
-                || row.delegated.as_deref() != delegated
-                || row.task != agent.task_id;
+            self.older.insert(id, row);
         }
-        let own = agent.origin != Some(SubagentOrigin::Delegated);
-        let title = match own {
-            true => child_words::title(&agent.title, agent.brief.as_deref()),
-            false => agent.title.clone(),
+        true
+    }
+
+    pub(super) fn include(&mut self, launches: Launches) {
+        let mut changed = false;
+        for (id, child) in launches.0 {
+            changed |= self.remember(id, child);
+        }
+        if changed {
+            self.recount();
+        }
+    }
+
+    pub(super) fn forget(&mut self, turn: &str) {
+        let Some(ids) = self.launches.get_mut(turn) else {
+            return;
         };
-        self.rows.insert(
-            item.id.clone(),
-            Child {
-                sequence,
-                position: item.position,
-                turn: item.turn_id.clone(),
-                delegated: delegated.map(str::to_owned),
-                task: agent.task_id.clone(),
-                state: agent.state,
-                title: excerpt(&title),
-                role: (agent.role.as_deref())
-                    .filter(|role| own && !role.is_empty())
-                    .map(excerpt),
-                background: agent.background,
-                started_at_ms: agent.started_at_ms,
-                ended_at_ms: agent.ended_at_ms,
-                provider: agent.provider.clone(),
-                preview: child_words::preview(agent).unwrap_or_default(),
-            },
-        );
-        recount
+        ids.retain(|id| {
+            if let Some(removed) = self.older.remove(id) {
+                if let Some(task) = removed.task {
+                    self.by_task.remove(&task);
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if ids.is_empty() {
+            self.launches.remove(turn);
+        }
     }
 
     fn recount(&mut self) {
@@ -183,28 +365,99 @@ impl Children {
                 self.latest.insert(session.clone(), id.clone());
             }
         }
-        self.active = 0;
+        self.working.clear();
         self.running_by_turn.clear();
+        self.launches.clear();
         for (id, row) in &self.rows {
+            self.launches
+                .entry(row.turn.clone())
+                .or_default()
+                .push(id.clone());
             if row.state == SubagentState::Running
                 && row.delegated.as_ref().is_none_or(|s| self.latest[s] == *id)
             {
-                self.active += 1;
+                self.working.push(id.clone());
                 self.running_by_turn
                     .entry(row.turn.clone())
                     .or_default()
                     .push(id.clone());
             }
         }
-        for ids in self.running_by_turn.values_mut() {
-            ids.sort_unstable_by_key(|id| self.rows[id].position);
+        for (id, row) in &self.older {
+            self.launches
+                .entry(row.turn.clone())
+                .or_default()
+                .push(id.clone());
+            if let Some(task) = &row.task {
+                self.by_task
+                    .entry(task.clone())
+                    .or_insert_with(|| id.clone());
+            }
+        }
+        self.working
+            .sort_unstable_by_key(|id| self.rows[id].position);
+        for ids in self
+            .running_by_turn
+            .values_mut()
+            .chain(self.launches.values_mut())
+        {
+            ids.sort_unstable_by_key(|id| {
+                self.rows
+                    .get(id)
+                    .unwrap_or_else(|| &self.older[id])
+                    .position
+            });
         }
     }
 }
 
 impl History {
+    /// Keep the last good rows through a transient list failure in this Session.
+    /// A different engine epoch can reuse an id, so it starts afresh.
+    pub fn retain_known_children(&mut self, previous: &mut Self) {
+        if !self.children.unread
+            || self.control.epoch != previous.control.epoch
+            || self.control.session_id != previous.control.session_id
+        {
+            return;
+        }
+        let mut previous = std::mem::take(&mut previous.children);
+        for (id, row) in previous.rows.drain() {
+            if self
+                .children
+                .rows
+                .get(&id)
+                .is_some_and(|known| known.sequence >= row.sequence)
+            {
+                continue;
+            }
+            if self.children.rows.len() < CAPACITY || self.children.rows.contains_key(&id) {
+                let row = self
+                    .children
+                    .older
+                    .remove(&id)
+                    .filter(|other| other.sequence > row.sequence)
+                    .unwrap_or(row);
+                self.children.rows.insert(id, row);
+            }
+        }
+        self.children.recount();
+    }
+
+    pub fn children_at_work(&self) -> &[String] {
+        &self.children.working
+    }
+
+    pub fn launch_limit_reached(&self, turn: &str) -> bool {
+        self.children.older.len() >= CAPACITY || self.launches(turn).len() >= CAPACITY
+    }
+
+    pub fn children_unread(&self) -> bool {
+        self.children.unread
+    }
+
     pub fn child_line(&self, id: &str) -> Option<&Child> {
-        self.children.rows.get(id)
+        self.children.row(id)
     }
 
     pub fn latest_child(&self, session: &str) -> Option<&str> {
@@ -226,6 +479,14 @@ impl History {
         })
     }
 
+    pub fn launches(&self, turn: &str) -> &[String] {
+        self.children
+            .launches
+            .get(turn)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub fn running_children(&self, turn: &str) -> &[String] {
         self.children
             .running_by_turn
@@ -240,7 +501,7 @@ impl History {
             .iter()
             .filter_map(|task| self.child_for_task(task))
             .collect();
-        ids.sort_unstable_by_key(|id| self.children.rows[*id].position);
+        ids.sort_unstable_by_key(|id| self.children.row(id).unwrap().position);
         ids.dedup();
         ids
     }
@@ -271,12 +532,12 @@ impl History {
             .filter(|turn| turn.status.is_active())
             .map(|turn| self.running_children(&turn.id).len())
             .unwrap_or_default();
-        (tasks, self.children.active - current)
+        (tasks, self.children.working.len() - current)
     }
 
     /// A child may be outside the resident Turn page.
     pub fn carries_child(&self, item: &str) -> bool {
-        self.children.rows.contains_key(item)
+        self.children.row(item).is_some()
     }
 }
 
@@ -308,6 +569,7 @@ mod tests {
         let mut history = History::from_page(
             control,
             TurnPage {
+                launches: Default::default(),
                 size: Default::default(),
                 cursor: None,
                 turns,

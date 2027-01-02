@@ -106,6 +106,7 @@ pub enum Edge {
 }
 
 pub struct TurnPage {
+    launches: children::Launches,
     size: std::sync::OnceLock<(usize, usize)>,
     cursor: Option<Boundary>,
     turns: HistoryPage<TurnOverview>,
@@ -164,6 +165,7 @@ impl TurnPage {
             .read_session_history(session, window)
             .map_err(|e| e.message)?;
         let mut children = Vec::new();
+        let mut launches = children::Launches::default();
         let mut budget = text::OPEN_BUDGET;
         for turn in turns.entries.iter_mut().rev() {
             let mut items = workspace
@@ -201,10 +203,12 @@ impl TurnPage {
                 &mut items.entries,
                 &mut budget,
             )?;
+            launches.missing(workspace, turn, &items);
             children.push((items, requests));
         }
         children.reverse();
         let page = Self {
+            launches,
             size: Default::default(),
             cursor,
             turns,
@@ -368,13 +372,13 @@ impl History {
         {
             return Err("The Session changed while loading history.".into());
         }
-        let mut history = Self::from_page(control, page);
+        let children = children::Children::read(workspace, session_id, &control.epoch);
+        let mut history = Self::from_open(control, page, children);
         let snapshot = workspace
             .read_background_tasks(session_id)
             .ok()
             .filter(|s| s.epoch == history.control.epoch && s.session_id == session_id);
         history.tasks.accept(snapshot);
-        history.children = children::Children::read(workspace, session_id, &history.control.epoch);
         Ok(history)
     }
 
@@ -407,6 +411,7 @@ impl History {
             Self::page_fixture(&self.control, Some(&id), Vec::new()),
         )];
         TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: self.before.clone(),
             turns: Self::page_fixture(&self.control, None, vec![turn]),
@@ -425,6 +430,7 @@ impl History {
         Self::from_page(
             control,
             TurnPage {
+                launches: Default::default(),
                 size: Default::default(),
                 cursor: None,
                 turns,
@@ -433,7 +439,12 @@ impl History {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn from_page(control: SessionControl, page: TurnPage) -> Self {
+        Self::from_open(control, page, children::Children::default())
+    }
+
+    fn from_open(control: SessionControl, page: TurnPage, children: children::Children) -> Self {
         // An anchored Item read returns a single Turn. Keep the same detached
         // edge as a back eviction so live events cannot append across the gap.
         let truncated_items = page
@@ -445,7 +456,7 @@ impl History {
             control,
             turns: Vec::new(),
             tasks: TaskRoster::default(),
-            children: children::Children::default(),
+            children,
             origin: 0,
             items: HashMap::new(),
             requests: HashMap::new(),
@@ -722,7 +733,7 @@ impl History {
         Ok(count)
     }
 
-    fn install_children(&mut self, page: TurnPage) -> Vec<TurnOverview> {
+    fn install_children(&mut self, mut page: TurnPage) -> Vec<TurnOverview> {
         for (turn, (items, requests)) in page.turns.entries.iter().zip(page.children) {
             self.fences.insert(
                 turn.id.clone(),
@@ -736,9 +747,11 @@ impl History {
             if let Some(cursor) = previous(&items) {
                 self.item_before.insert(turn.id.clone(), cursor);
             }
+            page.launches.include(&items);
             self.items.insert(turn.id.clone(), items.entries);
             self.requests.insert(turn.id.clone(), requests.entries);
         }
+        self.children.include(page.launches);
         self.absent.clear();
         page.turns.entries
     }
@@ -838,6 +851,9 @@ impl History {
         for item in &page.entries {
             self.item_reads.insert(item.id.clone(), page.sequence);
         }
+        let mut launches = children::Launches::default();
+        launches.include(&page);
+        self.children.include(launches);
         self.item_before.remove(turn);
         if let Some(cursor) = previous(&page) {
             self.item_before.insert(turn.to_owned(), cursor);

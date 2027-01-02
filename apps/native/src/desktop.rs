@@ -286,6 +286,7 @@ enum Popover {
 struct Batch {
     changes: Changes,
     new_activity_workspace: bool,
+    children_changed: bool,
     restored_tab: bool,
     retry: HashSet<TabId>,
     controls: HashSet<TabId>,
@@ -1363,6 +1364,9 @@ impl Desktop {
                             } else {
                                 tab.update_history(|h| h.apply_visible(&event, reading));
                             }
+                            // The notch follows launches and new Turns, never token events.
+                            batch.children_changed |= matches!(event.update, TurnChanged { .. })
+                                || matches!(&event.update, ItemChanged { item, .. } if item.kind == ItemKind::Subagent);
                             batch.histories.insert(key);
                             if loaded(tab) != before {
                                 cx.notify();
@@ -1408,6 +1412,7 @@ impl Desktop {
         let Batch {
             changes,
             new_activity_workspace,
+            children_changed,
             restored_tab,
             retry,
             controls,
@@ -1505,6 +1510,9 @@ impl Desktop {
         if sync {
             self.sync_surface(window, cx);
         } else {
+            if children_changed {
+                self.mark_shown_children(cx);
+            }
             if !histories.is_empty() {
                 let shown = self.shown_tabs(cx);
                 if histories.iter().any(|key| !shown.contains(key)) {

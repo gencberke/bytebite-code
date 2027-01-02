@@ -11,6 +11,7 @@ pub(super) mod background;
 pub(super) use attachments::size_label;
 mod caret;
 mod children;
+pub(super) use children::{Standing, group_badge, standing};
 mod compaction;
 mod delivery;
 pub(super) use delivery::Deferred;
@@ -1373,9 +1374,34 @@ impl Conversation {
             Some((task_list::Place::Work, tasks)) => (None, Some(tasks)),
             None => (None, None),
         };
-        if (live || expanded) && !automatic {
+        let wait = self.turn_wait(turn);
+        let open = expanded || (live && wait.is_none());
+        let split = wait.map(|wait| items.partition_point(|item| item.position < wait.position));
+        if !open && !automatic {
+            // While waiting, keep the agent's last words above the children.
+            if let Some(at) = split
+                && let Some(message) = items[..at].iter().rev().find(|item| {
+                    item.kind == ItemKind::AssistantMessage && item.child_item_id.is_none()
+                })
+            {
+                body = body.children(self.item(message, pref, window, cx));
+            }
+            body = body.children(self.kept_children(h, turn, pref, window, cx));
+        }
+        let mut resumed = wait.and_then(|wait| wait.resumed_at_ms);
+        // Stop, steer delivery, and Requests remain live during a wait. Only
+        // work before the split belongs to the disclosure.
+        let wait_content = split.is_some_and(|start| {
+            resumed.is_some()
+                || turn.status == TurnStatus::Stopping
+                || self.awaits_in(index)
+                || h.request_count(turn) > 0
+                || work_tasks.is_some()
+                || items[start..].iter().any(|item| !work::passed(item, pref))
+        });
+        if (open || wait_content) && !automatic {
             let mut work = column().w_full().gap(px(4.));
-            if let Some(cursor) = h.item_before.get(&turn.id) {
+            if open && let Some(cursor) = h.item_before.get(&turn.id) {
                 let cursor = cursor.clone();
                 let turn_id = turn.id.clone();
                 work = work.child(
@@ -1434,16 +1460,18 @@ impl Conversation {
                     }
                 }
             }
-            if !early.is_empty() {
+            if open && !early.is_empty() {
                 work = work.children(self.receipts_at(turn, &early, all, window, cx));
             }
             let mut boundaries = items
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| placed.contains_key(item.id.as_str()))
-                .map(|(at, _)| at + 1);
+                .map(|(at, _)| at + 1)
+                .peekable();
             let mut end = 0;
-            let (mut offset, mut told) = (0, 0);
+            let mut offset = if open { 0 } else { split.unwrap_or(0) };
+            let mut told = offset;
             loop {
                 for item in &items[told..offset] {
                     if let Some(rows) = placed.get(item.id.as_str()) {
@@ -1451,6 +1479,11 @@ impl Conversation {
                     }
                 }
                 told = offset;
+                if split == Some(offset)
+                    && let Some(since) = resumed.take()
+                {
+                    work = work.child(self.resumed_line(turn, since, window, cx));
+                }
                 if offset == items.len() {
                     break;
                 }
@@ -1475,8 +1508,14 @@ impl Conversation {
                     end = if placed.is_empty() {
                         items.len()
                     } else {
-                        boundaries.find(|at| *at > offset).unwrap_or(items.len())
+                        while boundaries.next_if(|at| *at <= offset).is_some() {}
+                        boundaries.peek().copied().unwrap_or(items.len())
                     };
+                    if let Some(at) = split.filter(|at| *at > offset && *at < end) {
+                        // A run cannot cross the second clock, even with work
+                        // on both sides. Reuse this receipt boundary afterward.
+                        end = at;
+                    }
                 }
                 let run = work::run(&items[..end], offset, pref, |item| {
                     represented(item)
@@ -1513,13 +1552,6 @@ impl Conversation {
                     continue;
                 }
                 if item.kind == ItemKind::Subagent && h.carries_child(&item.id) {
-                    let shown = |id: &str| {
-                        h.current_child(id)
-                            && (live || h.child_line(id).is_some_and(|c| c.state.is_terminal()))
-                    };
-                    if !shown(&item.id) {
-                        continue;
-                    }
                     // Children that were launched together share a header. A
                     // `delegate` call between them shows as its child.
                     let mut ids = vec![item.id.as_str()];
@@ -1528,11 +1560,9 @@ impl Conversation {
                         let child = next.kind == ItemKind::Subagent
                             && next.child_item_id.is_none()
                             && h.carries_child(&next.id);
-                        if child && shown(&next.id) {
+                        if child {
                             ids.push(&next.id);
-                        } else if child && h.current_child(&next.id)
-                            || !child && !represented(next) && !work::passed(next, pref)
-                        {
+                        } else if !represented(next) && !work::passed(next, pref) {
                             break;
                         }
                         offset += 1;
@@ -1575,7 +1605,6 @@ impl Conversation {
             body = body.child(work);
         }
         if !live {
-            body = body.children(self.kept_children(h, &turn.id, window, cx));
             body = body.children(self.kept_tasks(h, &turn.id, window, cx));
         }
         for item in items.iter().filter(|i| {
@@ -1836,6 +1865,8 @@ impl Conversation {
         let key = self.key;
         let p = transcript(Palette::current(cx));
         let uid = format!("user-{key}-{}", item.id);
+        #[cfg(test)]
+        self.note_state(&uid, window, cx);
         let steer = steer::read(item);
         let text = steer
             .as_ref()

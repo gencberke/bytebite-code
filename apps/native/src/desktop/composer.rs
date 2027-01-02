@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline},
 };
 
+mod subagent_notch;
+
 impl Conversation {
     pub(super) fn model_name(&self, narrow: bool, cx: &App) -> String {
         let provider = self.check(cx);
@@ -492,7 +494,10 @@ impl Conversation {
         } else {
             tools = tools.child(self.send_button(&keys, read_only, p, cx));
         }
-        let outer = self.delivery_status(&keys, p, cx).children(tray);
+        let outer = self
+            .delivery_status(&keys, p, cx)
+            .children(self.subagent_notch(p, window, cx))
+            .children(tray);
         // Focus listeners run after the frame. Use the same focus as the caret now.
         let in_use = self.writing_field().focus_handle(cx).is_focused(window);
         let card = div()

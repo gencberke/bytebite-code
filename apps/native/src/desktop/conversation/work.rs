@@ -28,10 +28,39 @@ pub(super) fn tool(item: &HistoryItem) -> bool {
 /// change, and thoughts that show nothing.
 pub(super) fn passed(item: &HistoryItem, pref: SessionViewPreferences) -> bool {
     item.child_item_id.is_some()
+        || subagent_wait(item)
         || hollow(item)
         || item.kind == ItemKind::Reasoning
             && (pref.reasoning == ReasoningDetail::Hidden
                 || item.completed && item.text.complete && item.text.preview.trim().is_empty())
+}
+
+/// The launches show who the caller is waiting for. Failed waits keep
+/// their own row, and a similarly named tool from another server does too.
+fn subagent_wait(item: &HistoryItem) -> bool {
+    matches!(item.kind, ItemKind::Tool | ItemKind::McpToolCall)
+        && item.work.as_ref().is_some_and(|work| {
+            work.status != WorkStatus::Failed
+                && work.title.complete
+                && matches!(
+                    work.title.preview.as_str(),
+                    bytebite_code_provider::protocol::SUBAGENT_WAIT_TITLE
+                        | "bytebite-code.task_wait"
+                        | "mcp__bytebite-code__task_wait"
+                        | "mcp_bytebite-code_task_wait"
+                        | "bytebite-code_task_wait"
+                )
+        })
+}
+
+/// Only collapse a successful call when its own task has a line.
+pub(super) fn represented(h: &History, item: &HistoryItem) -> bool {
+    item.work
+        .as_ref()
+        .filter(|w| w.status == WorkStatus::Succeeded)
+        .and_then(|work| work.delegated_task_id.as_deref())
+        .and_then(|task| h.child_for_task(task))
+        .is_some()
 }
 
 fn joins(item: &HistoryItem) -> bool {
@@ -1362,6 +1391,29 @@ mod tests {
             item["childItemId"] = "child".into();
         }
         serde_json::from_value(item).unwrap()
+    }
+
+    #[test]
+    fn only_a_recognized_wait_without_failure_disappears() {
+        use bytebite_code_contracts::{ItemKind, WorkStatus};
+        let mut call = item("commandExecution", "w", false);
+        call.kind = ItemKind::McpToolCall;
+        for name in [
+            "Wait for subagents",
+            "bytebite-code.task_wait",
+            "mcp__bytebite-code__task_wait",
+            "mcp_bytebite-code_task_wait",
+            "bytebite-code_task_wait",
+        ] {
+            call.work.as_mut().unwrap().title.preview = name.into();
+            call.work.as_mut().unwrap().status = WorkStatus::Running;
+            assert!(passed(&call, SessionViewPreferences::default()));
+            call.work.as_mut().unwrap().status = WorkStatus::Failed;
+            assert!(!passed(&call, SessionViewPreferences::default()));
+        }
+        call.work.as_mut().unwrap().status = WorkStatus::Succeeded;
+        call.work.as_mut().unwrap().title.preview = "other.task_wait".into();
+        assert!(!passed(&call, SessionViewPreferences::default()));
     }
 
     #[test]

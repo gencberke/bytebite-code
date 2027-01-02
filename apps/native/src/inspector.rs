@@ -969,6 +969,14 @@ impl Inspector {
         }
     }
 
+    /// Only the front tab counts as seeing an ended subagent.
+    pub fn shown_subagents(&self) -> Option<&str> {
+        self.session
+            .as_ref()
+            .filter(|_| self.visible && self.session_selected())
+            .map(|session| session.id.as_str())
+    }
+
     /// The subagent whose page this panel shows now, and its Session.
     pub fn shown_child(&self) -> Option<(&str, &str)> {
         let session = self.session.as_ref().filter(|_| self.visible)?;

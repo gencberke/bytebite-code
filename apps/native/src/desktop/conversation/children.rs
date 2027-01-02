@@ -1,7 +1,6 @@
-//! A settled Turn keeps live children outside its work disclosure.
+//! A folded Turn keeps its launches outside its work disclosure.
 //! Reports and deliveries stay at their own positions, even after follow-ups.
 use super::*;
-use crate::desktop::fading_line::fading_line;
 use bytebite_code_contracts::{
     BackgroundTaskKind, BackgroundTaskState, ChildRequestKind, RequestStatus, SubagentState,
 };
@@ -38,21 +37,24 @@ fn waits(h: &History, id: &str) -> Option<Wait> {
 
 /// How a child stands now, in the words and the badge of its line.
 #[derive(Clone, Copy)]
-struct Standing {
-    word: &'static str,
-    badge: Badge,
+pub(in crate::desktop) struct Standing {
+    pub(in crate::desktop) word: &'static str,
+    pub(in crate::desktop) badge: Badge,
     live: bool,
 }
 
-fn standing(h: &History, id: &str) -> Option<Standing> {
+pub(in crate::desktop) fn standing(h: &History, id: &str) -> Option<Standing> {
     let child = h.child_line(id)?;
     let live = child.state == SubagentState::Running;
-    let wait = waits(h, id).filter(|_| live);
-    let task =
-        h.tasks.headers().iter().find(|task| {
-            task.kind == BackgroundTaskKind::Agent && task.item_id.as_deref() == Some(id)
-        });
-    let stop = task.filter(|_| live).and_then(|task| match task.state {
+    let wait = live.then(|| waits(h, id)).flatten();
+    let task = live
+        .then(|| {
+            h.tasks.headers().iter().find(|task| {
+                task.kind == BackgroundTaskKind::Agent && task.item_id.as_deref() == Some(id)
+            })
+        })
+        .flatten();
+    let stop = task.and_then(|task| match task.state {
         BackgroundTaskState::Stopping { timed_out: true } => Some("stop not confirmed"),
         BackgroundTaskState::Stopping { .. } => Some("stopping"),
         _ => None,
@@ -64,8 +66,9 @@ fn standing(h: &History, id: &str) -> Option<Standing> {
         (SubagentState::Running, _) => ("running", Badge::Running),
         (SubagentState::Failed, _) => ("failed", Badge::Failed),
         (SubagentState::Completed, _) => ("done", Badge::Done),
-        // The panel tells why it ended.
-        _ => ("done", Badge::Neutral),
+        (SubagentState::Stopped, _) => ("stopped", Badge::Neutral),
+        (SubagentState::Unknown, _) => ("outcome unknown", Badge::Neutral),
+        (SubagentState::Ended, _) => ("outcome not reported", Badge::Neutral),
     };
     Some(Standing {
         word: stop.unwrap_or(word),
@@ -77,13 +80,16 @@ fn standing(h: &History, id: &str) -> Option<Standing> {
 /// The counts of a group in the order a reader acts on them. A settled group
 /// names only what failed.
 fn counts(children: &[Standing]) -> Option<String> {
-    const RANK: [&str; 7] = [
+    const RANK: [&str; 10] = [
         "awaiting approval",
         "awaiting answer",
         "stop not confirmed",
         "stopping",
         "running",
         "failed",
+        "stopped",
+        "outcome unknown",
+        "outcome not reported",
         "done",
     ];
     let live = children.iter().any(|child| child.live);
@@ -97,7 +103,7 @@ fn counts(children: &[Standing]) -> Option<String> {
 }
 
 /// The badge of a group: what waits, then what runs, then what failed.
-fn group_badge(children: &[Standing]) -> Badge {
+pub(in crate::desktop) fn group_badge(children: &[Standing]) -> Badge {
     use Badge::*;
     [NeedsApproval, NeedsAnswer, Running, Background, Failed]
         .into_iter()
@@ -141,7 +147,7 @@ fn question_text(p: Palette) -> Hsla {
 }
 
 impl Conversation {
-    fn child_provider<'a>(&self, h: &'a History, id: &str) -> &'a str {
+    pub(in crate::desktop) fn child_provider<'a>(&self, h: &'a History, id: &str) -> &'a str {
         h.child_line(id)
             .and_then(|child| child.provider.as_deref())
             .unwrap_or(&h.control.summary.provider)
@@ -243,69 +249,44 @@ impl Conversation {
             "" => "Subagent",
             title => title,
         };
-        let elapsed = if now.live {
-            // Its seconds change without drawing the transcript around it.
-            Some(line::counted(
-                format!("child-clock-{key}-{id}"),
-                String::new(),
-                child.started_at_ms,
-                line::Room::Left,
-                quiet,
-                window,
-                cx,
-            ))
-        } else {
-            ran(child.state, child.started_at_ms, child.ended_at_ms).map(|ran| div().child(ran))
-        };
-        let word = div()
-            .map(|el| match now.word {
-                "awaiting approval" | "awaiting answer" => el.text_color(question_text(p)),
-                "failed" => el.text_color(p.danger),
-                _ => el.group_hover(ROW, move |s| s.text_color(reading)),
-            })
-            .child(now.word);
-        let meta = row()
-            .flex_shrink_0()
-            .max_w(relative(0.5))
-            .justify_end()
-            .gap(px(8.))
-            .text_size(px((p.ui_size - 2.).max(10.)))
-            .child(word)
-            .children(elapsed);
-        let name = row()
-            .flex_1()
-            .min_w_0()
-            .gap(px(6.))
-            .children(child.role.clone().map(|role| {
-                div()
-                    .max_w(relative(0.33))
-                    .truncate()
-                    .group_hover(ROW, move |s| s.text_color(reading))
-                    .child(role)
-            }))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(reading)
-                    .child(title.to_owned()),
-            );
-        let preview = (!child.preview.is_empty()).then(|| {
-            div()
-                .w_full()
-                .text_size(px((p.ui_size - 2.).max(10.)))
-                .text_color(reading)
-                .child(fading_line(child.preview.clone()))
-        });
+        let activity = now.live && now.word == "running" && !child.preview.is_empty();
+        // The title has the same width when a tool changes its progress.
+        // Only the activity takes the remaining space, on a single line.
+        let label = format!(
+            "{title} {}",
+            if activity { &child.preview } else { now.word }
+        );
+        let reading_size = px((p.ui_size - 2.).max(10.));
         let colors = cx.global::<Appearance>().preferences.provider_colors;
-        let summary = column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(4.))
-            .child(row().gap(px(8.)).child(name).child(meta))
-            .children(preview);
-        let label = format!("{title} {}", now.word);
+        let meta = if activity {
+            div()
+                .flex_1()
+                .min_w(px(64.))
+                .truncate()
+                .text_size(reading_size)
+                .text_color(quiet)
+                .child(child.preview.clone())
+        } else {
+            let elapsed = (!now.live)
+                .then(|| ran(child.state, child.started_at_ms, child.ended_at_ms))
+                .flatten();
+            let word = div()
+                .map(|el| match now.word {
+                    "awaiting approval" | "awaiting answer" => el.text_color(question_text(p)),
+                    "failed" => el.text_color(p.danger),
+                    _ => el.group_hover(ROW, move |s| s.text_color(reading)),
+                })
+                .child(now.word);
+            row()
+                .flex_shrink_0()
+                .max_w(relative(0.55))
+                .overflow_hidden()
+                .gap(px(8.))
+                .text_size(reading_size)
+                .text_color(quiet)
+                .child(word)
+                .children(elapsed)
+        };
         let name = format!("child-{key}-work-{id}");
         let (handle, visible) = fold_row::focus(&name, window, cx);
         let button = self
@@ -313,12 +294,23 @@ impl Conversation {
             .track_focus(&handle);
         Some(
             button
-                .child(
-                    child_mark(self.child_provider(h, id), now.badge, colors, p)
-                        .self_start()
-                        .mt(px(2.)),
+                .h(px(32.))
+                .items_center()
+                .child(child_mark(self.child_provider(h, id), now.badge, colors, p))
+                .children(
+                    child
+                        .role
+                        .clone()
+                        .map(|role| div().max_w(relative(0.33)).min_w_0().truncate().child(role)),
                 )
-                .child(summary)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(reading)
+                        .child(title.to_owned()),
+                )
+                .child(meta)
                 .child(self.child_chevron(id, visible, p)),
         )
     }
@@ -336,13 +328,8 @@ impl Conversation {
             let row = self.child_row(h, first, window, cx)?;
             return Some(column().w_full().child(row));
         }
-        let live = ids
-            .iter()
-            .any(|id| standing(h, id).is_some_and(|now| now.live));
-        // It stays as it was when it appeared, and never folds under the reader.
         let id = format!("children-{}-{first}", self.key);
-        let appeared = window.use_keyed_state(format!("{id}-live"), cx, |_, _| live);
-        let fold = self.conversation.detail(&id, *appeared.read(cx));
+        let fold = self.conversation.detail(&id, ids.len() <= 3);
         let name = id.clone();
         Some(
             self.child_group(h, ids, name, fold.open, window, cx, move |this, cx| {
@@ -408,30 +395,67 @@ impl Conversation {
         group
     }
 
+    /// A folded Turn keeps every launch, including finished tasks of a
+    /// child with a newer follow-up. Its live state still comes from History.
     pub(super) fn kept_children(
         &self,
         h: &History,
-        turn: &str,
+        turn: &TurnOverview,
+        pref: SessionViewPreferences,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Option<Div> {
-        let ids: Vec<_> = h
-            .running_children(turn)
-            .iter()
-            .map(String::as_str)
-            .collect();
-        if ids.len() < 2 {
-            return self.child_rows(h, &ids, window, cx);
+        let cutoff = self.turn_wait(turn).map(|wait| wait.position);
+        let ids = h.launches(&turn.id);
+        let missing = ids.len() < turn.launch_count.unwrap_or_default() as usize;
+        if ids.is_empty() && !missing {
+            return None;
         }
-        // Folded, so that the reply stays in view.
-        let fold = format!("kept-children-{}-{turn}", self.key);
-        let open = self.expanded.contains(&fold);
-        let name = fold.clone();
-        Some(
-            self.child_group(h, &ids, name, open, window, cx, move |this, cx| {
-                this.fold(&fold, cx)
-            }),
-        )
+        let items = h.items.get(&turn.id).map(Vec::as_slice).unwrap_or_default();
+        let mut group = Vec::new();
+        let mut children = column().w_full().gap(px(4.));
+        let mut last = None;
+        for id in ids {
+            let position = h.child_line(id)?.position;
+            if cutoff.is_some_and(|end| position >= end) {
+                break;
+            }
+            if let Some(previous) = last {
+                let start = items.partition_point(|item| item.position <= previous);
+                let apart = items[start..]
+                    .iter()
+                    .take_while(|item| item.position < position)
+                    .any(|item| !work::passed(item, pref) && !work::represented(h, item));
+                if apart {
+                    children = children.children(self.child_rows(h, &group, window, cx));
+                    group.clear();
+                }
+            }
+            group.push(id.as_str());
+            last = Some(position);
+        }
+        if group.is_empty() && !missing {
+            return None;
+        }
+        children = children.children(self.child_rows(h, &group, window, cx));
+        if missing {
+            let p = transcript(Palette::current(cx));
+            let issue = if h.launch_limit_reached(&turn.id) {
+                caption("Open the work to see earlier subagents.", p).into_any_element()
+            } else {
+                button(
+                    format!("retry-launches-{}-{}", self.key, turn.id),
+                    "Could not read all subagents. Retry",
+                    p,
+                    cx,
+                    |this, window, cx| this.retry_children(window, cx),
+                )
+                .self_start()
+                .into_any_element()
+            };
+            children = children.child(issue);
+        }
+        Some(children)
     }
 
     /// A line that tells what happened with a child, at the place where it did.
@@ -623,7 +647,15 @@ impl Desktop {
                 .filter_map(|panel| panel.read(cx).shown_child())
                 .find(|(owner, _)| session == Some(*owner))
                 .map(|(_, item)| item.to_owned());
-            tab.update(cx, |tab, cx| tab.set_child_shown(item, cx));
+            let seen = session.is_some_and(|id| {
+                std::iter::once(&self.inspector)
+                    .chain(self.other_panel.as_ref().map(|panel| &panel.view))
+                    .any(|panel| panel.read(cx).shown_subagents() == Some(id))
+            });
+            tab.update(cx, |tab, cx| {
+                tab.set_child_shown(item, cx);
+                tab.follow_subagents(seen, cx);
+            });
         }
     }
 }

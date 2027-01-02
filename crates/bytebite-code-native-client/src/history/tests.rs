@@ -70,6 +70,7 @@ fn view() -> History {
     History::from_page(
         control,
         TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: None,
             turns,
@@ -79,6 +80,102 @@ fn view() -> History {
             )],
         },
     )
+}
+
+fn delegated(id: &str, position: u32, turn: &str, session: &str, status: &str) -> HistoryItem {
+    serde_json::from_value(json!({
+        "id":id, "sessionId":"s", "turnId":turn, "position":position,
+        "kind":"subagent", "completed":status != "running", "createdAtMs":1,
+        "text":value("", "1"), "subagent":{"state":status, "origin":"delegated",
+            "childSessionId":session, "taskId":id, "title":id, "startedAtMs":1}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_folded_launch_survives_paging_back_beyond_the_session_list() {
+    let mut h = view();
+    let mut old = turn(0);
+    old.launch_count = Some(1);
+    let first = delegated("first", 0, &old.id, "worker", "completed");
+    let last = delegated("later", 2, "turn-1", "worker", "running");
+    h.apply(&EngineEvent {
+        sequence: 16,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(last),
+        },
+    });
+    let older = TurnPage {
+        launches: Default::default(),
+        size: Default::default(),
+        cursor: Some(Boundary::Cursor("edge".into())),
+        turns: page(None, vec![old], 17),
+        children: vec![(
+            page(Some("turn-0".into()), vec![first], 17),
+            page(Some("turn-0".into()), vec![], 17),
+        )],
+    };
+    assert_eq!(h.prepend(older), 1);
+    assert_eq!(h.launches("turn-0"), ["first"]);
+    assert_eq!(h.child_line("first").unwrap().title, "first");
+    assert!(h.carries_child("first"));
+    assert_eq!(h.child_for_task("first"), Some("first"));
+    assert_eq!(h.latest_child("worker"), Some("later"));
+    assert_eq!(h.children_at_work(), ["later"]);
+}
+
+#[test]
+fn launch_pages_stop_at_an_epoch_change_and_do_not_regress_a_live_result() {
+    let mut h = view();
+    let turn = turn(1);
+    let row = |id, position, status| delegated(id, position, &turn.id, "worker", status);
+    let current = row("new", 3, "completed");
+    h.apply(&EngineEvent {
+        sequence: 25,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(current),
+        },
+    });
+    let items = page(Some(turn.id.clone()), vec![], 12);
+    let mut launches = children::Launches::default();
+    let mut pages = 0;
+    launches.walk(&turn, &items, |window| {
+        pages += 1;
+        let mut result = match window {
+            HistoryWindow::Latest => {
+                page(Some(turn.id.clone()), vec![row("new", 3, "running")], 18)
+            }
+            HistoryWindow::Before { cursor } if cursor == "3" => page(
+                Some(turn.id.clone()),
+                vec![row("first", 2, "completed")],
+                19,
+            ),
+            HistoryWindow::Before { cursor } if cursor == "2" => {
+                let mut foreign = page(
+                    Some(turn.id.clone()),
+                    vec![row("foreign", 1, "completed")],
+                    20,
+                );
+                foreign.epoch = "different".into();
+                foreign
+            }
+            _ => panic!("unexpected launch cursor"),
+        };
+        result.before_cursor = Some(result.entries[0].position.to_string());
+        result.has_older = true;
+        Some(result)
+    });
+    h.children.include(launches);
+    assert_eq!(pages, 3);
+    assert_eq!(h.launches(&turn.id), ["first", "new"]);
+    assert!(h.children_at_work().is_empty());
+    assert!(h.child_line("new").unwrap().state.is_terminal());
+    assert!(!h.carries_child("foreign"));
+    h.children.forget(&turn.id);
+    assert!(!h.carries_child("first"));
+    assert!(h.carries_child("new"));
 }
 
 #[test]
@@ -344,6 +441,7 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     assert_eq!(view.request_sequence("turn-1"), Some(settled));
     assert_eq!(view.requests["turn-1"][0].id, "request");
     let older = || TurnPage {
+        launches: Default::default(),
         size: Default::default(),
         cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![turn(0)], 15),
@@ -389,6 +487,7 @@ fn newer_requests_remain_reachable_when_the_turn_overview_lags_one_page() {
     later.position = 100;
     assert_eq!(
         view.prepend(TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![older], 16),
@@ -919,6 +1018,7 @@ fn evicted_turn_boundary_can_move_back_without_demoting_live_control() {
         })
     );
     let older = |cursor| TurnPage {
+        launches: Default::default(),
         size: Default::default(),
         cursor,
         turns: page(None, vec![turn(1)], 1_020),
@@ -965,6 +1065,7 @@ fn unloaded_fragments_fence_only_the_affected_history_rows() {
         item.id = id.into();
         item.turn_id = "turn-0".into();
         TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![turn(0)], 20),
@@ -1069,6 +1170,7 @@ fn a_prefetch_cannot_evict_the_last_visible_turn_to_make_room() {
     }
     let cursor = h.before.clone();
     let previous = || TurnPage {
+        launches: Default::default(),
         size: Default::default(),
         cursor: cursor.clone(),
         turns: page(None, vec![turn(0)], 1_020),
@@ -1282,6 +1384,7 @@ fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
     let mut history = History::from_page(
         view().control,
         TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: None,
             turns: page(None, vec![turn(1)], 10),
@@ -1373,6 +1476,7 @@ fn a_page_out_of_view_releases_old_turns_and_keeps_its_place_and_live_end() {
         let position = first_position(&anchor) - 1;
         let id = Some(format!("turn-{position}"));
         TurnPage {
+            launches: Default::default(),
             size: Default::default(),
             cursor: Some(anchor.clone()),
             turns: page(None, vec![turn(position)], sequence),
@@ -1470,6 +1574,7 @@ fn later(after: Boundary, position: u32, sequence: u32) -> TurnPage {
     let mut turns = page(None, vec![turn.clone()], sequence);
     turns.after_cursor = Some(format!("after-{position}"));
     TurnPage {
+        launches: Default::default(),
         size: Default::default(),
         cursor: Some(after),
         turns,

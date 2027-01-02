@@ -468,6 +468,52 @@ impl Clock {
 }
 
 impl Conversation {
+    /// Only the active Turn of this Session can split at a wait. A replay
+    /// of an older Turn must not inherit the latest Turn's clock.
+    pub(super) fn turn_wait(
+        &self,
+        turn: &TurnOverview,
+    ) -> Option<&bytebite_code_contracts::SubagentWait> {
+        let control = self.control()?;
+        let wait = control.summary.subagent_wait.as_deref()?;
+        (turn.status.is_active()
+            && turn.id == wait.turn_id
+            && control.session_id == turn.session_id)
+            .then_some(wait)
+    }
+
+    pub(super) fn resumed_line(
+        &self,
+        turn: &TurnOverview,
+        since: f64,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> AnyElement {
+        let p = transcript(Palette::current(cx));
+        let words = if turn.status == TurnStatus::Stopping {
+            "Stopping after "
+        } else {
+            "Working for "
+        };
+        row()
+            .id(format!("resumed-status-{}-{}", self.key, turn.id))
+            .role(Role::Label)
+            .h(px(32.))
+            .w_full()
+            .text_size(px(p.ui_size))
+            .line_height(relative(1.5))
+            .child(counted(
+                format!("resumed-{}-{}", self.key, turn.id),
+                words.into(),
+                since,
+                Room::Left,
+                faint(p),
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn turn_line(
         &self,
         turn: &TurnOverview,
@@ -478,8 +524,10 @@ impl Conversation {
     ) -> AnyElement {
         let key = self.key;
         let p = transcript(Palette::current(cx));
-        let live = turn.status.is_active();
+        let wait = self.turn_wait(turn);
+        let live = turn.status.is_active() && wait.is_none();
         let mut text = match turn.status {
+            _ if wait.is_some() => "Worked",
             TurnStatus::Working
                 if self
                     .summary(cx)
@@ -499,7 +547,15 @@ impl Conversation {
         .to_owned();
         let current = self.active_turn().is_some_and(|t| t.id == turn.id);
         let mut counting = None;
-        if turn.settled_at_ms.is_some() || current {
+        if let Some(wait) = wait {
+            text.push_str(" for ");
+            text.push_str(&duration(
+                ((wait.started_at_ms - turn.started_at_ms) / 1000.).max(0.) as u64,
+            ));
+            if wait.resumed_at_ms.is_none() && turn.status == TurnStatus::Working {
+                text.push_str(" · waiting for subagents");
+            }
+        } else if turn.settled_at_ms.is_some() || current {
             text.push_str(
                 if matches!(turn.status, TurnStatus::Working | TurnStatus::Completed) {
                     " for "
@@ -525,7 +581,7 @@ impl Conversation {
             }));
         }
         let mut reported = None;
-        if !live {
+        if !live && wait.is_none() {
             let model = &turn.model_id.preview;
             if !model.is_empty() {
                 let label = self

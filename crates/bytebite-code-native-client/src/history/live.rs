@@ -189,7 +189,8 @@ impl History {
                     && item.session_id == *id
                     && item.kind == ItemKind::Subagent =>
             {
-                self.children.change(item, seq);
+                self.children
+                    .change(item, seq, |turn| self.fences.contains_key(turn));
             }
             _ => {}
         }

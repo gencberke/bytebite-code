@@ -2550,6 +2550,13 @@ mod window_tests {
                         Some("activity-options")
                     );
                 });
+                // Capture the open surface after its entrance transition.
+                for _ in 0..5 {
+                    shown.settle();
+                }
+                shown.act(|this, w, cx| {
+                    assert!(this.menu_focus.contains_focused(w, cx));
+                });
                 crate::desktop::conversation::notices::states::picture(shown, "project-options");
                 shown.key("escape");
                 shown.act(|this, w, cx| {

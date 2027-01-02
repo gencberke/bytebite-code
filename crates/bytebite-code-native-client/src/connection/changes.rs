@@ -27,12 +27,13 @@ enum Reach<'a> {
     Readout,
 }
 
-/// Whether only the activity time and the preview moved. Every other fact of a
-/// summary can move a row, a mark or a control. A new field has to be placed here.
-fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
+/// A wait in the conversation and the activity preview have narrower
+/// redraw paths. Every other fact can move a row, a mark or a control.
+fn only_line_or_wait_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
     let SessionSummary {
         last_activity_at_ms: _,
         latest_turn_preview: _,
+        subagent_wait: _,
         remote_fork,
         side_chat_parent_id,
         side_chat_expires_at_ms,
@@ -184,8 +185,17 @@ impl Model {
                 let background = self.has_background_work(&session.id);
                 // Every durable event of a Turn repeats the summary with a
                 // later activity time.
-                if let Some(old) =
-                    previous.filter(|old| goes_on(old, background) && only_line_moved(old, session))
+                let local = previous.filter(|old| {
+                    goes_on(old, background) && only_line_or_wait_moved(old, session)
+                });
+                if local.is_some_and(|old| {
+                    old.subagent_wait != session.subagent_wait
+                        && old.last_activity_at_ms == session.last_activity_at_ms
+                        && old.latest_turn_preview == session.latest_turn_preview
+                }) {
+                    change.reach = Reach::Session(&session.id);
+                } else if let Some(old) =
+                    local.filter(|old| old.subagent_wait == session.subagent_wait)
                 {
                     change.reach = Reach::Line {
                         preview: old.latest_turn_preview != session.latest_turn_preview,

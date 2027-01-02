@@ -34,6 +34,7 @@ pub(in crate::desktop) enum Event {
     // The file of a card and the focus that it gives back.
     OpenCard(String, String, Option<WeakFocusHandle>),
     Subagent(String, String),
+    Subagents(String),
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
     Passage(String, selection::Choice),
     Submit,
@@ -224,6 +225,7 @@ impl Desktop {
             }
             Focus => self.focus.focus(w, cx),
             HistoryRead => {
+                self.mark_shown_children(cx);
                 if self.usage_watch.visible
                     && let Some(details) = &self.details
                 {
@@ -251,6 +253,24 @@ impl Desktop {
             OpenCard(session, path, card) => {
                 let card = card.clone().unwrap_or_else(|| self.focus.downgrade());
                 self.open_file_viewer(key, session, path.clone(), card, w, cx)
+            }
+            Subagents(session) => {
+                if self.state(cx).on_remote_tab()
+                    || self.tab(key, cx).and_then(|t| t.session.as_ref()) != Some(session)
+                    || !self.shown_tabs(cx).contains(&key)
+                {
+                    return;
+                }
+                self.activate(key, w, cx);
+                if self.reveal_details(key, session, w, cx) {
+                    self.tabs[&key].update(cx, |tab, cx| {
+                        if tab.history.as_ref().is_some_and(History::children_unread) {
+                            tab.retry_children(w, cx);
+                        }
+                    });
+                    self.inspector
+                        .update(cx, |view, cx| view.show_subagents(w, cx));
+                }
             }
             Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
             CancelWait(request, generation) => {
