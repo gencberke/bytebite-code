@@ -163,7 +163,7 @@ function replyTable() {
     reply: markdown(source).replaceAll(' |', '|').replaceAll('| ', '|'),
     steps: [
       ...completedSession().slice(0, -1),
-      wait({ dialog: false, copy_sha256: null }),
+      wait({ dialog: false, editor: true, copy_sha256: null }),
       capture,
       hitOutput('table_expand'),
       wait({ dialog: true }),
@@ -178,7 +178,7 @@ function replyTable() {
       ...copy('table_csv', csv(descending)),
       capture,
       press('escape'),
-      wait({ dialog: false }),
+      wait({ dialog: false, editor: true }),
       ...copy('inline_markdown', markdown(source)),
       capture
     ]
@@ -1775,6 +1775,10 @@ export const journeys = {
       // Diagrams and formulas are drawn by a worker after the text settles.
       { op: 'sleep', ms: 2000 },
       capture,
+      hitOutput('diagram_expand'),
+      wait({ dialog: true, editor: false }),
+      press('escape'),
+      wait({ dialog: false, editor: true }),
       { op: 'scroll', x: 780, y: 400, delta: 2048 },
       { op: 'sleep', ms: 500 },
       capture

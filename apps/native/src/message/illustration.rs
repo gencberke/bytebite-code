@@ -269,13 +269,19 @@ pub(super) fn render(
             .child(picture.flex_shrink_0().mx_auto()),
         Kind::Diagram => {
             let keep = view.clone();
+            #[cfg(feature = "driver")]
+            let body = body.children(super::reply_target("expand-diagram", cx));
             body.justify_center()
                 .cursor_default()
                 .role(Role::Button)
                 .aria_label("Expand diagram")
                 .tab_index(0)
                 .focus_visible(move |style| style.shadow(p.focus_ring()))
+                // A selection in the enclosing reply would take focus back
+                // from the dialog before it can handle Escape.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
                     expand(keep.clone(), data.clone(), (width, height), window, cx)
                 })
                 .child(picture.max_w_full().h(px(height.min(384.))))
