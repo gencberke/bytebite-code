@@ -364,6 +364,82 @@ impl PeerView {
     }
 
     pub(super) fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let settings = self.composer_settings(cx);
+        self.composer_fields(window, cx).children(settings)
+    }
+
+    /// The line under the draft, as under a local one: the access the host
+    /// gives the agent, the computer it works on, and the next turn's model.
+    fn composer_settings(&self, cx: &Context<Self>) -> Option<Div> {
+        let view = self.session.as_ref().filter(|_| !self.starting)?;
+        let p = self.palette;
+        let glyph = |name: &str, color| {
+            svg()
+                .path(format!("icons/{name}.svg"))
+                .size(px(16.))
+                .flex_none()
+                .text_color(color)
+        };
+        let part = || div().flex().items_center().min_w_0().gap(px(6.));
+        let permission = view.catalogs.source().and_then(|c| c.permission.as_ref());
+        let access = permission
+            .map(|p| p.label.as_str())
+            .or_else(|| view.template.as_ref().map(|t| t.mode.as_str()))
+            .map(|label| {
+                let (icon, ink) = if permission.is_some_and(|p| p.warning) {
+                    ("exclamation-mark-circle", p.warning)
+                } else {
+                    ("shield-check", p.foreground)
+                };
+                part()
+                    .id("remote-access")
+                    .role(Role::Label)
+                    .aria_label(format!("Host access, {label}"))
+                    .text_color(ink)
+                    .child(glyph(icon, ink))
+                    .child(div().truncate().child(label.to_owned()))
+            });
+        let computer = part()
+            .id("remote-composer-computer")
+            .role(Role::Label)
+            .aria_label(format!("Works on {}", self.label))
+            .child(glyph("desktop", p.foreground))
+            .child(div().truncate().child(self.label.clone()));
+        let next = view.next_selection();
+        let provider = &view.control.summary.provider;
+        let colors = cx
+            .global::<crate::appearance::Appearance>()
+            .preferences
+            .provider_colors;
+        let model = part()
+            .id("remote-next-model")
+            .role(Role::Label)
+            .aria_label(format!("Next turn, {}", models::review_label(next)))
+            .child(crate::provider_mark::provider_mark(provider, colors, p))
+            .child(div().truncate().child(next.model.clone()))
+            .children(next.effort.as_ref().map(|effort| {
+                div()
+                    .min_w_0()
+                    .flex_shrink(1000.)
+                    .truncate()
+                    .text_color(p.muted)
+                    .child(format!("· {}", crate::inspector::effort_name(effort)))
+            }));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(28.))
+                .px(px(4.))
+                .gap(px(14.))
+                .children(access)
+                .child(computer)
+                .child(div().flex_1())
+                .child(model),
+        )
+    }
+
+    fn composer_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut panel = div()
             .flex()
             .flex_col()
@@ -371,25 +447,6 @@ impl PeerView {
             .p_3()
             .border_t_1()
             .border_color(self.palette.border);
-        if !self.starting
-            && let Some(view) = &self.session
-        {
-            panel = panel.child(self.note(format!(
-                "Next turn · {}",
-                models::review_label(view.next_selection())
-            )));
-            let permission = view.catalogs.source().and_then(|c| c.permission.as_ref());
-            if let Some(label) = permission
-                .map(|p| p.label.as_str())
-                .or_else(|| view.template.as_ref().map(|t| t.mode.as_str()))
-            {
-                let mut access = self.note(format!("Host access · {label}"));
-                if permission.is_some_and(|p| p.warning) {
-                    access = access.text_color(self.palette.warning);
-                }
-                panel = panel.child(access);
-            }
-        }
         if !self.peer.permits(Scope::Operate) {
             return panel.child(
                 self.note("Read access only. Ask the host for permission to send messages."),

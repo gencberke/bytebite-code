@@ -7,6 +7,7 @@ mod tasks;
 use super::{LocalWorkspace, Page};
 use crate::history::History;
 use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin};
+pub(crate) use list::effort_name;
 pub(super) use tasks::{Header, TaskAction, Watch};
 
 #[derive(Clone, PartialEq)]

@@ -206,15 +206,23 @@ impl Desktop {
         cx: &App,
     ) -> Div {
         let p = Palette::current(cx);
-        let body = composer::composer_frame(cx)
+        let draft = column()
+            .w_full()
             .children(composer::above_field(rows))
             .child(
                 composer::field_frame(p)
                     .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
                     .child(field.aria_label("Side chat message")),
-            )
-            .child(self.side_settings(key, p, cx).child(send));
-        composer::lifted(in_use, body, p, cx)
+            );
+        let body = composer::composer_frame(cx).child(composer::message_line(
+            None,
+            draft,
+            Some(send.into_any_element()),
+        ));
+        column()
+            .w_full()
+            .child(composer::lifted(in_use, body, p, cx))
+            .child(self.side_settings(key, p, cx))
     }
 
     /// Whether Send in a Side chat would reach the engine.
@@ -317,11 +325,10 @@ impl Desktop {
                 .is_some()
         });
         let send = if stopping {
-            composer::round_button(
+            composer::slot_button(
                 format!("side-stopping-{key}"),
                 "Stopping…",
-                "clock",
-                false,
+                composer::Slot::Held("clock"),
                 p,
                 cx,
                 |_: &mut Self, _, _| {},
@@ -331,11 +338,14 @@ impl Desktop {
                 status = status.child(hint.px(px(8.)));
             }
             let turn = turn.id.clone();
-            composer::round_button(
+            composer::slot_button(
                 format!("side-stop-{key}"),
                 "Stop the agent",
-                "stop",
-                !closing,
+                if closing {
+                    composer::Slot::Held("stop")
+                } else {
+                    composer::Slot::Ready("stop")
+                },
                 p,
                 cx,
                 move |this: &mut Self, _, cx| {
@@ -382,11 +392,19 @@ impl Desktop {
                 block.map(str::to_owned).or(refusal)
             };
             let sending = tab.sending.is_some();
-            composer::round_button(
+            let slot = if ready {
+                composer::Slot::Ready("arrow-up")
+            } else if sending {
+                composer::Slot::Held("clock")
+            } else if drafted {
+                composer::Slot::Held("arrow-up")
+            } else {
+                composer::Slot::Empty
+            };
+            composer::slot_button(
                 format!("side-send-{key}"),
                 if sending { "Sending…" } else { "Send" },
-                if sending { "clock" } else { "arrow-up" },
-                ready,
+                slot,
                 p,
                 cx,
                 move |this: &mut Self, w, cx| {

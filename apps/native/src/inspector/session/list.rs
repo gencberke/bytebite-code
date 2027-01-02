@@ -71,7 +71,7 @@ pub(in crate::inspector) fn provider_name(provider: &str) -> &str {
     }
 }
 
-pub(super) fn effort_name(effort: &str) -> String {
+pub(crate) fn effort_name(effort: &str) -> String {
     if effort == "xhigh" {
         return "Extra high".into();
     }

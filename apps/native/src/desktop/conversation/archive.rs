@@ -91,36 +91,28 @@ impl Conversation {
                 .text_color(p.chat_faint())
                 .child(REASON),
         );
-        let send = composer::round_button(
+        let send = composer::slot_button(
             format!("send-{key}"),
             "Send",
-            "arrow-up",
-            false,
+            composer::Slot::Empty,
             p,
             cx,
             |_, _, _| {},
         )
         .tooltip(|w, cx| Tooltip::new(REASON).build(w, cx));
-        let tools = row()
-            .gap(px(4.))
-            .w_full()
-            .h(px(36.))
-            .font_family(gpui_component::Theme::global(cx).font_family.clone())
-            .text_size(px(p.ui_size))
-            .text_color(p.foreground)
-            // The beta shares the free room between all of these.
-            .when_some(
-                self.archived_permission(narrow, p, cx),
-                |row, permission| row.child(permission).child(fill()),
-            )
-            .children(self.archived_model(narrow, p, cx))
+        let settings = composer::settings_line(p, cx)
+            .children(self.archived_permission(narrow, p, cx))
             .child(fill())
-            .children(self.archive_way_on(p, cx))
-            .child(send);
-        composer::composer_frame(cx)
+            .children(self.archived_model(narrow, p, cx))
+            .children(self.archive_way_on(p, cx));
+        let card = composer::composer_frame(cx)
             .children(self.editor_notice(cx))
-            .child(field)
-            .child(tools)
+            .child(composer::message_line(
+                None,
+                field,
+                Some(send.into_any_element()),
+            ));
+        column().w_full().child(card).child(settings)
     }
 
     fn archived_permission(&self, narrow: bool, p: Palette, cx: &ViewCx) -> Option<Stateful<Div>> {
@@ -176,6 +168,7 @@ impl Conversation {
         } else {
             choices::model::selection_label(model, selection)
         };
+        let words = composer::model_words(model, &name, p);
         Some(
             chip(format!("archived-model-{}", self.key))
                 .aria_label(format!("Model and options, {name}"))
@@ -187,7 +180,7 @@ impl Conversation {
                     cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ))
-                .child(div().min_w_0().truncate().child(name)),
+                .child(words),
         )
     }
 
@@ -200,7 +193,7 @@ impl Conversation {
                 .as_deref()
                 .is_some_and(|session| self.local_archive.read(cx).restoring(session));
         if restoring {
-            return Some(caption("Restoring…", p).mr(px(8.)).into_any_element());
+            return Some(caption("Restoring…", p).px(px(8.)).into_any_element());
         }
         if !self.services.submissions.read(cx).online
             || self.opening.is_some()
@@ -217,7 +210,6 @@ impl Conversation {
             move |this, _, cx| this.restore_archive(generation, cx),
         )
         .px(px(8.))
-        .mr(px(8.))
         .rounded_full()
         .child(mark("archive", 16., p.foreground))
         .child("Restore");

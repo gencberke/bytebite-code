@@ -40,7 +40,8 @@ impl Desktop {
             .and_then(|c| c.availability.as_ref())
             .and_then(|a| a.models.iter().find(|m| m.id == model.model))
             .map_or(&model.model, |m| &m.label);
-        let name = choices::model::selection_label(name, model);
+        let whole = choices::model::selection_label(name, model);
+        let words = composer::model_words(name, &whole, p);
         let plan = modes
             .is_some_and(|m| m.interaction_mode == bytebite_code_contracts::InteractionMode::Plan);
         let mode = modes
@@ -110,13 +111,7 @@ impl Desktop {
         } else {
             face.into_any_element()
         };
-        row()
-            .w_full()
-            .h(px(36.))
-            .gap(px(4.))
-            .font_family(Theme::global(cx).font_family.clone())
-            .text_size(px(p.ui_size))
-            .text_color(p.foreground)
+        composer::settings_line(p, cx)
             .child(permissions)
             .child(fill())
             .child(
@@ -124,13 +119,12 @@ impl Desktop {
                     .min_w_0()
                     .gap(px(6.))
                     .px(px(8.))
-                    .mr(px(8.))
                     .child(sidebar::provider_mark(
                         &s.provider,
                         cx.global::<Appearance>().preferences.provider_colors,
                         p,
                     ))
-                    .child(div().min_w_0().truncate().child(name)),
+                    .child(words),
             )
     }
 

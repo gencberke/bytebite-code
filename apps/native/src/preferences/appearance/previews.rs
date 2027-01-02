@@ -408,7 +408,7 @@ impl Preferences {
         let composer = div()
             .flex_none()
             .w_full()
-            .rounded(px(23. * scale))
+            .rounded(px(16. * scale))
             .bg(p.popover)
             .border_1()
             .border_color(p.border)
@@ -417,8 +417,9 @@ impl Preferences {
         if !app {
             return view.child(
                 composer
-                    .h(px(112. * scale))
-                    .pt(px(12. * scale))
+                    .h(px(48. * scale))
+                    .flex()
+                    .items_center()
                     .text_color(p.muted.opacity(0.82))
                     .child("Message ByteBite Code"),
             );
@@ -428,12 +429,12 @@ impl Preferences {
                 .flex()
                 .items_center()
                 .justify_between()
-                .h(px(46. * scale))
-                .pr(px(4. * scale))
+                .h(px(48. * scale))
+                .pr(px(7. * scale))
                 .child("Fix the other two tests as well")
                 .child(
                     div()
-                        .size(px(36. * scale))
+                        .size(px(32. * scale))
                         .rounded_full()
                         .bg(p.accent)
                         .flex()

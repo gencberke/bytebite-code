@@ -291,6 +291,29 @@ fn thousands(tokens: u32) -> String {
     }
 }
 
+/// The part of the context window in use, and its ink: nearly full is a danger.
+fn context_share(used: u32, limit: u32, p: Palette) -> (f64, Hsla) {
+    let fraction = (f64::from(used) / f64::from(limit)).min(1.);
+    (fraction, if fraction >= 0.9 { p.danger } else { p.muted })
+}
+
+/// The ring alone with its words, for the line under the message box. Without
+/// a reported window size there is no share to draw.
+pub(super) fn context_mark(
+    usage: &TurnContextUsage,
+    p: Palette,
+) -> Option<(impl IntoElement, SharedString)> {
+    let limit = usage.max_tokens.filter(|n| *n > 0)?;
+    let (fraction, ink) = context_share(usage.used_tokens, limit, p);
+    let words = format!(
+        "{:.0}% context · {} of {}",
+        fraction * 100.,
+        thousands(usage.used_tokens),
+        thousands(limit)
+    );
+    Some((context_ring(fraction, ink), words.into()))
+}
+
 fn context_row(usage: Option<&TurnContextUsage>, p: Palette) -> Div {
     let ring = |fraction, ink| Some(context_ring(fraction, ink).into_any_element());
     let quiet = |name: String| filled(row().text_color(p.muted), ring(0., p.muted), name, None);
@@ -301,11 +324,10 @@ fn context_row(usage: Option<&TurnContextUsage>, p: Palette) -> Div {
     let Some(limit) = usage.max_tokens.filter(|n| *n > 0) else {
         return quiet(format!("{used} tokens, window size not reported"));
     };
-    let fraction = (f64::from(usage.used_tokens) / f64::from(limit)).min(1.);
-    let critical = fraction >= 0.9;
+    let (fraction, ink) = context_share(usage.used_tokens, limit, p);
     filled(
-        row().when(critical, |row| row.text_color(p.danger)),
-        ring(fraction, if critical { p.danger } else { p.muted }),
+        row().when(ink == p.danger, |row| row.text_color(p.danger)),
+        ring(fraction, ink),
         format!("{:.0}% context", fraction * 100.),
         value(format!("{used} of {}", thousands(limit)), p),
     )

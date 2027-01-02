@@ -388,10 +388,15 @@ thumbnail could not be made, keeps its icon (owner, 2026-11-29,
 [GEN-281](https://linear.app/gencberke/issue/GEN-281)).
 The same slot shows a disabled progress control while a send is waiting for
 its receipt or a settled Turn is releasing its runtime. The draft stays visible.
-Composer A (GEN-310) has the draft across the top, then Attach, permissions,
-model and the separated round Send or Stop. At tight widths hide the permission
-label, effort and provider mark before the model name. Requests and queued
-messages share tray B, with their actions above the draft.
+The native message box holds Attach, the draft and the round Send or Stop on one
+line and grows upward ([D-116](../decisions.md#d-116-the-message-has-the-box-to-itself)).
+Under it, without a box, stand the permission and, at the end, the model with its
+effort and the context ring, whose tooltip has the numbers. A remote Session names
+its computer after the permission. Side chat, an archived Session and a queued
+message in edit have the same box. In a narrow pane the permission keeps its icon and
+the model its name. The Tauri app keeps Composer A (GEN-310): the draft across the
+top, then Attach, permissions, model and the separated round Send or Stop. Requests
+and queued messages share tray B, with their actions above the draft.
 New session's headline names the place and the branch, "What should we work on
 in ledger-api on main?", the branch quieter, and each underlined word opens its
 picker: the Project picker, and in a Git folder the branch picker, whose pick

@@ -592,15 +592,22 @@ impl Desktop {
                 let online = self.submissions.read(cx).online;
                 (!online).then_some("Connecting to the engine…")
             });
+        let drafted = !editor.draft.outgoing_text().trim().is_empty();
         let ready = self.branches.pending(parent, false).is_none()
             && editor.accepted.is_none()
             && reason.is_none()
-            && !editor.draft.outgoing_text().trim().is_empty();
-        let send = composer::round_button(
+            && drafted;
+        let slot = if ready {
+            composer::Slot::Ready("arrow-up")
+        } else if drafted {
+            composer::Slot::Held("arrow-up")
+        } else {
+            composer::Slot::Empty
+        };
+        let send = composer::slot_button(
             format!("first-send-{key}"),
             "Send",
-            "arrow-up",
-            ready,
+            slot,
             p,
             cx,
             move |s: &mut Self, w, cx| {

@@ -1863,6 +1863,7 @@ impl Conversation {
         let mut header = row()
             .gap(px(8.))
             .pl(px(8.))
+            .mt(px(4.))
             .h(px(24.))
             .child(mark("pencil", 14., p.chat_faint()))
             .child(
@@ -2126,11 +2127,14 @@ impl Conversation {
             && edit.save == EditSave::Editing
             && self.edit_block(edit, cx).is_none();
         Some(
-            composer::round_button(
+            composer::slot_button(
                 format!("save-slot-{}", self.key),
                 "Save",
-                "check-lg",
-                ready,
+                if ready {
+                    composer::Slot::Ready("check-lg")
+                } else {
+                    composer::Slot::Held("check-lg")
+                },
                 p,
                 cx,
                 move |this, w, cx| {

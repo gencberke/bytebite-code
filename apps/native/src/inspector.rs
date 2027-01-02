@@ -23,6 +23,7 @@ mod reader;
 mod refresh;
 mod render;
 mod session;
+pub(crate) use session::effort_name;
 pub use session::{
     agents::{AgentChanges, AgentLine},
     marks,

@@ -181,6 +181,11 @@ wrap. The same card serves the launch canvas and a Session. The earlier pill
 composer (D-57), whose controls sat below the bar, was retired with its
 fixture (D-75).
 
+The native app's message box ([D-116](../decisions.md#d-116-the-message-has-the-box-to-itself))
+has a 16px radius and 5px padding inside its 1px border around a 36px track. Attach
+is a 36px target and Send or Stop a 32px circle; both stay on the draft's last line.
+The settings line is 28px high, 6px under the box, in the same chips.
+
 ## Controls
 
 Buttons, fields, toggles and one-line rows follow the five control heights

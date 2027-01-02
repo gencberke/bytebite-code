@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline},
 };
 
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod states;
 mod subagent_notch;
 
 impl Conversation {
@@ -239,7 +241,12 @@ fn composer_surface(cx: &App) -> Hsla {
     }
 }
 
-/// A pane with a light rim and sheen along its top and a darker rim at its foot.
+/// The corner of the message box.
+const CORNER: f32 = 16.;
+
+/// The message box: a pane with a light rim and sheen along its top and a
+/// darker rim at its foot. It holds the message alone. What applies to the
+/// message stands under it, in `settings_line`.
 pub(super) fn composer_frame(cx: &App) -> Div {
     let p = Palette::current(cx);
     let (sheen, rim, shade, edge) = if p.dark {
@@ -251,7 +258,7 @@ pub(super) fn composer_frame(cx: &App) -> Div {
     let pane = div()
         .absolute()
         .inset_0()
-        .rounded(px(22.))
+        .rounded(px(CORNER - 1.))
         .bg(gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(white().opacity(sheen), 0.),
@@ -264,26 +271,77 @@ pub(super) fn composer_frame(cx: &App) -> Div {
     column()
         .relative()
         .w_full()
-        .rounded(px(23.))
+        .rounded(px(CORNER))
         .bg(composer_surface(cx).opacity(cx.global::<Appearance>().composer_opacity))
         .border_1()
         .border_color(p.foreground.opacity(edge))
-        .p(px(8.))
+        .p(px(5.))
         .child(pane)
+}
+
+/// Attach, the draft with what it carries, and the send slot on one line. Both
+/// ends keep to the last line of a draft that grows.
+pub(super) fn message_line(
+    attach: Option<AnyElement>,
+    draft: impl IntoElement,
+    send: Option<AnyElement>,
+) -> Div {
+    row()
+        .w_full()
+        .items_end()
+        .child(match attach {
+            Some(attach) => attach,
+            // The text keeps clear of the round corner.
+            None => div().w(px(4.)).flex_none().into_any_element(),
+        })
+        .child(column().flex_1().min_w_0().child(draft))
+        .children(send)
+}
+
+/// The line under the message box: how the agent works, and its model at the end.
+pub(super) fn settings_line(p: Palette, cx: &App) -> Div {
+    row()
+        .w_full()
+        .h(px(28.))
+        .mt(px(6.))
+        .px(px(8.))
+        .gap(px(4.))
+        .font_family(Theme::global(cx).font_family.clone())
+        .text_size(px(p.ui_size))
+        .text_color(p.foreground)
+}
+
+/// A model with its effort and options, which are quieter and give way first.
+pub(super) fn model_words(name: &str, whole: &str, p: Palette) -> Div {
+    let rest = whole.strip_prefix(name).unwrap_or_default().to_owned();
+    row()
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .when(!rest.is_empty(), |words| {
+            words.child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1000.)
+                    .truncate()
+                    .whitespace_nowrap()
+                    // Stronger in a translucent window, where nothing is behind it.
+                    .text_color(p.muted)
+                    .child(rest),
+            )
+        })
 }
 
 /// The room a message field takes in the composer. The small editor supplies
 /// 8px horizontal and 2px vertical padding. Center the first line on the 36px
-/// track and reserve a second line.
+/// track that Attach and the send slot stand on.
 pub(super) fn field_frame(p: Palette) -> Div {
     let reading = p.chat_size + 1.;
     let line = reading * 1.4;
     let inset = ((36. - line) / 2. - 2.).max(0.);
     div()
         .w_full()
-        .pt(px(4. + inset))
-        .pb(px(inset))
-        .min_h(px(40. + line))
+        .py(px(inset))
+        .min_h(px(36.))
         .text_size(px(reading))
 }
 
@@ -300,14 +358,7 @@ pub(super) fn field_text(input: &Entity<TextareaState>, p: Palette, cx: &App) ->
 
 /// What a draft carries stands above its text, which keeps its own place.
 pub(super) fn above_field(rows: Vec<AnyElement>) -> Option<Div> {
-    (!rows.is_empty()).then(|| {
-        column()
-            .w_full()
-            .flex_none()
-            .pt(px(4.))
-            .mb(px(-4.))
-            .children(rows)
-    })
+    (!rows.is_empty()).then(|| column().w_full().flex_none().pt(px(4.)).children(rows))
 }
 
 /// One part of the draft, such as a Skill or a quote.
@@ -353,7 +404,7 @@ pub(super) fn lifted(in_use: bool, card: Div, p: Palette, cx: &App) -> Div {
             let shadows = p.lifted_shadow();
             // Farther out the cast shadow changes no color by half a step.
             let all = Bounds::new(card.origin + point(px(0.), px(12.)), card.size).dilate(px(27.));
-            // Lies within the round corners, whose radius is 23.
+            // Lies within the round corners.
             let hidden = card.dilate(px(-8.));
             let sides = [
                 Bounds::from_corners(all.origin, point(all.right(), hidden.top())),
@@ -369,7 +420,7 @@ pub(super) fn lifted(in_use: bool, card: Div, p: Palette, cx: &App) -> Div {
             ];
             for bounds in sides {
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    window.paint_drop_shadows(card, px(23.).into(), &shadows)
+                    window.paint_drop_shadows(card, px(CORNER).into(), &shadows)
                 });
             }
         },
@@ -401,6 +452,41 @@ pub(super) fn round_button<V: 'static>(
         .justify_center()
         .child(mark(glyph, if glyph == "clock" { 16. } else { 20. }, ink))
         .when(!ready, |el| el.bg(p.accent.opacity(0.5)).tab_stop(false))
+}
+
+/// What the send slot of a message box shows.
+pub(super) enum Slot {
+    Ready(&'static str),
+    Held(&'static str),
+    /// Nothing to send. Send is as quiet as Attach until there is a draft.
+    Empty,
+}
+
+/// The control at the end of the message box: Send, Stop or Save.
+pub(super) fn slot_button<V: 'static>(
+    name: String,
+    label: &'static str,
+    slot: Slot,
+    p: Palette,
+    cx: &Context<V>,
+    act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let button = match slot {
+        Slot::Ready(glyph) => round_button(name, label, glyph, true, p, cx, act),
+        Slot::Held(glyph) => round_button(name, label, glyph, false, p, cx, act),
+        Slot::Empty => {
+            let still = Palette {
+                hover: gpui::transparent_black(),
+                ..p
+            };
+            action(name, label, still, cx, act)
+                .rounded_full()
+                .justify_center()
+                .child(mark("arrow-up", 20., p.muted))
+                .tab_stop(false)
+        }
+    };
+    button.flex_none().size(px(32.)).m(px(2.))
 }
 
 impl Conversation {
@@ -457,7 +543,6 @@ impl Conversation {
         // Each looks its Session and delivery journal up. One answer serves a frame.
         let read_only = self.composer_read_only(cx);
         let keys = self.delivery_keys(cx);
-        let mut body = composer_frame(cx).children(self.editor_notice(cx));
         let reason = self.shown_reason(cx).map(|reason| {
             caption(reason.clone(), p)
                 .id(format!("composer-reason-{}", self.key))
@@ -471,8 +556,8 @@ impl Conversation {
         // it with its files, and the edit's own field owns Enter.
         let editing = self.queue_edit_fields(cx);
         let edits = editing.is_some();
-        body = match editing {
-            Some(fields) => body.children(reason).child(fields),
+        let draft = match editing {
+            Some(fields) => column().w_full().children(reason).child(fields),
             None => {
                 let rows = [
                     self.draft_files_row(p, cx),
@@ -482,18 +567,28 @@ impl Conversation {
                     self.skill_row(read_only, p, cx),
                     self.reference_row(read_only, p, cx),
                 ];
-                body.children(above_field(rows.into_iter().flatten().collect()))
+                column()
+                    .w_full()
+                    .children(above_field(rows.into_iter().flatten().collect()))
                     .child(self.message_field(read_only, p, cx))
             }
         };
-        let mut tools = self.message_settings(narrow, read_only, p, cx);
-        if let Some(turn) = self.active_turn() {
-            tools = tools.child(self.stop_button(turn, &keys, read_only, p, cx));
+        let send = if let Some(turn) = self.active_turn() {
+            Some(self.stop_button(turn, &keys, read_only, p, cx))
         } else if edits {
-            tools = tools.children(self.save_edit_button(cx));
+            self.save_edit_button(cx)
         } else {
-            tools = tools.child(self.send_button(&keys, read_only, p, cx));
-        }
+            Some(self.send_button(&keys, read_only, p, cx))
+        };
+        let attach = self.attach_button(read_only, p, cx);
+        let body = composer_frame(cx)
+            .children(self.editor_notice(cx))
+            .child(message_line(
+                attach.map(IntoElement::into_any_element),
+                draft,
+                send.map(IntoElement::into_any_element),
+            ));
+        let settings = self.message_settings(narrow, p, cx);
         let outer = self
             .delivery_status(&keys, p, cx)
             .children(self.subagent_notch(p, window, cx))
@@ -503,10 +598,11 @@ impl Conversation {
         let card = div()
             .relative()
             .w_full()
-            .child(lifted(in_use, body.child(tools), p, cx))
+            .child(lifted(in_use, body, p, cx))
             .children(self.suggestion_menu(cx));
+        let under = |card: Div| column().w_full().child(card).child(settings);
         if edits {
-            return outer.child(card);
+            return outer.child(under(card));
         }
         let card = card.when(self.controls.dropping, |card| {
             card.child(
@@ -515,7 +611,7 @@ impl Conversation {
                     .inset_0()
                     .justify_center()
                     .gap(px(8.))
-                    .rounded(px(16.))
+                    .rounded(px(CORNER))
                     .border_1()
                     .border_dashed()
                     .border_color(p.ring)
@@ -526,7 +622,7 @@ impl Conversation {
                     .child("Drop files to attach"),
             )
         });
-        self.reference_target(outer.child(card), cx)
+        self.reference_target(outer.child(under(card)), cx)
     }
 
     /// The `/` and `@` menu floats over the conversation, from the card up.
@@ -894,11 +990,53 @@ impl Conversation {
             )
     }
 
-    fn message_settings(&self, narrow: bool, read_only: bool, p: Palette, cx: &ViewCx) -> Div {
+    /// An edit keeps its message's files and takes no new ones.
+    fn attach_button(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Option<Stateful<Div>> {
+        if self.editing_queue() {
+            return None;
+        }
+        Some(
+            action(
+                format!("attach-{}", self.key),
+                "Attach file",
+                p,
+                cx,
+                move |this, w, cx| this.pick_attachments(w, cx),
+            )
+            .flex_none()
+            .size(px(36.))
+            .rounded(px(10.))
+            .justify_center()
+            .child(mark("plus", 20., p.foreground))
+            .tooltip(|w, cx| Tooltip::new("Attach file").build(w, cx))
+            .when(read_only, |v| v.tab_stop(false).opacity(0.5)),
+        )
+    }
+
+    /// How full the context window is, as Session details say it in words.
+    fn context_mark(&self, p: Palette) -> Option<Stateful<Div>> {
+        let usage = (self.control()?.latest_turn.as_ref()?.progress.as_ref()?)
+            .context
+            .as_ref()?;
+        let (ring, words) = details::context_mark(usage, p)?;
+        Some(
+            row()
+                .id(format!("context-{}", self.key))
+                .role(Role::Label)
+                .aria_label(words.clone())
+                .flex_none()
+                .size(px(28.))
+                .justify_center()
+                .child(ring)
+                .tooltip(move |w, cx| Tooltip::new(words.clone()).build(w, cx)),
+        )
+    }
+
+    fn message_settings(&self, narrow: bool, p: Palette, cx: &ViewCx) -> Div {
         let key = self.key;
         let selected = self.selection(cx);
         let provider = self.check(cx);
-        let model_name = self.model_name(narrow, cx);
+        let model_name = self.model_name(true, cx);
         let full_name = self.model_name(false, cx);
         let ended = self.continuation_block(cx).is_some();
         let permission = self.work_modes(cx).and_then(|modes| {
@@ -935,31 +1073,9 @@ impl Conversation {
             .map(|check| check.provider.as_str())
             .or_else(|| selected.map(|s| s.provider.as_str()))
             .unwrap_or("");
-        row()
-            .gap(px(4.))
-            .w_full()
-            .h(px(36.))
-            .font_family(Theme::global(cx).font_family.clone())
-            .text_size(px(p.ui_size))
-            .text_color(p.foreground)
-            // An edit keeps its message's files and takes no new ones.
-            .when(!self.editing_queue(), |tools| {
-                tools.child(
-                    action(
-                        format!("attach-{key}"),
-                        "Attach file",
-                        p,
-                        cx,
-                        move |this, w, cx| this.pick_attachments(w, cx),
-                    )
-                    .size(px(36.))
-                    .rounded_full()
-                    .justify_center()
-                    .child(mark("plus", 20., p.foreground))
-                    .tooltip(|w, cx| Tooltip::new("Attach file").build(w, cx))
-                    .when(read_only, |v| v.tab_stop(false).opacity(0.5)),
-                )
-            })
+        let shown = if narrow { &model_name } else { &full_name };
+        let words = model_words(&model_name, shown, p);
+        settings_line(p, cx)
             .when_some(permission, |tools, (permission, glyph, ink, note)| {
                 let open = self.state(cx).popover == Some(Popover::Permissions(key));
                 let hint = if narrow { permission.to_owned() } else { note };
@@ -999,16 +1115,16 @@ impl Conversation {
                 .flex_shrink(1.)
                 .min_w_0()
                 .px(px(8.))
-                .mr(px(8.))
                 .rounded_full()
                 .child(sidebar::provider_mark(
                     provider,
                     cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ))
-                .child(div().truncate().min_w_0().child(model_name))
+                .child(words)
                 .tooltip(move |w, cx| Tooltip::new(full_name.clone()).build(w, cx)),
             )
+            .children(self.context_mark(p))
             .when(ended, |tools| {
                 tools.child(
                     action(
@@ -1019,7 +1135,6 @@ impl Conversation {
                         |_, w, cx| w.dispatch_action(Box::new(crate::NewSession), cx),
                     )
                     .px(px(8.))
-                    .mr(px(8.))
                     .rounded_full()
                     .child(mark("compose-edit-square", 16., p.foreground))
                     .child("New session"),
@@ -1057,7 +1172,9 @@ impl Conversation {
             },
         )
         .rounded_full()
-        .size(px(36.))
+        .flex_none()
+        .size(px(32.))
+        .m(px(2.))
         .justify_center()
         .bg(p.accent)
         .child(if stopping {
@@ -1156,11 +1273,17 @@ impl Conversation {
             };
             Some(format!("{label} · {} to {other}", shortcut("↵")))
         });
-        round_button(
+        let slot = if ready || settling {
+            Slot::Ready(glyph)
+        } else if self.has_message() || glyph == "clock" {
+            Slot::Held(glyph)
+        } else {
+            Slot::Empty
+        };
+        slot_button(
             format!("send-{key}"),
             label,
-            glyph,
-            ready || settling,
+            slot,
             p,
             cx,
             move |this, _, cx| {
