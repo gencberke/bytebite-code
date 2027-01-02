@@ -911,6 +911,13 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
+                // macOS and Windows sample accessibility settings on demand.
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                if cx.global::<Appearance>().preferences.motion
+                    == bytebite_code_contracts::MotionPreference::System
+                {
+                    gpui_base::apply_system_reduce_motion(cx);
+                }
                 this.resume_viewer_page(window, cx);
                 if let Some(details) = &this.details {
                     details.update(cx, |view, cx| view.refresh_changes(true, cx));
@@ -1650,7 +1657,11 @@ impl Desktop {
                 cx,
             );
         }
+        let was_reduced = cx.reduce_motion();
         cx.update_global::<Appearance, _>(|style, cx| style.sync(preferences, palette, window, cx));
+        if !was_reduced && cx.reduce_motion() {
+            self.settle_reveals(cx);
+        }
         dark_changed
     }
 

@@ -209,7 +209,6 @@ pub(super) fn overview(p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
         .child(bytebite_code_native::motion::dialog(
             "shortcut-dialog",
             panel,
-            p.motion,
             cx,
         ))
 }

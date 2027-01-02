@@ -217,6 +217,26 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 
 ## Motion
 
+### Native desktop
+
+GPUI resolves System, Full and Reduced once for the whole app. Read
+`cx.reduce_motion()` before starting **and** continuing an effect. Reduced
+shows the final state immediately, including a steady text caret, a still
+frame of animated images and scenes, and all received reply text. Input,
+scrolling by hand, elapsed time and incoming events still update the UI.
+
+| Full motion | When frames are needed |
+| --- | --- |
+| Menus and popovers, dialogs and sidebar overlays | On entry or exit, 160 ms for floating surfaces and 240 ms for panels and dialogs |
+| Switches, scroll feedback and media controls | During the interaction or its short transition |
+| Effort preview | On a selection, up to 12 steps at 85 ms |
+| Reply reveal and fading text edge | While displayed text catches up and the last characters settle |
+| Focused text caret | Blink until five seconds of inactivity |
+| Animated attachments | At the image's frame delays, no faster than one frame per 20 ms |
+| Scene | At 8 fps while visible and active, resting under a covering surface |
+
+### Web desktop
+
 - Three durations: `--motion-fast` (120ms) for state feedback, `--motion-base` (160ms) for floating surfaces arriving, `--motion-slow` (240ms) for dialogs and panels. Three curves: `--motion-ease`, `ease-out` for entering, `ease-settle` for a small overshoot (a switch thumb).
 - State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not. A control that opens sideways in its row uses `transition-reveal`.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.

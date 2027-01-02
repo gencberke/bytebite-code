@@ -6,6 +6,20 @@ use super::{
 use core::prelude::v1::test;
 use gpui_component::WindowExt;
 
+#[test]
+fn reduced_motion_cancels_a_live_scene_until_full_returns() {
+    let name = "desktop::scene_rest::reduced_motion_cancels_a_live_scene_until_full_returns";
+    on_a_window(name, |shown| {
+        assert!(moving(shown));
+        for (motion, expected) in [("reduced", false), ("full", true)] {
+            shown.event(serde_json::json!({
+                "kind":"settingChanged","setting":{"key":"appearance","value":{"motion":motion}}
+            }));
+            assert_eq!(moving(shown), expected);
+        }
+    });
+}
+
 fn moving(shown: &mut Shown) -> bool {
     shown.read(|this, cx| this.scene.read(cx).measurements()["moving"] == true)
 }

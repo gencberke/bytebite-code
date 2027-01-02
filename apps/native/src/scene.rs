@@ -135,7 +135,6 @@ pub struct Scene {
     preparing: Option<Task<()>>,
     #[cfg(feature = "driver")]
     work: Work,
-    follow_system: bool,
     time: f64,
     /// Counts the times the scene started again, at another picture or another moment.
     visit: u64,
@@ -190,7 +189,6 @@ impl Scene {
             preparing: None,
             #[cfg(feature = "driver")]
             work: Work::default(),
-            follow_system: resolved.follow_system,
             time,
             visit: 0,
             places: Vec::new(),
@@ -235,7 +233,6 @@ impl Scene {
     ) {
         let before = (self.shown(), self.visit);
         self.preview = None;
-        self.follow_system = resolved.follow_system;
         self.mono_family = art::mono_font_family(cx);
         let revealed = !self.visible && visible;
         self.visible = visible;
@@ -435,8 +432,7 @@ impl Scene {
     }
 
     fn update_motion(&mut self, cx: &mut Context<Self>) {
-        self.allow_motion = self.folder.is_some()
-            && theme::moves(self.pace, self.follow_system, cx.reduce_motion());
+        self.allow_motion = self.folder.is_some() && theme::moves(self.pace, cx.reduce_motion());
         self.refresh_motion(cx);
     }
 
@@ -528,7 +524,7 @@ impl Scene {
                 let fired = cx.background_executor().now();
                 next = next_tick_deadline(next, fired, interval);
                 let ticked = this.update(cx, |scene, cx| {
-                    if !scene.animation_active() {
+                    if cx.reduce_motion() || !scene.animation_active() {
                         // Nothing says so when the last place that drew the scene goes away. The
                         // next one to appear starts the clock again.
                         if let Some(task) = scene.task.take() {

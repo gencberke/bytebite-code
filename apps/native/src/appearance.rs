@@ -9,6 +9,7 @@ use bytebite_code_contracts::{
     Translucency,
 };
 use gpui::*;
+use gpui_base::input::CursorBlink;
 use gpui_component::Theme;
 use std::borrow::Cow;
 use std::time::Duration;
@@ -154,9 +155,9 @@ impl Appearance {
             CodeFont::System if cfg!(target_os = "macos") => ".AppleSystemUIFontMonospaced".into(),
             _ => face(fonts.code, &self.mono),
         };
+        let blink = caret_policy(cx);
         Theme::update(cx, |t| {
-            // Keep the idle caret visible without repainting the window twice a second.
-            t.cursor_blink = t.cursor_blink.with_idle_timeout(Duration::from_secs(5));
+            t.cursor_blink = blink;
             t.font_family = ui;
             t.mono_font_family = mono;
             t.mono_font_size = px(p.code_size);
@@ -222,6 +223,16 @@ impl Appearance {
         cx.refresh_windows();
         self.dark = Some(p.dark);
         self.preferences = value;
+    }
+}
+
+/// The input timer and the stream's frame coalescing must agree about the
+/// next blink. Construct both policies afresh so Full restores blinking.
+pub fn caret_policy(cx: &App) -> CursorBlink {
+    if cx.reduce_motion() {
+        CursorBlink::steady()
+    } else {
+        CursorBlink::default().with_idle_timeout(Duration::from_secs(5))
     }
 }
 

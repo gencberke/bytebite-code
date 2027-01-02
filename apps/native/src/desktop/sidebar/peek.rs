@@ -199,15 +199,10 @@ impl Sidebar {
             2. * chrome::BAR
         };
         let open = self.state(cx).peek == Peek::Open;
-        let travel = open
-            && !theme::motion_reduced(
-                cx.global::<Appearance>().preferences.motion,
-                cx.reduce_motion(),
-            );
         let offset = gpui_base::spring(
             ElementId::Name("sidebar-reveal".into()),
             px(if open { 0. } else { -width }),
-            cx.theme().motion_tokens().spring_move.with_travel(travel),
+            cx.theme().motion_tokens().spring_move.with_travel(open),
             window,
             cx,
         );

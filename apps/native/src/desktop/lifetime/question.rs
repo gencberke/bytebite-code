@@ -132,7 +132,6 @@ impl Desktop {
                     .child(bytebite_code_native::motion::dialog(
                         "quit-question-arrives",
                         card,
-                        p.motion,
                         cx,
                     ))
                     .focus_trap("quit-question-layer", &question.focus),

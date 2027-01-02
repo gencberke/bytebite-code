@@ -145,8 +145,11 @@ impl Document {
     /// For a message whose caller only draws it. A hidden window draws no
     /// frame, so the document itself has to know about one.
     pub(super) fn watching(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let visibility = cx.observe_window_visibility(window, |document, visibility, _, _| {
-            document.unseen |= !visibility.is_visible();
+        let visibility = cx.observe_window_visibility(window, |document, visibility, _, cx| {
+            if !visibility.is_visible() {
+                document.unseen = true;
+                document.show_rest(cx);
+            }
         });
         Self {
             _visibility: Some(visibility),
@@ -199,6 +202,10 @@ impl Document {
         }
         let told = new.run.is_some() && new.run == self.run;
         (told && new.text.is_char_boundary(known.len())) || new.text.starts_with(known)
+    }
+
+    pub(super) fn revealing(&self) -> bool {
+        self.shown < self.text().len()
     }
 
     pub(super) fn holds(&self, new: Text<'_>) -> bool {
@@ -260,6 +267,7 @@ impl Document {
     /// Show what is known but not revealed yet, and wait for no step.
     pub fn show_rest(&mut self, cx: &mut Context<Self>) {
         self.pause_reveal();
+        self.soften(false, cx);
         if self.shown < self.text().len() {
             self.reveal_to(self.text().len(), cx);
         }
@@ -287,7 +295,7 @@ impl Document {
         cx: &mut Context<Self>,
     ) {
         let new = text.into();
-        if !self.continues(new) {
+        if cx.reduce_motion() || !self.continues(new) {
             return self.show(new, cx);
         }
         self.run = new.run;
@@ -325,6 +333,9 @@ impl Document {
     }
 
     fn advance(&mut self, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return self.show_rest(cx);
+        }
         let text = self.text.as_str();
         if self.shown == text.len() {
             return;
@@ -548,6 +559,18 @@ mod tests {
             }
         }
         assert!(moved.is_empty(), "{moved:#?}");
+    }
+
+    #[gpui::test]
+    fn reduced_motion_displays_a_burst_without_waiting_for_a_step(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let document = cx.new(|cx| Document::new("One", cx));
+        let burst = "One more word.".repeat(100);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        document.update(cx, |document, cx| {
+            document.reveal_within(&burst, Duration::from_millis(50), cx);
+            assert_eq!(document.shown(), burst);
+        });
     }
 
     #[gpui::test]

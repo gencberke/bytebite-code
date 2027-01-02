@@ -78,7 +78,7 @@ impl SessionRows {
         };
         let whole = theme::MOTION_SLOW_MS as f32 / 1000.;
         let time = glide.started.elapsed().as_secs_f32() / whole;
-        let still = theme::motion_reduced(Palette::current(cx).motion, cx.reduce_motion());
+        let still = cx.reduce_motion();
         if still || time >= 1. {
             return approach(list, row, 0.);
         }
@@ -196,13 +196,7 @@ impl Sidebar {
                 .right(px(8.))
                 .flex()
                 .justify_center()
-                .child(motion::floating(
-                    "passed-sections",
-                    pill,
-                    true,
-                    p.motion,
-                    cx,
-                ))
+                .child(motion::floating("passed-sections", pill, true, cx))
                 .into_any_element(),
         )
     }

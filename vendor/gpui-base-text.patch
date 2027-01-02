@@ -880,7 +880,17 @@ diff -ruN a/src/text/state.rs b/src/text/state.rs
              format,
              parsed_error: None,
              text: text.to_string(),
-@@ -1437,7 +1440,21 @@
+@@ -456,6 +459,9 @@
+     /// Set the motion policy; see [`TextViewMotion`].
+     pub fn set_motion(&mut self, motion: TextViewMotion) {
+         self.stream_fade.set_motion(motion);
++        if !self.stream_fade.is_enabled() {
++            self.fade_tick = None;
++        }
+     }
+
+     pub(crate) fn set_markdown_extensions(
+@@ -1437,7 +1443,21 @@
          self.layout_text_style = Some(typography);
          let state = cx.entity();
          let stream_fade = self.stream_fade.frame(Instant::now(), cx.reduce_motion());
@@ -903,13 +913,10 @@ diff -ruN a/src/text/state.rs b/src/text/state.rs
              self.fade_tick = Some(cx.spawn(async move |this, cx| {
                  cx.background_executor().timer(STREAM_FADE_TICK).await;
                  _ = this.update(cx, |state, cx| {
-@@ -2108,6 +2125,59 @@
-                 assert!(state.stream_fade.frame(Instant::now(), true).is_none());
-                 assert!(state.stream_fade.frame(Instant::now(), false).is_none());
-             });
-+        }
-+
-+        #[gpui::test]
+@@ -2111,6 +2131,65 @@
+         }
+
+         #[gpui::test]
 +        fn a_stepped_fade_is_drawn_by_the_updates(cx: &mut TestAppContext) {
 +            struct FadeRoot(Entity<TextViewState>);
 +            impl Render for FadeRoot {
@@ -936,7 +943,7 @@ diff -ruN a/src/text/state.rs b/src/text/state.rs
 +            };
 +            let fades = |cx: &mut gpui::VisualTestContext| {
 +                state.update(cx, |state, _| {
-+                    let frame = state.stream_fade.frame(Instant::now(), true)?;
++                    let frame = state.stream_fade.frame(Instant::now(), false)?;
 +                    Some(frame.fades(TextLeafKey::block(0))?.to_vec())
 +                })
 +            };
@@ -960,9 +967,18 @@ diff -ruN a/src/text/state.rs b/src/text/state.rs
 +            }
 +            assert_eq!(fades(cx), None);
 +            assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
-         }
-
-         #[gpui::test]
++            push(cx);
++            assert!(fades(cx).is_some());
++            cx.update(|_, cx| cx.set_reduce_motion(true));
++            cx.run_until_parked();
++            assert_eq!(fades(cx), None);
++            assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
++        }
++
++        #[gpui::test]
+         fn a_fade_repaints_on_a_timer_until_nothing_fades(cx: &mut TestAppContext) {
+             struct FadeRoot(Entity<TextViewState>);
+             impl Render for FadeRoot {
 diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
 --- a/src/text/stream_fade.rs
 +++ b/src/text/stream_fade.rs
@@ -994,7 +1010,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
          }
      }
  }
-@@ -62,6 +75,24 @@
+@@ -62,6 +75,23 @@
          self
      }
 
@@ -1004,8 +1020,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
 +    /// comes for `rest` does the view draw a level of its own accord, and then
 +    /// the others each `tick`.
 +    ///
-+    /// The app has weighed the system's reduced motion when it asks for this,
-+    /// so the view does not ask the system again.
++    /// Reduced motion also cancels a stepped fade already in progress.
 +    pub fn with_stepped_fade(
 +        mut self,
 +        levels: &'static [(f32, f32)],
@@ -1019,7 +1034,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
      pub fn stream_fade(&self) -> Duration {
          self.stream_fade
      }
-@@ -174,6 +205,9 @@
+@@ -174,6 +204,9 @@
  struct FadeSegment {
      range: Range<usize>,
      started_at: Instant,
@@ -1029,7 +1044,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
  }
 
  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-@@ -194,19 +228,36 @@
+@@ -194,19 +227,36 @@
      motion: TextViewMotion,
      pending: PendingUpdate,
      segments: Vec<(TextLeafKey, Vec<FadeSegment>)>,
@@ -1047,8 +1062,8 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
              self.pending = PendingUpdate::None;
          }
          self.motion = motion;
-     }
-
++    }
++
 +    /// The step that is on screen and how long it may stay there, for a fade
 +    /// that follows the updates.
 +    pub(super) fn rest(&self) -> Option<(u64, Duration)> {
@@ -1060,15 +1075,15 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
 +    pub(super) fn step_on(&mut self) {
 +        self.step += 1;
 +        self.resting = true;
-+    }
-+
+     }
+
      pub(super) fn is_enabled(&self) -> bool {
 -        !self.motion.stream_fade.is_zero()
 +        !self.motion.stream_fade.is_zero() || self.motion.steps.is_some()
      }
 
      /// The next update extends the current text, which is `len` bytes long.
-@@ -255,6 +306,9 @@
+@@ -255,6 +305,9 @@
              }
              PendingUpdate::Extend { origin } => origin,
          };
@@ -1078,7 +1093,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
 
          let mut affected = Vec::new();
          for block in new.blocks.iter().rev() {
-@@ -297,10 +351,26 @@
+@@ -297,10 +350,26 @@
              if prefix >= len {
                  continue;
              }
@@ -1105,7 +1120,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
                  });
                  continue;
              }
-@@ -310,6 +380,8 @@
+@@ -310,6 +379,8 @@
                  segments.push(FadeSegment {
                      range: prefix..len,
                      started_at: now,
@@ -1114,7 +1129,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
                  });
                  continue;
              }
-@@ -317,6 +389,8 @@
+@@ -317,6 +388,8 @@
                  segments.push(FadeSegment {
                      range,
                      started_at: now + step * ix as u32,
@@ -1123,12 +1138,7 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
                  });
              }
          }
-@@ -333,10 +407,13 @@
-         if self.segments.is_empty() {
-             return None;
-         }
--        if reduce_motion || !self.is_enabled() {
-+        if (reduce_motion && self.motion.steps.is_none()) || !self.is_enabled() {
+@@ -337,6 +410,9 @@
              self.segments.clear();
              return None;
          }
@@ -1138,20 +1148,10 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
          let timing =
              Timing::new(self.motion.stream_fade).ease(self.motion.stream_fade_easing.clone());
          let mut leaves = Vec::with_capacity(self.segments.len());
-@@ -349,6 +426,28 @@
-                 }
-                 let fade_out = (1.0 - sample.directed_progress).clamp(0.0, 1.0);
-                 fades.push((segment.range.clone(), fade_out));
-+                true
-+            });
-+            if fades.is_empty() {
-+                return false;
-+            }
-+            leaves.push((*key, fades));
-+            true
-+        });
-+        (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
-+    }
+@@ -359,6 +435,28 @@
+         });
+         (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
+     }
 +
 +    fn stepped_frame(&mut self, levels: &[(f32, f32)]) -> Option<Arc<StreamFadeFrame>> {
 +        let now = self.step;
@@ -1164,6 +1164,16 @@ diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
 +                };
 +                let level = if segment.newer { newer } else { older };
 +                fades.push((segment.range.clone(), level));
-                 true
-             });
-             if fades.is_empty() {
++                true
++            });
++            if fades.is_empty() {
++                return false;
++            }
++            leaves.push((*key, fades));
++            true
++        });
++        (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
++    }
+ }
+
+ /// A block's rendered text, in the byte space its highlights use.

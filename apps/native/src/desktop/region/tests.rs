@@ -645,6 +645,42 @@ fn the_composer_outline_follows_focus_in_the_first_frame() {
 }
 
 #[test]
+fn reduced_motion_stops_a_focused_caret_and_full_restores_it() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::reduced_motion_stops_a_focused_caret_and_full_restores_it",
+        );
+    }
+    child(|shown| {
+        shown.finish_turn();
+        let motion = |value: &str| {
+            json!({
+                "kind":"settingChanged", "setting":{"key":"appearance","value":{"motion":value}}
+            })
+        };
+        shown.event(motion("full"));
+        shown.act(|this, window, cx| {
+            let input = this.tabs[&this.state(cx).active].read(cx).input.clone();
+            window.blur(cx);
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
+        shown.event(motion("reduced"));
+        shown.settle();
+        let before = shown.read(|this, _| this.render_count);
+        shown.settle();
+        shown.settle();
+        assert_eq!(shown.read(|this, _| this.render_count), before);
+        shown.event(motion("full"));
+        let (before, body) = shown.renders();
+        shown.settle();
+        shown.settle();
+        let (after, next) = shown.renders();
+        assert_eq!(changed(&before, &after), ["foot"]);
+        assert_eq!(body, next);
+    });
+}
+
+#[test]
 fn a_caret_and_a_hover_draw_only_their_own_region() {
     if std::env::var_os(CHILD).is_none() {
         return in_child("desktop::region::tests::a_caret_and_a_hover_draw_only_their_own_region");
@@ -652,6 +688,9 @@ fn a_caret_and_a_hover_draw_only_their_own_region() {
     child(|shown| {
         // Running work has a clock in the transcript.
         shown.finish_turn();
+        shown.event(json!({
+            "kind":"settingChanged","setting":{"key":"appearance","value":{"motion":"full","mode":"light"}}
+        }));
         for _ in 0..10 {
             shown.settle();
         }

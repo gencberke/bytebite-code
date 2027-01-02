@@ -467,10 +467,8 @@ impl Conversation {
                 Effect::Draw => draw = true,
                 Effect::Reveal(document) => {
                     let text = message::Text::of(&item.text, history.text_run(item));
-                    let motion = Palette::current(cx).motion;
-                    let reduced = crate::theme::motion_reduced(motion, cx.reduce_motion());
                     document.update(cx, |document, cx| {
-                        if reduced || item.completed {
+                        if item.completed {
                             document.show(text, cx)
                         } else {
                             document.reveal_within(text, wait, cx)

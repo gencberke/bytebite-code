@@ -12,7 +12,7 @@
 
 use bytebite_code_contracts::{
     APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, CodeFont, ColorTheme,
-    ConversationFont, InterfaceFont, MotionPreference, SettingsSnapshot, ThemeColors,
+    ConversationFont, InterfaceFont, SettingsSnapshot, ThemeColors,
 };
 use gpui::{BoxShadow, Hsla, Rgba, black, px};
 
@@ -74,7 +74,6 @@ pub struct Palette {
     pub ui_size: f32,
     pub chat_size: f32,
     pub code_size: f32,
-    pub motion: MotionPreference,
     pub dark: bool,
 }
 
@@ -272,7 +271,6 @@ impl Palette {
             DEFAULT_UI_FONT_SIZE,
             DEFAULT_CHAT_FONT_SIZE,
             DEFAULT_CODE_FONT_SIZE,
-            MotionPreference::System,
         )
     }
 
@@ -301,7 +299,6 @@ impl Palette {
             f32::from(preferences.ui_font_size),
             f32::from(preferences.conversation_font_size),
             f32::from(preferences.code_font_size),
-            preferences.motion,
         );
         if preferences.translucency != bytebite_code_contracts::Translucency::Off {
             // `--theme-quiet-glass-mix`: text over the window material needs
@@ -336,7 +333,6 @@ impl Palette {
         ui_size: f32,
         chat_size: f32,
         code_size: f32,
-        motion: MotionPreference,
     ) -> Self {
         let share = f64::from(contrast.min(100)) / 100.0;
         let dark = colors.tone() == Tone::Dark;
@@ -417,7 +413,6 @@ impl Palette {
             ui_size,
             chat_size,
             code_size,
-            motion,
             dark,
         }
     }
@@ -434,21 +429,6 @@ pub fn appearance_from_settings(settings: &SettingsSnapshot) -> AppearancePrefer
         .find(|setting| setting.key.as_str() == APPEARANCE_SETTING_KEY)
         .map(|setting| AppearancePreferences::from_setting(&setting.value))
         .unwrap_or_default()
-}
-
-/// Whether motion is reduced right now, mirroring `motionReduced()` in the beta: an explicit
-/// `Full` or `Reduced` preference wins; `System` follows the platform's reduced-motion signal.
-pub fn motion_reduced(preference: MotionPreference, system_reduced: bool) -> bool {
-    match preference {
-        MotionPreference::System => system_reduced,
-        MotionPreference::Full => false,
-        MotionPreference::Reduced => true,
-    }
-}
-
-/// Whether motion is reduced for the saved appearance in `settings`.
-pub fn motion_reduced_from_settings(settings: &SettingsSnapshot, system_reduced: bool) -> bool {
-    motion_reduced(appearance_from_settings(settings).motion, system_reduced)
 }
 
 /// Motion durations in milliseconds (`--motion-fast`, `--motion-base`, `--motion-slow`).
@@ -952,13 +932,5 @@ mod tests {
         assert_eq!(chosen.conversation, CONVERSATION_SERIF);
         assert!(chosen.conversation_tracking_em.abs() < f32::EPSILON);
         assert_eq!(chosen.code, CLASSIC_MONO);
-    }
-
-    #[test]
-    fn motion_preference_overrides_or_follows_the_system() {
-        assert!(!motion_reduced(MotionPreference::System, false));
-        assert!(motion_reduced(MotionPreference::System, true));
-        assert!(!motion_reduced(MotionPreference::Full, true));
-        assert!(motion_reduced(MotionPreference::Reduced, false));
     }
 }

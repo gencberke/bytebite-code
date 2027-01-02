@@ -459,6 +459,9 @@ impl TextViewState {
     /// Set the motion policy; see [`TextViewMotion`].
     pub fn set_motion(&mut self, motion: TextViewMotion) {
         self.stream_fade.set_motion(motion);
+        if !self.stream_fade.is_enabled() {
+            self.fade_tick = None;
+        }
     }
 
     pub(crate) fn set_markdown_extensions(
@@ -2154,7 +2157,7 @@ mod tests {
             };
             let fades = |cx: &mut gpui::VisualTestContext| {
                 state.update(cx, |state, _| {
-                    let frame = state.stream_fade.frame(Instant::now(), true)?;
+                    let frame = state.stream_fade.frame(Instant::now(), false)?;
                     Some(frame.fades(TextLeafKey::block(0))?.to_vec())
                 })
             };
@@ -2176,6 +2179,12 @@ mod tests {
                 cx.run_until_parked();
                 assert_eq!(notifies.get(), each * 6 + more.min(2));
             }
+            assert_eq!(fades(cx), None);
+            assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
+            push(cx);
+            assert!(fades(cx).is_some());
+            cx.update(|_, cx| cx.set_reduce_motion(true));
+            cx.run_until_parked();
             assert_eq!(fades(cx), None);
             assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
         }

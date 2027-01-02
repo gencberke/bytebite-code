@@ -494,7 +494,7 @@ impl Desktop {
                     .overflow_y_scrollbar()
                     .children(sections),
             );
-        motion::floating("details-card", surface, true, p.motion, cx)
+        motion::floating("details-card", surface, true, cx)
     }
 
     pub(super) fn view_subagent(

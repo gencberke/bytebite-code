@@ -504,7 +504,7 @@ impl Conversation {
             .relative()
             .w_full()
             .child(lifted(in_use, body.child(tools), p, cx))
-            .children(self.suggestion_menu(p, cx));
+            .children(self.suggestion_menu(cx));
         if edits {
             return outer.child(card);
         }
@@ -530,7 +530,7 @@ impl Conversation {
     }
 
     /// The `/` and `@` menu floats over the conversation, from the card up.
-    fn suggestion_menu(&self, p: Palette, cx: &ViewCx) -> Option<Div> {
+    fn suggestion_menu(&self, cx: &ViewCx) -> Option<Div> {
         let state = self.state(cx);
         if state.active != self.key || state.covered() || !self.suggestions.read(cx).is_open() {
             return None;
@@ -547,7 +547,6 @@ impl Conversation {
                     format!("composer-menu-{}", self.key),
                     menu,
                     false,
-                    p.motion,
                     cx,
                 )),
         )

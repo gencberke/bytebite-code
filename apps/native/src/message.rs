@@ -258,12 +258,16 @@ fn markdown(
             // Only a caller without its own document learns of new text here.
             // Text that an owner did not reveal arrived out of sight.
             let unseen = document.read(cx).unseen;
-            let moving = !crate::theme::motion_reduced(palette.motion, cx.reduce_motion());
+            let moving = !cx.reduce_motion() && window.is_visible();
             let paced = owner.is_none() && !unseen && moving;
-            if !completed && document.read(cx).soft != moving {
+            if (!completed || !moving) && document.read(cx).soft != moving {
                 document.update(cx, |document, cx| document.soften(moving, cx));
             }
-            if completed || unseen || !document.read(cx).holds(text) {
+            if completed
+                || unseen
+                || (!moving && document.read(cx).revealing())
+                || !document.read(cx).holds(text)
+            {
                 let visible = window.is_visible();
                 document.update(cx, |document, cx| {
                     document.unseen &= !visible;

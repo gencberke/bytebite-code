@@ -49,8 +49,6 @@ pub struct ResolvedSettings {
     /// Seconds of scene time per wall-clock second; 0 when still or motion is reduced.
     pub pace: f64,
     pub kept: f32,
-    /// Recheck the system preference when the window refreshes.
-    pub follow_system: bool,
     /// Figure and field colors as red, green and blue from 0 to 1.
     pub ink: [f32; 3],
     pub field: [f32; 3],
@@ -118,7 +116,6 @@ pub fn resolve(settings: &SettingsSnapshot, dark: bool) -> ResolvedSettings {
         choice,
         pace,
         kept: kept_share(prefs.scene_behind_text),
-        follow_system: matches!(prefs.motion, MotionPreference::System),
         ink,
         field,
         field_strength: (base_field * weight).min(1.0),
@@ -165,8 +162,8 @@ pub fn hex_rgb(hex: &str) -> Option<[f32; 3]> {
     Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
-pub fn moves(pace: f64, follow_system: bool, reduced: bool) -> bool {
-    pace > 0.0 && !(follow_system && reduced)
+pub fn moves(pace: f64, reduced: bool) -> bool {
+    pace > 0.0 && !reduced
 }
 
 #[cfg(test)]
@@ -202,15 +199,15 @@ mod tests {
             SceneMovement::Lively,
         );
         assert_eq!(road.choice, SceneChoice::WormRoad);
-        assert!(moves(road.pace, road.follow_system, false));
-        assert!(!moves(road.pace, road.follow_system, true));
+        assert!(moves(road.pace, false));
+        assert!(!moves(road.pace, true));
         for (motion, speed) in [
             (MotionPreference::Full, SceneMovement::Still),
             (MotionPreference::Reduced, SceneMovement::Normal),
         ] {
             let choice = resolve_choice(NewSessionScene::Custom("reef.json".into()), motion, speed);
             assert_eq!(choice.choice, SceneChoice::Custom("reef.json".into()));
-            assert!(!moves(choice.pace, choice.follow_system, false));
+            assert!(!moves(choice.pace, false));
         }
     }
 }

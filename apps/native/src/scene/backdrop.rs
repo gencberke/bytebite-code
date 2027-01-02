@@ -332,7 +332,8 @@ impl Surface {
                 };
                 surface.raster = raster;
                 let scene = surface.scene.read(cx);
-                if !surface.moving.get()
+                if cx.reduce_motion()
+                    || !surface.moving.get()
                     || surface.visit != scene.visit
                     || !scene.animation_active()
                 {

@@ -81,8 +81,7 @@ impl TextViewMotion {
     /// comes for `rest` does the view draw a level of its own accord, and then
     /// the others each `tick`.
     ///
-    /// The app has weighed the system's reduced motion when it asks for this,
-    /// so the view does not ask the system again.
+    /// Reduced motion also cancels a stepped fade already in progress.
     pub fn with_stepped_fade(
         mut self,
         levels: &'static [(f32, f32)],
@@ -407,7 +406,7 @@ impl StreamFadeTracker {
         if self.segments.is_empty() {
             return None;
         }
-        if (reduce_motion && self.motion.steps.is_none()) || !self.is_enabled() {
+        if reduce_motion || !self.is_enabled() {
             self.segments.clear();
             return None;
         }

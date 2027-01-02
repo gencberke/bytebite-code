@@ -403,20 +403,14 @@ impl Desktop {
                         .anchor(anchor)
                         .offset(point(px(offset_x), px(offset)))
                         .snap_to_window_with_margin(px(8.))
-                        .child(motion::floating(
-                            arrival,
-                            body.occlude(),
-                            below,
-                            p.motion,
-                            cx,
-                        )),
+                        .child(motion::floating(arrival, body.occlude(), below, cx)),
                 ),
             )
         } else {
             let body = if self.menu_is_dialog(cx) {
-                motion::dialog(arrival, body.occlude(), p.motion, cx)
+                motion::dialog(arrival, body.occlude(), cx)
             } else {
-                motion::floating(arrival, body, true, p.motion, cx)
+                motion::floating(arrival, body, true, cx)
             };
             Some(slot.child(body))
         }

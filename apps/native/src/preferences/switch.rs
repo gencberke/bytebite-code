@@ -10,7 +10,6 @@ pub(crate) struct SettingsSwitch {
     control: Switch,
     id: ElementId,
 
-    motion: bytebite_code_contracts::MotionPreference,
     checked: bool,
     disabled: bool,
 }
@@ -22,7 +21,7 @@ impl Preferences {
         label: impl Into<SharedString>,
         checked: bool,
     ) -> SettingsSwitch {
-        SettingsSwitch::new(id, label, checked, self.appearance.motion)
+        SettingsSwitch::new(id, label, checked)
     }
 }
 
@@ -31,7 +30,6 @@ impl SettingsSwitch {
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         checked: bool,
-        motion: bytebite_code_contracts::MotionPreference,
     ) -> Self {
         let id = id.into();
         Self {
@@ -39,7 +37,6 @@ impl SettingsSwitch {
                 .accessibility_label(label)
                 .checked(checked),
             id,
-            motion,
             checked,
             disabled: false,
         }
@@ -74,9 +71,10 @@ impl RenderOnce for SettingsSwitch {
         let offset = spring(
             (self.id.clone(), "thumb"),
             if self.checked { size } else { px(0.) },
-            cx.theme().motion_tokens().spring_move.with_travel(
-                !self.disabled && !crate::theme::motion_reduced(self.motion, cx.reduce_motion()),
-            ),
+            cx.theme()
+                .motion_tokens()
+                .spring_move
+                .with_travel(!self.disabled),
             window,
             cx,
         );

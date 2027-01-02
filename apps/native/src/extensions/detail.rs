@@ -74,7 +74,6 @@ impl Extensions {
         cx: &Context<Self>,
     ) -> Div {
         let busy = self.writing || self.loading || self.waiting.is_some();
-        let motion = cx.global::<Appearance>().preferences.motion;
         let enabled = change.is_some() && !busy;
         let view = cx.weak_entity();
         // The row below the switch has a press of its own.
@@ -82,7 +81,7 @@ impl Extensions {
             .flex_none()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                SettingsSwitch::new(id, label, on, motion)
+                SettingsSwitch::new(id, label, on)
                     .disabled(!enabled)
                     .on_change(move |_, window, cx| {
                         let Some(review) = change.clone() else {

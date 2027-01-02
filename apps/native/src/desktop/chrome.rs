@@ -2181,6 +2181,14 @@ impl Render for Desktop {
 
 impl repaint::Framed for Desktop {
     fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        // A system change refreshes GPUI without changing the saved preference.
+        if Theme::global(cx).cursor_blink.is_steady() != cx.reduce_motion() {
+            let blink = bytebite_code_native::appearance::caret_policy(cx);
+            Theme::update(cx, |theme| theme.cursor_blink = blink);
+            if cx.reduce_motion() {
+                self.settle_reveals(cx);
+            }
+        }
         let content = self.window_content(window, cx);
         let desktop = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| {

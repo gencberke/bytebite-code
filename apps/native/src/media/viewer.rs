@@ -6,7 +6,6 @@ use crate::{
     theme::{self, Palette},
     tooltip::Tooltip,
 };
-use bytebite_code_contracts::MotionPreference;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, CursorStyle, Div, FontWeight, Hsla,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
@@ -90,7 +89,6 @@ pub fn palette(own: Palette) -> Palette {
     Palette {
         ui_size: own.ui_size,
         code_size: own.code_size,
-        motion: own.motion,
         ..Palette::new(true, false)
     }
 }
@@ -349,7 +347,7 @@ impl PictureView {
     }
 
     /// The name and details over the top of the window, always on dark.
-    fn heading(&self, p: Palette, motion: MotionPreference, cx: &App) -> Option<AnyElement> {
+    fn heading(&self, p: Palette, cx: &App) -> Option<AnyElement> {
         if !self.was_named {
             return None;
         }
@@ -368,7 +366,7 @@ impl PictureView {
                 linear_color_stop(shade.opacity(0.), 1.),
             ));
         let named = self.named;
-        if theme::motion_reduced(motion, cx.reduce_motion()) {
+        if cx.reduce_motion() {
             return named.then(|| heading.into_any_element());
         }
         Some(
@@ -414,7 +412,6 @@ impl Render for PictureView {
         let own = Palette::current(cx);
         // The viewer is dark in both themes, over the scrim of the window.
         let p = palette(own);
-        let preference = own.motion;
         let close = self.close.clone();
         let content = div()
             .id("picture-viewer")
@@ -464,14 +461,14 @@ impl Render for PictureView {
                 }
             }))
             .children(self.picture(window, cx))
-            .children(self.heading(p, preference, cx))
+            .children(self.heading(p, cx))
             .child(self.buttons(p, window));
         div()
             .absolute()
             .inset_0()
             .occlude()
             .bg(scrim(own))
-            .child(motion::dialog("picture-arrives", content, preference, cx))
+            .child(motion::dialog("picture-arrives", content, cx))
     }
 }
 

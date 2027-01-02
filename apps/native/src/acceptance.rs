@@ -2696,7 +2696,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":super::Palette::current(cx).dark,
-        "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.read(cx).settings,cx.reduce_motion()),
+        "reduce_motion":cx.reduce_motion(),
         "renders":d.render_count, "sidebar_list_renders":d.sidebar.read(cx).session_rows.read(cx).renders,
         "reading_resources":d.usage_watch.reading_resources,
         "resource_sample":d.model.read(cx).resources.as_ref().filter(|_| !d.usage_watch.awaiting_sample).map(|s| json!({

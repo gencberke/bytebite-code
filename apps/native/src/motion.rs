@@ -1,6 +1,5 @@
 //! How surfaces arrive (docs/design/STYLEGUIDE.md, Motion).
 use crate::theme;
-use bytebite_code_contracts::MotionPreference;
 use gpui::{Animation, AnimationExt, AnyElement, App, ElementId, IntoElement, Pixels, Styled, px};
 use std::time::Duration;
 
@@ -32,10 +31,9 @@ fn arrive<E: IntoElement + Styled + 'static>(
     surface: E,
     ms: u64,
     from: Pixels,
-    motion: MotionPreference,
     cx: &App,
 ) -> AnyElement {
-    if theme::motion_reduced(motion, cx.reduce_motion()) {
+    if cx.reduce_motion() {
         return surface.into_any_element();
     }
     let animation =
@@ -56,21 +54,19 @@ pub fn floating<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     surface: E,
     below: bool,
-    motion: MotionPreference,
     cx: &App,
 ) -> AnyElement {
     let from = px(if below { -4. } else { 4. });
-    arrive(id, surface, theme::MOTION_BASE_MS, from, motion, cx)
+    arrive(id, surface, theme::MOTION_BASE_MS, from, cx)
 }
 
 /// A dialog in the middle of the window.
 pub fn dialog<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     surface: E,
-    motion: MotionPreference,
     cx: &App,
 ) -> AnyElement {
-    arrive(id, surface, theme::MOTION_SLOW_MS, px(6.), motion, cx)
+    arrive(id, surface, theme::MOTION_SLOW_MS, px(6.), cx)
 }
 
 #[cfg(test)]

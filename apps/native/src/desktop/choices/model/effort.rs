@@ -116,8 +116,7 @@ impl Effort {
             return;
         }
         self.current.borrow_mut().scale.index = index;
-        let motion = Palette::current(cx).motion;
-        if bytebite_code_native::theme::motion_reduced(motion, cx.reduce_motion()) {
+        if cx.reduce_motion() {
             self.flow = None;
             return;
         }
@@ -126,13 +125,18 @@ impl Effort {
             for _ in 0..current::FLOW_FRAMES {
                 cx.background_executor().timer(current::FRAME).await;
                 let moved = this.update_in(cx, |_, window, cx| {
-                    if let Some(current) = current.upgrade()
-                        && !current.borrow_mut().step(window, cx)
-                    {
+                    if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
+                        return false;
+                    }
+                    let Some(current) = current.upgrade() else {
+                        return false;
+                    };
+                    if !current.borrow_mut().step(window, cx) {
                         cx.notify();
                     }
+                    true
                 });
-                if moved.is_err() {
+                if !matches!(moved, Ok(true)) {
                     return;
                 }
             }
