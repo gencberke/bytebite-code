@@ -7,6 +7,7 @@ mod checkouts;
 mod choices;
 mod computers;
 mod filters;
+mod latest_reply;
 mod passed;
 pub(super) use activity::Indicator;
 use activity::preview as tip;
@@ -361,8 +362,10 @@ impl Folded {
     }
 }
 
-/// Between a Session and the row below it.
-const SESSION_GAP: Pixels = px(2.);
+/// Between a Session and the row below it. Space alone parts cards of several lines.
+fn session_gap(layout: &str) -> Pixels {
+    px(if layout == "compact" { 2. } else { 8. })
+}
 
 fn session_height(layout: &str) -> Pixels {
     px(match layout {
@@ -384,9 +387,10 @@ enum RowKey<'a> {
 }
 
 impl Row {
+    /// With the space below it.
     fn session_height(&self) -> Option<Pixels> {
         match self {
-            Self::Session { layout, .. } => Some(session_height(layout)),
+            Self::Session { layout, .. } => Some(session_height(layout) + session_gap(layout)),
             _ => None,
         }
     }
@@ -497,7 +501,7 @@ fn replace_rows(list: &ListState, old: &[Row], new: &[Row]) -> bool {
         // below the view, and a quick scroll would stop there in every frame.
         // Every row gets its own height once it is drawn.
         if let Some(height) = new.iter().find_map(Row::session_height) {
-            let _ = list.clone().with_uniform_item_height(height + SESSION_GAP);
+            let _ = list.clone().with_uniform_item_height(height);
         }
     } else {
         list.remeasure_items(range);
@@ -1501,7 +1505,7 @@ impl Sidebar {
                 };
                 column()
                     .w_full()
-                    .pb(SESSION_GAP)
+                    .pb(session_gap(layout))
                     .child(self.sidebar_session(
                         s,
                         owner,
@@ -1690,7 +1694,15 @@ impl Sidebar {
             title = title.child(caption(computer.to_owned(), p).truncate().max_w(px(82.)));
         }
         let details_first = !compact && layout != "title";
-        let secondary = p.sidebar.blend(p.foreground.opacity(0.8));
+        // The title leads, then the reply. The selected card's fill costs contrast, so
+        // there the details fade less.
+        let secondary = if compact {
+            p.sidebar.blend(p.foreground.opacity(0.8))
+        } else if selected {
+            p.muted
+        } else {
+            p.sidebar_faint
+        };
         let refresh = &self.sidebar_state.row_refresh;
         if let Some(at) = status.and_then(|mark| mark.expires) {
             refresh.set(refresh.get().min(at));
@@ -1784,11 +1796,17 @@ impl Sidebar {
         } else if self.activity || status.is_some() {
             title = title.child(end);
         }
-        let preview = match session_state(s, background) {
-            NeedsApproval | NeedsAnswer | Paused | Limited | Error => status.map(|mark| mark.label),
-            _ => s.latest_turn_preview.as_deref(),
-        }
-        .filter(|s| layout == "reply" && !s.trim().is_empty());
+        let preview = if layout == "reply" {
+            match session_state(s, background) {
+                NeedsApproval | NeedsAnswer | Paused | Limited | Error => {
+                    status.map(|mark| mark.label.to_owned())
+                }
+                _ => s.latest_turn_preview.as_deref().map(latest_reply::plain),
+            }
+            .filter(|line| !line.is_empty())
+        } else {
+            None
+        };
         // The mark belongs to one line of a card: the title's when it leads and
         // the last one when it trails. The other lines keep their whole width.
         let leading = self.activity && !trailing && !compact;
@@ -1803,7 +1821,7 @@ impl Sidebar {
                         .min_w_0()
                         .text_size(px((p.ui_size - 2.).max(10.)))
                         .text_color(p.muted)
-                        .child(fading_line(preview.to_owned())),
+                        .child(fading_line(preview)),
                 )
         });
         if leading {

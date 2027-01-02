@@ -57,6 +57,8 @@ pub struct Palette {
     pub foreground: Hsla,
     pub muted: Hsla,
     pub sidebar_secondary: Hsla,
+    /// A card's Project and age: a step behind its latest reply (`text-sidebar-faint`).
+    pub sidebar_faint: Hsla,
     pub sidebar_accent: Hsla,
     pub border: Hsla,
     pub hover: Hsla,
@@ -76,6 +78,8 @@ pub struct Palette {
     pub code_size: f32,
     pub dark: bool,
 }
+
+const SIDEBAR_FAINT: f32 = 0.87;
 
 impl Palette {
     /// The three layers of --elevation-floating, from the hairline to the cast shadow.
@@ -304,6 +308,12 @@ impl Palette {
             // `--theme-quiet-glass-mix`: text over the window material needs
             // more contrast.
             palette.muted = opaque(quiet(&colors, preferences.contrast, 0.76));
+            // The two highest levels leave no contrast to give away.
+            palette.sidebar_faint = match preferences.translucency {
+                bytebite_code_contracts::Translucency::High
+                | bytebite_code_contracts::Translucency::Max => palette.muted,
+                _ => palette.muted.opacity(SIDEBAR_FAINT),
+            };
             // An opaque step of the sidebar would be a dark block on the glass.
             palette.sidebar_accent = palette.foreground.opacity(0.08);
         }
@@ -375,6 +385,7 @@ impl Palette {
         };
 
         let wash = |weight: f32| with_alpha(foreground, weight);
+        let muted = opaque(quiet(colors, contrast, 0.0));
 
         Self {
             background: opaque(background),
@@ -388,7 +399,8 @@ impl Palette {
                 background
             }),
             foreground: opaque(foreground),
-            muted: opaque(quiet(colors, contrast, 0.0)),
+            muted,
+            sidebar_faint: muted.opacity(SIDEBAR_FAINT),
             border: wash(line as f32 / 100.0),
             hover: wash(if dark { 0.10 } else { 0.07 }),
             pressed: wash(if dark { 0.15 } else { 0.11 }),

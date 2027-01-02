@@ -630,6 +630,21 @@ impl Conversation {
             turn.status,
             cx,
         ));
+        // A fork keeps its source's harness, so this names an inherited Turn's too. It is as
+        // quiet as the line, and stands there from the start so the words stay in place.
+        let harness = self
+            .history
+            .as_ref()
+            .map(|h| &h.control.summary)
+            .or_else(|| self.summary(cx))
+            .map(|summary| {
+                let colors = cx.global::<Appearance>().preferences.provider_colors;
+                let quiet = Palette {
+                    foreground: faint(p),
+                    ..p
+                };
+                sidebar::provider_mark(&summary.provider, colors, quiet).mr(px(2.))
+            });
         if live {
             return row()
                 .id(format!("turn-status-{key}-{}", turn.id))
@@ -638,9 +653,11 @@ impl Conversation {
                 .aria_label(text)
                 .w_full()
                 .h(px(32.))
+                .gap(px(4.))
                 .text_size(px(p.ui_size))
                 .line_height(relative(1.5))
                 .text_color(color)
+                .children(harness)
                 .child(content)
                 .into_any_element();
         }
@@ -684,6 +701,7 @@ impl Conversation {
                 });
             row
         })
+        .children(harness)
         .when(turn.status == TurnStatus::Failed, |row| {
             row.child(mark(
                 if turn.limit.is_some() {
