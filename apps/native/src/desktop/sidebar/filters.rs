@@ -3,8 +3,9 @@
 use super::*;
 use activity::ActivityFilters;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Field {
+    Computer,
     Status,
     Project,
     Provider,
@@ -13,7 +14,8 @@ pub(super) enum Field {
     Date,
 }
 
-const FIELDS: [(Field, &str, &str); 6] = [
+const FIELDS: [(Field, &str, &str); 7] = [
+    (Field::Computer, "Computer", "desktop"),
     (Field::Status, "Status", "circle-dashed"),
     (Field::Project, "Project", "folder"),
     (Field::Provider, "Provider", "code-square-slash"),
@@ -38,6 +40,7 @@ fn menu_label(text: &'static str, p: Palette) -> Div {
 impl Field {
     fn values(self, f: &ActivityFilters) -> &[String] {
         match self {
+            Self::Computer => &f.environment,
             Self::Status => &f.status,
             Self::Project => &f.project,
             Self::Provider => &f.provider,
@@ -49,6 +52,7 @@ impl Field {
 
     fn toggle(self, f: &mut ActivityFilters, value: &str) {
         let values = match self {
+            Self::Computer => &mut f.environment,
             Self::Status => &mut f.status,
             Self::Project => &mut f.project,
             Self::Provider => &mut f.provider,
@@ -68,6 +72,20 @@ impl Field {
 
     fn options(self, model: &Model, computers: &computers::Computers) -> Vec<(String, String)> {
         let fixed: &[(&str, &str)] = match self {
+            Self::Computer => {
+                return computers
+                    .inputs(model)
+                    .enumerate()
+                    .map(|(i, (id, _, _))| {
+                        let label = computers
+                            .source(i)
+                            .map(|c| c.label.as_str())
+                            .or(computers.local_label.as_deref())
+                            .unwrap_or("This computer");
+                        (id.to_owned(), label.to_owned())
+                    })
+                    .collect();
+            }
             Self::Status => &[
                 ("attention", "Needs you"),
                 ("working", "Working"),
@@ -176,7 +194,39 @@ impl State {
                 groups,
             }];
         }
-        self.computers.project_sections(&model.snapshot)
+        let sections = self
+            .computers
+            .project_sections(&model.snapshot, self.preference(model));
+        self.project_lines.clear();
+        for group in &sections[0].groups {
+            if group.sessions.len() < 2
+                || !group.project_id.as_deref().is_some_and(|id| {
+                    activity::ProjectSort::read(self.preference(model), id)
+                        == activity::ProjectSort::Activity
+                })
+            {
+                continue;
+            }
+            for row in &group.sessions {
+                let s = row.session;
+                if (s.latest_turn_status.is_active() && s.latest_turn_started_at_ms.is_none())
+                    || (!s.latest_turn_status.is_active() && kept(s, row.background))
+                {
+                    self.project_lines.push((row.index, s.last_activity_at_ms));
+                }
+            }
+        }
+        self.project_order.clear();
+        for (source, section) in sections.iter().enumerate() {
+            self.project_order.extend(
+                section
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.sessions)
+                    .map(|item| (source, item.index)),
+            );
+        }
+        sections
     }
 }
 
@@ -196,82 +246,129 @@ impl Sidebar {
             );
         }
         self.collapsed.retain(|key| !key.starts_with("activity:"));
-        self.rebuild_sidebar(cx);
+        if !self.activity && !state.filters.is_empty() {
+            self.sidebar_setting(true, None, cx);
+        } else {
+            self.rebuild_sidebar(cx);
+        }
         cx.notify();
     }
 
     pub(in crate::desktop) fn activity_menu(&self, p: Palette, cx: &Cx) -> Div {
-        if self
-            .state(cx)
-            .menu_trigger
-            .as_ref()
-            .is_some_and(|id| id.as_ref() == "activity-computers")
-        {
-            return self.computer_menu(p, cx);
-        }
         let state = &self.sidebar_state;
-        let mut menu = panel(p).w(px(240.)).gap_0().p(px(4.));
-        menu = menu.child(menu_label("Filter", p));
+        let mut menu = panel(p)
+            .w(px(240.))
+            .gap_0()
+            .p(px(4.))
+            .child(menu_label("View", p));
+        for (active, label) in [(false, "Projects"), (true, "Activity")] {
+            let checked = self.activity == active;
+            menu = menu.child(
+                action(format!("view-{label}"), label, p, cx, move |this, w, cx| {
+                    this.run_menu(
+                        std::rc::Rc::new(move |this, _, cx| {
+                            if this.activity != active {
+                                this.sidebar_setting(active, None, cx);
+                            }
+                        }),
+                        w,
+                        cx,
+                    );
+                })
+                .when_some(
+                    state.view_first.as_ref().filter(|_| !active),
+                    |el, focus| el.track_focus(focus),
+                )
+                .role(Role::MenuItemRadio)
+                .aria_toggled(checked.into())
+                .px_2()
+                .gap_2()
+                .h(px(28.))
+                .w_full()
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if *over {
+                        this.open_filter(None, cx);
+                    }
+                }))
+                .child(chosen_mark(checked, p))
+                .child(label),
+            );
+        }
+        menu = menu
+            .child(separator(p))
+            .child(menu_label("Filter activity", p));
         for (field, label, glyph) in FIELDS {
-            let options = field.options(self.services.model.read(cx), &state.computers);
-            let chosen = match field.values(&state.filters) {
+            if field == Field::Computer
+                && state.computers.items.is_empty()
+                && state.filters.environment.is_empty()
+            {
+                continue;
+            }
+            let open = state.filter == Some(field);
+            let options = state
+                .filter_options
+                .get(&field)
+                .map_or(&[][..], Vec::as_slice);
+            let chosen: Option<SharedString> = match field.values(&state.filters) {
                 [] => None,
                 [one] => Some(
                     options
                         .iter()
-                        .find(|(id, _)| id == one)
-                        .map_or_else(|| "Unavailable".into(), |(_, label)| label.to_string()),
+                        .find(|(id, _)| id.as_ref() == one.as_str())
+                        .map_or_else(|| "Unavailable".into(), |(_, label)| label.clone()),
                 ),
-                many => Some(many.len().to_string()),
+                many => Some(many.len().to_string().into()),
             };
-            let open = state.filter == Some(field);
-            menu =
-                menu.child(
-                    action(
-                        format!("field-{label}"),
-                        label,
-                        p,
-                        cx,
-                        move |this, _, cx| this.open_filter(Some(field), cx),
+            menu = menu.child(
+                action(
+                    format!("field-{label}"),
+                    label,
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        this.open_filter(Some(field), cx);
+                        if w.last_input_was_keyboard() {
+                            this.focus_submenu(w, cx);
+                        }
+                    },
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                    if event.keystroke.key == "right" && !event.keystroke.modifiers.modified() {
+                        this.open_filter(Some(field), cx);
+                        this.focus_submenu(w, cx);
+                        cx.stop_propagation();
+                        w.prevent_default();
+                    }
+                }))
+                .aria_expanded(open)
+                .relative()
+                .px_2()
+                .gap_2()
+                .h(px(28.))
+                .w_full()
+                .when(open, |row| row.bg(p.hover))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.open_filter(Some(field), cx);
+                    }
+                }))
+                .child(mark(glyph, 16., p.muted))
+                .child(div().flex_1().child(label))
+                .children(chosen.map(|text| caption(text, p).max_w(px(96.)).truncate()))
+                .child(mark("chevron-right", 16., p.muted))
+                .when(open, |row| {
+                    row.child(
+                        div().absolute().left(px(234.)).top(px(-5.)).child(
+                            deferred(
+                                anchored()
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(self.filter_values(field, options, p, cx)),
+                            )
+                            .priority(2),
+                        ),
                     )
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
-                        if event.keystroke.key == "right"
-                            && !event.keystroke.modifiers.modified()
-                            && let Some(parent) = w.focused(cx)
-                        {
-                            this.open_filter(Some(field), cx);
-                            let first = cx.focus_handle();
-                            first.focus(w, cx);
-                            this.services
-                                .window_state
-                                .update(cx, |s, _| s.filter_focus = Some((parent, first)));
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    }))
-                    .relative()
-                    .px_2()
-                    .gap_2()
-                    .h(px(28.))
-                    .w_full()
-                    .when(open, |row| row.bg(p.hover))
-                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                        if *over {
-                            this.open_filter(Some(field), cx);
-                        }
-                    }))
-                    .child(mark(glyph, 16., p.muted))
-                    .child(div().flex_1().child(label))
-                    .children(chosen.map(|text| caption(text, p).max_w(px(96.)).truncate()))
-                    .child(mark("chevron-right", 16., p.muted))
-                    .when(open, |row| {
-                        row.child(
-                            div().absolute().left(px(234.)).top(px(-5.)).child(
-                                deferred(self.filter_values(field, options, p, cx)).priority(2),
-                            ),
-                        )
-                    }),
-                );
+                }),
+            );
         }
         if state.filter_count() > 0 {
             menu = menu.child(menu_item(
@@ -281,16 +378,14 @@ impl Sidebar {
                 p,
                 cx,
                 |this, _, cx| {
-                    let environment = std::mem::take(&mut this.sidebar_state.filters.environment);
-                    this.sidebar_state.filters = ActivityFilters {
-                        environment,
-                        ..Default::default()
-                    };
+                    this.sidebar_state.filters = ActivityFilters::default();
                     this.apply_filters(cx);
                 },
             ));
         }
-        menu = menu.child(separator(p)).child(menu_label("Group by", p));
+        menu = menu
+            .child(separator(p))
+            .child(menu_label("Group activity by", p));
         let grouping = self.sidebar_state.grouping(self.services.model.read(cx));
         for (attention, label, enabled) in [
             (true, "Attention", grouping.attention),
@@ -321,6 +416,8 @@ impl Sidebar {
                         this.open_filter(None, cx);
                     }
                 }))
+                .role(Role::CheckBox)
+                .aria_toggled(enabled.into())
                 .child(chosen_mark(enabled, p))
                 .child(label),
             );
@@ -329,13 +426,58 @@ impl Sidebar {
     }
 
     pub(in crate::desktop) fn close_filter(&mut self, cx: &mut Cx) -> bool {
+        if std::mem::take(&mut self.sidebar_state.sorting) {
+            cx.notify();
+            return true;
+        }
         let open = self.sidebar_state.filter.is_some();
         self.open_filter(None, cx);
         open
     }
 
+    pub(super) fn focus_submenu(&self, w: &mut Window, cx: &mut Cx) {
+        if let Some(parent) = w.focused(cx) {
+            let first = cx.focus_handle();
+            first.focus(w, cx);
+            self.services
+                .window_state
+                .update(cx, |s, _| s.filter_focus = Some((parent, first)));
+            cx.notify();
+        }
+    }
+
+    // Read a field's inventory when entering it. In particular, unrelated
+    // paints must never walk all Sessions to sort the available providers.
+    fn prepare_field(&mut self, field: Field, cx: &App) {
+        let state = &mut self.sidebar_state;
+        let mut options = field.options(self.services.model.read(cx), &state.computers);
+        for key in field.values(&state.filters) {
+            if !options.iter().any(|(id, _)| id == key) {
+                options.push((key.clone(), "Unavailable".into()));
+            }
+        }
+        state.filter_options.insert(
+            field,
+            options
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        );
+    }
+
+    pub(in crate::desktop) fn prepare_filter_labels(&mut self, cx: &App) {
+        for (field, ..) in FIELDS {
+            if field.values(&self.sidebar_state.filters).len() == 1 {
+                self.prepare_field(field, cx);
+            }
+        }
+    }
+
     fn open_filter(&mut self, field: Option<Field>, cx: &mut Cx) {
         if self.sidebar_state.filter != field {
+            if let Some(field) = field {
+                self.prepare_field(field, cx);
+            }
             self.sidebar_state.filter = field;
             cx.notify();
         }
@@ -345,16 +487,11 @@ impl Sidebar {
     fn filter_values(
         &self,
         field: Field,
-        mut options: Vec<(String, String)>,
+        options: &[(SharedString, SharedString)],
         p: Palette,
         cx: &Cx,
     ) -> Stateful<Div> {
         let selected = field.values(&self.sidebar_state.filters);
-        for key in selected {
-            if !options.iter().any(|(id, _)| id == key) {
-                options.push((key.clone(), "Unavailable".into()));
-            }
-        }
         let mut items = panel(p)
             .id("filter-values")
             .w(px(208.))
@@ -375,8 +512,8 @@ impl Sidebar {
                 .when_some(first, |el, focus| el.track_focus(focus))
                 .child(caption("No options available", p).px_2());
         }
-        for (i, (value, label)) in options.into_iter().enumerate() {
-            let checked = selected.contains(&value);
+        for (i, (value, label)) in options.iter().cloned().enumerate() {
+            let checked = selected.iter().any(|id| id.as_str() == value.as_ref());
             items = items.child(
                 action(
                     format!("filter-choice-{i}"),
@@ -394,6 +531,8 @@ impl Sidebar {
                 .h(px(28.))
                 .flex_shrink_0()
                 .w_full()
+                .role(Role::CheckBox)
+                .aria_toggled(checked.into())
                 .child(chosen_mark(checked, p))
                 .child(div().flex_1().truncate().child(label)),
             );
@@ -401,105 +540,73 @@ impl Sidebar {
         items
     }
 
-    pub(super) fn computer_filter(&self, p: Palette, cx: &Cx) -> Option<Stateful<Div>> {
-        let state = &self.sidebar_state;
-        let chosen = &state.filters.environment;
-        let items = &state.computers.items;
-        if items.is_empty() && chosen.is_empty() {
-            return None;
-        }
-        let only = items
-            .iter()
-            .find(|c| chosen.len() == 1 && c.peer.activity_id() == chosen[0]);
-        let label = match chosen.as_slice() {
-            [] => "All computers".into(),
-            [id] if id == "local" => "This computer".into(),
-            [_] => only.map_or_else(|| "Unavailable computer".into(), |c| c.label.clone()),
-            ids => format!("{} computers", ids.len()),
-        };
-        let glyph = if only.is_some_and(|c| c.laptop) {
-            "laptop"
+    pub(super) fn view_button(&mut self, head: &Head, p: Palette, cx: &Cx) -> Stateful<Div> {
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let pointer = bounds.clone();
+        let keyboard = bounds.clone();
+        let hint = if head.activity {
+            "Show projects"
         } else {
-            "desktop"
+            "Show activity"
         };
-        Some(
-            menu_action(
-                "activity-computers",
-                format!("Computers, {label}"),
-                p,
-                cx,
-                |this, w, cx| this.toggle(Popover::Activity, w, cx),
-            )
-            .h(px(24.))
-            .min_w(px(24.))
-            .px(px(4.))
-            .gap(px(4.))
-            .child(mark(glyph, 15., p.muted))
-            .when(!chosen.is_empty(), |d| {
-                d.flex_1()
-                    .bg(p.selected)
-                    .child(caption(label, p).truncate())
+        action("sidebar-Activity", "Activity view", p, cx, |this, _, cx| {
+            cx.emit(SidebarEvent::Activity(!this.activity));
+        })
+        .track_focus(
+            self.sidebar_state
+                .view_focus
+                .get_or_insert_with(|| cx.focus_handle()),
+        )
+        .aria_toggled(head.activity.into())
+        .relative()
+        .justify_center()
+        .w(px(28.))
+        .when(head.activity, |el| el.bg(p.selected))
+        .child(mark("list-filter", 16., p.sidebar_secondary))
+        .when(head.filters > 0, |el| {
+            let count = head.filters;
+            el.w_auto()
+                .gap(px(4.))
+                .px(px(6.))
+                .aria_description(format!(
+                    "{count} {}",
+                    if count == 1 { "filter" } else { "filters" }
+                ))
+                .child(caption(count.to_string(), p).text_color(p.sidebar_secondary))
+        })
+        .tooltip(move |w, cx| {
+            bytebite_code_native::tooltip::Tooltip::element(move |_, _| {
+                column()
+                    .child(hint)
+                    .child(div().opacity(0.7).child("Right-click for options"))
+            })
+            .build(w, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(SidebarEvent::ActivityOptions(pointer.get()));
             }),
         )
-    }
-
-    fn computer_menu(&self, p: Palette, cx: &Cx) -> Div {
-        let state = &self.sidebar_state;
-        let chosen = &state.filters.environment;
-        let mut menu = panel(p)
-            .w(px(224.))
-            .child(
-                action("all-computers", "All computers", p, cx, |this, _, cx| {
-                    this.sidebar_state.filters.environment.clear();
-                    this.apply_filters(cx);
-                    cx.emit(SidebarEvent::Dismiss);
-                })
-                .px_2()
-                .w_full()
-                .child(chosen_mark(chosen.is_empty(), p))
-                .child("All computers"),
-            )
-            .child(separator(p));
-        for (i, (id, _, _)) in state
-            .computers
-            .inputs(self.services.model.read(cx))
-            .enumerate()
-        {
-            let item = state.computers.source(i);
-            let label = item
-                .map_or("This computer", |c| c.label.as_str())
-                .to_owned();
-            let glyph = if item.is_some_and(|c| c.laptop) {
-                "laptop"
-            } else {
-                "desktop"
-            };
-            let id = id.to_owned();
-            let selected = chosen.contains(&id);
-            menu = menu.child(
-                action(
-                    format!("activity-computer-{i}"),
-                    label.clone(),
-                    p,
-                    cx,
-                    move |this, _, cx| {
-                        let selected = &mut this.sidebar_state.filters.environment;
-                        if selected.contains(&id) {
-                            selected.retain(|v| v != &id);
-                        } else {
-                            selected.push(id.clone());
-                        }
-                        this.apply_filters(cx);
-                    },
-                )
-                .px_2()
-                .w_full()
-                .child(chosen_mark(selected, p))
-                .child(mark(glyph, 14., p.muted))
-                .child(div().flex_1().truncate().child(label)),
-            );
-        }
-        menu
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+            if event.keystroke.key == "down"
+                && !event.keystroke.modifiers.modified()
+                && this.state(cx).popover.is_none()
+            {
+                cx.stop_propagation();
+                w.prevent_default();
+                if !event.is_held {
+                    cx.emit(SidebarEvent::ActivityOptions(keyboard.get()));
+                }
+            }
+        }))
+        .child(
+            canvas(|_, _, _| (), move |area, _, _, _| bounds.set(area))
+                .absolute()
+                .inset_0()
+                .size_full(),
+        )
     }
 
     pub(super) fn activity_notice(&self, p: Palette, cx: &Cx) -> Div {
@@ -536,7 +643,19 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActivityFilters, Field};
+    use super::{ActivityFilters, Field, State};
+
+    #[test]
+    fn computer_counts_as_one_filter_even_with_multiple_devices() {
+        let mut state = State::new(ActivityFilters::default());
+        Field::Computer.toggle(&mut state.filters, "local");
+        Field::Computer.toggle(&mut state.filters, "laptop");
+        Field::Status.toggle(&mut state.filters, "working");
+        assert_eq!(state.filter_count(), 2);
+        Field::Status.toggle(&mut state.filters, "working");
+        assert_eq!(state.filter_count(), 1);
+        assert_eq!(state.filters.environment, ["local", "laptop"]);
+    }
     use bytebite_code_native_client::device_preferences::DevicePreferences;
     #[test]
     fn local_filter_replacement_preserves_multiple_selections_but_only_one_period() {

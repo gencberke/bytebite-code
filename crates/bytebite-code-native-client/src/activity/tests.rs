@@ -1010,3 +1010,81 @@ fn late_reads_keep_marks_and_schedule_filtered_idle_rows_per_computer() {
         assert_eq!(at, i64::MAX);
     }
 }
+
+#[test]
+fn project_sort_tracks_turn_boundaries_and_is_scoped_to_the_computer() {
+    let mut work = session("work");
+    work.created_at_ms = 30.;
+    work.latest_turn_started_at_ms = Some(5.);
+    work.latest_turn_status = TurnStatus::Working;
+    work.last_activity_at_ms = 99.;
+    work.title = "Task 10".into();
+    let mut done = session("done");
+    done.created_at_ms = 10.;
+    done.last_activity_at_ms = 20.;
+    done.title = "task 2".into();
+    let mut tie = session("tie");
+    tie.created_at_ms = 20.;
+    tie.last_activity_at_ms = 20.;
+    tie.title = "Tásk 02".into();
+    let mut snap = snapshot(vec![work, done, tie], vec![project("app", 0, false)]);
+    let mut sidebar =
+        json!({"view":"projects","cards":{"layout":"reply"},"projectSort":{"app":"unknown"}});
+    let remote = project_sort_key("app", Some("laptop"));
+    ProjectSort::Activity.set(&mut sidebar, &remote);
+    assert_eq!(sidebar["projectSort"], json!({"laptop/app":"activity"}));
+    let order = |snap: &Snapshot, sidebar: &Value, peer: Option<&str>| {
+        sorted_project_rows(snap, Some(sidebar), peer)[0]
+            .sessions
+            .iter()
+            .map(|r| r.index)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&snap, &sidebar, None), [0, 2, 1]);
+    assert_eq!(order(&snap, &sidebar, Some("laptop")), [2, 1, 0]);
+    snap.sessions[0].latest_turn_status = TurnStatus::Stopping;
+    snap.sessions[0].last_activity_at_ms = 1000.;
+    assert_eq!(order(&snap, &sidebar, Some("laptop")), [2, 1, 0]);
+    snap.sessions[0].latest_turn_status = TurnStatus::Completed;
+    assert_eq!(order(&snap, &sidebar, Some("laptop")), [0, 2, 1]);
+    ProjectSort::Name.set(&mut sidebar, "app");
+    assert_eq!(order(&snap, &sidebar, None), [2, 1, 0]);
+    assert_eq!(order(&snap, &sidebar, Some("laptop")), [0, 2, 1]);
+    ProjectSort::Created.set(&mut sidebar, "app");
+    assert_eq!(sidebar["projectSort"], json!({"laptop/app":"activity"}));
+    ProjectSort::Created.set(&mut sidebar, &remote);
+    assert_eq!(
+        sidebar,
+        json!({"view":"projects","cards":{"layout":"reply"}})
+    );
+}
+
+#[test]
+fn project_orders_leave_pinned_recents_and_other_projects_in_creation_order() {
+    let mut sessions = Vec::new();
+    for (suffix, created) in [("a", 1.), ("z", 2.)] {
+        for prefix in ["app", "other", "pinned", "recent"] {
+            let mut row = session(&format!("{prefix}-{suffix}"));
+            row.created_at_ms = created;
+            row.pinned = prefix == "pinned";
+            match prefix {
+                "other" => row.project_id = Some("other".into()),
+                "recent" => row.project_id = None,
+                _ => {}
+            }
+            sessions.push(row);
+        }
+    }
+    let snap = snapshot(
+        sessions,
+        vec![project("app", 0, false), project("other", 1, false)],
+    );
+    let prefs = settings(Some(
+        json!({"projectSort":{"app":"name","other":"invalid","recents":"name","pinned":"name"}}),
+    ));
+    let result = groups(&snap, &prefs, false, 0);
+    assert_eq!(result[0].sessions, ["pinned-z", "pinned-a"]);
+    assert_eq!(result[1].sessions, ["app-a", "app-z"]);
+    assert_eq!(result[2].sessions, ["other-z", "other-a"]);
+    assert_eq!(result[3].sessions, ["recent-z", "recent-a"]);
+}

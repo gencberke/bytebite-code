@@ -50,7 +50,7 @@ pub(super) enum SidebarEvent {
     SaveLayout,
     ToggleArchive,
     Activity(bool),
-    ActivityOptions,
+    ActivityOptions(Bounds<Pixels>),
     AddProject,
     Search,
     Extensions,
@@ -93,6 +93,8 @@ impl Sidebar {
 pub(super) struct Head {
     new_session: bool,
     library: bool,
+    activity: bool,
+    filters: usize,
 }
 
 impl Sidebar {
@@ -220,7 +222,15 @@ pub(super) struct State {
     peer_archiving: Vec<crate::remote::archive::ArchiveCandidate>,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
+    // Include folded and off-shelf rows, without copying their IDs on each key press.
+    project_order: Vec<(usize, usize)>,
+    // Only live rows ordered by a moving timestamp need a line-only update.
+    project_lines: Vec<(usize, f64)>,
+    view_focus: Option<FocusHandle>,
+    pub(super) view_first: Option<FocusHandle>,
+    sorting: bool,
     filter: Option<filters::Field>,
+    filter_options: HashMap<filters::Field, Vec<(SharedString, SharedString)>>,
     filters: activity::ActivityFilters,
     provider_colors: bool,
     opened: Option<String>,
@@ -257,6 +267,9 @@ impl State {
         self.edit = None;
         self.session_edit = None;
         self.filter = None;
+        self.filter_options.clear();
+        self.sorting = false;
+        self.view_first = None;
     }
 }
 
@@ -272,6 +285,9 @@ const PAGE: usize = 25;
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Row {
+    Projects {
+        source: usize,
+    },
     Computer {
         source: usize,
     },
@@ -360,6 +376,7 @@ fn session_height(layout: &str) -> Pixels {
 #[derive(PartialEq, Eq, Hash)]
 enum RowKey<'a> {
     Computer(usize),
+    Projects(usize),
     Heading(&'a str),
     Session(usize, &'a str),
     Page(&'a str),
@@ -376,6 +393,7 @@ impl Row {
 
     fn key(&self) -> RowKey<'_> {
         match self {
+            Self::Projects { source } => RowKey::Projects(*source),
             Self::Computer { source } => RowKey::Computer(*source),
             Self::Heading { key, .. } => RowKey::Heading(key),
             Self::Session {
@@ -526,6 +544,7 @@ fn shelf<T>(
     key: String,
     shown: usize,
     members: impl Iterator<Item = (T, f64, bool)>,
+    tie_break: impl Fn(&T, &T) -> std::cmp::Ordering,
     mut render: impl FnMut(T) -> Row,
 ) {
     // Activity and pinned Sessions have no page boundary. Keep their
@@ -540,7 +559,12 @@ fn shelf<T>(
     let members: Vec<_> = members.collect();
     let mut recent: Vec<_> = (0..members.len()).collect();
     if members.len() > shown || members.len() > INITIAL {
-        recent.sort_by(|&a, &b| members[b].1.total_cmp(&members[a].1));
+        recent.sort_by(|&a, &b| {
+            members[b]
+                .1
+                .total_cmp(&members[a].1)
+                .then_with(|| tie_break(&members[a].0, &members[b].0))
+        });
     }
     let mut listed = vec![false; members.len()];
     for (i, &at) in recent.iter().enumerate() {
@@ -591,7 +615,13 @@ fn list_rows(
         if headings {
             rows.push(Row::Computer { source });
         }
+        let mut projects_heading =
+            !activity && (owner.is_none() || section.groups.iter().any(|g| g.project_id.is_some()));
         for group in section.groups {
+            if projects_heading && (group.project_id.is_some() || group.id == "recents") {
+                rows.push(Row::Projects { source });
+                projects_heading = false;
+            }
             let limited = !activity && group.id != "pinned";
             let key = if let Some(owner) = owner {
                 // Peer shelves live only in this window. Never share the local
@@ -639,13 +669,27 @@ fn list_rows(
                         || kept(item.session, item.background));
                 (item, item.session.last_activity_at_ms, keep)
             });
-            shelf(&mut rows, key, shown, members, |item| Row::Session {
-                source: if activity { item.source } else { source },
-                session: item.session.id.clone(),
-                index: item.index,
-                background: item.background,
-                layout,
-            });
+            // A display-order change must not replace a Session at the
+            // five-row boundary when multiple timestamps are identical.
+            shelf(
+                &mut rows,
+                key,
+                shown,
+                members,
+                |a, b| {
+                    b.session
+                        .created_at_ms
+                        .total_cmp(&a.session.created_at_ms)
+                        .then_with(|| a.session.id.cmp(&b.session.id))
+                },
+                |item| Row::Session {
+                    source: if activity { item.source } else { source },
+                    session: item.session.id.clone(),
+                    index: item.index,
+                    background: item.background,
+                    layout,
+                },
+            );
         }
     }
     rows
@@ -824,11 +868,25 @@ impl Sidebar {
         self.sidebar_state.lines_stale.set(true);
     }
 
-    /// A Session at work said more. The cards show what it said, and its line
-    /// can move. A date filter lists it again on its first activity in days.
-    /// Projects orders and draws neither.
+    /// The hidden list needs one refresh on return only if a line can affect it.
+    pub(super) fn tracks_lines(&self) -> bool {
+        self.activity || !self.sidebar_state.project_lines.is_empty()
+    }
+
+    /// Activity draws previews and dates. In Projects, a known Turn start
+    /// keeps streaming output out of the sort path.
     pub(super) fn lines_moved(&mut self, drawn: &Drawn, cx: &mut Cx) {
         if !self.activity {
+            let snapshot = &self.services.model.read(cx).snapshot;
+            if self.sidebar_state.project_lines.iter().any(|&(i, at)| {
+                snapshot
+                    .sessions
+                    .get(i)
+                    .is_some_and(|s| s.last_activity_at_ms != at)
+            }) && self.rebuild_sidebar(cx)
+            {
+                App::notify(cx, self.session_rows.entity_id());
+            }
             return;
         }
         let dated = !self.sidebar_state.filters.date.is_empty();
@@ -938,20 +996,32 @@ impl Sidebar {
             (source, session)
         });
         let now = chrono::Utc::now().timestamp_millis();
-        let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
-            self.sidebar_state
-                .computers
-                .inputs(self.services.model.read(cx))
-                .enumerate()
-                .take_while(|(source, _)| !local_only || *source == 0)
-                .flat_map(|(source, (_, snapshot, _))| {
-                    activity::groups(snapshot, &self.services.model.read(cx).settings, false, now)
-                        .into_iter()
-                        .flat_map(|group| group.sessions)
-                        .map(move |id| (source, id))
+        if !self.activity && direction != 0 {
+            let state = &self.sidebar_state;
+            let model = self.services.model.read(cx);
+            let order = &state.project_order;
+            let order = if local_only {
+                &order[..order.partition_point(|(source, _)| *source == 0)]
+            } else {
+                order.as_slice()
+            };
+            let session = |(source, index): (usize, usize)| {
+                let snapshot = if source == 0 {
+                    &model.snapshot
+                } else {
+                    &state.computers.source(source)?.snapshot
+                };
+                snapshot.sessions.get(index)
+            };
+            let current = selected.as_ref().and_then(|(owner, id)| {
+                order.iter().find(|&&entry| {
+                    entry.0 == *owner && session(entry).is_some_and(|s| &s.id == id)
                 })
-                .collect()
-        } else if direction == 0 {
+            });
+            let target = adjacent(order, current, direction)?;
+            return Some((target.0, session(target)?.id.clone()));
+        }
+        let mut ids: Vec<(usize, String)> = if direction == 0 {
             let state = &self.sidebar_state;
             let opened = selected
                 .as_ref()
@@ -1008,6 +1078,10 @@ impl Sidebar {
             setting["activityGrouping"] =
                 json!({"attention":g.attention,"lastActivity":g.last_activity});
         }
+        self.save_sidebar(setting, cx);
+    }
+
+    fn save_sidebar(&mut self, setting: Value, cx: &mut Cx) {
         let token = id();
         let command = Command::SaveSetting {
             command_id: token.clone(),
@@ -1029,6 +1103,38 @@ impl Sidebar {
         let slot = index;
         let p = sidebar_palette(Palette::current(cx));
         match self.sidebar_rows.get(index) {
+            Some(Row::Projects { source }) => {
+                let first = index == 0
+                    || matches!(self.sidebar_rows.get(index - 1), Some(Row::Computer { .. }));
+                column()
+                    .w_full()
+                    .pt(px(if first { 0. } else { 16. }))
+                    .pb(px(2.))
+                    .child(
+                        row()
+                            .h(px(24.))
+                            .pl(px(8.))
+                            .pr(px(2.))
+                            .child(caption("Projects", p).font_weight(FontWeight::MEDIUM))
+                            .child(fill())
+                            .when(*source == 0, |el| {
+                                el.child(
+                                    icon(
+                                        "add-project",
+                                        "Add project",
+                                        "plus",
+                                        p,
+                                        cx,
+                                        |_, _, cx| {
+                                            cx.emit(SidebarEvent::AddProject);
+                                        },
+                                    )
+                                    .size(px(24.)),
+                                )
+                            }),
+                    )
+                    .into_any_element()
+            }
             Some(Row::Computer { source }) => {
                 let (label, laptop) = match source {
                     0 => (
@@ -1086,6 +1192,8 @@ impl Sidebar {
                 let collapsed = self.collapsed.contains(key);
                 let show_count = *show_count;
                 let first = index == 0
+                    || (project.is_some()
+                        && matches!(self.sidebar_rows.get(index - 1), Some(Row::Projects { .. })))
                     || matches!(self.sidebar_rows.get(index - 1), Some(Row::Computer { .. }));
                 let top = match (first, project.is_some()) {
                     (true, _) => 0.,
@@ -1256,15 +1364,6 @@ impl Sidebar {
                 if *source == 0
                     && let Some(project) = project
                 {
-                    let menu_id = project.clone();
-                    let target = project.clone();
-                    header = header.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, _, w, cx| {
-                            cx.stop_propagation();
-                            this.toggle(Popover::Project(target.clone()), w, cx);
-                        }),
-                    );
                     let project = project.clone();
                     header = header.child(reveal(icon(
                         format!("new-in-{key}"),
@@ -1278,14 +1377,6 @@ impl Sidebar {
                         move |_, _, cx| {
                             cx.emit(SidebarEvent::StartIn(Some(project.clone())));
                         },
-                    )));
-                    header = header.child(reveal(menu_icon(
-                        format!("project-menu-{key}"),
-                        format!("Actions for {title}"),
-                        "ellipsis",
-                        p,
-                        cx,
-                        move |this, w, cx| this.toggle(Popover::Project(menu_id.clone()), w, cx),
                     )));
                 } else if let Some(project) = project
                     && let Some(owner) = self.sidebar_state.computers.source(*source)
@@ -1321,6 +1412,32 @@ impl Sidebar {
                         )
                         .size(px(24.)),
                     );
+                }
+                if let Some(project) = project {
+                    let target = if *source == 0 {
+                        project.clone()
+                    } else {
+                        key.clone()
+                    };
+                    let menu_id = target.clone();
+                    header = header
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.toggle(Popover::Project(target.clone()), w, cx);
+                            }),
+                        )
+                        .child(reveal(menu_icon(
+                            format!("project-menu-{key}"),
+                            format!("Actions for {title}"),
+                            "ellipsis",
+                            p,
+                            cx,
+                            move |this, w, cx| {
+                                this.toggle(Popover::Project(menu_id.clone()), w, cx)
+                            },
+                        )));
                 }
                 // Hovered or not, the count and the mark stand where a row has its own.
                 let header = header.children(waits.map(|(waiting, mark)| {
@@ -1903,6 +2020,7 @@ impl Sidebar {
                     .truncate()
                     .child("ByteBite Code"),
             )
+            .child(self.view_button(head, p, cx))
             .child(icon_with_shortcut(
                 ("search-sessions", "Search sessions", "search"),
                 "k",
@@ -1960,90 +2078,7 @@ impl Sidebar {
                 .child(mark("blocks", 16., p.sidebar_secondary))
                 .child("Extensions"),
             );
-        let mut switch = row()
-            .pl(px(16.))
-            .pr(px(8.))
-            .gap(px(12.))
-            .h(px(28.))
-            .mb(px(8.))
-            .flex_shrink_0();
-        let tab_palette = within_row(p);
-        for (activity, label) in [(false, "Projects"), (true, "Activity")] {
-            switch = switch.child(
-                action(
-                    format!("sidebar-{label}"),
-                    format!("{label} view"),
-                    tab_palette,
-                    cx,
-                    move |this, _, cx| {
-                        if this.activity != activity {
-                            cx.emit(SidebarEvent::Activity(activity));
-                        }
-                    },
-                )
-                .when(activity && self.activity, |tab| {
-                    tab.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            if this.activity && this.state(cx).popover.is_none() {
-                                cx.emit(SidebarEvent::ActivityOptions);
-                            }
-                        }),
-                    )
-                })
-                .group("sidebar-tab")
-                .h(px(24.))
-                .text_size(px((p.ui_size - 2.).max(10.)))
-                .text_color(p.muted)
-                .when(self.activity == activity, |d| {
-                    d.text_color(p.foreground).font_weight(FontWeight::MEDIUM)
-                })
-                .child(
-                    div()
-                        .group_hover("sidebar-tab", move |s| s.text_color(p.foreground))
-                        .child(label),
-                ),
-            );
-        }
-        switch = switch.child(fill());
-        switch = if self.activity {
-            let active = self.sidebar_state.filter_count();
-            switch.children(self.computer_filter(p, cx)).child(
-                menu_icon(
-                    "activity-options",
-                    if active > 0 {
-                        format!("Activity settings, {active} filters")
-                    } else {
-                        "Activity settings".into()
-                    },
-                    "sliders-horizontal",
-                    p,
-                    cx,
-                    |this, w, cx| this.toggle(Popover::Activity, w, cx),
-                )
-                .size(px(24.))
-                .when(active > 0, |d| {
-                    d.w_auto()
-                        .px(px(6.))
-                        .gap(px(4.))
-                        .bg(p.selected)
-                        .child(caption(active.to_string(), p))
-                }),
-            )
-        } else {
-            switch.child(
-                icon("add-project", "Add project", "plus", p, cx, |_, _, cx| {
-                    cx.emit(SidebarEvent::AddProject);
-                })
-                .size(px(24.)),
-            )
-        };
-        column()
-            .child(title)
-            .child(top)
-            .child(switch)
-            .into_any_element()
+        column().child(title).child(top).into_any_element()
     }
 
     pub(super) fn draw_tray(&mut self, _: &(), window: &mut Window, cx: &mut Cx) -> AnyElement {
@@ -2060,6 +2095,12 @@ impl repaint::Framed for Sidebar {
         let head = Head {
             new_session: !state.library && !state.on_remote_tab() && state.draft,
             library: state.library,
+            activity: self.activity,
+            filters: if self.activity {
+                self.sidebar_state.filter_count()
+            } else {
+                0
+            },
         };
         let part = || StyleRefinement::default().w_full().flex_shrink_0();
         let head = Region::mount(&self.head, head, part(), window, cx);
@@ -2371,7 +2412,14 @@ mod tests {
             background: false,
             layout: "compact",
         };
-        shelf(&mut rows, "project".into(), INITIAL, members, row);
+        shelf(
+            &mut rows,
+            "project".into(),
+            INITIAL,
+            members,
+            usize::cmp,
+            row,
+        );
         let listed: Vec<_> = (rows.iter())
             .filter_map(|row| match row {
                 Row::Session { index, .. } => Some(*index),
@@ -2389,15 +2437,20 @@ mod tests {
             let mut rows = vec![];
             let members =
                 (0..40).map(|index| (index, -(index as f64), matches!(index, 6 | 20 | 38)));
-            shelf(&mut rows, "project".into(), shown, members, |index| {
-                Row::Session {
+            shelf(
+                &mut rows,
+                "project".into(),
+                shown,
+                members,
+                usize::cmp,
+                |index| Row::Session {
                     source: 0,
                     session: index.to_string(),
                     index,
                     background: false,
                     layout: "compact",
-                }
-            });
+                },
+            );
             rows
         };
         let first = page(INITIAL);
@@ -2426,5 +2479,92 @@ mod tests {
                 ..
             })
         ));
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod window_tests {
+    use super::{Popover, Row, SIDEBAR, json};
+    use crate::desktop::test_window::on_a_window;
+
+    #[test]
+    fn project_shelf_and_keyboard_share_the_saved_order() {
+        on_a_window(
+            "desktop::sidebar::window_tests::project_shelf_and_keyboard_share_the_saved_order",
+            |shown| {
+                shown.apply(json!({"kind":"projectChanged","project":{
+                    "id":"app","name":"App","root":"/test","pinned":false,"position":0
+                }}));
+                for (i, name) in ["f", "a", "e", "b", "d", "c"].into_iter().enumerate() {
+                    shown.apply(json!({"kind":"sessionChanged","session":{
+                        "id":name,"title":name,"projectId":"app","workspace":"/test",
+                        "provider":"codex","providerInstance":"codex","createdAtMs":i+1,
+                        "lastActivityAtMs":if name == "a" || name == "e" { 1 } else { i+2 },
+                        "latestTurnStatus":"completed","pendingRequests":0,
+                        "latestModelSelection":{"provider":"codex","model":"test"}
+                    }}));
+                }
+                shown.event(json!({"kind":"settingChanged","setting":{
+                    "key":SIDEBAR,"value":{"view":"projects","projectSort":{"app":"name"}}
+                }}));
+                shown.read(|this, cx| {
+                    let rail = this.sidebar.read(cx);
+                    let listed = rail
+                        .sidebar_rows
+                        .iter()
+                        .filter_map(|row| match row {
+                            Row::Session { session, .. } => Some(session.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(listed, ["b", "c", "d", "e", "f"]);
+                    // The sixth row stays reachable even when it is off the shelf.
+                    assert_eq!(rail.adjacent_session(1, cx).as_deref(), Some("a"));
+                    assert_eq!(rail.adjacent_session(-1, cx).as_deref(), Some("f"));
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn down_on_projects_opens_view_options_and_escape_returns_focus() {
+        on_a_window(
+            "desktop::sidebar::window_tests::down_on_projects_opens_view_options_and_escape_returns_focus",
+            |shown| {
+                shown.act(|this, w, cx| {
+                    let focus = this
+                        .sidebar
+                        .read(cx)
+                        .sidebar_state
+                        .view_focus
+                        .clone()
+                        .unwrap();
+                    focus.focus(w, cx);
+                });
+                shown.key("down");
+                shown.read(|this, cx| {
+                    assert!(!this.sidebar.read(cx).activity);
+                    assert!(matches!(this.state(cx).popover, Some(Popover::Activity)));
+                    assert_eq!(
+                        this.state(cx).menu_trigger.as_deref(),
+                        Some("activity-options")
+                    );
+                });
+                crate::desktop::conversation::notices::states::picture(shown, "project-options");
+                shown.key("escape");
+                shown.act(|this, w, cx| {
+                    assert!(this.state(cx).popover.is_none());
+                    assert!(
+                        this.sidebar
+                            .read(cx)
+                            .sidebar_state
+                            .view_focus
+                            .as_ref()
+                            .unwrap()
+                            .is_focused(w)
+                    );
+                });
+            },
+        );
     }
 }

@@ -134,7 +134,7 @@ impl Desktop {
                     rail.lines_moved(&drawn, cx);
                     rail.previewing()
                 });
-            } else if self.sidebar.read(cx).activity {
+            } else if self.sidebar.read(cx).tracks_lines() {
                 self.sidebar.read(cx).mark_lines_stale();
             }
         }

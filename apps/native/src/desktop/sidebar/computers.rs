@@ -32,14 +32,22 @@ impl Computers {
             .sort_by_key(|c| self.watchers.get(&c.peer).map(|(position, _)| *position));
     }
 
-    pub(super) fn project_sections<'a>(&'a self, local: &'a Snapshot) -> Vec<Section<'a>> {
+    pub(super) fn project_sections<'a>(
+        &'a self,
+        local: &'a Snapshot,
+        sidebar: Option<&Value>,
+    ) -> Vec<Section<'a>> {
         let mut sections = Vec::with_capacity(self.items.len() + 1);
         sections.push(Section {
             owner: None,
-            groups: activity::project_rows(local),
+            groups: activity::sorted_project_rows(local, sidebar, None),
         });
         for owner in &self.items {
-            let mut groups = activity::project_rows(&owner.snapshot);
+            let mut groups = activity::sorted_project_rows(
+                &owner.snapshot,
+                sidebar,
+                Some(owner.peer.activity_id()),
+            );
             groups.retain(|g| g.project_id.is_some() || !g.sessions.is_empty());
             // Keep empty slots until rendering. Their indices identify later
             // peers both in the list and during keyboard navigation.
@@ -606,7 +614,7 @@ mod tests {
         };
         let list = |collapsed| {
             list_rows(
-                visit.project_sections(&local),
+                visit.project_sections(&local, None),
                 false,
                 "compact",
                 None,
@@ -624,8 +632,9 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(devices, [0, 1, 3]);
+        assert!(matches!(&rows[1], Row::Projects { source: 0 }));
         assert!(matches!(
-            &rows[1],
+            &rows[2],
             Row::Heading {
                 source: 0,
                 count: 0,

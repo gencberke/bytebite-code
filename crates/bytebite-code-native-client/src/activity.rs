@@ -9,7 +9,7 @@ mod filters;
 mod listed;
 pub use listed::listed_sessions;
 mod projects;
-pub use projects::project_rows;
+pub use projects::{project_rows, project_sort_key, sorted_project_rows};
 mod settings;
 pub mod state;
 #[cfg(test)]
@@ -20,7 +20,9 @@ use bytebite_code_contracts::{SettingsSnapshot, Snapshot};
 
 pub use activity_view::{ActivityRow, merged, merged_with_checkouts};
 pub use filters::ActivityFilters;
-pub use settings::{ActivityGrouping, SIDEBAR_SETTING_KEY, grouping_for, sidebar_grouping};
+pub use settings::{
+    ActivityGrouping, ProjectSort, SIDEBAR_SETTING_KEY, grouping_for, sidebar_grouping,
+};
 #[cfg(test)]
 use time::age;
 pub use time::age_with_deadline;
@@ -49,7 +51,24 @@ pub fn groups(
     if activity {
         groups_with_filters(snapshot, settings, now_ms, &ActivityFilters::default())
     } else {
-        projects::groups(snapshot, |_, session| session.id.clone())
+        let sidebar = settings
+            .settings
+            .iter()
+            .find(|s| s.key == SIDEBAR_SETTING_KEY)
+            .map(|s| &s.value);
+        sorted_project_rows(snapshot, sidebar, None)
+            .into_iter()
+            .map(|g| Group {
+                id: g.id,
+                title: g.title,
+                project_id: g.project_id,
+                sessions: g
+                    .sessions
+                    .into_iter()
+                    .map(|r| r.session.id.clone())
+                    .collect(),
+            })
+            .collect()
     }
 }
 

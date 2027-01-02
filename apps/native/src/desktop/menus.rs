@@ -119,8 +119,10 @@ impl Desktop {
     }
 
     pub(super) fn leave_filter(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
-        if self.state(cx).popover != Some(Popover::Activity)
-            || !self.sidebar.update(cx, |rail, cx| rail.close_filter(cx))
+        if !matches!(
+            &self.state(cx).popover,
+            Some(Popover::Activity | Popover::Project(_))
+        ) || !self.sidebar.update(cx, |rail, cx| rail.close_filter(cx))
         {
             return false;
         }

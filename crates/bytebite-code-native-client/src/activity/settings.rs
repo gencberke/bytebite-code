@@ -64,3 +64,55 @@ pub fn grouping_for(value: Option<&Value>) -> ActivityGrouping {
         _ => default,
     }
 }
+
+/// The default order is implicit. Only overrides belong in general.sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProjectSort {
+    #[default]
+    Created,
+    Activity,
+    Name,
+}
+
+impl ProjectSort {
+    pub fn read(sidebar: Option<&Value>, key: &str) -> Self {
+        match sidebar
+            .and_then(|s| s.get("projectSort"))
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_str)
+        {
+            Some("activity") => Self::Activity,
+            Some("name") => Self::Name,
+            _ => Self::Created,
+        }
+    }
+
+    pub fn set(self, sidebar: &mut Value, key: &str) {
+        if !sidebar.is_object() {
+            *sidebar = serde_json::json!({});
+        }
+        let Some(settings) = sidebar.as_object_mut() else {
+            return;
+        };
+        let mut sorts = settings.remove("projectSort").unwrap_or_default();
+        if !sorts.is_object() {
+            sorts = serde_json::json!({});
+        }
+        if let Some(map) = sorts.as_object_mut() {
+            map.retain(|k, v| k != key && matches!(v.as_str(), Some("activity" | "name")));
+            if self != Self::Created {
+                map.insert(
+                    key.to_owned(),
+                    Value::from(if self == Self::Activity {
+                        "activity"
+                    } else {
+                        "name"
+                    }),
+                );
+            }
+            if !map.is_empty() {
+                settings.insert("projectSort".into(), sorts);
+            }
+        }
+    }
+}

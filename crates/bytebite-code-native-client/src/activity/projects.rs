@@ -97,3 +97,113 @@ pub(crate) fn groups<'a, T>(
     });
     groups
 }
+
+pub fn project_sort_key<'a>(project: &'a str, computer: Option<&str>) -> std::borrow::Cow<'a, str> {
+    match computer {
+        Some(id) => format!("{id}/{project}").into(),
+        None => project.into(),
+    }
+}
+
+/// The creation order is the tie breaker for both stable sorts. Never change
+/// the original index: a row still points into its own computer's snapshot.
+pub fn sorted_project_rows<'a>(
+    snapshot: &'a Snapshot,
+    sidebar: Option<&serde_json::Value>,
+    computer: Option<&str>,
+) -> Vec<Group<ActivityRow<'a>>> {
+    use super::ProjectSort;
+    let mut rows = project_rows(snapshot);
+    let Some(sidebar) = sidebar.filter(|s| {
+        s.get("projectSort")
+            .is_some_and(serde_json::Value::is_object)
+    }) else {
+        return rows;
+    };
+    for group in &mut rows {
+        let Some(project) = &group.project_id else {
+            continue;
+        };
+        if group.sessions.len() < 2 {
+            continue;
+        }
+        match ProjectSort::read(Some(sidebar), &project_sort_key(project, computer)) {
+            ProjectSort::Created => {}
+            ProjectSort::Activity => group.sessions.sort_by(|a, b| {
+                settled_activity(b.session).total_cmp(&settled_activity(a.session))
+            }),
+            ProjectSort::Name => group
+                .sessions
+                .sort_by_cached_key(|row| Name::new(&row.session.title)),
+        }
+    }
+    rows
+}
+
+fn settled_activity(session: &SessionSummary) -> f64 {
+    if session.latest_turn_status.is_active() {
+        session
+            .latest_turn_started_at_ms
+            .unwrap_or(session.last_activity_at_ms)
+    } else {
+        session.last_activity_at_ms
+    }
+}
+
+/// Fold once per title, never per comparison. Compare runs of digits by
+/// magnitude without parsing them into a bounded integer.
+#[derive(Eq)]
+struct Name(String);
+
+impl Name {
+    fn new(text: &str) -> Self {
+        use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+        Self(if text.is_ascii() {
+            text.to_ascii_lowercase()
+        } else {
+            text.nfd()
+                .filter(|&c| !is_combining_mark(c))
+                .flat_map(char::to_lowercase)
+                .collect()
+        })
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (mut a, mut b) = (self.0.as_bytes(), other.0.as_bytes());
+        while let (Some(x), Some(y)) = (a.first(), b.first()) {
+            if x.is_ascii_digit() && y.is_ascii_digit() {
+                let digits = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
+                let (x, rest_a) = a.split_at(digits(a));
+                let (y, rest_b) = b.split_at(digits(b));
+                let zeros = |s: &[u8]| s.iter().take_while(|&&c| c == b'0').count();
+                let (x, y) = (&x[zeros(x)..], &y[zeros(y)..]);
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+                if order != Ordering::Equal {
+                    return order;
+                }
+                (a, b) = (rest_a, rest_b);
+            } else {
+                if x != y {
+                    return x.cmp(y);
+                }
+                a = &a[1..];
+                b = &b[1..];
+            }
+        }
+        a.len().cmp(&b.len())
+    }
+}

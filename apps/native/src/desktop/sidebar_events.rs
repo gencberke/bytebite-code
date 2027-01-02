@@ -23,11 +23,19 @@ impl Desktop {
                         .update(cx, |s, cx| s.sidebar_setting(*value, None, cx));
                 }
             }
-            ActivityOptions => {
+            ActivityOptions(bounds) => {
+                let opener = w.focused(cx);
                 self.toggle(Popover::Activity, w, cx);
                 if self.state(cx).popover == Some(Popover::Activity) {
-                    self.window_state
-                        .update(cx, |s, _| s.menu_trigger = Some("activity-options".into()));
+                    self.anchor(*bounds, "activity-options".into(), cx);
+                    self.sidebar.update(cx, |s, cx| s.prepare_filter_labels(cx));
+                    if w.last_input_was_keyboard() {
+                        self.window_state.update(cx, |s, _| s.menu_return = opener);
+                        let first = cx.focus_handle();
+                        first.focus(w, cx);
+                        self.sidebar
+                            .update(cx, |s, _| s.sidebar_state.view_first = Some(first));
+                    }
                 }
             }
             AddProject => {
@@ -117,7 +125,16 @@ impl Desktop {
             }
             ReadArchive(row) => self.open_archived(row.clone(), w, cx),
             CancelWait(request) => self.cancel_wait(request, None, w, cx),
-            Toggle(which) => self.toggle(which.clone(), w, cx),
+            Toggle(which) => {
+                let opener = w.focused(cx);
+                self.toggle(which.clone(), w, cx);
+                if matches!(which, Popover::Project(_))
+                    && w.last_input_was_keyboard()
+                    && self.state(cx).popover.as_ref() == Some(which)
+                {
+                    self.window_state.update(cx, |s, _| s.menu_return = opener);
+                }
+            }
             SessionMenu(which) => self.session_actions(which.clone(), w, cx),
             Anchor(bounds, name) => self.anchor(*bounds, name.clone(), cx),
             MenuAction(action) => {

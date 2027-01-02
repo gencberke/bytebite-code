@@ -1,4 +1,5 @@
 use super::*;
+use activity::ProjectSort;
 use bytebite_code_contracts::Project;
 use gpui_component::input::{Input, InputState};
 
@@ -100,13 +101,120 @@ impl Sidebar {
         cx: &Cx,
         handler: impl Fn(&mut Sidebar, &mut Window, &mut Cx) + 'static,
     ) -> Stateful<Div> {
-        action(key, label, p, cx, handler)
-            .w_full()
-            .h(px(28.))
-            .px_2()
-            .gap_2()
-            .child(mark(glyph, 16., p.muted))
-            .child(label)
+        action(key, label, p, cx, move |this, w, cx| {
+            this.sidebar_state.sorting = false;
+            handler(this, w, cx);
+        })
+        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+            if *over && std::mem::take(&mut this.sidebar_state.sorting) {
+                cx.notify();
+            }
+        }))
+        .w_full()
+        .h(px(28.))
+        .px_2()
+        .gap_2()
+        .child(mark(glyph, 16., p.muted))
+        .child(label)
+    }
+
+    fn choose_project_sort(&mut self, key: &str, choice: ProjectSort, cx: &mut Cx) {
+        let value = self.sidebar_state.preference(self.services.model.read(cx));
+        if ProjectSort::read(value, key) == choice {
+            return;
+        }
+        let mut setting = value.cloned().unwrap_or_else(|| json!({"view":"projects"}));
+        choice.set(&mut setting, key);
+        self.save_sidebar(setting, cx);
+    }
+
+    fn open_sort(&mut self, keyboard: bool, w: &mut Window, cx: &mut Cx) {
+        if keyboard {
+            self.focus_submenu(w, cx);
+        }
+        if !self.sidebar_state.sorting {
+            self.sidebar_state.sorting = true;
+            cx.notify();
+        }
+    }
+
+    fn sort_sessions(&self, key: &str, p: Palette, cx: &Cx) -> Stateful<Div> {
+        let open = self.sidebar_state.sorting;
+        action("sort-sessions", "Sort sessions", p, cx, |this, w, cx| {
+            this.open_sort(w.last_input_was_keyboard(), w, cx);
+        })
+        .aria_expanded(open)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+            if event.keystroke.key == "right" && !event.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+                w.prevent_default();
+                this.open_sort(true, w, cx);
+            }
+        }))
+        .on_hover(cx.listener(|this, over: &bool, w, cx| {
+            if *over {
+                this.open_sort(false, w, cx);
+            }
+        }))
+        .relative()
+        .w_full()
+        .h(px(28.))
+        .px_2()
+        .gap_2()
+        .child(mark("sort", 16., p.muted))
+        .child(fill().child("Sort sessions"))
+        .child(mark("chevron-right", 16., p.muted))
+        .when(open, |row| {
+            let selected = ProjectSort::read(
+                self.sidebar_state.preference(self.services.model.read(cx)),
+                key,
+            );
+            let first = self.state(cx).filter_focus.as_ref().map(|(_, first)| first);
+            let mut menu = panel(p)
+                .w(px(160.))
+                .gap_0()
+                .p(px(4.))
+                .occlude()
+                .on_key_down(|event, _, cx| {
+                    if event.keystroke.key == "right" {
+                        cx.stop_propagation();
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            for (choice, label) in [
+                (ProjectSort::Created, "Date created"),
+                (ProjectSort::Activity, "Last activity"),
+                (ProjectSort::Name, "Name"),
+            ] {
+                let key = key.to_owned();
+                let checked = selected == choice;
+                menu = menu.child(
+                    action(format!("sort-{label}"), label, p, cx, move |this, w, cx| {
+                        let key = key.clone();
+                        this.run_menu(
+                            std::rc::Rc::new(move |this, _, cx| {
+                                this.choose_project_sort(&key, choice, cx)
+                            }),
+                            w,
+                            cx,
+                        );
+                    })
+                    .when_some(first.filter(|_| checked), |el, focus| el.track_focus(focus))
+                    .role(Role::MenuItemRadio)
+                    .aria_toggled(checked.into())
+                    .w_full()
+                    .h(px(28.))
+                    .px_2()
+                    .gap_2()
+                    .child(mark("check", 14., p.muted).when(!checked, |check| check.opacity(0.)))
+                    .child(label),
+                );
+            }
+            row.bg(p.hover)
+                .child(div().absolute().left(px(202.)).top(px(-5.)).child(
+                    deferred(anchored().snap_to_window_with_margin(px(8.)).child(menu)).priority(2),
+                ))
+        })
     }
 
     pub(in crate::desktop) fn project_menu(&self, project_id: &str, p: Palette, cx: &Cx) -> Div {
@@ -116,6 +224,36 @@ impl Sidebar {
         } else {
             panel(p).w(px(208.))
         };
+        // The transient peer heading includes its epoch. Only the computer
+        // and Project IDs belong in the persisted preference.
+        if project_id.starts_with("peer:") {
+            let key = self.sidebar_rows.iter().find_map(|item| {
+                let Row::Heading {
+                    source,
+                    key,
+                    project: Some(project),
+                    ..
+                } = item
+                else {
+                    return None;
+                };
+                if key != project_id {
+                    return None;
+                }
+                let owner = self.sidebar_state.computers.source(*source)?;
+                Some(activity::project_sort_key(
+                    project,
+                    Some(owner.peer.activity_id()),
+                ))
+            });
+            return match key {
+                Some(key) => menu
+                    .gap_0()
+                    .p(px(4.))
+                    .child(self.sort_sessions(&key, p, cx)),
+                None => menu.child(caption("Project unavailable", p)),
+            };
+        }
         let Some(item) = self
             .services
             .model
@@ -288,24 +426,26 @@ impl Sidebar {
                 );
         }
         let project = item.clone();
-        menu.child(separator(p)).child(
-            self.project_action(
-                "remove-project",
-                "Remove…",
-                "trash",
-                p,
-                cx,
-                move |this, _, cx| {
-                    if this.project_current(&project, cx) {
-                        this.sidebar_state.edit = Some(Edit::Remove {
-                            project: project.clone(),
-                        });
-                        cx.notify();
-                    }
-                },
+        menu.child(self.sort_sessions(project_id, p, cx))
+            .child(separator(p))
+            .child(
+                self.project_action(
+                    "remove-project",
+                    "Remove…",
+                    "trash",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if this.project_current(&project, cx) {
+                            this.sidebar_state.edit = Some(Edit::Remove {
+                                project: project.clone(),
+                            });
+                            cx.notify();
+                        }
+                    },
+                )
+                .text_color(p.danger),
             )
-            .text_color(p.danger),
-        )
     }
 }
 
