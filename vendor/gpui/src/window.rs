@@ -1574,6 +1574,8 @@ pub struct Window {
     focus_lost_path: SmallVec<[FocusId; 8]>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
+    #[cfg(target_os = "macos")]
+    scroll_cursor: Option<(Instant, Task<()>)>,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2550,6 +2552,10 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        #[cfg(target_os = "macos")]
+                        if !active {
+                            window.scroll_cursor = None;
+                        }
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -2800,6 +2806,8 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             mouse_position,
+            #[cfg(target_os = "macos")]
+            scroll_cursor: None,
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -6639,7 +6647,64 @@ impl Window {
         subscription
     }
 
+    // AppKit can regenerate the cursor bitmap for each text/arrow transition
+    // under a stationary pointer. Keep one timer for a wheel gesture. Only the
+    // platform cursor waits: hit testing, wheel delivery and paint stay live.
+    #[cfg(target_os = "macos")]
+    fn track_scroll_cursor(&mut self, input: &PlatformInput, cx: &App) {
+        match input {
+            PlatformInput::Scroll(scroll)
+                if scroll.position == self.mouse_position
+                    && self.is_window_active()
+                    && self.captured_hitbox.is_none()
+                    && !cx.has_active_drag() =>
+            {
+                if scroll.delta.pixel_delta(px(1.)).is_zero() {
+                    return;
+                }
+            }
+            PlatformInput::MouseMove(event)
+                if event.position == self.mouse_position && event.pressed_button.is_none() =>
+            {
+                return;
+            }
+            _ => {
+                self.scroll_cursor = None;
+                return;
+            }
+        }
+
+        let deadline = cx.background_executor().now() + Duration::from_millis(90);
+        if let Some((due, _)) = &mut self.scroll_cursor {
+            *due = deadline;
+            return;
+        }
+        let timer = self.spawn(cx, async move |cx| {
+            let mut due = deadline;
+            loop {
+                let wait = due.saturating_duration_since(cx.background_executor.now());
+                cx.background_executor.timer(wait).await;
+                let next = cx.update(|window, cx| {
+                    let deadline = window.scroll_cursor.as_ref()?.0;
+                    if deadline > cx.background_executor().now() {
+                        return Some(deadline);
+                    }
+                    window.scroll_cursor = None;
+                    window.reset_cursor_style(cx);
+                    None
+                });
+                let Ok(Some(deadline)) = next else { break };
+                due = deadline;
+            }
+        });
+        self.scroll_cursor = Some((deadline, timer));
+    }
+
     fn reset_cursor_style(&self, cx: &mut App) {
+        #[cfg(target_os = "macos")]
+        if self.scroll_cursor.is_some() && !cx.has_active_drag() && self.captured_hitbox.is_none() {
+            return;
+        }
         // Set the cursor only if we're the active window.
         if self.is_window_hovered() {
             // A drag can start before the next paint records its cursor in the frame.
@@ -6717,6 +6782,12 @@ impl Window {
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
+
+        // A key release may have no following paint to restore the cursor.
+        #[cfg(target_os = "macos")]
+        if event.mouse_event().is_some() {
+            self.track_scroll_cursor(&event, cx);
+        }
 
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform

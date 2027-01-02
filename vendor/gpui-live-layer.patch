@@ -4,7 +4,7 @@ applied. `Window::paint_live_layer` paints glyphs as one flat layer, and
 again without drawing a view. `Window::change_live_layer` changes only some cells
 of a layer painted with `GlyphPainter::paint_cell`, and the layer then knows which
 tiles of the window differ. In a window that is drawn steadily the new glyphs
-wait up to 60 ms for its next frame, because the system composites the whole
+wait up to 100 ms for its next frame, because the system composites the whole
 window for each one. `Scene::backdrop` names the color a renderer can
 clear a frame to and the quads that then need no painting. `SceneChanges` tells
 in which tiles a frame differs from the ones before, `ScenePart` cuts what those
@@ -19,7 +19,13 @@ being shown again after fast input on a display that can't slow down. A request
 for a frame during a draw asks for another one, and so does such a repeated frame,
 because every platform now waits until a frame is wanted. A
 shadow's blur radius means the same as in CSS, where the shaders got twice the
-spread. To upgrade, unpack the new crate over
+spread. Lists apply each wheel delta to the latest position, skip clamped
+repaints, honor a return to the measured end and wait for final prepaint
+when layout moves the edge. They keep prior row heights through asynchronous
+layout and expose the rows in view. On macOS a stationary
+cursor keeps its shape through wheel motion and settles on the final row.
+Drawing a scene sorts runs of primitives with the same order and texture
+together, keeping their original paint order. To upgrade, unpack the new crate over
 `vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
@@ -176,7 +182,333 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
 diff -ruN a/src/elements/list.rs b/src/elements/list.rs
 --- a/src/elements/list.rs
 +++ b/src/elements/list.rs
-@@ -1553,7 +1553,9 @@
+@@ -10,8 +10,8 @@
+ use crate::{
+     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
+     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
+-    Window, point, px, size,
++    Overflow, Pixels, Point, ScrollEvent, Size, Style, StyleRefinement, Styled, Window, point, px,
++    size,
+ };
+ use refineable::Refineable as _;
+ use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
+@@ -60,6 +60,9 @@
+
+ struct StateInner {
+     last_layout_bounds: Option<Bounds<Pixels>>,
++    // Wheel events change the anchor between paints, but do not confirm
++    // the height of a row that was still being laid out.
++    last_layout_provisional: bool,
+     last_padding: Option<Edges<Pixels>>,
+     items: SumTree<ListItem>,
+     scroll_anchor: Option<ScrollAnchor>,
+@@ -162,6 +165,12 @@
+
+     /// Whether the list has been scrolled.
+     pub is_scrolled: bool,
++
++    /// Whether the wheel or trackpad is moving toward the start, even at the top edge.
++    pub toward_start: bool,
++
++    /// Whether the position moved, excluding momentum against a clamped edge.
++    pub moved: bool,
+
+     /// Whether the list is currently in follow-tail mode (auto-scrolling to end).
+     pub is_following_tail: bool,
+@@ -209,6 +218,7 @@
+
+ struct LayoutItemsResponse {
+     max_item_width: Pixels,
++    provisional: bool,
+     scroll_top: ListOffset,
+     item_layouts: VecDeque<ItemLayout>,
+ }
+@@ -310,6 +320,7 @@
+     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
+         Self(Rc::new(RefCell::new(StateInner {
+             last_layout_bounds: None,
++            last_layout_provisional: false,
+             last_padding: None,
+             items: Self::unmeasured_items(item_count, None),
+             scroll_anchor: None,
+@@ -467,12 +478,10 @@
+         let state = self.0.borrow();
+         let bounds = state.last_layout_bounds?;
+         let summary = state.items.summary();
+-        if summary.has_unknown_height {
++        if summary.has_unknown_height || state.last_layout_provisional {
+             return None;
+         }
+-        let padding = state.last_padding.unwrap_or_default();
+-        let content_height = summary.height + padding.top + padding.bottom;
+-        let scroll_max = (content_height - bounds.size.height).max(px(0.));
++        let scroll_max = state.scroll_limit(bounds.size.height);
+         if scroll_max <= px(0.) {
+             return None;
+         }
+@@ -554,7 +563,16 @@
+         cursor.seek(&Count(current_offset.item_ix), Bias::Right);
+
+         let start_pixel_offset = cursor.start().height + current_offset.offset_in_item;
+-        let new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
++        let end = state
++            .last_layout_bounds
++            .map(|bounds| state.scroll_limit(bounds.size.height));
++        let mut new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
++        if state.last_layout_provisional
++            && let Some(end) = end
++        {
++            // Do not turn an overshoot of a size hint into scroll_to_end.
++            new_pixel_offset = new_pixel_offset.min(end.max(start_pixel_offset));
++        }
+         if new_pixel_offset > start_pixel_offset {
+             cursor.seek_forward(&Height(new_pixel_offset), Bias::Right);
+         } else {
+@@ -566,6 +584,11 @@
+             offset_in_item: new_pixel_offset - cursor.start().height,
+         };
+         drop(cursor);
++        if distance > px(0.)
++            && let Some(end) = end
++        {
++            state.resume_at_end(new_pixel_offset >= end);
++        }
+         state.set_scroll_anchor(Some(scroll_top));
+     }
+
+@@ -630,6 +653,18 @@
+         state.follow_state.stop_following();
+     }
+
++    /// Resume following when the reader next reaches the end. Unlike switching
++    /// to Tail mode, this preserves the current scroll position and any
++    /// pending adjustments from the last measurement.
++    pub fn follow_tail_on_return(&self) {
++        let mut state = self.0.borrow_mut();
++        if matches!(state.follow_state, FollowState::Normal) {
++            state.follow_state = FollowState::Tail {
++                is_following: false,
++            };
++        }
++    }
++
+     /// Sets a predicate queried after item layout to determine whether the measured height is stable.
+     /// Measurements reported as `false` remain provisional and are retried on later layouts.
+     /// The consumer must request a new frame when measurement becomes ready.
+@@ -776,6 +811,20 @@
+         Point::new(px(0.), -state.scroll_top(&state.logical_scroll_top()))
+     }
+
++    /// The rows in view at the current scroll position, using the last measured
++    /// heights. Rows in the overdraw are not included. Returns `None` before layout.
++    pub fn visible_range(&self) -> Option<Range<usize>> {
++        let state = self.0.borrow();
++        let height = state.last_layout_bounds?.size.height;
++        let top = if state.scroll_anchor.is_none() && state.alignment == ListAlignment::Bottom {
++            state.list_offset_at_y(state.max_scroll_offset())
++        } else {
++            state.logical_scroll_top()
++        };
++        let range = StateInner::visible_range(&state.items, height, &top);
++        Some(range.start..range.end.min(state.items.summary().count))
++    }
++
+     /// Return the bounds of the viewport in pixels.
+     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+         self.0.borrow().last_layout_bounds.unwrap_or_default()
+@@ -856,9 +905,21 @@
+         scroll_top.item_ix..cursor.start().count + 1
+     }
+
++    fn scroll_limit(&self, height: Pixels) -> Pixels {
++        let padding = self.last_padding.unwrap_or_default();
++        (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.))
++    }
++
++    // A reply may grow between a downward movement to the measured end
++    // and the next layout. Honor the position the reader actually saw.
++    fn resume_at_end(&mut self, reached: bool) {
++        if reached && !self.last_layout_provisional && !self.items.summary().has_unknown_height {
++            self.follow_state.start_following();
++        }
++    }
++
+     fn scroll(
+         &mut self,
+-        scroll_top: &ListOffset,
+         height: Pixels,
+         delta: Point<Pixels>,
+         current_view: EntityId,
+@@ -871,30 +932,45 @@
+             return;
+         }
+
+-        let padding = self.last_padding.unwrap_or_default();
+-        let scroll_max =
+-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
+-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
+-            .max(px(0.))
+-            .min(scroll_max);
+-
+-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
+-            self.set_scroll_anchor(None);
+-        } else {
+-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
+-        }
+-
++        let scroll_max = self.scroll_limit(height);
++        // Several wheel events can arrive before paint. Apply each one to the
++        // latest position, including reversals, edge clamps and list splices.
++        // A bottom-aligned list can keep an anchor just past the last item.
++        let top = self
++            .scroll_top(&self.logical_scroll_top())
++            .clamp(px(0.), scroll_max);
++        let new_scroll_top = (top - delta.y).clamp(px(0.), scroll_max);
++        let moved = new_scroll_top != top;
++        let previous = self.follow_state;
+         if delta.y > px(0.) {
+             self.follow_state.stop_following();
++        } else {
++            self.resume_at_end(new_scroll_top == scroll_max);
+         }
++        // Paging still needs edge events, but clamped momentum does not
++        // require another layout or a change to a provisional anchor.
++        let changed = moved || previous != self.follow_state;
++        if !changed && self.scroll_handler.is_none() {
++            return;
++        }
++        let position = self.list_offset_at_y(new_scroll_top);
++        if changed {
++            if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
++                self.set_scroll_anchor(None);
++            } else {
++                self.set_scroll_anchor(Some(position));
++            }
++        }
+
+         if let Some(handler) = self.scroll_handler.as_mut() {
+-            let visible_range = Self::visible_range(&self.items, height, scroll_top);
++            let visible_range = Self::visible_range(&self.items, height, &position);
+             handler(
+                 &ListScrollEvent {
+                     visible_range,
+                     count: self.items.summary().count,
+                     is_scrolled: self.scroll_anchor.is_some(),
++                    toward_start: delta.y > px(0.),
++                    moved,
+                     is_following_tail: matches!(
+                         self.follow_state,
+                         FollowState::Tail { is_following: true }
+@@ -905,7 +981,9 @@
+             );
+         }
+
+-        cx.notify(current_view);
++        if changed {
++            cx.notify(current_view);
++        }
+     }
+
+     fn logical_scroll_top(&self) -> ListOffset {
+@@ -942,10 +1020,24 @@
+         }
+     }
+
+-    fn is_item_ready(&self, index: usize, cx: &App) -> bool {
+-        self.item_measurement_ready
++    fn item_size(
++        &self,
++        item: &ListItem,
++        index: usize,
++        mut size: Size<Pixels>,
++        cx: &App,
++    ) -> (Size<Pixels>, bool) {
++        let ready = self
++            .item_measurement_ready
+             .as_ref()
+-            .is_none_or(|ready| ready(index, cx))
++            .is_none_or(|ready| ready(index, cx));
++        // Returning to an offscreen row can start an asynchronous layout.
++        // Its empty first frame must not pull the previous row into view,
++        // or clamp a reversal against a temporarily shortened list.
++        if !ready && let Some(previous) = item.size_hint() {
++            size.height = size.height.max(previous.height);
++        }
++        (size, ready)
+     }
+
+     fn is_provisional(&self) -> bool {
+@@ -1017,7 +1109,7 @@
+                 element.layout_as_root(available_item_space, window, cx)
+             });
+
+-            let ready = self.is_item_ready(ix, cx);
++            let (size, ready) = self.item_size(item, ix, size, cx);
+             all_ready &= ready;
+             item.with_measurement(size, ready)
+         });
+@@ -1080,11 +1172,11 @@
+             let (size, ready) = if visible_height >= available_height
+                 && let Some(size) = item.size()
+             {
+-                (size, self.is_item_ready(item_index, cx))
++                self.item_size(item, item_index, size, cx)
+             } else {
+                 let mut element = render_item(item_index, window, cx);
+                 let element_size = element.layout_as_root(available_item_space, window, cx);
+-                let ready = self.is_item_ready(item_index, cx);
++                let (element_size, ready) = self.item_size(item, item_index, element_size, cx);
+                 if ix == 0
+                     && ready
+                     && let Some(anchor) = self.scroll_anchor.as_mut()
+@@ -1134,7 +1226,7 @@
+                     let item_index = cursor.start().0;
+                     let mut element = render_item(item_index, window, cx);
+                     let element_size = element.layout_as_root(available_item_space, window, cx);
+-                    let ready = self.is_item_ready(item_index, cx);
++                    let (element_size, ready) = self.item_size(item, item_index, element_size, cx);
+                     provisional |= !ready;
+                     rendered_height += element_size.height;
+                     measured_items.push_front(item.with_measurement(element_size, ready));
+@@ -1197,8 +1289,8 @@
+                         element.layout_as_root(available_item_space, window, cx)
+                     };
+
++                    let (size, ready) = self.item_size(item, cursor.start().0, size, cx);
+                     leading_overdraw += size.height;
+-                    let ready = self.is_item_ready(cursor.start().0, cx);
+                     measured_items.push_front(item.with_measurement(size, ready));
+                     if !ready {
+                         break;
+@@ -1212,18 +1304,6 @@
+         let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
+         self.items = replace_item_range(&old_items, measured_range, measured_items);
+
+-        // If follow_tail mode is on but the user scrolled away
+-        // (is_following is false), check whether the current scroll
+-        // position has returned to the bottom.
+-        if !provisional && self.follow_state.has_stopped_following() {
+-            let padding = self.last_padding.unwrap_or_default();
+-            let total_height = self.items.summary().height + padding.top + padding.bottom;
+-            let scroll_offset = self.scroll_top(&scroll_top);
+-            if scroll_offset + available_height >= total_height - px(1.0) {
+-                self.follow_state.start_following();
+-            }
+-        }
+-
+         // If none of the visible items are focused, check if an off-screen item is focused
+         // and include it to be rendered after the visible items so keyboard interaction continues
+         // to work for it.
+@@ -1250,6 +1330,7 @@
+
+         LayoutItemsResponse {
+             max_item_width,
++            provisional,
+             scroll_top,
+             item_layouts,
+         }
+@@ -1553,7 +1634,9 @@
          {
              let new_items = SumTree::from_iter(
                  state.items.iter().map(|item| ListItem::Unmeasured {
@@ -187,6 +519,44 @@ diff -ruN a/src/elements/list.rs b/src/elements/list.rs
                      focus_handle: item.focus_handle(),
                  }),
                  (),
+@@ -1581,7 +1664,18 @@
+             }
+         };
+
++        // Only the final layout can infer a return from a size change.
++        // A child can restore its position during prepaint after the first
++        // pass temporarily reached the bottom. Even a fractional trackpad
++        // step counts as leaving the tail.
++        if !layout.provisional && state.follow_state.has_stopped_following() {
++            let total_height = state.items.summary().height + padding.top + padding.bottom;
++            if state.scroll_top(&layout.scroll_top) >= total_height - bounds.size.height {
++                state.follow_state.start_following();
++            }
++        }
+         state.last_layout_bounds = Some(bounds);
++        state.last_layout_provisional = layout.provisional;
+         state.last_padding = Some(padding);
+         ListPrepaintState { hitbox, layout }
+     }
+@@ -1605,17 +1699,12 @@
+         // div-based scroll containers.
+         let list_state = self.state.clone();
+         let height = bounds.size.height;
+-        let scroll_top = prepaint.layout.scroll_top;
+         let hitbox_id = prepaint.hitbox.id;
+-        let mut accumulated_scroll_delta = ScrollDelta::default();
+         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+-                accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
+-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
+                 list_state.0.borrow_mut().scroll(
+-                    &scroll_top,
+                     height,
+-                    pixel_delta,
++                    event.delta.pixel_delta(px(20.)),
+                     current_view,
+                     window,
+                     cx,
 diff -ruN a/src/elements/text.rs b/src/elements/text.rs
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
@@ -2879,7 +3249,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          match primitive {
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
              Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
-@@ -299,6 +362,7 @@
+@@ -299,24 +362,27 @@
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -2887,7 +3257,34 @@ diff -ruN a/src/scene.rs b/src/scene.rs
              }
          }
      }
-@@ -324,7 +388,13 @@
+
+     pub fn finish(&mut self) {
+         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+-        let keys = &mut Vec::new();
+-        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+-        sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
++        let sources = &mut Vec::new();
++        sort_in_place(&mut self.shadows, sources, |shadow| (shadow.order, 0));
++        sort_in_place(&mut self.quads, sources, |quad| (quad.order, 0));
+         self.paths.sort_by_key(|path| path.order);
+-        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
+-        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
++        sort_in_place(&mut self.underlines, sources, |underline| {
++            (underline.order, 0)
++        });
++        sort_in_place(&mut self.monochrome_sprites, sources, |sprite| {
+             (sprite.order, sprite.tile.texture_id.index)
+         });
+-        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
++        sort_in_place(&mut self.subpixel_sprites, sources, |sprite| {
+             (sprite.order, sprite.tile.texture_id.index)
+         });
+-        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
++        sort_in_place(&mut self.polychrome_sprites, sources, |sprite| {
+             (sprite.order, sprite.tile.texture_id.index)
+         });
+         self.surfaces.sort_by_key(|surface| surface.order);
+@@ -324,7 +390,13 @@
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
 
@@ -2902,7 +3299,67 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                  if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-@@ -486,6 +556,8 @@
+@@ -393,36 +465,42 @@
+     }
+ }
+
+-/// Sorts small `(key, index)` pairs instead of the primitives themselves, then moves each
+-/// primitive into place once. Primitives are large, so a comparison sort that shuffles them
+-/// directly spends most of its time copying. Ties keep insertion order, as `sort_by_key`
+-/// does, because the index is part of what is sorted.
++/// A line of text or a live layer often has thousands of adjacent sprites
++/// with the same draw order and texture. Stably sort their runs so ties keep
++/// paint order, then move each large primitive once.
+ fn sort_in_place<T: Copy>(
+     primitives: &mut [T],
+-    keys: &mut Vec<(u64, u32)>,
++    sources: &mut Vec<u32>,
+     key: impl Fn(&T) -> (u32, u32),
+ ) {
+     if primitives.is_sorted_by_key(&key) {
+         return;
+     }
+-    keys.clear();
+-    keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
+-        let (major, minor) = key(primitive);
+-        ((major as u64) << 32 | minor as u64, index as u32)
+-    }));
+-    keys.sort_unstable();
+-
+-    // `keys[target].1` is the source index for `target`. Follow each cycle of that
+-    // permutation, marking visited slots by pointing them at themselves.
++    let mut runs = Vec::new();
++    let mut start = 0;
++    for run in primitives.chunk_by(|a, b| key(a) == key(b)) {
++        let end = start + run.len() as u32;
++        let (major, minor) = key(&run[0]);
++        runs.push(((major as u64) << 32 | minor as u64, start, end));
++        start = end;
++    }
++    runs.sort_by_key(|run| run.0);
++    sources.clear();
++    sources.reserve(primitives.len());
++    for (_, start, end) in runs {
++        sources.extend(start..end);
++    }
++
++    // Follow each cycle of the permutation. Mark visited slots as fixed points.
+     for start in 0..primitives.len() {
+-        if keys[start].1 as usize == start {
++        if sources[start] as usize == start {
+             continue;
+         }
+         let displaced = primitives[start];
+         let mut target = start;
+         loop {
+-            let source = keys[target].1 as usize;
+-            keys[target].1 = target as u32;
++            let source = sources[target] as usize;
++            sources[target] = target as u32;
+             if source == start {
+                 primitives[target] = displaced;
+                 break;
+@@ -486,6 +564,8 @@
      Primitive(Primitive),
      StartLayer,
      EndLayer,
@@ -3878,7 +4335,16 @@ diff -ruN a/src/window.rs b/src/window.rs
      next_hitbox_id: HitboxId,
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
-@@ -1576,12 +1588,17 @@
+@@ -1562,6 +1574,8 @@
+     focus_lost_path: SmallVec<[FocusId; 8]>,
+     default_prevented: bool,
+     mouse_position: Point<Pixels>,
++    #[cfg(target_os = "macos")]
++    scroll_cursor: Option<(Instant, Task<()>)>,
+     mouse_hit_test: HitTest,
+     modifiers: Modifiers,
+     capslock: Capslock,
+@@ -1576,12 +1590,17 @@
          SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
      hovered: Rc<Cell<bool>>,
      pub(crate) needs_present: Rc<Cell<bool>>,
@@ -3896,7 +4362,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
-@@ -2028,9 +2045,11 @@
+@@ -2028,9 +2047,11 @@
          profiler::journal::record_window_visibility(handle.window_id(), visibility);
          let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
          let needs_present = Rc::new(Cell::new(false));
@@ -3908,7 +4374,7 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          platform_window
              .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
-@@ -2194,9 +2213,11 @@
+@@ -2194,9 +2215,11 @@
              let invalidator = invalidator.clone();
              let active = active.clone();
              let needs_present = needs_present.clone();
@@ -3920,7 +4386,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              let mut deferred_force_render = false;
              let mut frame_pacer = FramePacer::default();
              move |request_frame_options| {
-@@ -2230,6 +2251,8 @@
+@@ -2230,6 +2253,8 @@
                  if draw_in_progress() {
                      log::debug!("deferring re-entrant window draw request");
                      deferred_force_render |= request_frame_options.force_render;
@@ -3929,7 +4395,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                      #[cfg(feature = "profiler")]
                      profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                      return;
-@@ -2253,13 +2276,17 @@
+@@ -2253,13 +2278,17 @@
                  // Keep presenting briefly after high-rate input to prevent display
                  // underclocking, but subject to the same power limits as redraws.
                  let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
@@ -3948,7 +4414,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  let has_frame_demand =
                      has_demand_besides_animation || scene_animation_interval.get().is_some();
 
-@@ -2355,7 +2382,7 @@
+@@ -2355,7 +2384,7 @@
                  let needs_present = request_frame_options.require_presentation
                      || needs_present.get()
                      || scene_animation_interval.get().is_some()
@@ -3957,7 +4423,7 @@ diff -ruN a/src/window.rs b/src/window.rs
                  if should_draw {
                      measure("frame duration", || {
                          handle
-@@ -2413,12 +2440,13 @@
+@@ -2413,12 +2442,13 @@
 
                  // Platforms that stop requesting frames for idle windows only
                  // deliver another request after a wakeup. If demand remains
@@ -3974,7 +4440,18 @@ diff -ruN a/src/window.rs b/src/window.rs
                  {
                      invalidator.wake_platform();
                  }
-@@ -2723,6 +2751,11 @@
+@@ -2522,6 +2552,10 @@
+                 handle
+                     .update(&mut cx, |_, window, cx| {
+                         window.active.set(active);
++                        #[cfg(target_os = "macos")]
++                        if !active {
++                            window.scroll_cursor = None;
++                        }
+                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
+                             SystemWindowTabController::sync_tab_group(cx, tabs);
+                         }
+@@ -2723,6 +2757,11 @@
 
          platform_window.map_window().unwrap();
 
@@ -3986,7 +4463,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          Ok(Window {
              handle,
              invalidator,
-@@ -2752,8 +2785,9 @@
+@@ -2752,8 +2791,9 @@
              requested_autoscroll: None,
              last_text_input_configuration: None,
              focused_text_input: None,
@@ -3998,7 +4475,16 @@ diff -ruN a/src/window.rs b/src/window.rs
              next_frame_callbacks,
              next_hitbox_id: HitboxId(0),
              native_views: Vec::new(),
-@@ -2779,8 +2813,11 @@
+@@ -2766,6 +2806,8 @@
+             focus_lost_path: SmallVec::new(),
+             default_prevented: true,
+             mouse_position,
++            #[cfg(target_os = "macos")]
++            scroll_cursor: None,
+             mouse_hit_test: HitTest::default(),
+             modifiers,
+             capslock,
+@@ -2779,8 +2821,11 @@
              visibility_observers: SingleSubscriberSet::new(),
              hovered,
              needs_present,
@@ -4010,7 +4496,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
-@@ -2938,6 +2975,7 @@
+@@ -2938,6 +2983,7 @@
              "frame": {
                  "dirty": self.invalidator.is_dirty(),
                  "needs_present": self.needs_present.get(),
@@ -4018,20 +4504,20 @@ diff -ruN a/src/window.rs b/src/window.rs
                  "refreshing": self.refreshing,
                  "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
              },
-@@ -4170,6 +4208,12 @@
+@@ -4168,6 +4214,12 @@
+     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
+     pub fn last_input_was_keyboard(&self) -> bool {
          self.last_input_modality == InputModality::Keyboard
-     }
-
++    }
++
 +    /// Tells the window that its display has a single refresh rate. Frames are
 +    /// then not shown again after fast input, as the display can't slow down.
 +    pub fn set_fixed_display_rate(&self, fixed: bool) {
 +        self.fixed_display_rate.set(fixed);
-+    }
-+
+     }
+
      /// Returns whether the last input event came from a touch screen.
-     pub fn last_input_was_touch(&self) -> bool {
-         self.last_input_modality == InputModality::Touch
-@@ -4198,6 +4242,7 @@
+@@ -4198,6 +4250,7 @@
          if self.platform_window.prepare_frame() {
              self.refresh();
          }
@@ -4039,7 +4525,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.invalidate_entities();
          cx.entities.clear_accessed();
          debug_assert!(self.rendered_entity_stack.is_empty());
-@@ -4291,6 +4336,7 @@
+@@ -4291,6 +4344,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -4047,7 +4533,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4400,7 +4446,13 @@
+@@ -4400,7 +4454,13 @@
                  || self.scene_animation_interval.get().is_some(),
              self.scene_animation_interval.get().is_some(),
          );
@@ -4062,7 +4548,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          profiling::finish_frame!();
      }
 
-@@ -4457,6 +4509,7 @@
+@@ -4457,6 +4517,7 @@
          self.tooltip_bounds.take();
 
          self.a11y.sync_active_flag();
@@ -4070,7 +4556,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          if self.a11y.is_active() {
              self.a11y.begin_frame();
          }
-@@ -4561,6 +4614,7 @@
+@@ -4561,6 +4622,7 @@
          let a11y_active_end_of_frame = self.a11y.is_active();
 
          let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
@@ -4078,7 +4564,7 @@ diff -ruN a/src/window.rs b/src/window.rs
 
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4630,6 +4684,23 @@
+@@ -4630,6 +4692,23 @@
                  }
              }
 
@@ -4102,7 +4588,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              // It's possible for an element to have an active tooltip while not being painted (e.g.
              // via the `visible_on_hover` method). Since mouse listeners are not active in this
              // case, instead update the tooltip's visibility here.
-@@ -4787,6 +4858,7 @@
+@@ -4787,6 +4866,7 @@
 
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -4110,7 +4596,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -4797,6 +4869,7 @@
+@@ -4797,6 +4877,7 @@
      }
 
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -4118,7 +4604,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -4851,6 +4924,7 @@
+@@ -4851,6 +4932,7 @@
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
@@ -4126,7 +4612,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
-@@ -4872,6 +4946,12 @@
+@@ -4872,6 +4954,12 @@
              self.next_frame
                  .record_debug_bounds(selector.clone(), *bounds);
          }
@@ -4139,7 +4625,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -4956,11 +5036,23 @@
+@@ -4956,11 +5044,23 @@
      /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
      /// during the paint phase of element drawing.
      pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {
@@ -4164,7 +4650,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          id
      }
 
-@@ -5377,7 +5469,8 @@
+@@ -5377,7 +5477,8 @@
              if shape_bounds.is_empty() {
                  continue;
              }
@@ -4174,7 +4660,7 @@ diff -ruN a/src/window.rs b/src/window.rs
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
                  blur_radius,
-@@ -5426,7 +5519,7 @@
+@@ -5426,7 +5527,7 @@
              };
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
@@ -4183,7 +4669,87 @@ diff -ruN a/src/window.rs b/src/window.rs
                  bounds: element_bounds,
                  content_mask,
                  corner_radii: element_corner_radii,
-@@ -10132,6 +10225,40 @@
+@@ -6544,9 +6645,66 @@
+             }));
+         cx.defer(move |_| activate());
+         subscription
++    }
++
++    // AppKit can regenerate the cursor bitmap for each text/arrow transition
++    // under a stationary pointer. Keep one timer for a wheel gesture. Only the
++    // platform cursor waits: hit testing, wheel delivery and paint stay live.
++    #[cfg(target_os = "macos")]
++    fn track_scroll_cursor(&mut self, input: &PlatformInput, cx: &App) {
++        match input {
++            PlatformInput::Scroll(scroll)
++                if scroll.position == self.mouse_position
++                    && self.is_window_active()
++                    && self.captured_hitbox.is_none()
++                    && !cx.has_active_drag() =>
++            {
++                if scroll.delta.pixel_delta(px(1.)).is_zero() {
++                    return;
++                }
++            }
++            PlatformInput::MouseMove(event)
++                if event.position == self.mouse_position && event.pressed_button.is_none() =>
++            {
++                return;
++            }
++            _ => {
++                self.scroll_cursor = None;
++                return;
++            }
++        }
++
++        let deadline = cx.background_executor().now() + Duration::from_millis(90);
++        if let Some((due, _)) = &mut self.scroll_cursor {
++            *due = deadline;
++            return;
++        }
++        let timer = self.spawn(cx, async move |cx| {
++            let mut due = deadline;
++            loop {
++                let wait = due.saturating_duration_since(cx.background_executor.now());
++                cx.background_executor.timer(wait).await;
++                let next = cx.update(|window, cx| {
++                    let deadline = window.scroll_cursor.as_ref()?.0;
++                    if deadline > cx.background_executor().now() {
++                        return Some(deadline);
++                    }
++                    window.scroll_cursor = None;
++                    window.reset_cursor_style(cx);
++                    None
++                });
++                let Ok(Some(deadline)) = next else { break };
++                due = deadline;
++            }
++        });
++        self.scroll_cursor = Some((deadline, timer));
+     }
+
+     fn reset_cursor_style(&self, cx: &mut App) {
++        #[cfg(target_os = "macos")]
++        if self.scroll_cursor.is_some() && !cx.has_active_drag() && self.captured_hitbox.is_none() {
++            return;
++        }
+         // Set the cursor only if we're the active window.
+         if self.is_window_hovered() {
+             // A drag can start before the next paint records its cursor in the frame.
+@@ -6625,6 +6783,12 @@
+         // Handlers may set this to true by calling `prevent_default`.
+         self.default_prevented = false;
+
++        // A key release may have no following paint to restore the cursor.
++        #[cfg(target_os = "macos")]
++        if event.mouse_event().is_some() {
++            self.track_scroll_cursor(&event, cx);
++        }
++
+         let event = match event {
+             // Track the mouse position with our own state, since accessing the platform
+             // API for the mouse position can only occur on the main thread.
+@@ -10132,6 +10296,40 @@
              test_window.frame_wake_count() > baseline,
              "scheduling a next-frame callback in an idle window must wake the frame source"
          );
@@ -4224,3 +4790,30 @@ diff -ruN a/src/window.rs b/src/window.rs
      }
 
      /// A frame request that arrives while next-frame callbacks are pending
+diff -ruN a/src/app/test_context.rs b/src/app/test_context.rs
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -516,6 +516,11 @@
+             .simulate_display_added(display_id, refresh_interval);
+     }
+
++    /// Returns the cursor most recently applied to the platform.
++    pub fn cursor_style(&self) -> crate::CursorStyle {
++        self.test_platform.cursor_style()
++    }
++
+     #[cfg(test)]
+     pub(crate) fn test_platform(&self) -> &TestPlatform {
+         &self.test_platform
+diff -ruN a/src/platform/test/platform.rs b/src/platform/test/platform.rs
+--- a/src/platform/test/platform.rs
++++ b/src/platform/test/platform.rs
+@@ -125,7 +125,7 @@
+ }
+
+ impl TestPlatform {
+-    #[cfg(test)]
++    #[cfg(any(test, feature = "test-support"))]
+     pub(crate) fn cursor_style(&self) -> CursorStyle {
+         *self.active_cursor.lock()
+     }

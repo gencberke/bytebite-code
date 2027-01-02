@@ -516,6 +516,11 @@ impl TestAppContext {
             .simulate_display_added(display_id, refresh_interval);
     }
 
+    /// Returns the cursor most recently applied to the platform.
+    pub fn cursor_style(&self) -> crate::CursorStyle {
+        self.test_platform.cursor_style()
+    }
+
     #[cfg(test)]
     pub(crate) fn test_platform(&self) -> &TestPlatform {
         &self.test_platform
