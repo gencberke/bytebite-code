@@ -91,7 +91,10 @@ live layer is a flat list of glyphs that the window replaces in its last frame a
 presents without drawing a view. The New session scene moves this way, eight
 times a second. Any other drawing paints or replays the newest list, so both
 ways show the same picture. When the window cannot take the list, the scene
-notifies its view as before.
+notifies its view as before. Each moving surface computes its next grid on a
+background worker. While it runs, ordinary redraws reuse the displayed grid.
+If several ticks arrive together the surface skips to the latest one. A change
+of picture or grid discards obsolete work before it can reach the window.
 
 A scene gives each glyph its cell in the layer. About four of five stay as they
 are from one step to the next, so `scene/cells.rs` finds the others and
@@ -108,6 +111,34 @@ hands it to the shader as the standard deviation, twice as soft and with
 about twice the area to draw. `Scene::backdrop` names the color that most of a frame ends
 up in and the quads that only paint it over itself.
 
+On macOS, the window holds a stationary cursor's shape while the wheel moves
+text beneath it. AppKit can otherwise regenerate the cursor image at each
+text boundary. After 90 ms without another delta the window resolves the
+current shape once, without repainting. Movement, clicks and drags still
+take effect immediately.
+
+When a whole frame is needed, the scene sorts runs of adjacent primitives
+with the same drawing order and texture together. Ties retain paint order.
+This also covers a cached background replayed while the sidebar scrolls.
+
+The list in that patch applies wheel events to its latest scroll position,
+including reversals between two frames. A conversation resumes following
+at the measured live end. A row keeps its previous height while its text
+is being parsed, and the list waits for the measurement before confirming
+that edge, even when several scroll events arrive between frames.
+When a reader scrolls away, the transcript pauses the growing reply
+and keeps its layout for up to 256 KiB of source. The same text counts
+against the shared limit for hidden tabs. The reply catches up on return
+if the Turn is still active and its text continues the original.
+
+Paging in either direction keeps the first visible message in place,
+accounting for heading changes during prepaint. A forward read can
+catch up to an active reply by replaying the incoming rows' changes from their
+individual read sequences. Overflow leaves the normal stale-page checks in
+force. Automatic paging never drops a visible Turn to admit the next page.
+When a single Turn is cut off at the newer end, Jump to latest can still
+replace the bounded window without bridging the gap.
+
 Cargo uses the published `gpui-base` 1.1.0 from `vendor/gpui_base` with
 [patch](../vendor/gpui-base-text.patch). Its text view spaces all blocks alike
 and puts the language of a code block beside Copy. `TextViewStyle::with_web_flow`
@@ -115,6 +146,10 @@ gives each kind of block its own margins, where the larger of two neighbors
 counts, and `with_code_label` gives a code block a header row. Both are off for
 other callers. `Root::undecorated` leaves out the shadow and border that
 `gpui-component` draws around a Linux window, as the app draws its own frame.
+An auto-growing field measures candidate widths up to its row limit and
+commits the wrap map at the final width. The caret and input method use that
+map. Local edits reuse bounded, exact substring widths until the font or
+tab stops change or the text is replaced.
 
 Cargo also uses the published `gpui_platform_apple` 0.3.0 from
 `vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).
