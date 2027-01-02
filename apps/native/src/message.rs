@@ -226,11 +226,10 @@ fn markdown(
         style = style.with_foreground(palette.chat_faint());
     }
     let completed = mode != Mode::Streaming;
-    if completed {
-        let mut table = style.table().clone();
-        table.margin.top = Some(px(table::ACTIONS).into());
-        style = style.with_table(table);
-    }
+    // A reply at work keeps the room too, or its end would move what follows.
+    let mut table = style.table().clone();
+    table.margin.top = Some(px(table::ACTIONS).into());
+    style = style.with_table(table);
 
     let code_id = id.to_string();
     let (view, shared_text, shown, tables) = match find {
@@ -259,9 +258,11 @@ fn markdown(
             // Only a caller without its own document learns of new text here.
             // Text that an owner did not reveal arrived out of sight.
             let unseen = document.read(cx).unseen;
-            let paced = owner.is_none()
-                && !unseen
-                && !crate::theme::motion_reduced(palette.motion, cx.reduce_motion());
+            let moving = !crate::theme::motion_reduced(palette.motion, cx.reduce_motion());
+            let paced = owner.is_none() && !unseen && moving;
+            if !completed && document.read(cx).soft != moving {
+                document.update(cx, |document, cx| document.soften(moving, cx));
+            }
             if completed || unseen || !document.read(cx).holds(text) {
                 let visible = window.is_visible();
                 document.update(cx, |document, cx| {

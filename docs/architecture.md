@@ -143,8 +143,9 @@ Cargo uses the published `gpui-base` 1.1.0 from `vendor/gpui_base` with
 [patch](../vendor/gpui-base-text.patch). Its text view spaces all blocks alike
 and puts the language of a code block beside Copy. `TextViewStyle::with_web_flow`
 gives each kind of block its own margins, where the larger of two neighbors
-counts, and `with_code_label` gives a code block a header row. Both are off for
-other callers. `Root::undecorated` leaves out the shadow and border that
+counts, and `with_code_label` gives a code block a header row. `with_stepped_fade`
+inks streamed words with the updates that follow them, so it adds no frames to
+text that keeps coming. All are off for other callers. `Root::undecorated` leaves out the shadow and border that
 `gpui-component` draws around a Linux window, as the app draws its own frame.
 An auto-growing field measures candidate widths up to its row limit and
 commits the wrap map at the final width. The caret and input method use that

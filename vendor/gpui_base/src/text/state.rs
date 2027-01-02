@@ -181,6 +181,8 @@ pub struct TextViewState {
     pub(super) parsed_content: ParsedContent,
     pub(super) stream_fade: StreamFadeTracker,
     fade_tick: Option<Task<()>>,
+    /// The step of a stepped fade that the tick waits on.
+    fade_step: u64,
     /// Content format (markdown / html), used for bounded synchronous parsing
     /// of small full-replace updates.
     format: TextViewFormat,
@@ -296,6 +298,7 @@ impl TextViewState {
             parsed_content: Default::default(),
             stream_fade: StreamFadeTracker::default(),
             fade_tick: None,
+            fade_step: 0,
             format,
             parsed_error: None,
             text: text.to_string(),
@@ -1437,7 +1440,21 @@ impl Render for TextViewState {
         self.layout_text_style = Some(typography);
         let state = cx.entity();
         let stream_fade = self.stream_fade.frame(Instant::now(), cx.reduce_motion());
-        if stream_fade.is_some() && self.fade_tick.is_none() {
+        if let Some((step, rest)) = self.stream_fade.rest() {
+            if stream_fade.is_none() {
+                self.fade_tick = None;
+            } else if self.fade_tick.is_none() || self.fade_step != step {
+                self.fade_step = step;
+                self.fade_tick = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(rest).await;
+                    _ = this.update(cx, |state, cx| {
+                        state.fade_tick = None;
+                        state.stream_fade.step_on();
+                        cx.notify();
+                    });
+                }));
+            }
+        } else if stream_fade.is_some() && self.fade_tick.is_none() {
             self.fade_tick = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STREAM_FADE_TICK).await;
                 _ = this.update(cx, |state, cx| {
@@ -2108,6 +2125,59 @@ mod tests {
                 assert!(state.stream_fade.frame(Instant::now(), true).is_none());
                 assert!(state.stream_fade.frame(Instant::now(), false).is_none());
             });
+        }
+
+        #[gpui::test]
+        fn a_stepped_fade_is_drawn_by_the_updates(cx: &mut TestAppContext) {
+            struct FadeRoot(Entity<TextViewState>);
+            impl Render for FadeRoot {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    crate::text::TextView::new(&self.0)
+                }
+            }
+
+            let (rest, tick) = (Duration::from_millis(144), Duration::from_millis(48));
+            let state = fading_state("hello", cx);
+            state.update(cx, |state, _| {
+                let levels = &[(0.6, 0.8), (0.2, 0.4)];
+                state.set_motion(TextViewMotion::default().with_stepped_fade(levels, rest, tick))
+            });
+            let (_, cx) = cx.add_window_view(|_, _| FadeRoot(state.clone()));
+            let notifies = Rc::new(Cell::new(0));
+            let _subscription = cx.update(|_, cx| {
+                let notifies = notifies.clone();
+                cx.observe(&state, move |_, _| notifies.set(notifies.get() + 1))
+            });
+            let push = |cx: &mut gpui::VisualTestContext| {
+                state.update(cx, |state, cx| state.push_str(" word", cx));
+                cx.run_until_parked();
+            };
+            let fades = |cx: &mut gpui::VisualTestContext| {
+                state.update(cx, |state, _| {
+                    let frame = state.stream_fade.frame(Instant::now(), true)?;
+                    Some(frame.fades(TextLeafKey::block(0))?.to_vec())
+                })
+            };
+            push(cx);
+            let each = notifies.get();
+            assert_eq!(fades(cx), Some(vec![(5..8, 0.6), (8..10, 0.8)]));
+            for _ in 0..5 {
+                cx.executor().advance_clock(Duration::from_millis(75));
+                push(cx);
+            }
+            // Only the updates drew, and a frame between them changes nothing.
+            assert_eq!(notifies.get(), each * 6);
+            let now = vec![(25..28, 0.2), (28..30, 0.4), (30..33, 0.6), (33..35, 0.8)];
+            assert_eq!(fades(cx), Some(now.clone()));
+            assert_eq!(fades(cx), Some(now));
+            // The text that rests takes its levels, and then nothing draws.
+            for (more, wait) in [(1, rest), (2, tick), (3, tick), (4, rest)] {
+                cx.executor().advance_clock(wait);
+                cx.run_until_parked();
+                assert_eq!(notifies.get(), each * 6 + more.min(2));
+            }
+            assert_eq!(fades(cx), None);
+            assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
         }
 
         #[gpui::test]
