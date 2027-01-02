@@ -5,7 +5,7 @@ ByteBite Code contains material derived from the projects below, and ships the G
 ## Wry
 
 - Source: [Wry 0.57.2](https://crates.io/crates/wry/0.57.2), MIT license.
-- `vendor/wry` contains the library source with the Windows main-frame and IPC guards in `src/webview2/mod.rs`. The manifest omits example targets.
+- `vendor/wry` contains the library source with the Windows main-frame and IPC guards in `src/webview2/mod.rs` and URL scheme handler lifetime fixes in `src/wkwebview/` for Apple platforms. The manifest omits example targets.
 
 ```
 MIT License

@@ -4,7 +4,7 @@
 
 use std::{
   borrow::Cow,
-  ffi::{CStr, c_char},
+  ffi::{CStr, CString, c_char},
   panic::AssertUnwindSafe,
   ptr::NonNull,
 };
@@ -16,7 +16,7 @@ use http::{
 use objc2::{
   AllocAnyThread, ClassType, Message,
   rc::Retained,
-  runtime::{AnyClass, AnyObject, ClassBuilder, ProtocolObject},
+  runtime::{AnyClass, AnyObject, ClassBuilder, MessageReceiver, ProtocolObject},
 };
 use objc2_foundation::{
   NSData, NSHTTPURLResponse, NSMutableDictionary, NSObject, NSObjectProtocol, NSString, NSURL,
@@ -39,6 +39,10 @@ pub fn create(name: &str) -> &AnyClass {
         cls.add_ivar::<*mut c_char>(c"webview_id");
         cls.add_ivar::<usize>(c"protocol_index");
         cls.add_method(
+          objc2::sel!(dealloc),
+          dealloc as unsafe extern "C-unwind" fn(_, _),
+        );
+        cls.add_method(
           objc2::sel!(webView:startURLSchemeTask:),
           start_task as extern "C" fn(_, _, _, _),
         );
@@ -50,6 +54,22 @@ pub fn create(name: &str) -> &AnyClass {
       }
       None => AnyClass::get(scheme_name).expect("Failed to get the class definition"),
     }
+  }
+}
+
+// The dynamically registered NSObject owns the CString passed via into_raw.
+// WebKit may keep its configuration alive longer than the originating view.
+unsafe extern "C-unwind" fn dealloc(this: NonNull<AnyObject>, cmd: objc2::runtime::Sel) {
+  // SAFETY: this ivar starts null and is set once, before registration. Each
+  // instance returns its allocation once, then forwards dealloc to NSObject.
+  unsafe {
+    let object = this.as_ref();
+    let ivar = object.class().instance_variable(c"webview_id").unwrap();
+    let id: *mut c_char = *ivar.load(object);
+    if !id.is_null() {
+      drop(CString::from_raw(id));
+    }
+    MessageReceiver::send_super_message(this, NSObject::class(), cmd, ())
   }
 }
 
@@ -65,6 +85,8 @@ extern "C" fn start_task(
     tracing::info_span!(parent: None, "wry::custom_protocol::handle", uri = tracing::field::Empty)
       .entered();
 
+  // Keep the borrowed ID valid if a synchronous callback tears down the view.
+  let _handler = this.retain();
   let task_key = task.hash(); // hash by task object address
   let task_uuid = webview.add_custom_task_key(task_key);
 
@@ -186,8 +208,11 @@ extern "C" fn start_task(
       Ok(final_request) => {
         let webview = webview.retain();
         let task = task.retain();
+        // A delayed response must not borrow the handler's identifier.
+        let response_id = webview_id.to_owned();
         let responder: Box<dyn FnOnce(HttpResponse<Cow<'static, [u8]>>)> =
           Box::new(move |sent_response| {
+            let webview_id = response_id.as_str();
             // Consolidate checks before calling into `did*` methods.
             let validate = || -> crate::Result<()> {
               check_webview_id_valid(webview_id)?;

@@ -119,12 +119,17 @@ impl<T: LayerSprite> LiveSprites<T> {
         }
     }
 
-    /// Adds sprites of another scene's list to the end of this one.
+    /// Adds the contiguous sprites of a single live layer from the last frame.
     fn push_all(&mut self, sprites: &[T]) {
         let start = self.list.len();
         self.list.extend_from_slice(sprites);
-        for sprite in &mut self.list[start..] {
-            sprite.mark_as(self.order, self.mark);
+        // Replaying the layer at the same depth and index leaves its marks intact.
+        if let Some(first) = sprites.first()
+            && (first.order() != self.order || first.mark() != self.mark)
+        {
+            for sprite in &mut self.list[start..] {
+                sprite.mark_as(self.order, self.mark);
+            }
         }
         self.old = self.list.len()..self.list.len();
     }

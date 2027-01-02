@@ -29,6 +29,9 @@ pub struct ShapeSheet {
     /// Each picture's largest distance inside, in body lengths.
     pub deepest: Vec<f64>,
     red_ceiling: Vec<u8>,
+    /// Per picture, the largest red byte along each row, including the
+    /// neighboring pixels a sample can reach at the left and right edges.
+    pub(super) row_peak: Vec<[u8; SIZE]>,
 }
 
 impl ShapeSheet {
@@ -304,6 +307,22 @@ fn red_ceiling(pixels: &[u8], width: usize) -> Vec<u8> {
     bounds
 }
 
+fn row_peaks(pixels: &[u8], width: usize) -> Vec<[u8; SIZE]> {
+    let rgba = pixels.as_chunks::<4>().0;
+    (0..width / SIZE)
+        .map(|picture| {
+            let left = (picture * SIZE).saturating_sub(1);
+            let right = ((picture + 1) * SIZE + 1).min(width);
+            std::array::from_fn(|y| {
+                let row = y * width;
+                rgba[row + left..row + right]
+                    .iter()
+                    .fold(0, |peak, p| peak.max(p[0]))
+            })
+        })
+        .collect()
+}
+
 pub fn draw_shapes(shapes: &[Vec<Part>]) -> ShapeSheet {
     let count = shapes.len();
     let width = SIZE * count;
@@ -349,6 +368,7 @@ pub fn draw_shapes(shapes: &[Vec<Part>]) -> ShapeSheet {
     }
     ShapeSheet {
         red_ceiling: red_ceiling(&pixels, width),
+        row_peak: row_peaks(&pixels, width),
         pixels,
         width,
         deepest,

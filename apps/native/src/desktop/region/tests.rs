@@ -396,6 +396,78 @@ fn scrolling_up_during_a_reply_keeps_the_text_under_the_pointer() {
 }
 
 #[test]
+fn a_page_above_the_reader_does_not_leave_a_phantom_heading() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::a_page_above_the_reader_does_not_leave_a_phantom_heading",
+        );
+    }
+    child(|shown| {
+        shown.stream("reply", &"\n\nA line of the live reply.".repeat(45));
+        let list = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).list.clone());
+        let prepend = |h: &mut History, position: u32| {
+            h.before = Some(crate::history::Boundary::Latest);
+            let mut prior = h.turns[0].clone();
+            prior.id = format!("prior-{position}");
+            prior.position = position;
+            prior.status = TurnStatus::Completed;
+            prior.user_message = Some(
+                serde_json::from_value(json!({
+                    "id":format!("message-{position}"),"sessionId":"one","turnId":prior.id,
+                    "position":1,"kind":"userMessage","completed":true,"createdAtMs":1,
+                    "text":value("The previous question.", 1)
+                }))
+                .unwrap(),
+            );
+            h.try_prepend(h.older_fixture(prior), h.turns.len())
+                .unwrap();
+        };
+        shown.act(|this, _, cx| {
+            this.tabs[&this.state(cx).active].update(cx, |tab, cx| {
+                tab.update_history(|h| {
+                    h.turns[0].position = 2;
+                    h.control.latest_turn.as_mut().unwrap().position = 2;
+                    prepend(h, 1);
+                    h.before = Some(crate::history::Boundary::Latest);
+                });
+                tab.list.scroll_to(ListOffset {
+                    item_ix: 1,
+                    offset_in_item: px(8.),
+                });
+                tab.changed(cx);
+            });
+        });
+        // The first question has been measured just above the viewport.
+        // Move its heading back another page, then wheel across the boundary.
+        let top = list.bounds_for_item(1).unwrap().top();
+        shown.act(|this, _, cx| {
+            this.tabs[&this.state(cx).active].update(cx, |tab, cx| {
+                tab.update_history(|h| prepend(h, 0));
+                tab.changed(cx);
+            });
+        });
+        assert_eq!(list.bounds_for_item(2).unwrap().top(), top);
+        let position = list.viewport_bounds().center();
+        shown.point_at(position);
+        AnyWindowHandle::from(shown.window)
+            .update(&mut shown.cx, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(24.))),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        assert_eq!(list.bounds_for_item(2).unwrap().top(), top + px(24.));
+        assert!(!list.is_following_tail());
+    });
+}
+
+#[test]
 fn paging_preserves_the_visible_lines_of_a_growing_reply() {
     if std::env::var_os(CHILD).is_none() {
         return in_child(

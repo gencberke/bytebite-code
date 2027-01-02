@@ -368,6 +368,10 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        self.finish_frame(None);
+    }
+
+    pub(crate) fn finish_frame(&mut self, previous: Option<&mut Scene>) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         let sources = &mut Vec::new();
         sort_in_place(&mut self.shadows, sources, |shadow| (shadow.order, 0));
@@ -376,12 +380,11 @@ impl Scene {
         sort_in_place(&mut self.underlines, sources, |underline| {
             (underline.order, 0)
         });
-        sort_in_place(&mut self.monochrome_sprites, sources, |sprite| {
-            (sprite.order, sprite.tile.texture_id.index)
-        });
-        sort_in_place(&mut self.subpixel_sprites, sources, |sprite| {
-            (sprite.order, sprite.tile.texture_id.index)
-        });
+        let (monochrome, subpixel) = previous
+            .map(|scene| (&mut scene.monochrome_sprites, &mut scene.subpixel_sprites))
+            .unzip();
+        sort_glyphs(&mut self.monochrome_sprites, monochrome, sources);
+        sort_glyphs(&mut self.subpixel_sprites, subpixel, sources);
         sort_in_place(&mut self.polychrome_sprites, sources, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
@@ -466,15 +469,12 @@ impl Scene {
 }
 
 /// A line of text or a live layer often has thousands of adjacent sprites
-/// with the same draw order and texture. Stably sort their runs so ties keep
-/// paint order, then move each large primitive once.
-fn sort_in_place<T: Copy>(
-    primitives: &mut [T],
-    sources: &mut Vec<u32>,
-    key: impl Fn(&T) -> (u32, u32),
-) {
+/// with the same order and texture. Equal keys must stay in paint order.
+type PaintRun = (u64, u32, u32);
+
+fn paint_runs<T>(primitives: &[T], key: impl Fn(&T) -> (u32, u32)) -> Option<Vec<PaintRun>> {
     if primitives.is_sorted_by_key(&key) {
-        return;
+        return None;
     }
     let mut runs = Vec::new();
     let mut start = 0;
@@ -485,6 +485,56 @@ fn sort_in_place<T: Copy>(
         start = end;
     }
     runs.sort_by_key(|run| run.0);
+    Some(runs)
+}
+
+fn sort_glyphs<T: live_layer::LayerSprite>(
+    sprites: &mut Vec<T>,
+    previous: Option<&mut Vec<T>>,
+    sources: &mut Vec<u32>,
+) {
+    let Some(runs) = paint_runs(sprites, |sprite| (sprite.order(), sprite.texture())) else {
+        return;
+    };
+    // Replay is over. Copy long runs straight into the old frame's buffer
+    // if it fits. That leaves both allocations available for the next draw.
+    if let Some(buffer) = previous
+        && buffer.capacity() >= sprites.len()
+        && runs.len() * 2 <= sprites.len()
+    {
+        let mut offset = 0;
+        let mut moved = 0;
+        for &(_, start, end) in &runs {
+            if start != offset {
+                moved += end - start;
+            }
+            offset += end - start;
+        }
+        // A large layer may already be in place. Keep it there if copying
+        // the whole buffer would move more than twice the necessary data.
+        if moved as usize * 2 >= sprites.len() {
+            buffer.clear();
+            for (_, start, end) in runs {
+                buffer.extend_from_slice(&sprites[start as usize..end as usize]);
+            }
+            std::mem::swap(sprites, buffer);
+            return;
+        }
+    }
+    permute(sprites, runs, sources);
+}
+
+fn sort_in_place<T: Copy>(
+    primitives: &mut [T],
+    sources: &mut Vec<u32>,
+    key: impl Fn(&T) -> (u32, u32),
+) {
+    if let Some(runs) = paint_runs(primitives, key) {
+        permute(primitives, runs, sources);
+    }
+}
+
+fn permute<T: Copy>(primitives: &mut [T], runs: Vec<PaintRun>, sources: &mut Vec<u32>) {
     sources.clear();
     sources.reserve(primitives.len());
     for (_, start, end) in runs {

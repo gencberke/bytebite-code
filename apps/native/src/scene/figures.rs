@@ -146,9 +146,9 @@ impl<'a> Figures<'a> {
         glyphs: &mut [u8],
         inks: &mut [f32],
     ) {
-        // Three vectors of four keep the hot loops vectorized without paying for
-        // a large partial group at the end of every short body span.
-        const LANES: usize = 12;
+        // Keep the hot loops in complete groups of four floats. A partial
+        // group at the end of the body uses the same coverage calculation.
+        const LANES: usize = 16;
         for body in &self.bodies {
             let mut span = body.columns(py, self.cell_x, xs.len());
             // The quiet zone already gave these cells zero ink. A figure
@@ -493,20 +493,11 @@ fn decode<const LANES: usize>(mut channel: [f32; LANES]) -> [f32; LANES] {
 
 impl Body {
     // A block with ambiguous normals can have a high ceiling even far outside
-    // the shape. Scan the actual reds from both edges, including one column
-    // of the neighboring pictures for filtering. The same cutoff proof applies.
+    // the shape. The row peaks include the neighboring columns for filtering.
+    // The same cutoff proof applies.
     fn trim(&mut self, sheet: &ShapeSheet, picture: usize) {
-        let pixels = sheet.pixels.as_chunks::<4>().0;
-
-        let left = (picture * SIZE).saturating_sub(1);
-        let right = ((picture + 1) * SIZE + 1).min(sheet.width);
-        let reaches = |y: usize| {
-            let i = y * sheet.width;
-            pixels[i + left..i + right]
-                .iter()
-                .fold(0, |v, p| v.max(p[0]))
-                > self.cutoff
-        };
+        let peaks = &sheet.row_peak[picture];
+        let reaches = |y: usize| peaks[y] > self.cutoff;
         let top = (0..SIZE).find(|&y| reaches(y)).unwrap_or(SIZE);
         let bottom = (top..SIZE).rfind(|&y| reaches(y)).map_or(0, |y| y + 1);
         let edge = |y: f64| (y * EXTENT / SIZE as f64 + ORIGIN_N) * self.wing as f64;

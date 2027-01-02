@@ -91,6 +91,15 @@ published crate, retain both guards until upstream enforces them, review the
 [notices](../THIRD_PARTY_NOTICES.md) and run both
 [native cases](testing-native.md#windows-linked-pages).
 
+### WebKit preview lifetime on macOS
+
+In Wry's `src/wkwebview`, WebKit owns the registered URL scheme handler.
+Wry drops its own reference after registration and frees the handler's ID
+when WebKit releases the handler. A pending response owns a copy of the ID.
+Keep this patch until upstream covers both lifetimes. When upgrading, repeat
+opening and closing HTML and video previews and check the live handler and
+ID counts after the views have gone away.
+
 ### Live layers and Apple Metal tuning in GPUI
 
 *Approved by the owner on 1 January 2027 (GEN-410).* Cargo uses the published

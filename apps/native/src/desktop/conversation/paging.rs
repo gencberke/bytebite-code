@@ -16,12 +16,19 @@ pub(in crate::desktop) struct PageAnchor {
 
 impl PageAnchor {
     pub(in crate::desktop) fn preserve(&self, list: &ListState, history: &History, shift: i64) {
-        if list.is_following_tail() {
-            return;
-        }
         let index = list.logical_scroll_top().item_ix;
         let removed = shift.max(0) as usize;
         let added = (-shift).max(0) as usize;
+        if index > removed && removed < list.item_count() {
+            // The former or future first Turn is above the viewport. GPUI
+            // reuses measured heights there. Crossing its old heading on a
+            // later wheel step would move the text by the heading's height.
+            list.remeasure_items(removed..removed + 1);
+            return;
+        }
+        if list.is_following_tail() {
+            return;
+        }
         // Only the old or new first Turn can gain or lose its heading.
         // A second event in this batch may leave the same correction pending.
         if index == removed
@@ -386,6 +393,7 @@ impl Conversation {
             self.changed(cx);
             return;
         }
+        let mut only_earlier = false;
         let error = match result {
             Ok(page) => {
                 // Measure protection when the page arrives. A reversal during
@@ -399,7 +407,13 @@ impl Conversation {
                 self.update_history(|h| {
                     error = match page {
                         Page::Earlier(turns) => {
-                            h.try_prepend(turns, if automatic { visible.end } else { 0 })
+                            let end = h.window().end;
+                            let added =
+                                h.try_prepend(turns, if automatic { visible.end } else { 0 });
+                            // A prefetch can also evict newer Turns. In that
+                            // case the live end and its controls can change.
+                            only_earlier = automatic && added.is_ok() && h.window().end == end;
+                            added
                         }
                         Page::Later(turns) => h.try_append(turns, visible.start, forward),
                         Page::Items(items) => h.try_prepend_items(items),
@@ -451,7 +465,11 @@ impl Conversation {
                 _ => self.fault = Some(error),
             }
         }
-        self.changed(cx);
+        if only_earlier && self.archive.is_none() {
+            App::notify(cx, self.body.entity_id());
+        } else {
+            self.changed(cx);
+        }
     }
 }
 
@@ -556,6 +574,42 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(shown.read(drawn), (before.0 + 1, before.1));
+            },
+        );
+    }
+
+    #[test]
+    fn prepending_history_keeps_the_live_composer() {
+        on_a_window(
+            "desktop::conversation::paging::tests::prepending_history_keeps_the_live_composer",
+            |shown| {
+                shown.work(1);
+                let drawn = |this: &Desktop, cx: &App| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    (tab.transcript_renders.get(), tab.composer_renders.get())
+                };
+                let before = shown.read(drawn);
+                shown.act(|this, window, cx| {
+                    let active = this.state(cx).active;
+                    this.tabs[&active].update(cx, |tab, cx| {
+                        let history = tab.history.as_mut().unwrap();
+                        history.before = Some(Boundary::Latest);
+                        let mut turn = history.turns[0].clone();
+                        (turn.id, turn.position, turn.status) =
+                            ("earlier".into(), 0, TurnStatus::Completed);
+                        let page = Page::Earlier(history.older_fixture(turn));
+                        let request = Adjacent {
+                            target: Target::Earlier { automatic: true },
+                            cursor: Boundary::Latest,
+                        };
+                        tab.paging = Some(Edge::Earlier);
+                        tab.page_read(request, Ok(page), false, window, cx);
+                        assert_eq!(tab.history.as_ref().unwrap().turns[0].id, "earlier");
+                    });
+                });
+                let after = shown.read(drawn);
+                assert!(after.0 > before.0);
+                assert_eq!(after.1, before.1);
             },
         );
     }

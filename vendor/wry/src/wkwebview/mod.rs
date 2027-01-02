@@ -306,7 +306,10 @@ impl InnerWebView {
         }
 
         let url_scheme_handler_cls = url_scheme_handler::create(&name);
-        let handler: *mut AnyObject = objc2::msg_send![url_scheme_handler_cls, new];
+        // WebKit retains the registered handler. Balance our own +1 on both
+        // success and registration failure.
+        let owner: Retained<AnyObject> = objc2::msg_send![url_scheme_handler_cls, new];
+        let handler = Retained::as_ptr(&owner).cast_mut();
         let protocol_index = protocol_ptrs.len();
         protocol_ptrs.push(Rc::from(function));
 

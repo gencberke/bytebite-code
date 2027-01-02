@@ -1231,7 +1231,7 @@ impl Frame {
             }
         }
 
-        self.scene.finish();
+        self.scene.finish_frame(Some(&mut prev_frame.scene));
     }
 }
 

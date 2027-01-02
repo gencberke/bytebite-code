@@ -25,7 +25,10 @@ when layout moves the edge. They keep prior row heights through asynchronous
 layout and expose the rows in view. On macOS a stationary
 cursor keeps its shape through wheel motion and settles on the final row.
 Drawing a scene sorts runs of primitives with the same order and texture
-together, keeping their original paint order. To upgrade, unpack the new crate over
+together, keeping their original paint order. Once replay ends, a frame can
+copy long runs into the previous frame's glyph buffers. Replaying a contiguous
+layer keeps its marks if its depth and index have not changed.
+To upgrade, unpack the new crate over
 `vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
@@ -2054,7 +2057,7 @@ diff -ruN a/src/scene/live_cells.rs b/src/scene/live_cells.rs
 diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 --- a/src/scene/live_layer.rs
 +++ b/src/scene/live_layer.rs
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,565 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
 +    SubpixelSprite, sort_in_place,
@@ -2176,12 +2179,17 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        }
 +    }
 +
-+    /// Adds sprites of another scene's list to the end of this one.
++    /// Adds the contiguous sprites of a single live layer from the last frame.
 +    fn push_all(&mut self, sprites: &[T]) {
 +        let start = self.list.len();
 +        self.list.extend_from_slice(sprites);
-+        for sprite in &mut self.list[start..] {
-+            sprite.mark_as(self.order, self.mark);
++        // Replaying the layer at the same depth and index leaves its marks intact.
++        if let Some(first) = sprites.first()
++            && (first.order() != self.order || first.mark() != self.mark)
++        {
++            for sprite in &mut self.list[start..] {
++                sprite.mark_as(self.order, self.mark);
++            }
 +        }
 +        self.old = self.list.len()..self.list.len();
 +    }
@@ -3249,7 +3257,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          match primitive {
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
              Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
-@@ -299,24 +362,27 @@
+@@ -299,32 +362,44 @@
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -3259,6 +3267,10 @@ diff -ruN a/src/scene.rs b/src/scene.rs
      }
 
      pub fn finish(&mut self) {
++        self.finish_frame(None);
++    }
++
++    pub(crate) fn finish_frame(&mut self, previous: Option<&mut Scene>) {
          debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
 -        let keys = &mut Vec::new();
 -        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
@@ -3269,22 +3281,24 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          self.paths.sort_by_key(|path| path.order);
 -        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
 -        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+-            (sprite.order, sprite.tile.texture_id.index)
 +        sort_in_place(&mut self.underlines, sources, |underline| {
 +            (underline.order, 0)
-+        });
-+        sort_in_place(&mut self.monochrome_sprites, sources, |sprite| {
-             (sprite.order, sprite.tile.texture_id.index)
          });
 -        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
-+        sort_in_place(&mut self.subpixel_sprites, sources, |sprite| {
-             (sprite.order, sprite.tile.texture_id.index)
-         });
--        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
++        let (monochrome, subpixel) = previous
++            .map(|scene| (&mut scene.monochrome_sprites, &mut scene.subpixel_sprites))
++            .unzip();
++        sort_glyphs(&mut self.monochrome_sprites, monochrome, sources);
++        sort_glyphs(&mut self.subpixel_sprites, subpixel, sources);
 +        sort_in_place(&mut self.polychrome_sprites, sources, |sprite| {
              (sprite.order, sprite.tile.texture_id.index)
          });
+-        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
+-            (sprite.order, sprite.tile.texture_id.index)
+-        });
          self.surfaces.sort_by_key(|surface| surface.order);
-@@ -324,7 +390,13 @@
+         self.native_views
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
 
@@ -3299,7 +3313,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                  if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-@@ -393,36 +465,42 @@
+@@ -393,36 +468,89 @@
      }
  }
 
@@ -3307,17 +3321,19 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 -/// primitive into place once. Primitives are large, so a comparison sort that shuffles them
 -/// directly spends most of its time copying. Ties keep insertion order, as `sort_by_key`
 -/// does, because the index is part of what is sorted.
-+/// A line of text or a live layer often has thousands of adjacent sprites
-+/// with the same draw order and texture. Stably sort their runs so ties keep
-+/// paint order, then move each large primitive once.
- fn sort_in_place<T: Copy>(
-     primitives: &mut [T],
+-fn sort_in_place<T: Copy>(
+-    primitives: &mut [T],
 -    keys: &mut Vec<(u64, u32)>,
-+    sources: &mut Vec<u32>,
-     key: impl Fn(&T) -> (u32, u32),
- ) {
+-    key: impl Fn(&T) -> (u32, u32),
+-) {
++/// A line of text or a live layer often has thousands of adjacent sprites
++/// with the same order and texture. Equal keys must stay in paint order.
++type PaintRun = (u64, u32, u32);
++
++fn paint_runs<T>(primitives: &[T], key: impl Fn(&T) -> (u32, u32)) -> Option<Vec<PaintRun>> {
      if primitives.is_sorted_by_key(&key) {
-         return;
+-        return;
++        return None;
      }
 -    keys.clear();
 -    keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
@@ -3325,9 +3341,6 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 -        ((major as u64) << 32 | minor as u64, index as u32)
 -    }));
 -    keys.sort_unstable();
--
--    // `keys[target].1` is the source index for `target`. Follow each cycle of that
--    // permutation, marking visited slots by pointing them at themselves.
 +    let mut runs = Vec::new();
 +    let mut start = 0;
 +    for run in primitives.chunk_by(|a, b| key(a) == key(b)) {
@@ -3337,6 +3350,58 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 +        start = end;
 +    }
 +    runs.sort_by_key(|run| run.0);
++    Some(runs)
++}
+
+-    // `keys[target].1` is the source index for `target`. Follow each cycle of that
+-    // permutation, marking visited slots by pointing them at themselves.
++fn sort_glyphs<T: live_layer::LayerSprite>(
++    sprites: &mut Vec<T>,
++    previous: Option<&mut Vec<T>>,
++    sources: &mut Vec<u32>,
++) {
++    let Some(runs) = paint_runs(sprites, |sprite| (sprite.order(), sprite.texture())) else {
++        return;
++    };
++    // Replay is over. Copy long runs straight into the old frame's buffer
++    // if it fits. That leaves both allocations available for the next draw.
++    if let Some(buffer) = previous
++        && buffer.capacity() >= sprites.len()
++        && runs.len() * 2 <= sprites.len()
++    {
++        let mut offset = 0;
++        let mut moved = 0;
++        for &(_, start, end) in &runs {
++            if start != offset {
++                moved += end - start;
++            }
++            offset += end - start;
++        }
++        // A large layer may already be in place. Keep it there if copying
++        // the whole buffer would move more than twice the necessary data.
++        if moved as usize * 2 >= sprites.len() {
++            buffer.clear();
++            for (_, start, end) in runs {
++                buffer.extend_from_slice(&sprites[start as usize..end as usize]);
++            }
++            std::mem::swap(sprites, buffer);
++            return;
++        }
++    }
++    permute(sprites, runs, sources);
++}
++
++fn sort_in_place<T: Copy>(
++    primitives: &mut [T],
++    sources: &mut Vec<u32>,
++    key: impl Fn(&T) -> (u32, u32),
++) {
++    if let Some(runs) = paint_runs(primitives, key) {
++        permute(primitives, runs, sources);
++    }
++}
++
++fn permute<T: Copy>(primitives: &mut [T], runs: Vec<PaintRun>, sources: &mut Vec<u32>) {
 +    sources.clear();
 +    sources.reserve(primitives.len());
 +    for (_, start, end) in runs {
@@ -3359,7 +3424,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
              if source == start {
                  primitives[target] = displaced;
                  break;
-@@ -486,6 +564,8 @@
+@@ -486,6 +614,8 @@
      Primitive(Primitive),
      StartLayer,
      EndLayer,
@@ -4326,6 +4391,15 @@ diff -ruN a/src/window.rs b/src/window.rs
      #[cfg(any(test, feature = "test-support"))]
      debug_bounds_index: usize,
      mouse_listeners_index: usize,
+@@ -1221,7 +1231,7 @@
+             }
+         }
+
+-        self.scene.finish();
++        self.scene.finish_frame(Some(&mut prev_frame.scene));
+     }
+ }
+
 @@ -1550,6 +1560,8 @@
      pub(crate) image_cache_stack: Vec<AnyImageCache>,
      pub(crate) rendered_frame: Frame,
@@ -4504,19 +4578,19 @@ diff -ruN a/src/window.rs b/src/window.rs
                  "refreshing": self.refreshing,
                  "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
              },
-@@ -4168,6 +4214,12 @@
-     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
-     pub fn last_input_was_keyboard(&self) -> bool {
+@@ -4170,6 +4216,12 @@
          self.last_input_modality == InputModality::Keyboard
-+    }
-+
+     }
+
 +    /// Tells the window that its display has a single refresh rate. Frames are
 +    /// then not shown again after fast input, as the display can't slow down.
 +    pub fn set_fixed_display_rate(&self, fixed: bool) {
 +        self.fixed_display_rate.set(fixed);
-     }
-
++    }
++
      /// Returns whether the last input event came from a touch screen.
+     pub fn last_input_was_touch(&self) -> bool {
+         self.last_input_modality == InputModality::Touch
 @@ -4198,6 +4250,7 @@
          if self.platform_window.prepare_frame() {
              self.refresh();
@@ -4669,12 +4743,10 @@ diff -ruN a/src/window.rs b/src/window.rs
                  bounds: element_bounds,
                  content_mask,
                  corner_radii: element_corner_radii,
-@@ -6544,9 +6645,66 @@
-             }));
-         cx.defer(move |_| activate());
+@@ -6546,7 +6647,64 @@
          subscription
-+    }
-+
+     }
+
 +    // AppKit can regenerate the cursor bitmap for each text/arrow transition
 +    // under a stationary pointer. Keep one timer for a wheel gesture. Only the
 +    // platform cursor waits: hit testing, wheel delivery and paint stay live.
@@ -4726,8 +4798,8 @@ diff -ruN a/src/window.rs b/src/window.rs
 +            }
 +        });
 +        self.scroll_cursor = Some((deadline, timer));
-     }
-
++    }
++
      fn reset_cursor_style(&self, cx: &mut App) {
 +        #[cfg(target_os = "macos")]
 +        if self.scroll_cursor.is_some() && !cx.has_active_drag() && self.captured_hitbox.is_none() {
@@ -4749,7 +4821,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          let event = match event {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
-@@ -10132,6 +10296,40 @@
+@@ -10132,8 +10296,42 @@
              test_window.frame_wake_count() > baseline,
              "scheduling a next-frame callback in an idle window must wake the frame source"
          );
@@ -4771,8 +4843,8 @@ diff -ruN a/src/window.rs b/src/window.rs
 +                "keeping the display fast must ask for the next refresh"
 +            );
 +        }
-+    }
-+
+     }
+
 +    /// A request that arrives while a draw runs is skipped, so it has to ask
 +    /// for another one.
 +    #[gpui::test]
@@ -4787,9 +4859,11 @@ diff -ruN a/src/window.rs b/src/window.rs
 +        test_window.simulate_frame_request(RequestFrameOptions::default());
 +        let _ = draw.exit(&arena);
 +        assert!(test_window.frame_wake_count() > baseline);
-     }
-
++    }
++
      /// A frame request that arrives while next-frame callbacks are pending
+     /// must never strand them: either the frame runs them, or (when the
+     /// inactive-window frame-rate throttle defers the frame) the waker fires
 diff -ruN a/src/app/test_context.rs b/src/app/test_context.rs
 --- a/src/app/test_context.rs
 +++ b/src/app/test_context.rs

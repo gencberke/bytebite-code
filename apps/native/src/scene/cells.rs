@@ -42,30 +42,50 @@ impl Cells {
 
     /// Takes the cells of a row from the left. Those without a glyph or ink are empty.
     pub(super) fn put_row(&mut self, row: usize, glyphs: &[u8], inks: &[f32]) {
+        debug_assert_eq!(glyphs.len(), self.cols);
+        debug_assert_eq!(inks.len(), self.cols);
         const WIDE: usize = 8;
         let words = self.cols.div_ceil(64);
         let changed = &mut self.changed[row * words..][..words];
         let old_glyphs = &mut self.glyphs[row * self.cols..][..self.cols];
         let old_inks = &mut self.inks[row * self.cols..][..self.cols];
-        let old = old_glyphs.chunks_mut(WIDE).zip(old_inks.chunks_mut(WIDE));
-        let new = glyphs.chunks(WIDE).zip(inks.chunks(WIDE));
-        for (at, ((old_glyphs, old_inks), (glyphs, inks))) in old.zip(new).enumerate() {
-            // The cells of a whole chunk at once.
-            let mut shown = [(0, 0.); WIDE];
-            for (shown, (&glyph, &ink)) in shown.iter_mut().zip(glyphs.iter().zip(inks)) {
-                let is_drawn = (glyph & !COVERED != 0) & (ink > 0.);
-                *shown = if is_drawn { (glyph, ink) } else { (0, 0.) };
-            }
-            let olds = old_glyphs.iter_mut().zip(old_inks);
-            let mut bits = 0;
-            for (col, ((old_glyph, old_ink), (glyph, ink))) in olds.zip(shown).enumerate() {
-                let differs = (*old_glyph != glyph) | (old_ink.to_bits() != ink.to_bits());
-                bits |= u64::from(differs) << col;
-                *old_glyph = glyph;
-                *old_ink = ink;
-            }
+        // Fixed-size slices let the compiler compare a full group at once.
+        // Keep the short last group out of that loop, including on narrow panes.
+        let (old_glyphs, old_tail) = old_glyphs.as_chunks_mut::<WIDE>();
+        let (old_inks, old_ink_tail) = old_inks.as_chunks_mut::<WIDE>();
+        let (glyphs, glyph_tail) = glyphs.as_chunks::<WIDE>();
+        let (inks, ink_tail) = inks.as_chunks::<WIDE>();
+        let old = old_glyphs.iter_mut().zip(old_inks);
+        let new = glyphs.iter().zip(inks);
+        for (at, ((before, old), (after, new))) in old.zip(new).enumerate() {
+            let bits = Self::replace_group(before, old, after, new);
             changed[at / (64 / WIDE)] |= bits << (at % (64 / WIDE) * WIDE);
         }
+        if !glyph_tail.is_empty() {
+            let bits = Self::replace_group(old_tail, old_ink_tail, glyph_tail, ink_tail);
+            changed[words - 1] |= bits << (glyphs.len() * WIDE % 64);
+        }
+    }
+
+    /// Replaces a group of cells and returns one bit per changed cell.
+    #[inline(always)]
+    fn replace_group(
+        old_glyphs: &mut [u8],
+        old_inks: &mut [f32],
+        glyphs: &[u8],
+        inks: &[f32],
+    ) -> u64 {
+        let old = old_glyphs.iter_mut().zip(old_inks);
+        let mut bits = 0;
+        for (col, ((before, old), (&glyph, &ink))) in old.zip(glyphs.iter().zip(inks)).enumerate() {
+            let visible = (glyph & !COVERED != 0) & (ink > 0.);
+            let (glyph, ink) = if visible { (glyph, ink) } else { (0, 0.) };
+            let differs = (*before != glyph) | (old.to_bits() != ink.to_bits());
+            bits |= u64::from(differs) << col;
+            *before = glyph;
+            *old = ink;
+        }
+        bits
     }
 
     /// Takes all visible cells, row by row from the left.
