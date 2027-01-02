@@ -16,6 +16,10 @@ impl Desktop {
     // Either side of a split can cover the entire window. A parked file
     // must not keep blocking commands after its pane has disappeared.
     pub(super) fn expanded_preview(&self, cx: &App) -> bool {
+        self.file_viewer.is_open() || self.expanded_panel(cx)
+    }
+
+    fn expanded_panel(&self, cx: &App) -> bool {
         !self.state(cx).conversation_replaced()
             && self
                 .state(cx)

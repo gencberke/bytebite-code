@@ -16,6 +16,16 @@ pub(super) struct Cells {
 }
 
 impl Cells {
+    /// The other buffer must compare against the frame the window actually shows.
+    /// Reuse its allocation, even on a grid with a tone per cell.
+    pub(super) fn resume_from(&mut self, shown: &Self) {
+        self.cols = shown.cols;
+        self.glyphs.clone_from(&shown.glyphs);
+        self.inks.clone_from(&shown.inks);
+        self.tones.clone_from(&shown.tones);
+        self.changed.clone_from(&shown.changed);
+    }
+
     /// Fits them to a grid. Another one starts out empty.
     pub(super) fn resize(&mut self, cols: usize, rows: usize) {
         if self.cols == cols && self.glyphs.len() == cols * rows {
@@ -111,6 +121,10 @@ impl Cells {
                 })
             })
         })
+    }
+
+    pub(super) fn has_changes(&self) -> bool {
+        self.changed.iter().any(|word| *word != 0)
     }
 
     pub(super) fn painted(&mut self) {

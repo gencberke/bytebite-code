@@ -250,7 +250,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
             )
         });
         state["history_at_end"] = json!(at_end.or_else(|| list.is_scrolled_to_end()));
-        state["history_paging"] = json!(tab.paging);
+        state["history_paging"] = json!(tab.paging.is_some());
     }
     let Some(frame) = cx.try_global::<PaneFrames>() else {
         return;

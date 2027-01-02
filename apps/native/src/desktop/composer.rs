@@ -442,7 +442,13 @@ impl Conversation {
     }
 
     /// `tray` holds the requests and the queue. The message frame partly covers it.
-    pub(super) fn composer(&self, narrow: bool, tray: Option<AnyElement>, cx: &ViewCx) -> Div {
+    pub(super) fn composer(
+        &self,
+        narrow: bool,
+        tray: Option<AnyElement>,
+        window: &Window,
+        cx: &ViewCx,
+    ) -> Div {
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
@@ -487,10 +493,12 @@ impl Conversation {
             tools = tools.child(self.send_button(&keys, read_only, p, cx));
         }
         let outer = self.delivery_status(&keys, p, cx).children(tray);
+        // Focus listeners run after the frame. Use the same focus as the caret now.
+        let in_use = self.writing_field().focus_handle(cx).is_focused(window);
         let card = div()
             .relative()
             .w_full()
-            .child(lifted(self.in_use, body.child(tools), p, cx))
+            .child(lifted(in_use, body.child(tools), p, cx))
             .children(self.suggestion_menu(p, cx));
         if edits {
             return outer.child(card);
@@ -1436,7 +1444,7 @@ impl Conversation {
             );
         }
         let narrow = width < 470.;
-        input = input.child(self.composer(narrow, None, cx)).child(
+        input = input.child(self.composer(narrow, None, window, cx)).child(
             row()
                 .justify_center()
                 .children(self.import_trigger(cx))

@@ -45,6 +45,54 @@ impl LocalWorkspace {
             std::sync::Arc::new(provider),
         ))
     }
+
+    /// The same with a saved Session that works in `folder`, for tests that
+    /// read its files.
+    #[cfg(feature = "test-support")]
+    pub fn fixture_with_session(
+        folder: &Path,
+        store: &Path,
+        session: &bytebite_code_contracts::SessionSummary,
+    ) -> Self {
+        let open = || {
+            let provider = bytebite_code_codex::CodexProvider::new(folder.join("unused"));
+            let provider = std::sync::Arc::new(provider);
+            Engine::open(folder.to_owned(), provider, store.to_owned())
+        };
+        drop(open());
+        // A fork that has not run yet is the one Session without a Turn.
+        let mut saved = session.clone();
+        saved.fork = Some(Box::new(bytebite_code_contracts::SessionFork {
+            source_id: "source".into(),
+            source_reference: "source".into(),
+            turn_id: "source".into(),
+            position: 1,
+            boundary: None,
+        }));
+        let saved = serde_json::to_string(&saved).unwrap();
+        let store_file = rusqlite::Connection::open(store.join("history.sqlite3")).unwrap();
+        store_file
+            .execute("INSERT INTO sessions VALUES (?1,?2)", [&session.id, &saved])
+            .unwrap();
+        store_file
+            .execute(
+                "INSERT INTO paging_positions(session_id) VALUES (?1)",
+                [&session.id],
+            )
+            .unwrap();
+        drop(store_file);
+        // The first engine gives its store back a moment after it is dropped.
+        let mut last = None;
+        for _ in 0..50 {
+            let engine = open();
+            match engine.read_session_control(&session.id) {
+                Ok(_) => return Self::new(engine),
+                Err(error) => last = Some((error, engine.snapshot().storage.and_then(|s| s.error))),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the saved Session did not open: {last:?}");
+    }
 }
 
 // Session activity and history

@@ -330,6 +330,321 @@ fn streamed_text_draws_only_the_transcript() {
 }
 
 #[test]
+fn scrolling_up_during_a_reply_keeps_the_text_under_the_pointer() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::scrolling_up_during_a_reply_keeps_the_text_under_the_pointer",
+        );
+    }
+    child(|shown| {
+        let list = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).list.clone());
+        let lines: String = (0..48)
+            .map(|i| format!("\n\nLine {i} of the reply."))
+            .collect();
+        shown.stream("reply", &lines);
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.history.as_mut().unwrap().before = Some(crate::history::Boundary::Latest);
+                tab.changed(cx);
+            });
+        });
+        let position = list.viewport_bounds().center();
+        shown.point_at(position);
+        let mut top = list.bounds_for_item(0).unwrap().top();
+        assert!(list.is_following_tail() && top < list.viewport_bounds().top() - px(400.));
+        for (step, deltas) in [[0.5, 0.], [28., -2.], [89., 60.], [17., -4.]]
+            .into_iter()
+            .enumerate()
+        {
+            AnyWindowHandle::from(shown.window)
+                .update(&mut shown.cx, |_, window, cx| {
+                    for delta in deltas {
+                        if delta != 0. {
+                            window.dispatch_event(
+                                PlatformInput::Scroll(ScrollEvent {
+                                    position,
+                                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                                    ..Default::default()
+                                }),
+                                cx,
+                            );
+                            top += px(delta);
+                        }
+                    }
+                    window.draw(cx).clear(cx);
+                })
+                .unwrap();
+            assert!(!list.is_following_tail(), "reattached at step {step}");
+            shown.stream("reply", "\n\nNew material arrives while reading.");
+            assert_eq!(
+                list.bounds_for_item(0).unwrap().top(),
+                top,
+                "jumped at step {step}"
+            );
+            assert!(!list.is_following_tail());
+            shown.read(|this, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                assert!(
+                    tab.paging.is_none() && tab.conversation.older_failed.is_none(),
+                    "requested earlier history several screens from the top"
+                );
+            });
+        }
+        shown.matches_a_full_frame("reading a streaming reply");
+    });
+}
+
+#[test]
+fn paging_preserves_the_visible_lines_of_a_growing_reply() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::paging_preserves_the_visible_lines_of_a_growing_reply",
+        );
+    }
+    child(|shown| {
+        let lines: String = (0..48)
+            .map(|i| format!("\n\nLine {i} of the live reply."))
+            .collect();
+        shown.stream("reply", &lines);
+        let list = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).list.clone());
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                let h = tab.history.as_mut().unwrap();
+                h.before = Some(crate::history::Boundary::Latest);
+                h.limited = true;
+                tab.list.scroll_to(ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(18.),
+                });
+                tab.changed(cx);
+            });
+        });
+        shown.stream("reply", "\n\nNew words before the earlier page arrives.");
+        assert!(!list.is_following_tail());
+        let view = list.viewport_bounds();
+        let before = shown.cx.capture_screenshot(shown.window.into()).unwrap();
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.update_history(|h| {
+                    let mut old = h.turns[0].clone();
+                    old.id = "older".into();
+                    old.position = 0;
+                    old.started_at_ms -= 86_400_000.;
+                    old.status = TurnStatus::Completed;
+                    let page = h.older_fixture(old);
+                    assert_eq!(h.try_prepend(page, 1).unwrap(), 1);
+                });
+                tab.changed(cx);
+            });
+        });
+        shown.stream("reply", "\n\nThe reply keeps growing.");
+        let after = shown.cx.capture_screenshot(shown.window.into()).unwrap();
+        // Compare the text, away from the controls and the changing heading.
+        let scale = before.width() as f32 / 1200.;
+        let pixel = |p: Pixels| (f32::from(p) * scale).round() as u32;
+        let x = pixel(view.left() + px(48.))..pixel(view.right() - px(48.));
+        let y = pixel(view.center().y)..pixel(view.bottom() - px(64.));
+        let background = before.get_pixel(x.start, y.start);
+        let mut ink = 0;
+        for row in y {
+            for column in x.clone() {
+                let color = before.get_pixel(column, row);
+                ink += usize::from(color != background);
+                assert_eq!(
+                    color,
+                    after.get_pixel(column, row),
+                    "moved at {column}, {row}"
+                );
+            }
+        }
+        assert!(ink > 100);
+        assert!(!list.is_following_tail());
+    });
+}
+
+#[test]
+fn a_returning_heading_preserves_the_message_after_reading_another_page() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::a_returning_heading_preserves_the_message_after_reading_another_page",
+        );
+    }
+    child(|shown| {
+        shown.stream("reply", &"\n\nA visible line in the live reply.".repeat(50));
+        let list = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).list.clone());
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.history.as_mut().unwrap().before = Some(crate::history::Boundary::Latest);
+                tab.list.scroll_to(ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(180.),
+                });
+                tab.changed(cx);
+            });
+        });
+        // The previous page arrives after the reader has left the heading.
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.list.set_follow_mode(FollowMode::Tail);
+                tab.update_history(|h| {
+                    let mut old = h.turns[0].clone();
+                    old.id = "older".into();
+                    old.position = 0;
+                    old.status = TurnStatus::Completed;
+                    h.try_prepend(h.older_fixture(old), 1).unwrap();
+                });
+                tab.changed(cx);
+            });
+        });
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.list.scroll_to(ListOffset {
+                    item_ix: 1,
+                    offset_in_item: px(108.),
+                });
+                tab.changed(cx);
+            });
+        });
+        assert_eq!(list.logical_scroll_top().item_ix, 1);
+        let before = shown.cx.capture_screenshot(shown.window.into()).unwrap();
+        shown.act(|this, _, cx| {
+            let active = this.state(cx).active;
+            this.tabs[&active].update(cx, |tab, cx| {
+                tab.update_history(|h| {
+                    h.release_older(1, h.weight());
+                });
+                tab.changed(cx);
+            });
+        });
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        let after = shown.cx.capture_screenshot(shown.window.into()).unwrap();
+        let view = list.viewport_bounds();
+        let scale = before.width() as f32 / 1200.;
+        let pixel = |p: Pixels| (f32::from(p) * scale).round() as u32;
+        let x = pixel(view.left() + px(48.))..pixel(view.right() - px(48.));
+        for row in pixel(view.top() + px(60.))..pixel(view.center().y) {
+            for column in x.clone() {
+                assert_eq!(
+                    before.get_pixel(column, row),
+                    after.get_pixel(column, row),
+                    "moved at {column}, {row}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn a_soft_wrap_keeps_the_input_method_at_the_clicked_line_end() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::a_soft_wrap_keeps_the_input_method_at_the_clicked_line_end",
+        );
+    }
+    child(|shown| {
+        let field = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).input.clone());
+        shown.act(|_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.replace_all(
+                    "İstanbul 🦀 ve İzmir, iki güzel şehir. ".repeat(6),
+                    window,
+                    cx,
+                );
+                input.focus(window, cx);
+            });
+        });
+        let position = shown.read(|_, cx| {
+            let editor = field.read(cx);
+            let text = editor.text_bounds().unwrap();
+            let line = editor.line_height().unwrap();
+            assert!(text.size.height >= line * 2.);
+            point(text.right() - px(6.), text.top() + line / 2.)
+        });
+        shown.point_at(position);
+        AnyWindowHandle::from(shown.window)
+            .update(&mut shown.cx, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        shown.settle();
+        shown.act(|_, window, cx| {
+            field.update(cx, |input, cx| {
+                let bounds = input.text_bounds().unwrap();
+                let value = input.text().to_string();
+                let cursor = input.cursor();
+                assert!(cursor > 0 && cursor < value.len());
+                let utf16 = value[..cursor].encode_utf16().count();
+                let candidate = input
+                    .bounds_for_range(utf16..utf16, bounds, window, cx)
+                    .unwrap();
+                assert!(candidate.top() <= position.y && position.y < candidate.bottom());
+                assert!(candidate.left() > bounds.center().x);
+            });
+        });
+    });
+}
+
+#[test]
+fn the_composer_outline_follows_focus_in_the_first_frame() {
+    if std::env::var_os(CHILD).is_none() {
+        return in_child(
+            "desktop::region::tests::the_composer_outline_follows_focus_in_the_first_frame",
+        );
+    }
+    child(|shown| {
+        let field = shown.read(|this, cx| this.tabs[&this.state(cx).active].read(cx).input.clone());
+        shown.act(|_, window, cx| window.blur(cx));
+        for focused in [true, false] {
+            AnyWindowHandle::from(shown.window)
+                .update(&mut shown.cx, |_, window, cx| {
+                    if focused {
+                        window.focus(&field.focus_handle(cx), cx);
+                    } else {
+                        window.blur(cx);
+                    }
+                    window.draw(cx).clear(cx);
+                    let center = field
+                        .read(cx)
+                        .text_bounds()
+                        .unwrap()
+                        .center()
+                        .scale(window.scale_factor());
+                    let ring = Palette::current(cx).ring.opacity(0.7);
+                    let outlined = window.painted_quads().iter().any(|q| {
+                        q.bounds.contains(&center)
+                            && q.border_color == ring
+                            && q.border_widths.top > px(0.).scale(window.scale_factor())
+                    });
+                    assert_eq!(outlined, focused, "the first frame after focus changed");
+                })
+                .unwrap();
+            shown.cx.run_until_parked();
+        }
+    });
+}
+
+#[test]
 fn a_caret_and_a_hover_draw_only_their_own_region() {
     if std::env::var_os(CHILD).is_none() {
         return in_child("desktop::region::tests::a_caret_and_a_hover_draw_only_their_own_region");

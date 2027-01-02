@@ -31,6 +31,8 @@ pub(in crate::desktop) enum Event {
     Prune,
     ShowTask(String, String),
     File(String, FileReference),
+    // The file of a card and the focus that it gives back.
+    OpenCard(String, String, Option<WeakFocusHandle>),
     Subagent(String, String),
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
     Passage(String, selection::Choice),
@@ -44,6 +46,7 @@ pub(in crate::desktop) enum Event {
     ResumeDelivery,
     FocusEditor,
     FocusInput,
+    FocusSteeredDraft,
     QueueFocused,
     QueueTyped,
     // The tray alone draws again. The transcript shows none of this.
@@ -159,7 +162,7 @@ impl Desktop {
                     .is_some_and(|t| t.generation == *generation)
                     && !self.pages_covered(w, cx)
                 {
-                    self.retry_side_request(key, turn, cx);
+                    self.retry_side_request(key, turn, w, cx);
                 }
             }
             YieldFind => self.release_find(key, cx),
@@ -245,6 +248,10 @@ impl Desktop {
                     .update(cx, |view, cx| view.show_task(session, task, w, cx));
             }
             File(session, reference) => self.file_link(key, session, reference.clone(), w, cx),
+            OpenCard(session, path, card) => {
+                let card = card.clone().unwrap_or_else(|| self.focus.downgrade());
+                self.open_file_viewer(key, session, path.clone(), card, w, cx)
+            }
             Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
             CancelWait(request, generation) => {
                 self.cancel_wait(request, Some((key, *generation)), w, cx)
@@ -274,6 +281,20 @@ impl Desktop {
             ResumeDelivery => self.resume_delivery(key, w, cx),
             FocusEditor => self.focus_editor(w, cx),
             FocusInput => self.focus_conversation(key, w, cx),
+            FocusSteeredDraft => {
+                if self.visible_conversation(key, cx)
+                    && !self.state(cx).covered()
+                    && !self.modal_blocks_input(w, cx)
+                {
+                    // Keyboard activation can start in the other pane. Close
+                    // completion before another Enter can choose its first row.
+                    if self.state(cx).other_tab(&self.tabs) == Some(key) {
+                        self.activate(key, w, cx);
+                    }
+                    self.suggestions.update(cx, |list, cx| list.hide(cx));
+                    self.focus_conversation(key, w, cx);
+                }
+            }
             QueueChanged => self.redraw(cx),
             QueueTyped => {
                 if self.state(cx).active == key {

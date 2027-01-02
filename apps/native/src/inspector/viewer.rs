@@ -35,6 +35,16 @@ pub(super) fn scroll_area<H: ScrollbarHandle + Clone>(body: impl IntoElement, ha
         .vertical_scrollbar(handle)
 }
 
+/// Choose the interaction colors before building a control. GPUI allows
+/// only one hover style per element.
+pub(super) fn without_highlight(p: Palette) -> Palette {
+    Palette {
+        hover: gpui::transparent_black(),
+        pressed: gpui::transparent_black(),
+        ..p
+    }
+}
+
 /// A control with a tooltip that says what it does. `pressed` is given by one
 /// that stays on.
 fn tool_box(
@@ -49,7 +59,9 @@ fn tool_box(
     control(id, label.clone(), p, cx, move |_, this, w, cx| {
         handler(this, w, cx)
     })
-    .active(move |tool| tool.bg(p.pressed))
+    .when(!p.pressed.is_transparent(), |button| {
+        button.active(move |tool| tool.bg(p.pressed))
+    })
     .when(pressed == Some(true), |tool| tool.bg(p.hover))
     .when_some(pressed, |tool, on| {
         tool.aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -124,7 +136,6 @@ impl Inspector {
     pub(super) fn file_header(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
         let page = &self.screen.page;
-        let generation = self.generation;
         let path = match &self.screen.location {
             _ if !page.title.is_empty() => page.title.clone(),
             Location::File { path, .. } => path.clone(),
@@ -142,6 +153,21 @@ impl Inspector {
             .text_size(px(p.ui_size))
             .line_height(px(20.))
             .child(breadcrumb(&path, p));
+        let ready = self.html_frame(cx).is_some_and(|frame| frame.ready);
+        header
+            .children(self.file_tools(p, cx))
+            .children(self.expand_tool(ready, p, cx))
+    }
+
+    /// What can be done with the open file, for its header at either size.
+    pub(super) fn file_tools(&self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let page = &self.screen.page;
+        let generation = self.generation;
+        let path = match &self.screen.location {
+            _ if !page.title.is_empty() => page.title.clone(),
+            Location::File { path, .. } => path.clone(),
+            _ => String::new(),
+        };
         let ready = page.checked && self.shows_body() && self.error.is_none();
         let frame = self.html_frame(cx);
         let counts = page.change.as_ref().filter(|_| ready && frame.is_none());
@@ -178,6 +204,8 @@ impl Inspector {
         let preview = self
             .html_offer()
             .filter(|_| ready && !self.document_expanded)
+            // Over the window a video is its player and nothing else.
+            .filter(|target| !self.over || !target.is_video())
             .map(|target| self.html_toggle(target, frame.is_some(), p, cx));
         let text = ready && frame.is_none() && !page.deleted;
         let copied = self.copied.as_ref().filter(|(id, ..)| id == COPY_FILE);
@@ -205,14 +233,19 @@ impl Inspector {
             ))
             .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
         });
-        header
-            .children(changes)
-            .children(preview)
-            .children(self.table_toggle(ready, p, cx))
-            .children((text && page.markdown.is_some()).then(|| self.markdown_toggle(p, cx)))
-            .children(copy)
-            .child(self.file_menu(path, ready, frame.is_some(), p, cx))
-            .children(self.expand_tool(frame.is_some_and(|frame| frame.ready), p, cx))
+        let mut tools = Vec::new();
+        tools.extend(changes.map(IntoElement::into_any_element));
+        tools.extend(preview.map(IntoElement::into_any_element));
+        tools.extend(
+            self.table_toggle(ready, p, cx)
+                .map(IntoElement::into_any_element),
+        );
+        if text && page.markdown.is_some() {
+            tools.push(self.markdown_toggle(p, cx).into_any_element());
+        }
+        tools.extend(copy.map(IntoElement::into_any_element));
+        tools.push(self.file_menu(path, ready, frame.is_some(), p, cx));
+        tools
     }
 
     /// A CSV file is a table and a text.
@@ -254,7 +287,7 @@ impl Inspector {
         let editor = (ready && !page.deleted).then(|| self.shared.open_label());
         let patch = page.change.as_ref().filter(|_| ready).is_some();
         let next = self.next_changed_file().is_some();
-        let expand = self.can_expand_file() && !self.document_expanded;
+        let expand = self.can_expand_file() && !self.covers_window();
         let wrap = (ready && !framed && self.screen.can_wrap() && !self.screen.reads_markdown())
             .then_some(self.screen.wrap);
         let button = Button::new("file-actions")
@@ -337,27 +370,8 @@ impl Inspector {
         menu.into_any_element()
     }
 
-    /// The way back from an expanded file, or into an expanded page.
+    /// The way into an expanded page. Other files have it in their menu.
     fn expand_tool(&self, page_ready: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        let generation = self.generation;
-        if self.can_expand_file() {
-            return self.document_expanded.then(|| {
-                tool(
-                    "expand-document",
-                    "x",
-                    "Return to side panel",
-                    None,
-                    p,
-                    cx,
-                    move |this, w, cx| {
-                        if this.generation == generation {
-                            this.toggle_document_size(w, cx);
-                        }
-                    },
-                )
-                .into_any_element()
-            });
-        }
         page_ready.then(|| self.expand_html(p, cx))?
     }
 
@@ -370,27 +384,35 @@ impl Inspector {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(p.code)
+            // Over the window they lie on its scrim.
+            .when(!self.covers_window(), |desk| desk.bg(p.code))
     }
 
     /// The page number and the zoom, over the pages that they are about.
     pub(super) fn page_pill(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let index = self.document_index()?;
+        // Its field and zoom buttons take the theme's colors, over the scrim too.
+        let p = if self.covers_window() {
+            Palette::current(cx)
+        } else {
+            p
+        };
         let doc = self.screen.page.document.as_ref()?;
         let (count, unit) = (doc.count, doc.unit);
         let generation = self.generation;
         let step = |id, icon, label: String, to: Option<usize>| {
+            let p = if to.is_some() {
+                p
+            } else {
+                without_highlight(p)
+            };
             let button = tool(id, icon, label, None, p, cx, move |this, w, cx| {
                 if let Some(to) = to.filter(|_| this.generation == generation) {
                     this.document_part(to, w, cx);
                 }
             })
             .rounded_full()
-            .when(to.is_none(), |step| {
-                step.opacity(0.5)
-                    .tab_stop(false)
-                    .hover(|step| step.bg(gpui::transparent_black()))
-            });
+            .when(to.is_none(), |step| step.opacity(0.5).tab_stop(false));
             #[cfg(feature = "driver")]
             let button = button.when(id == "doc-next", |step| step.key_context("DriverNextPage"));
             button
@@ -407,6 +429,7 @@ impl Inspector {
             .py(px(4.))
             .rounded_full()
             .bg(p.popover)
+            .text_color(p.foreground)
             .border_1()
             .border_color(p.border)
             .shadow(p.floating_shadow())

@@ -2,50 +2,15 @@ Our change to gpui-base 1.1.0. `vendor/gpui_base` is the published crate with
 this patch applied. `TextViewStyle::with_web_flow` spaces blocks and hangs list
 markers as our web chat does, and `with_code_label` gives a code block a header
 row with its language and actions. `Root::undecorated` leaves the window frame
-to the app. To upgrade, unpack the new crate over
-`vendor/gpui_base`, run `patch -p1 < ../gpui-base-text.patch` there and write
-the result back here with `diff -ruN a/src/root.rs b/src/root.rs
---- a/src/root.rs
-+++ b/src/root.rs
-@@ -135,6 +135,7 @@
-     view: AnyView,
-     style: StyleRefinement,
-     plugins: Vec<Plugin>,
-+    decorated: bool,
-     /// Runs Tab and Shift-Tab while nothing in the window is focused. GPUI
-     /// dispatches a keystroke from the focused element, or from the window's
-     /// root element when nothing is focused, which is above the root's key
-@@ -227,6 +228,7 @@
-         });
-         Self {
-             view: view.into(),
-+            decorated: true,
-             style: StyleRefinement::default(),
-             plugins: factories
-                 .into_iter()
-@@ -237,6 +239,13 @@
-         }
-     }
+to the app. Auto-growing inputs count rows at proposed widths without moving
+the caret, keep bounded substring widths through local edits and use the
+caret's side of a soft wrap for input method candidates. Selectable text
+walks visible row boundaries with a forward glyph cursor. A streamed
+fade can follow the updates and not the clock (`with_stepped_fade`), so it adds
+no frames to text that keeps coming. To upgrade, unpack
+the new crate over `vendor/gpui_base`, run `patch -p1 < ../gpui-base-text.patch`
+there and write the result back here with `diff -ruN a b | sed 's/^ $//'`.
 
-+    /// Leaves out what the plugins draw around the surface, for an application that draws its own
-+    /// window frame.
-+    pub fn undecorated(mut self) -> Self {
-+        self.decorated = false;
-+        self
-+    }
-+
-     /// The original application content entity.
-     pub fn view(&self) -> &AnyView {
-         &self.view
-@@ -328,7 +337,7 @@
-             (plugin.style)(&mut content, window, cx);
-         }
-         let mut content = content.refine_style(&self.style).into_any_element();
--        for plugin in &self.plugins {
-+        for plugin in self.plugins.iter().filter(|_| self.decorated) {
-             content = (plugin.decorate)(content, self, window, cx);
-         }
-         content
 diff -ruN a/src/root.rs b/src/root.rs
 --- a/src/root.rs
 +++ b/src/root.rs
@@ -500,3 +465,705 @@ diff -ruN a/src/text/style.rs b/src/text/style.rs
      }
 
      /// Explicit list marker refinements.
+diff -ruN a/src/input/base/element.rs b/src/input/base/element.rs
+--- a/src/input/base/element.rs
++++ b/src/input/base/element.rs
+@@ -344,6 +344,7 @@
+         if self.mode.is_auto_grow() || self.is_single_line() {
+             if width_changed {
+                 self.display_map.on_layout_changed(wrap_width, cx);
++                self.mode.update_auto_grow(&self.display_map);
+             }
+             return;
+         }
+@@ -4190,6 +4191,16 @@
+             self.state.update(cx, |state, cx| {
+                 let rows = state.display_map.wrap_row_count();
+                 state.display_map.set_font(font, text_size, cx);
++                let tab_size = state.mode.tab_size().tab_size;
++                state.display_map.set_tab_size(tab_size, cx);
++                let indent = state.wrapping_indent;
++                if state
++                    .last_layout
++                    .as_ref()
++                    .is_none_or(|l| l.wrapping_indent != indent)
++                {
++                    state.display_map.set_wrapping_indent(indent, cx);
++                }
+                 if state.display_map.wrap_row_count() != rows {
+                     state.mode.update_auto_grow(&state.display_map);
+                 }
+@@ -4206,7 +4217,12 @@
+             style.size.height = relative(1.).into();
+             // At least `rows` tall (auto grow: the content's rows, capped at
+             // `max_rows`); a taller parent still fills it.
+-            let rows = state.mode.max_rows().min(state.mode.rows());
++            let rows = if state.mode.is_auto_grow() && state.soft_wrap {
++                // The last width's row count must not prevent shrinking at the new width.
++                state.mode.min_rows()
++            } else {
++                state.mode.max_rows().min(state.mode.rows())
++            };
+             // Round up to a whole device pixel: taffy snaps lengths to the
+             // nearest device pixel, which at fractional scales (e.g. 5/3)
+             // would make the box shorter than its rows.
+@@ -4222,9 +4238,8 @@
+         }
+         // Auto grow: the rows are only known once the text is wrapped at the
+         // width layout gives the field, which a plain node would first learn
+-        // in prepaint, a frame late. Measured, the field wraps at the offered
+-        // width and takes its rows in the same layout pass, so it is drawn at
+-        // its full height in the first frame it is drawn.
++        // in prepaint, a frame late. Measure the height here. Only prepaint
++        // commits the final width, which is also the one used by the next edit.
+         let field = self.state.clone();
+         let scale_factor = window.scale_factor();
+         let layout_id = window.request_measured_layout(
+@@ -4240,9 +4255,13 @@
+                         // No gutter in auto grow; only a left scrollbar's
+                         // clearance comes off the width, as in prepaint.
+                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+-                        let wrap_width = Self::wrap_width(state, width - reserved);
+-                        state.display_map.on_layout_changed(wrap_width, cx);
+-                        state.mode.update_auto_grow(&state.display_map);
++                        if let Some(width) = Self::wrap_width(state, width - reserved) {
++                            let limit = state.mode.max_rows();
++                            return state
++                                .display_map
++                                .measured_rows(width, limit, cx)
++                                .max(state.mode.min_rows());
++                        }
+                     }
+                     state.mode.max_rows().min(state.mode.rows())
+                 });
+@@ -4335,11 +4354,11 @@
+         let wrap_width = Self::wrap_width(&state, text_width);
+
+         let wrapping_indent = state.wrapping_indent;
+-        let wrap_width_changed = state
+-            .last_layout
+-            .as_ref()
+-            .map(|l| l.wrap_width != wrap_width)
+-            .unwrap_or(true);
++        let wrap_width_changed = state.display_map.wrap_width() != wrap_width
++            || state
++                .last_layout
++                .as_ref()
++                .is_none_or(|l| l.wrap_width != wrap_width);
+
+         let wrapping_indent_changed = state
+             .last_layout
+diff -ruN a/src/input/base/state.rs b/src/input/base/state.rs
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -6155,6 +6155,9 @@
+         let last_layout = self.last_layout.as_ref()?;
+         let line_height = last_layout.line_height;
+         let range = self.range_from_utf16(&range_utf16);
++        // At a soft wrap one byte offset belongs to two visual lines.
++        // An insertion point must choose the same side as the painted caret.
++        let affinity = range.is_empty() && self.line_end_affinity_at(range.start);
+
+         let mut start_origin = None;
+         let mut end_origin = None;
+@@ -6183,7 +6186,7 @@
+             if start_origin.is_none() && buffer_line == start_row {
+                 let local_offset = range.start.saturating_sub(index_offset).min(line.len());
+                 let p = line
+-                    .position_for_index(local_offset, last_layout, false)
++                    .position_for_index(local_offset, last_layout, affinity)
+                     .unwrap_or_else(|| point(px(0.), px(0.)));
+                 start_origin = Some(p + point(px(0.), y_offset));
+             }
+@@ -6191,7 +6194,7 @@
+             if end_origin.is_none() && buffer_line == end_row {
+                 let local_offset = range.end.saturating_sub(index_offset).min(line.len());
+                 let p = line
+-                    .position_for_index(local_offset, last_layout, false)
++                    .position_for_index(local_offset, last_layout, affinity)
+                     .unwrap_or_else(|| point(px(0.), px(0.)));
+                 end_origin = Some(p + point(px(0.), y_offset));
+             }
+@@ -16794,6 +16797,12 @@
+     /// default plain-text layout needs no adjustment here.
+     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+         Self::new_in_mode(window, cx)
++    }
++
++    /// Rows reserved by the field, including its minimum and auto-grow limit.
++    /// Editing beyond the limit scrolls the text without resizing the field.
++    pub fn fitted_rows(&self) -> usize {
++        self.mode.rows().min(self.mode.max_rows())
+     }
+
+     pub fn set_auto_grow(&mut self, min_rows: usize, max_rows: usize, cx: &mut Context<Self>) {
+diff -ruN a/src/input/editor/display_map/display_map.rs b/src/input/editor/display_map/display_map.rs
+--- a/src/input/editor/display_map/display_map.rs
++++ b/src/input/editor/display_map/display_map.rs
+@@ -549,6 +549,11 @@
+         self.rebuild_fold_projection();
+     }
+
++    /// Height probe for a proposed text width, without moving any display position.
++    pub(crate) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
++        self.wrap_map.measured_rows(width, limit, cx)
++    }
++
+     pub fn on_layout_changed(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
+         self.wrap_map.on_layout_changed(wrap_width, cx);
+         self.rebuild_fold_projection();
+diff -ruN a/src/input/editor/display_map/text_wrapper.rs b/src/input/editor/display_map/text_wrapper.rs
+--- a/src/input/editor/display_map/text_wrapper.rs
++++ b/src/input/editor/display_map/text_wrapper.rs
+@@ -217,6 +217,7 @@
+     let WrapScratch {
+         ends,
+         opportunities,
++        max_breaks,
+     } = scratch;
+     let ends = GraphemeEnds::new(text, ends);
+     opportunities.clear();
+@@ -285,6 +286,9 @@
+             ix: end,
+             next_indent: indent as u32,
+         });
++        if *max_breaks == Some(result.len()) {
++            break;
++        }
+         first = ends.count_through(end);
+         start = end;
+     }
+@@ -322,6 +326,8 @@
+ /// once per line.
+ #[derive(Default)]
+ struct WrapScratch {
++    /// A height probe can stop inside a single long paragraph.
++    max_breaks: Option<usize>,
+     ends: Vec<usize>,
+     opportunities: Vec<usize>,
+ }
+@@ -390,10 +396,12 @@
+ /// What a rewrap keeps from the previous wrap.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Reuse {
+-    /// The text, font, tab stops or inline metrics changed, so every line is remeasured.
++    /// A full replacement or a change of font or tab stops starts a new cache.
+     Nothing,
+     /// The font and tab stops are unchanged, so measurements are kept.
+     Measurements,
++    /// Only count rows. Partial line results must not enter the display map.
++    Probe(usize),
+ }
+
+ /// Rows of `bytes_per_row` bytes for the `len` bytes of the line at `line_start`, cut at
+@@ -712,6 +720,51 @@
+         }
+     }
+
++    /// Layout can try several widths before it assigns the field a size. Count
++    /// rows only up to the growth limit and keep the caret's actual map intact.
++    pub(crate) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
++        if self.lines_count() >= limit {
++            return limit;
++        }
++        let wrapped = self.wrap_width.is_some();
++        if !self.has_stale_rows()
++            && (self.wrap_width == Some(width)
++                || (wrapped && self.lines.summary().valid_widths.contains(width)))
++        {
++            return self.len().min(limit);
++        }
++
++        self.with_wrap_line(
++            Reuse::Probe(limit.saturating_sub(1)),
++            cx,
++            |this, wrap_line| {
++                let mut count = 0;
++                let mut lines = LinesFrom::new(&this.text, 0);
++                for line in this.lines.iter() {
++                    let (offset, text) =
++                        lines.next().unwrap_or((this.text.len(), Cow::Borrowed("")));
++                    count += if wrapped && line.valid_widths.contains(width) {
++                        line.lines_len()
++                    } else {
++                        Self::wrap_line_item(
++                            Some(width),
++                            this.wrapping_indent,
++                            &text,
++                            offset,
++                            this.generation,
++                            wrap_line,
++                        )
++                        .lines_len()
++                    };
++                    if count >= limit {
++                        return limit;
++                    }
++                }
++                count
++            },
++        )
++    }
++
+     /// Wrap every line at `wrap_width` now. The same width changes nothing, and leaves the lines
+     /// still waiting to wrap to the frames that wrap them.
+     pub(crate) fn set_wrap_width(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
+@@ -955,7 +1008,12 @@
+         new_text: &Rope,
+         cx: &mut App,
+     ) {
+-        self.update_wrapped(changed_text, range, new_text, Reuse::Nothing, cx);
++        let reuse = if range.start == 0 && range.end == self.text.len() {
++            Reuse::Nothing
++        } else {
++            Reuse::Measurements
++        };
++        self.update_wrapped(changed_text, range, new_text, reuse, cx);
+     }
+
+     /// Update the text wrapper for a sorted, disjoint batch of `(pre_edit_range, inserted_len)`
+@@ -1002,7 +1060,12 @@
+             }
+         }
+
+-        self.with_wrap_line(Reuse::Nothing, cx, |this, wrap_line| {
++        let reuse = if matches!(edits, [(range, _)] if range.start == 0 && range.end == old_len) {
++            Reuse::Nothing
++        } else {
++            Reuse::Measurements
++        };
++        self.with_wrap_line(reuse, cx, |this, wrap_line| {
+             this.splice_row_ranges(changed_text, &row_splices, wrap_line);
+         });
+     }
+@@ -1128,6 +1191,10 @@
+             None
+         };
+         let mut scratch = std::mem::take(&mut self.scratch);
++        scratch.max_breaks = match reuse {
++            Reuse::Probe(limit) => Some(limit),
++            _ => None,
++        };
+         let mut char_widths = std::mem::take(&mut self.char_widths);
+         #[cfg(test)]
+         let fast_non_ascii = self.fast_non_ascii;
+@@ -1246,6 +1313,7 @@
+             MeasuredWrap::uncached(
+                 line_wrapper
+                     .wrap_line(&fragments, wrap_width, gpui::IndentAdjustment::SameIndent)
++                    .take(scratch.max_breaks.unwrap_or(usize::MAX))
+                     .collect(),
+             )
+         };
+@@ -1695,7 +1763,7 @@
+     ///
+     /// If the `text` is the same as the current text, do nothing.
+     fn update_all(&mut self, text: &Rope, cx: &mut App) {
+-        self.update(text, &(0..text.len()), &text, cx);
++        self.update_wrapped(text, &(0..text.len()), text, Reuse::Nothing, cx);
+     }
+
+     /// Return display point (with soft wrap) from the given byte offset in the text.
+diff -ruN a/src/input/editor/display_map/text_wrapper/measurements.rs b/src/input/editor/display_map/text_wrapper/measurements.rs
+--- a/src/input/editor/display_map/text_wrapper/measurements.rs
++++ b/src/input/editor/display_map/text_wrapper/measurements.rs
+@@ -1,4 +1,6 @@
+-//! Bounded exact substring widths survive width-only reflows, including wrap-boundary crossings.
++//! Exact substring widths survive reflows and local edits. A measurement is
++//! keyed by the whole string shaped, independent of where it occurs. Styled
++//! runs and inline elements bypass this cache.
+
+ use gpui::Pixels;
+ use std::{
+@@ -43,7 +45,7 @@
+         width
+     }
+
+-    /// Text/font/tab-size/indent/inline updates delimit reuse; old measurements cannot survive.
++    /// Drop the previous document or measurements for different text metrics.
+     pub(super) fn clear(&mut self) {
+         self.widths.clear();
+         self.order.clear();
+diff -ruN a/src/input/editor/display_map/wrap_map.rs b/src/input/editor/display_map/wrap_map.rs
+--- a/src/input/editor/display_map/wrap_map.rs
++++ b/src/input/editor/display_map/wrap_map.rs
+@@ -148,6 +148,10 @@
+         self.wrapper.set_font_spans(spans, cx);
+     }
+
++    pub(super) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
++        self.wrapper.measured_rows(width, limit, cx)
++    }
++
+     pub(super) fn on_layout_changed(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
+         self.wrapper.set_wrap_width(wrap_width, cx);
+     }
+diff -ruN a/src/text/inline.rs b/src/text/inline.rs
+--- a/src/text/inline.rs
++++ b/src/text/inline.rs
+@@ -1365,7 +1365,7 @@
+             .iter()
+             .map(|line| line.wrap_boundaries.len() + 1)
+             .sum();
+-        let mut line_bounds = Vec::with_capacity(row_count);
++        let mut line_bounds = Vec::new();
+         let mut row_ix = 0;
+         let mut y = origin.y;
+         for line in lines {
+@@ -1376,16 +1376,41 @@
+                 .iter()
+                 .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+                 .chain([line.len()]);
++            // x_for_index searches from the first glyph. For increasing
++            // offsets the prefix already passed cannot match again. Keep
++            // its exact first-match semantics for mixed-direction text.
++            let mut glyphs = layout
++                .runs
++                .iter()
++                .flat_map(|run| run.glyphs.iter())
++                .peekable();
++            let mut through = 0;
++            let mut x = |index| {
++                if index < through {
++                    return layout.x_for_index(index);
++                }
++                through = index;
++                while glyphs.peek().is_some_and(|glyph| glyph.index < index) {
++                    glyphs.next();
++                }
++                glyphs.peek().map_or(layout.width, |glyph| glyph.position.x)
++            };
+             for row_end in row_ends {
+-                let mut width = layout.x_for_index(row_end) - layout.x_for_index(row_start);
+-                row_ix += 1;
+-                if row_ix < row_count {
+-                    width += line_height.half();
++                if y >= mask_bounds.bottom() {
++                    return line_bounds;
+                 }
+-                let bounds = Bounds::new(point(origin.x, y), size(width, line_height))
+-                    .intersect(&mask_bounds);
+-                if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+-                    line_bounds.push(bounds);
++                row_ix += 1;
++                if y + line_height > mask_bounds.top() {
++                    let left = x(row_start);
++                    let mut width = x(row_end) - left;
++                    if row_ix < row_count {
++                        width += line_height.half();
++                    }
++                    let bounds = Bounds::new(point(origin.x, y), size(width, line_height))
++                        .intersect(&mask_bounds);
++                    if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
++                        line_bounds.push(bounds);
++                    }
+                 }
+                 y += line_height;
+                 row_start = row_end;
+diff -ruN a/src/text/state.rs b/src/text/state.rs
+--- a/src/text/state.rs
++++ b/src/text/state.rs
+@@ -181,6 +181,8 @@
+     pub(super) parsed_content: ParsedContent,
+     pub(super) stream_fade: StreamFadeTracker,
+     fade_tick: Option<Task<()>>,
++    /// The step of a stepped fade that the tick waits on.
++    fade_step: u64,
+     /// Content format (markdown / html), used for bounded synchronous parsing
+     /// of small full-replace updates.
+     format: TextViewFormat,
+@@ -296,6 +298,7 @@
+             parsed_content: Default::default(),
+             stream_fade: StreamFadeTracker::default(),
+             fade_tick: None,
++            fade_step: 0,
+             format,
+             parsed_error: None,
+             text: text.to_string(),
+@@ -1437,7 +1440,21 @@
+         self.layout_text_style = Some(typography);
+         let state = cx.entity();
+         let stream_fade = self.stream_fade.frame(Instant::now(), cx.reduce_motion());
+-        if stream_fade.is_some() && self.fade_tick.is_none() {
++        if let Some((step, rest)) = self.stream_fade.rest() {
++            if stream_fade.is_none() {
++                self.fade_tick = None;
++            } else if self.fade_tick.is_none() || self.fade_step != step {
++                self.fade_step = step;
++                self.fade_tick = Some(cx.spawn(async move |this, cx| {
++                    cx.background_executor().timer(rest).await;
++                    _ = this.update(cx, |state, cx| {
++                        state.fade_tick = None;
++                        state.stream_fade.step_on();
++                        cx.notify();
++                    });
++                }));
++            }
++        } else if stream_fade.is_some() && self.fade_tick.is_none() {
+             self.fade_tick = Some(cx.spawn(async move |this, cx| {
+                 cx.background_executor().timer(STREAM_FADE_TICK).await;
+                 _ = this.update(cx, |state, cx| {
+@@ -2108,6 +2125,59 @@
+                 assert!(state.stream_fade.frame(Instant::now(), true).is_none());
+                 assert!(state.stream_fade.frame(Instant::now(), false).is_none());
+             });
++        }
++
++        #[gpui::test]
++        fn a_stepped_fade_is_drawn_by_the_updates(cx: &mut TestAppContext) {
++            struct FadeRoot(Entity<TextViewState>);
++            impl Render for FadeRoot {
++                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                    crate::text::TextView::new(&self.0)
++                }
++            }
++
++            let (rest, tick) = (Duration::from_millis(144), Duration::from_millis(48));
++            let state = fading_state("hello", cx);
++            state.update(cx, |state, _| {
++                let levels = &[(0.6, 0.8), (0.2, 0.4)];
++                state.set_motion(TextViewMotion::default().with_stepped_fade(levels, rest, tick))
++            });
++            let (_, cx) = cx.add_window_view(|_, _| FadeRoot(state.clone()));
++            let notifies = Rc::new(Cell::new(0));
++            let _subscription = cx.update(|_, cx| {
++                let notifies = notifies.clone();
++                cx.observe(&state, move |_, _| notifies.set(notifies.get() + 1))
++            });
++            let push = |cx: &mut gpui::VisualTestContext| {
++                state.update(cx, |state, cx| state.push_str(" word", cx));
++                cx.run_until_parked();
++            };
++            let fades = |cx: &mut gpui::VisualTestContext| {
++                state.update(cx, |state, _| {
++                    let frame = state.stream_fade.frame(Instant::now(), true)?;
++                    Some(frame.fades(TextLeafKey::block(0))?.to_vec())
++                })
++            };
++            push(cx);
++            let each = notifies.get();
++            assert_eq!(fades(cx), Some(vec![(5..8, 0.6), (8..10, 0.8)]));
++            for _ in 0..5 {
++                cx.executor().advance_clock(Duration::from_millis(75));
++                push(cx);
++            }
++            // Only the updates drew, and a frame between them changes nothing.
++            assert_eq!(notifies.get(), each * 6);
++            let now = vec![(25..28, 0.2), (28..30, 0.4), (30..33, 0.6), (33..35, 0.8)];
++            assert_eq!(fades(cx), Some(now.clone()));
++            assert_eq!(fades(cx), Some(now));
++            // The text that rests takes its levels, and then nothing draws.
++            for (more, wait) in [(1, rest), (2, tick), (3, tick), (4, rest)] {
++                cx.executor().advance_clock(wait);
++                cx.run_until_parked();
++                assert_eq!(notifies.get(), each * 6 + more.min(2));
++            }
++            assert_eq!(fades(cx), None);
++            assert!(state.read_with(cx, |state, _| state.fade_tick.is_none()));
+         }
+
+         #[gpui::test]
+diff -ruN a/src/text/stream_fade.rs b/src/text/stream_fade.rs
+--- a/src/text/stream_fade.rs
++++ b/src/text/stream_fade.rs
+@@ -29,14 +29,27 @@
+     stream_fade: Duration,
+     stream_fade_stagger: Duration,
+     stream_fade_easing: Easing,
++    steps: Option<FadeSteps>,
+ }
+
++/// A fade that follows the updates and not the clock, so it is drawn with the
++/// frames that the text needs anyway.
++#[derive(Clone, Copy, Debug)]
++struct FadeSteps {
++    /// How transparent an update is when it arrives and after each later one.
++    levels: &'static [(f32, f32)],
++    /// How long the text waits for an update, and then for each further level.
++    rest: Duration,
++    tick: Duration,
++}
++
+ impl Default for TextViewMotion {
+     fn default() -> Self {
+         Self {
+             stream_fade: Duration::ZERO,
+             stream_fade_stagger: Duration::ZERO,
+             stream_fade_easing: Easing::default(),
++            steps: None,
+         }
+     }
+ }
+@@ -62,6 +75,24 @@
+         self
+     }
+
++    /// Fades with the updates instead of over time. An update paints its older
++    /// and its newer half with the first of `levels`, and each later update
++    /// takes it one level on; past the last it is opaque. Only when no update
++    /// comes for `rest` does the view draw a level of its own accord, and then
++    /// the others each `tick`.
++    ///
++    /// The app has weighed the system's reduced motion when it asks for this,
++    /// so the view does not ask the system again.
++    pub fn with_stepped_fade(
++        mut self,
++        levels: &'static [(f32, f32)],
++        rest: Duration,
++        tick: Duration,
++    ) -> Self {
++        self.steps = Some(FadeSteps { levels, rest, tick });
++        self
++    }
++
+     pub fn stream_fade(&self) -> Duration {
+         self.stream_fade
+     }
+@@ -174,6 +205,9 @@
+ struct FadeSegment {
+     range: Range<usize>,
+     started_at: Instant,
++    /// The step that brought it, and whether it is the newer half of that.
++    born: u64,
++    newer: bool,
+ }
+
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -194,19 +228,36 @@
+     motion: TextViewMotion,
+     pending: PendingUpdate,
+     segments: Vec<(TextLeafKey, Vec<FadeSegment>)>,
++    /// How many updates and rests a stepped fade has seen.
++    step: u64,
++    /// The last step was a rest and no update.
++    resting: bool,
+ }
+
+ impl StreamFadeTracker {
+     pub(super) fn set_motion(&mut self, motion: TextViewMotion) {
+-        if motion.stream_fade.is_zero() {
++        if motion.stream_fade.is_zero() && motion.steps.is_none() {
+             self.segments.clear();
+             self.pending = PendingUpdate::None;
+         }
+         self.motion = motion;
+     }
+
++    /// The step that is on screen and how long it may stay there, for a fade
++    /// that follows the updates.
++    pub(super) fn rest(&self) -> Option<(u64, Duration)> {
++        let wait = |steps: FadeSteps| if self.resting { steps.tick } else { steps.rest };
++        self.motion.steps.map(|steps| (self.step, wait(steps)))
++    }
++
++    /// No update came, so the text takes its next level without one.
++    pub(super) fn step_on(&mut self) {
++        self.step += 1;
++        self.resting = true;
++    }
++
+     pub(super) fn is_enabled(&self) -> bool {
+-        !self.motion.stream_fade.is_zero()
++        !self.motion.stream_fade.is_zero() || self.motion.steps.is_some()
+     }
+
+     /// The next update extends the current text, which is `len` bytes long.
+@@ -255,6 +306,9 @@
+             }
+             PendingUpdate::Extend { origin } => origin,
+         };
++        self.step += 1;
++        self.resting = false;
++        let born = self.step;
+
+         let mut affected = Vec::new();
+         for block in new.blocks.iter().rev() {
+@@ -297,10 +351,26 @@
+             if prefix >= len {
+                 continue;
+             }
++            if self.motion.steps.is_some() {
++                let middle = floor_char_boundary(leaf.chunks(), (prefix + len).div_ceil(2));
++                for (range, newer) in [(prefix..middle, false), (middle..len, true)] {
++                    if !range.is_empty() {
++                        segments.push(FadeSegment {
++                            range,
++                            started_at: now,
++                            born,
++                            newer,
++                        });
++                    }
++                }
++                continue;
++            }
+             if self.motion.stream_fade_stagger.is_zero() {
+                 segments.push(FadeSegment {
+                     range: prefix..len,
+                     started_at: now,
++                    born,
++                    newer: false,
+                 });
+                 continue;
+             }
+@@ -310,6 +380,8 @@
+                 segments.push(FadeSegment {
+                     range: prefix..len,
+                     started_at: now,
++                    born,
++                    newer: false,
+                 });
+                 continue;
+             }
+@@ -317,6 +389,8 @@
+                 segments.push(FadeSegment {
+                     range,
+                     started_at: now + step * ix as u32,
++                    born,
++                    newer: false,
+                 });
+             }
+         }
+@@ -333,10 +407,13 @@
+         if self.segments.is_empty() {
+             return None;
+         }
+-        if reduce_motion || !self.is_enabled() {
++        if (reduce_motion && self.motion.steps.is_none()) || !self.is_enabled() {
+             self.segments.clear();
+             return None;
+         }
++        if let Some(steps) = self.motion.steps {
++            return self.stepped_frame(steps.levels);
++        }
+         let timing =
+             Timing::new(self.motion.stream_fade).ease(self.motion.stream_fade_easing.clone());
+         let mut leaves = Vec::with_capacity(self.segments.len());
+@@ -349,6 +426,28 @@
+                 }
+                 let fade_out = (1.0 - sample.directed_progress).clamp(0.0, 1.0);
+                 fades.push((segment.range.clone(), fade_out));
++                true
++            });
++            if fades.is_empty() {
++                return false;
++            }
++            leaves.push((*key, fades));
++            true
++        });
++        (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
++    }
++
++    fn stepped_frame(&mut self, levels: &[(f32, f32)]) -> Option<Arc<StreamFadeFrame>> {
++        let now = self.step;
++        let mut leaves = Vec::with_capacity(self.segments.len());
++        self.segments.retain_mut(|(key, segments)| {
++            let mut fades = Vec::with_capacity(segments.len());
++            segments.retain(|segment| {
++                let Some(&(older, newer)) = levels.get((now - segment.born) as usize) else {
++                    return false;
++                };
++                let level = if segment.newer { newer } else { older };
++                fades.push((segment.range.clone(), level));
+                 true
+             });
+             if fades.is_empty() {

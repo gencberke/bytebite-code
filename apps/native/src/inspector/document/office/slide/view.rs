@@ -1,6 +1,7 @@
 use super::Scene;
 use gpui::{
-    AnyElement, App, FontWeight, ObjectFit, Pixels, Size, div, img, prelude::*, px, relative, rgb,
+    AnyElement, App, Div, FontWeight, ObjectFit, Pixels, Size, div, img, prelude::*, px, relative,
+    rgb,
 };
 
 impl Scene {
@@ -31,6 +32,24 @@ impl Scene {
         let width = (f32::from(viewport.width) - 24.).max(1.);
         let height = (f32::from(viewport.height) - 8.).max(1.);
         let scale = (width.min(1920.) / w).min(height / h) * zoom;
+        div()
+            .id(("slide-paper", index))
+            .flex()
+            .w_full()
+            .overflow_x_scroll()
+            .when(w * scale < width, |el| el.justify_center())
+            .child(self.sheet(scale, true))
+            .into_any_element()
+    }
+
+    /// The whole slide within this room, as a picture of itself.
+    pub(in crate::inspector) fn small(&self, width: f32, height: f32) -> Div {
+        let [w, h] = self.canvas.map(|n| n as f32);
+        self.sheet((width / w).min(height / h), false)
+    }
+
+    fn sheet(&self, scale: f32, selects: bool) -> Div {
+        let [w, h] = self.canvas.map(|n| n as f32);
         let mut paper = div()
             .relative()
             .flex_none()
@@ -68,19 +87,17 @@ impl Scene {
                     })
                     .when(shape.centered == Some(true), |el| el.text_center())
                     .when(shape.middle == Some(true), |el| el.justify_center())
-                    .child(
-                        gpui_base::SelectableText::new(("slide-text", i), shape.text.clone())
-                            .in_paint_order(),
-                    )
+                    .map(|text| {
+                        if selects {
+                            let id = ("slide-text", i);
+                            let words = gpui_base::SelectableText::new(id, shape.text.clone());
+                            text.child(words.in_paint_order())
+                        } else {
+                            text.child(shape.text.clone())
+                        }
+                    })
             });
         }
-        div()
-            .id(("slide-paper", index))
-            .flex()
-            .w_full()
-            .overflow_x_scroll()
-            .when(w * scale < width, |el| el.justify_center())
-            .child(paper)
-            .into_any_element()
+        paper
     }
 }

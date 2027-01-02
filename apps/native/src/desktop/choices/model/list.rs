@@ -342,30 +342,18 @@ impl Picker {
         p: Palette,
         cx: &Cx,
     ) -> Div {
-        let filters = self.filters(cx);
-        let filtered = (!filters.is_empty()).then(|| {
-            let model = self.services.model.read(cx);
-            row()
-                .flex_shrink_0()
-                .mr(px(-6.))
-                .gap(px(6.))
-                .children(
-                    filters
-                        .iter()
-                        .filter_map(|id| model.check(id))
-                        .map(|check| framed_mark(&check.provider, p, cx)),
-                )
-                .child(
-                    icon(
-                        "show-every-provider",
-                        "Show every provider",
-                        "x",
-                        p,
-                        cx,
-                        |this, _, cx| this.clear_filters(cx),
-                    )
-                    .size(px(24.)),
-                )
+        // The column shows which providers are on. This turns them all off.
+        let filtered = (!self.filters(cx).is_empty()).then(|| {
+            icon(
+                "show-every-provider",
+                "Show every provider",
+                "x",
+                p,
+                cx,
+                |this, window, cx| this.clear_filters(window, cx),
+            )
+            .size(px(24.))
+            .mr(px(-6.))
         });
         let field = row()
             .h(px(37.))

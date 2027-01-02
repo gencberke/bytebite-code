@@ -1163,6 +1163,61 @@ pub(super) mod parts {
     }
 
     #[test]
+    fn the_first_frame_back_shows_the_reply_that_grew_out_of_sight() {
+        let name = "desktop::conversation::rows::parts::the_first_frame_back_shows_the_reply_that_grew_out_of_sight";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            let last = item("turn", 5, &"Earlier conversation.\n\n".repeat(70), 1, true);
+            change(shown, last.clone());
+            turn(shown, "turn", 1, Some(last));
+            turn(shown, "next", 2, None);
+            let words = "Reading the reply as it arrives.\n\n".repeat(70);
+            change(shown, item("next", 9, &words, 1, false));
+            let (list, body) = shown.read(|this, cx| {
+                let tab = this.tabs[&this.state(cx).active].read(cx);
+                (tab.list.clone(), tab.body.entity_id())
+            });
+            let at_end = |list: &gpui::ListState| {
+                assert_eq!(list.logical_scroll_top().item_ix, 1);
+                let reply = list.bounds_for_item(1).expect("the reply has a layout");
+                assert_eq!(reply.bottom(), list.viewport_bounds().bottom());
+                reply.size.height
+            };
+            let before = at_end(&list);
+            // Leave the reply behind for several frames. While reading, it
+            // grows past the limit for parsing a new document synchronously.
+            for y in [0., 100., 200.] {
+                list.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(y),
+                });
+                shown.act(|_, _, cx| App::notify(cx, body));
+            }
+            let more = " More text.".repeat(300);
+            let reply = words + &more;
+            shown.event(json!({
+                "kind":"contentAppended","sessionId":"one","itemId":"next-9","field":"text",
+                "previousRevision":"1","value":text(&reply, "text-next-9", 2),
+                "fragment":more,"trimStartBytes":0,"outputDroppedBytes":null
+            }));
+            assert_eq!(list.logical_scroll_top().item_ix, 0);
+            assert_eq!(list.logical_scroll_top().offset_in_item, px(200.));
+
+            list.scroll_to_end();
+            gpui::AnyWindowHandle::from(shown.window)
+                .update(&mut shown.cx, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    assert!(at_end(&list) >= before, "no flash of the previous Turn");
+                })
+                .unwrap();
+            shown.settle();
+            assert!(at_end(&list) > before, "the unseen text is included");
+            matches_a_full_frame(shown, "back at the live reply");
+        });
+    }
+
+    #[test]
     fn a_growing_reply_leaves_the_finished_parts_as_they_are() {
         let name = "desktop::conversation::rows::parts::a_growing_reply_leaves_the_finished_parts_as_they_are";
         on_a_window(name, |shown| {

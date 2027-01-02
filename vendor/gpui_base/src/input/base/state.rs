@@ -6155,6 +6155,9 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         let last_layout = self.last_layout.as_ref()?;
         let line_height = last_layout.line_height;
         let range = self.range_from_utf16(&range_utf16);
+        // At a soft wrap one byte offset belongs to two visual lines.
+        // An insertion point must choose the same side as the painted caret.
+        let affinity = range.is_empty() && self.line_end_affinity_at(range.start);
 
         let mut start_origin = None;
         let mut end_origin = None;
@@ -6183,7 +6186,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             if start_origin.is_none() && buffer_line == start_row {
                 let local_offset = range.start.saturating_sub(index_offset).min(line.len());
                 let p = line
-                    .position_for_index(local_offset, last_layout, false)
+                    .position_for_index(local_offset, last_layout, affinity)
                     .unwrap_or_else(|| point(px(0.), px(0.)));
                 start_origin = Some(p + point(px(0.), y_offset));
             }
@@ -6191,7 +6194,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             if end_origin.is_none() && buffer_line == end_row {
                 let local_offset = range.end.saturating_sub(index_offset).min(line.len());
                 let p = line
-                    .position_for_index(local_offset, last_layout, false)
+                    .position_for_index(local_offset, last_layout, affinity)
                     .unwrap_or_else(|| point(px(0.), px(0.)));
                 end_origin = Some(p + point(px(0.), y_offset));
             }
@@ -16794,6 +16797,12 @@ impl InputBaseState<crate::input::TextareaMode> {
     /// default plain-text layout needs no adjustment here.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::new_in_mode(window, cx)
+    }
+
+    /// Rows reserved by the field, including its minimum and auto-grow limit.
+    /// Editing beyond the limit scrolls the text without resizing the field.
+    pub fn fitted_rows(&self) -> usize {
+        self.mode.rows().min(self.mode.max_rows())
     }
 
     pub fn set_auto_grow(&mut self, min_rows: usize, max_rows: usize, cx: &mut Context<Self>) {

@@ -223,6 +223,8 @@ impl Inspector {
     }
 }
 
+pub(super) const NOT_FOUND: &str = "This file could not be found.";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Status {
     Unknown,
@@ -260,7 +262,7 @@ fn check_read(
             Ok(Some(page))
         }
         Read::Open(Status::Seen) => Err("This file is no longer in the workspace.".into()),
-        _ => Err("This file could not be found.".into()),
+        _ => Err(NOT_FOUND.into()),
     }
 }
 
@@ -322,6 +324,7 @@ pub(super) async fn read(
                 | Content::UnsupportedEncoding
                 | Content::Binary
         );
+    page.bytes = result.size_bytes;
     if let Some(bytes) = result.size_bytes {
         page.subtitle = file_size(bytes)
     }

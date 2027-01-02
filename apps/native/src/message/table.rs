@@ -54,7 +54,7 @@ pub(super) fn actions(
     let edges = edges(table, palette, window, cx);
     let expand = div().id("expand-table");
     #[cfg(feature = "driver")]
-    let expand = expand.children(super::table_target("expand-table", cx));
+    let expand = expand.children(super::reply_target("expand-table", cx));
     let expand = expand
         .flex()
         .items_center()
@@ -72,6 +72,9 @@ pub(super) fn actions(
         .active(move |style| style.bg(palette.pressed))
         .focus_visible(move |style| style.shadow(palette.focus_ring()))
         .child("Expand")
+        // Starting text selection under this button takes focus back from
+        // the dialog before its first frame, so it never receives Escape.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             let view = cx.new(|_| Expanded {
@@ -305,7 +308,7 @@ impl Render for Expanded {
         if sorted.is_some() {
             let reset = Button::new("reset-table");
             #[cfg(feature = "driver")]
-            let reset = reset.children(super::table_target("reset-table", cx));
+            let reset = reset.children(super::reply_target("reset-table", cx));
             toolbar = toolbar.child(reset.ghost().xsmall().label("Reset order").on_click(
                 cx.listener(|view, _, _, cx| {
                     view.sorted = None;
@@ -357,7 +360,7 @@ impl Render for Expanded {
                 let sort = Button::new(("sort-table", column));
                 #[cfg(feature = "driver")]
                 let sort = if column == 0 {
-                    sort.children(super::table_target("sort-table-first", cx))
+                    sort.children(super::reply_target("sort-table-first", cx))
                 } else {
                     sort
                 };

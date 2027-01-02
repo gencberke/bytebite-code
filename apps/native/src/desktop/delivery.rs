@@ -30,7 +30,7 @@ impl Desktop {
         }
         self.edit_in_place(key, cx);
         if !self.block_side_send(key, cx) {
-            view.update(cx, |tab, cx| tab.send_draft(alternate, cx));
+            view.update(cx, |tab, cx| tab.send_draft(alternate, window, cx));
         }
     }
 

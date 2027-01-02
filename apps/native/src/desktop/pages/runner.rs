@@ -57,10 +57,18 @@ impl Desktop {
             while events.recv().await.is_ok() {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        if this.pages.read(cx).get(&escape_key, &ticket).is_some()
-                            && this.pages.read(cx).expanded.as_ref() == Some(&escape_key)
-                        {
+                        let pages = this.pages.read(cx);
+                        let Some(card) = pages.get(&escape_key, &ticket) else {
+                            return;
+                        };
+                        if pages.expanded.as_ref() == Some(&escape_key) {
                             this.return_from_page(window, cx);
+                        } else if this.in_file_viewer(&card.page) {
+                            #[cfg(any(target_os = "windows", target_os = "macos"))]
+                            if let Some(host) = &card.host {
+                                host.focus_parent();
+                            }
+                            this.close_file_viewer(window, cx);
                         }
                     })
                     .is_err()
@@ -92,10 +100,7 @@ impl Desktop {
 
         let video = match &page.origin {
             Origin::File(file) if file.target.is_video() => {
-                let Some((player, pauses, millis)) = self
-                    .inspector
-                    .update(cx, |panel, _| panel.watch_video(&file.target))
-                else {
+                let Some((player, pauses, millis)) = self.watch_file(file, cx) else {
                     self.pages.update(cx, |pages, _| pages.entries.remove(&key));
                     return;
                 };
@@ -138,7 +143,7 @@ impl Desktop {
                 {
                     return false;
                 }
-                if this.page_wanted(&page, w, cx, true) {
+                if this.card_wanted(&key, w, cx, true) {
                     return true;
                 }
                 this.pages.update(cx, |pages, _| pages.remove(&key));
@@ -313,6 +318,7 @@ impl Desktop {
                         card.ready = true;
                     }
                 });
+                this.focus_viewer_video(&key, w, cx);
                 tokio::task::spawn_blocking(move || engine.set_page_previews(true));
                 cx.notify();
                 true
@@ -337,6 +343,13 @@ impl Desktop {
         .detach();
     }
 
+    /// A file moves between the window and the side panel while its page runs.
+    fn card_wanted(&self, id: &str, w: &mut Window, cx: &mut Cx, verify: bool) -> bool {
+        let page = self.pages.read(cx).entries.get(id);
+        let page = page.map(|card| card.page.clone());
+        page.is_some_and(|page| self.page_wanted(&page, w, cx, verify))
+    }
+
     fn running(
         &mut self,
         page: &Page,
@@ -353,7 +366,7 @@ impl Desktop {
         {
             return false;
         }
-        if self.page_wanted(page, w, cx, verify) {
+        if self.card_wanted(&page.id, w, cx, verify) {
             return true;
         }
         self.pages.update(cx, |pages, _| pages.remove(&page.id));

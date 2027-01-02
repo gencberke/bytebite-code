@@ -77,7 +77,12 @@ impl Conversation {
         true
     }
 
-    pub(in crate::desktop) fn send_draft(&mut self, alternate: bool, cx: &mut ViewCx) {
+    pub(in crate::desktop) fn send_draft(
+        &mut self,
+        alternate: bool,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
         if self.intake.busy() {
             self.wait_for_intake(alternate, cx);
             return;
@@ -190,7 +195,11 @@ impl Conversation {
                 self.checking_delivery = checking;
                 self.sending = Some(token);
                 self.fault = None;
-                self.list.scroll_to_end();
+                // A fresh proposal uses the selected mode for both plain and
+                // attached messages. A saved attempt only checks its receipt.
+                if !checking && action.mode != Mode::Queue {
+                    self.jump_latest(window, cx);
+                }
                 cx.emit(Event::FocusInput);
             }
             Err(error) => {

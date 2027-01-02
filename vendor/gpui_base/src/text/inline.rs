@@ -1365,7 +1365,7 @@ impl Inline {
             .iter()
             .map(|line| line.wrap_boundaries.len() + 1)
             .sum();
-        let mut line_bounds = Vec::with_capacity(row_count);
+        let mut line_bounds = Vec::new();
         let mut row_ix = 0;
         let mut y = origin.y;
         for line in lines {
@@ -1376,16 +1376,41 @@ impl Inline {
                 .iter()
                 .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
                 .chain([line.len()]);
-            for row_end in row_ends {
-                let mut width = layout.x_for_index(row_end) - layout.x_for_index(row_start);
-                row_ix += 1;
-                if row_ix < row_count {
-                    width += line_height.half();
+            // x_for_index searches from the first glyph. For increasing
+            // offsets the prefix already passed cannot match again. Keep
+            // its exact first-match semantics for mixed-direction text.
+            let mut glyphs = layout
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .peekable();
+            let mut through = 0;
+            let mut x = |index| {
+                if index < through {
+                    return layout.x_for_index(index);
                 }
-                let bounds = Bounds::new(point(origin.x, y), size(width, line_height))
-                    .intersect(&mask_bounds);
-                if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
-                    line_bounds.push(bounds);
+                through = index;
+                while glyphs.peek().is_some_and(|glyph| glyph.index < index) {
+                    glyphs.next();
+                }
+                glyphs.peek().map_or(layout.width, |glyph| glyph.position.x)
+            };
+            for row_end in row_ends {
+                if y >= mask_bounds.bottom() {
+                    return line_bounds;
+                }
+                row_ix += 1;
+                if y + line_height > mask_bounds.top() {
+                    let left = x(row_start);
+                    let mut width = x(row_end) - left;
+                    if row_ix < row_count {
+                        width += line_height.half();
+                    }
+                    let bounds = Bounds::new(point(origin.x, y), size(width, line_height))
+                        .intersect(&mask_bounds);
+                    if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                        line_bounds.push(bounds);
+                    }
                 }
                 y += line_height;
                 row_start = row_end;

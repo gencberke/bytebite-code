@@ -177,6 +177,23 @@ comparison names at most 24 files and 4 KiB of paths. Markdown, deleted files,
 symlinks and files past the limit get no card, and neither do ignored files and
 folders without Git. Older records name no files. A side chat shows none.
 
+In the native app ([D-114](../decisions.md#d-114-a-turn-ends-with-its-files-and-streamed-text-has-a-soft-edge))
+the closing links of a settled reply name the files first, also ignored ones and
+those of a folder without Git, and the cards take the place of those links. A
+measured file follows unless the reply links or shows it. A link inside the reply
+stays a link, and an archive keeps all of them.
+
+- A row holds three cards, or two in a narrow pane. “Show N more” reveals the rest.
+- Only the first twelve cards of a Turn can preview the current file. Audio and
+  video count toward the twelve. A video shows a play mark and starts no player.
+  Later cards keep their icon, name, type and any recorded size. Moving the pointer
+  over a card never loads a preview or opens a file.
+- The conversation reads visible previews one at a time and keeps at most twelve,
+  preserving those still in view. A preview shows the first page, slide, rows,
+  lines or picture and reports a changed size or a missing file.
+- A press opens it over the window without the side panel. A user whose file links open
+  in the editor gets the editor.
+
 ## Edits in the chat
 
 A file edit is a call like any other and folds into the run around it.

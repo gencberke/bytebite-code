@@ -33,7 +33,9 @@ pub(in crate::inspector) fn control(
         .justify_center()
         .cursor_default()
         .rounded(px(8.))
-        .hover(move |style| style.bg(p.hover))
+        .when(!p.hover.is_transparent(), |button| {
+            button.hover(move |style| style.bg(p.hover))
+        })
         .focus_visible(move |style| style.shadow(p.focus_ring()))
         .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
             cx.stop_propagation();

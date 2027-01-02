@@ -2,7 +2,7 @@
 //! `text-fade`. It asks for no frames: only the letters in the last part of
 //! the line take a fainter color.
 use super::*;
-use gpui::{ContentMask, GlobalElementId, InspectorElementId, LayoutId, ShapedLine, TextRun};
+use gpui::{ContentMask, DecorationRun, GlobalElementId, InspectorElementId, LayoutId};
 
 const FADE: f32 = 10.;
 /// More letters than any line has room for. A title can be a pasted page.
@@ -43,33 +43,6 @@ fn parts(glyphs: impl Iterator<Item = (usize, f32)>, len: usize, width: f32) -> 
         }
     }
     parts
-}
-
-impl FadingLine {
-    fn shape(&self, width: Pixels, window: &Window) -> ShapedLine {
-        let style = window.text_style();
-        let size = style.font_size.to_pixels(window.rem_size());
-        let run = style.to_run(self.text.len());
-        let text = window.text_system();
-        let line = text.shape_line(self.text.clone(), size, std::slice::from_ref(&run), None);
-        if line.width <= width {
-            return line;
-        }
-        let glyphs = line
-            .runs
-            .iter()
-            .flat_map(|run| run.glyphs.iter())
-            .map(|glyph| (glyph.index, glyph.position.x.into()));
-        let runs: Vec<_> = parts(glyphs, self.text.len(), width.into())
-            .into_iter()
-            .map(|(len, shade)| TextRun {
-                len,
-                color: run.color.opacity(shade),
-                ..run.clone()
-            })
-            .collect();
-        text.shape_line(self.text.clone(), size, &runs, None)
-    }
 }
 
 impl Element for FadingLine {
@@ -118,10 +91,42 @@ impl Element for FadingLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.text.is_empty() {
+        if self.text.is_empty() || !bounds.intersects(&window.content_mask().bounds) {
             return;
         }
-        let line = self.shape(bounds.size.width, window);
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let run = style.to_run(self.text.len());
+        let line =
+            window
+                .text_system()
+                .layout_line(&self.text, size, std::slice::from_ref(&run), None);
+        // A fade changes only color. Paint the exact glyphs we measured
+        // instead of shaping the line again with different font runs.
+        let decoration = |len, shade| DecorationRun {
+            len: len as u32,
+            color: run.color.opacity(shade),
+            background_color: run.background_color,
+            underline: run.underline,
+            strikethrough: run.strikethrough,
+        };
+        let solid;
+        let faded;
+        let decorations: &[DecorationRun] = if line.width <= bounds.size.width {
+            solid = [decoration(self.text.len(), 1.)];
+            &solid
+        } else {
+            let glyphs = line
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .map(|glyph| (glyph.index, glyph.position.x.into()));
+            faded = parts(glyphs, self.text.len(), bounds.size.width.into())
+                .into_iter()
+                .map(|(len, shade)| decoration(len, shade))
+                .collect::<Vec<_>>();
+            &faded
+        };
         let height = window.line_height();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             // A line that cannot be painted leaves its place empty, like other text.
@@ -130,6 +135,7 @@ impl Element for FadingLine {
                 height,
                 gpui::TextAlign::Left,
                 None,
+                decorations,
                 window,
                 cx,
             );

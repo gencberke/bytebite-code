@@ -6,7 +6,7 @@ pub mod display;
 mod live;
 mod retention;
 mod tasks;
-pub use live::control_event;
+pub use live::{Forward, control_event};
 pub use retention::Weight;
 pub use tasks::TaskRoster;
 #[cfg(test)]
@@ -47,8 +47,9 @@ pub struct History {
     pub requests: HashMap<String, Vec<HistoryRequest>>,
     pub before: Option<Boundary>,
     pub item_before: HashMap<String, Boundary>,
-    /// A jump into old work can leave a gap to the live end. Load latest to return.
+    /// A jump or an eviction can leave a gap to the live end.
     pub has_newer: bool,
+    after: Option<String>,
     /// A bounded window may need a fresh anchored read to continue navigating.
     pub limited: bool,
     truncated_items: Option<String>,
@@ -98,7 +99,13 @@ impl std::fmt::Display for PageError {
     }
 }
 
-pub struct Older {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Earlier,
+    Later,
+}
+
+pub struct TurnPage {
     size: std::sync::OnceLock<(usize, usize)>,
     cursor: Option<Boundary>,
     turns: HistoryPage<TurnOverview>,
@@ -129,7 +136,7 @@ fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
         .map(Boundary::Cursor)
 }
 
-impl Older {
+impl TurnPage {
     /// Its entries and bytes in a history.
     fn size(&self) -> (usize, usize) {
         *self.size.get_or_init(|| {
@@ -350,7 +357,7 @@ impl History {
         window: HistoryWindow,
         item_id: Option<&str>,
     ) -> Result<Self, String> {
-        let page = Older::read(workspace, session_id, window, item_id)?;
+        let page = TurnPage::read(workspace, session_id, window, item_id)?;
         let control = workspace
             .read_session_control(session_id)
             .map_err(|e| e.message)?;
@@ -393,13 +400,13 @@ impl History {
 
     /// An older page of this history with one Turn and no items.
     #[cfg(feature = "test-support")]
-    pub fn older_fixture(&self, turn: TurnOverview) -> Older {
+    pub fn older_fixture(&self, turn: TurnOverview) -> TurnPage {
         let id = turn.id.clone();
         let children = vec![(
             Self::page_fixture(&self.control, Some(&id), Vec::new()),
             Self::page_fixture(&self.control, Some(&id), Vec::new()),
         )];
-        Older {
+        TurnPage {
             size: Default::default(),
             cursor: self.before.clone(),
             turns: Self::page_fixture(&self.control, None, vec![turn]),
@@ -417,7 +424,7 @@ impl History {
         let turns = Self::page_fixture(&control, None, vec![turn]);
         Self::from_page(
             control,
-            Older {
+            TurnPage {
                 size: Default::default(),
                 cursor: None,
                 turns,
@@ -426,7 +433,7 @@ impl History {
         )
     }
 
-    fn from_page(control: SessionControl, page: Older) -> Self {
+    fn from_page(control: SessionControl, page: TurnPage) -> Self {
         // An anchored Item read returns a single Turn. Keep the same detached
         // edge as a back eviction so live events cannot append across the gap.
         let truncated_items = page
@@ -445,6 +452,11 @@ impl History {
             before: None,
             item_before: HashMap::new(),
             has_newer: page.turns.has_newer || truncated_items.is_some(),
+            after: page
+                .turns
+                .after_cursor
+                .clone()
+                .filter(|_| page.turns.has_newer),
             limited: false,
             truncated_items,
             files: HashMap::new(),
@@ -458,7 +470,7 @@ impl History {
             growing: None,
             bytes: 0,
         };
-        history.install(page);
+        history.install(page, 0);
         history
     }
 
@@ -502,11 +514,27 @@ impl History {
         self.origin..self.origin + self.turns.len() as i64
     }
 
-    pub fn older(
+    /// Do not bridge an Item gap within a Turn by appending a different Turn.
+    pub fn newer_boundary(&self) -> Option<Boundary> {
+        if !self.has_newer || self.truncated_items.is_some() {
+            return None;
+        }
+        if let Some(cursor) = &self.after {
+            return Some(Boundary::Cursor(cursor.clone()));
+        }
+        let last = self.turns.last()?;
+        (self.control.latest_turn.as_ref()?.position > last.position).then(|| Boundary::Anchor {
+            id: last.id.clone(),
+            position: last.position,
+        })
+    }
+
+    pub fn adjacent(
         workspace: &LocalWorkspace,
         session_id: &str,
         cursor: Boundary,
-    ) -> Result<Older, String> {
+        direction: Edge,
+    ) -> Result<TurnPage, String> {
         let token = match &cursor {
             Boundary::Cursor(token) => token.clone(),
             Boundary::Anchor { id, position } => {
@@ -527,16 +555,19 @@ impl History {
                 {
                     return Err("History boundary changed.".into());
                 }
-                edge.before_cursor.ok_or("Missing history cursor.")?
+                match direction {
+                    Edge::Earlier => edge.before_cursor,
+                    Edge::Later => edge.after_cursor,
+                }
+                .ok_or("Missing history cursor.")?
             }
             Boundary::Latest => return Err("Missing turn boundary.".into()),
         };
-        let mut page = Older::read(
-            workspace,
-            session_id,
-            HistoryWindow::Before { cursor: token },
-            None,
-        )?;
+        let window = match direction {
+            Edge::Earlier => HistoryWindow::Before { cursor: token },
+            Edge::Later => HistoryWindow::After { cursor: token },
+        };
+        let mut page = TurnPage::read(workspace, session_id, window, None)?;
         page.cursor = Some(cursor);
         Ok(page)
     }
@@ -585,28 +616,45 @@ impl History {
     }
 
     #[cfg(test)]
-    fn prepend(&mut self, page: Older) -> usize {
-        self.try_prepend(page).unwrap_or(0)
+    fn prepend(&mut self, page: TurnPage) -> usize {
+        self.try_prepend(page, 0).unwrap_or(0)
     }
 
-    pub fn try_prepend(&mut self, page: Older) -> Result<usize, PageError> {
-        if self.before.is_none()
-            || page.cursor != self.before
-            || page.turns.entries.is_empty()
-            || !self.accepts(&page.turns)
-            || page.turns.entries.iter().any(|turn| {
-                !self.current(&turn.id, page.turns.sequence)
-                    || turn
+    fn accepts_turns(&self, page: &TurnPage, forward: Option<&Forward>) -> bool {
+        // The buffer can bridge a changed ID only if it covered the entire
+        // read. It never overrides the epoch, Session or eviction fence.
+        let covered = |id: &str, sequence| {
+            self.unseen_ids.get(id).is_none_or(|&last| {
+                last <= sequence || forward.is_some_and(|f| f.covers(sequence, last))
+            })
+        };
+        !page.turns.entries.is_empty()
+            && self.accepts(&page.turns)
+            && page.turns.entries.iter().all(|turn| {
+                covered(&turn.id, page.turns.sequence)
+                    && turn
                         .user_message
                         .iter()
                         .chain(&turn.final_assistant_message)
                         .chain(&turn.opening_notice)
-                        .any(|item| !self.current(&item.id, page.turns.sequence))
+                        .all(|item| covered(&item.id, page.turns.sequence))
             })
-            || page
-                .children
-                .iter()
-                .any(|(items, _)| !self.accepts_items(items))
+            && page.children.iter().all(|(items, requests)| {
+                self.accepts(items)
+                    && self.accepts(requests)
+                    && items
+                        .entries
+                        .iter()
+                        .all(|item| covered(&item.id, items.sequence))
+            })
+    }
+
+    /// Automatic reads may evict newer Turns only beyond the visible range.
+    /// A request to move to earlier history explicitly can pass zero.
+    pub fn try_prepend(&mut self, page: TurnPage, keep_through: usize) -> Result<usize, PageError> {
+        if self.before.is_none()
+            || page.cursor != self.before
+            || !self.accepts_turns(&page, None)
             || page
                 .turns
                 .entries
@@ -616,25 +664,65 @@ impl History {
         {
             return Err(PageError::Stale);
         }
-        match self.install(page) {
+        match self.install(page, keep_through) {
             0 => Err(PageError::Full),
             added => Ok(added),
         }
     }
 
-    /// Whether a page can be added without the release of anything loaded.
-    pub fn has_room(&self, page: &Older) -> bool {
-        let (entries, bytes) = page.size();
-        self.has_space(entries, bytes)
-    }
-
-    fn install(&mut self, page: Older) -> usize {
+    fn install(&mut self, page: TurnPage, keep_through: usize) -> usize {
         let count = page.turns.entries.len();
         let (added, bytes) = page.size();
-        if !self.reserve_page(added, bytes, None) {
+        if !self.reserve_page(added, bytes, None, keep_through) {
             return 0;
         }
         self.before = previous(&page.turns);
+        self.origin -= count as i64;
+        let turns = self.install_children(page);
+        self.turns.splice(0..0, turns);
+        count
+    }
+
+    /// Append one adjacent read, keeping the current viewport and any newer
+    /// live control. A concurrent new Turn can extend the gap after this page.
+    pub fn try_append(
+        &mut self,
+        page: TurnPage,
+        keep_from: usize,
+        forward: Option<Forward>,
+    ) -> Result<usize, PageError> {
+        if page.cursor.is_none()
+            || page.cursor != self.newer_boundary()
+            || !self.accepts_turns(&page, forward.as_ref())
+            || !self
+                .turns
+                .last()
+                .zip(page.turns.entries.first())
+                .is_some_and(|(last, next)| last.position < next.position)
+        {
+            return Err(PageError::Stale);
+        }
+        let count = page.turns.entries.len();
+        let (added, bytes) = page.size();
+        let reading = self.turns.get(keep_from).map(|t| t.position);
+        let from = page.turns.entries[0].position;
+        if !self.reserve_front(added, bytes, keep_from) {
+            return Err(PageError::Full);
+        }
+        self.has_newer = page.turns.has_newer
+            || self.control.latest_turn.as_ref().is_some_and(|latest| {
+                latest.position > page.turns.entries.last().unwrap().position
+            });
+        self.after = page.turns.after_cursor.clone().filter(|_| self.has_newer);
+        let turns = self.install_children(page);
+        self.turns.extend(turns);
+        if let Some(forward) = forward {
+            self.replay_forward(forward, from, reading);
+        }
+        Ok(count)
+    }
+
+    fn install_children(&mut self, page: TurnPage) -> Vec<TurnOverview> {
         for (turn, (items, requests)) in page.turns.entries.iter().zip(page.children) {
             self.fences.insert(
                 turn.id.clone(),
@@ -651,10 +739,8 @@ impl History {
             self.items.insert(turn.id.clone(), items.entries);
             self.requests.insert(turn.id.clone(), requests.entries);
         }
-        self.origin -= count as i64;
-        self.turns.splice(0..0, page.turns.entries);
         self.absent.clear();
-        count
+        page.turns.entries
     }
 
     pub fn older_items(
@@ -746,7 +832,7 @@ impl History {
         if count == 0 {
             return Err(PageError::Stale);
         }
-        if !self.reserve_page(count, encoded(&page.entries), Some(turn)) {
+        if !self.reserve_page(count, encoded(&page.entries), Some(turn), 0) {
             return Err(PageError::Full);
         }
         for item in &page.entries {

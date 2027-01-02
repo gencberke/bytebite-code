@@ -835,22 +835,28 @@ mod pictures {
             let frames = shown.read(|this, _| this.render_count);
             let mut before = shown.cx.capture_screenshot(window).unwrap();
             let mut seconds = 0;
-            while seconds < 3 {
+            // A paused machine may miss a boundary. Never loop forever if
+            // the scheduler cannot fit the capture within the same second.
+            for _ in 0..8 {
                 // Past the change of the second, with room to look before the next.
                 let past = (now() - start).rem_euclid(1000);
                 std::thread::sleep(Duration::from_millis(1020 - past as u64));
                 let second = (now() - start) / 1000;
-                // Every clock ticks with the wall clock, up to a second later.
-                for _ in 0..3 {
-                    shown.settle();
-                }
+                // Drive the GPUI timers without sleeping through the next
+                // wall-clock boundary when the OS coalesces short sleeps.
+                shown.cx.advance_clock(Duration::from_millis(1_200));
+                shown.cx.run_until_parked();
                 let after = shown.cx.capture_screenshot(window).unwrap();
                 if (now() - start) / 1000 == second {
                     assert!(before != after, "second {second} does not show");
                     seconds += 1;
+                    if seconds == 3 {
+                        break;
+                    }
                 }
                 before = after;
             }
+            assert_eq!(seconds, 3, "could not sample three complete seconds");
             assert_eq!(shown.read(|this, _| this.render_count), frames);
         });
     }

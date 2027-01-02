@@ -22,6 +22,11 @@ fn curve([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
     at(y1, y2, (low + high) / 2.)
 }
 
+/// The curve that surfaces arrive on, for a view that moves by itself.
+pub fn ease_out(x: f32) -> f32 {
+    curve(theme::MOTION_EASE_OUT, x)
+}
+
 fn arrive<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     surface: E,

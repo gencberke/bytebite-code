@@ -140,11 +140,11 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
 
     session.last_activity_at_ms = now;
     let (moved, grouped) = drawn(&mut model, changed(session.clone()));
-    assert!(!moved.window && !grouped && moved.lines && moved.ages && !moved.previews);
+    assert!(!moved.window && !grouped && moved.lines && moved.ages && moved.previews.is_empty());
     session.last_activity_at_ms = now + 1.;
     session.latest_turn_preview = Some("One".into());
     let (moved, grouped) = drawn(&mut model, changed(session.clone()));
-    assert!(!moved.window && !grouped && moved.previews && !moved.ages);
+    assert!(!moved.window && !grouped && moved.previews.contains("one") && !moved.ages);
     let (moved, grouped) = drawn(
         &mut model,
         EngineUpdate::SessionPreviewChanged {
@@ -153,7 +153,9 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
             last_activity_at_ms: None,
         },
     );
-    assert!(!moved.window && !grouped && moved.previews && !moved.ages && !moved.days);
+    assert!(
+        !moved.window && !grouped && moved.previews.contains("one") && !moved.ages && !moved.days
+    );
     // Live work says it goes on without repeating the summary.
     model.snapshot.sessions[0].last_activity_at_ms = now - 600_000.;
     let progress = |at| EngineUpdate::SessionPreviewChanged {
@@ -162,7 +164,7 @@ async fn a_session_at_work_that_only_says_more_moves_its_line() {
         last_activity_at_ms: Some(at),
     };
     let (moved, grouped) = drawn(&mut model, progress(now + 1.));
-    assert!(!moved.window && !grouped && moved.ages && moved.places && !moved.previews);
+    assert!(!moved.window && !grouped && moved.ages && moved.places && moved.previews.is_empty());
     assert_eq!(model.session("one").unwrap().last_activity_at_ms, now + 1.);
 
     // Each of these moves a mark, a row or a control somewhere.
@@ -203,7 +205,12 @@ async fn background_work_of_a_settled_session_leaves_the_rows_where_they_are() {
         last_activity_at_ms: Some(at),
     };
     let still = |(moved, grouped): (Drawn, bool)| {
-        moved.lines && !(moved.window || grouped || moved.places || moved.ages || moved.previews)
+        moved.lines
+            && !(moved.window
+                || grouped
+                || moved.places
+                || moved.ages
+                || !moved.previews.is_empty())
     };
     assert!(still(drawn(&mut model, progress(now + 1.))));
     session.last_activity_at_ms = now + 2.;

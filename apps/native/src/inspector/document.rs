@@ -163,6 +163,24 @@ impl Position {
         self.pdf.is_some()
     }
 
+    /// "12 pages", or nothing while that is not known.
+    pub fn length(&self) -> String {
+        let unit = self.unit.to_lowercase();
+        match self.count {
+            _ if !self.opened => String::new(),
+            1 => format!("1 {unit}"),
+            count => format!("{count} {unit}s"),
+        }
+    }
+
+    pub fn format(&self) -> Format {
+        self.source.format
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.source.size
+    }
+
     pub fn label(&self, index: usize) -> String {
         if self.count > 1 {
             format!("{} {} of {}", self.unit, index + 1, self.count)

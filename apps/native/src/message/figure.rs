@@ -50,7 +50,11 @@ impl Figure<'_> {
             .focus_visible(move |style| style.shadow(focus.clone()))
             .hover(move |style| style.bg(palette.hover).text_color(palette.foreground))
             .tooltip(move |window, cx| crate::tooltip::Tooltip::new(label).build(window, cx))
-            .on_click(move |_, _, cx| toggle(cx))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                toggle(cx)
+            })
             .child(Icon::new(icon).size(px(14.)));
         let source = self.source.clone();
         let words = CopyWords {

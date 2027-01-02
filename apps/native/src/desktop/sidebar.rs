@@ -7,6 +7,7 @@ mod checkouts;
 mod choices;
 mod computers;
 mod filters;
+mod passed;
 pub(super) use activity::Indicator;
 use activity::preview as tip;
 use bytebite_code_native_client::session_preview::Request as PreviewRequest;
@@ -146,6 +147,7 @@ impl MenuItems for Sidebar {
 /// ticks, while keeping selection, engine changes and clocks on the sidebar.
 pub(super) struct SessionRows {
     sidebar: WeakEntity<Sidebar>,
+    glide: Option<passed::Glide>,
 
     #[cfg(feature = "driver")]
     pub(super) renders: u64,
@@ -156,6 +158,7 @@ impl SessionRows {
         let sidebar = cx.entity();
         cx.new(|_| Self {
             sidebar: sidebar.downgrade(),
+            glide: None,
 
             #[cfg(feature = "driver")]
             renders: 0,
@@ -164,7 +167,7 @@ impl SessionRows {
 }
 
 impl Render for SessionRows {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "driver")]
         {
             self.renders += 1;
@@ -177,6 +180,8 @@ impl Render for SessionRows {
         }) else {
             return div().into_any_element();
         };
+        self.glide(&state, window, cx);
+        let passed = (sidebar.update(cx, |view, cx| view.draw_passed(cx)).ok()).flatten();
         // The list draws in this view, so the bar that moves it does too. It
         // stands in the margin beside the rows.
         div()
@@ -192,6 +197,7 @@ impl Render for SessionRows {
                 .size_full(),
             )
             .vertical_scrollbar(&state)
+            .children(passed)
             .into_any_element()
     }
 }
@@ -350,6 +356,16 @@ fn session_height(layout: &str) -> Pixels {
     })
 }
 
+/// The same line of the list, whatever it says now.
+#[derive(PartialEq, Eq, Hash)]
+enum RowKey<'a> {
+    Computer(usize),
+    Heading(&'a str),
+    Session(usize, &'a str),
+    Page(&'a str),
+    Empty,
+}
+
 impl Row {
     fn session_height(&self) -> Option<Pixels> {
         match self {
@@ -358,22 +374,15 @@ impl Row {
         }
     }
 
-    /// The same line of the list, whatever it says now.
-    fn is(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Row::Session {
-                    source, session, ..
-                },
-                Row::Session {
-                    source: other,
-                    session: next,
-                    ..
-                },
-            ) => source == other && session == next,
-            (Row::Heading { key, .. }, Row::Heading { key: other, .. })
-            | (Row::Page { key, .. }, Row::Page { key: other, .. }) => key == other,
-            _ => self == other,
+    fn key(&self) -> RowKey<'_> {
+        match self {
+            Self::Computer { source } => RowKey::Computer(*source),
+            Self::Heading { key, .. } => RowKey::Heading(key),
+            Self::Session {
+                source, session, ..
+            } => RowKey::Session(*source, session),
+            Self::Page { key, .. } => RowKey::Page(key),
+            Self::Empty => RowKey::Empty,
         }
     }
 
@@ -389,7 +398,11 @@ impl Row {
                     layout: other_layout,
                     ..
                 },
-            ) => self.is(other) && background == other_background && layout == other_layout,
+            ) => {
+                self.key() == other.key()
+                    && background == other_background
+                    && layout == other_layout
+            }
             _ => self == other,
         }
     }
@@ -417,18 +430,31 @@ fn replaced(old: &[Row], new: &[Row]) -> (std::ops::Range<usize>, usize) {
 /// neighbors, which every other row keeps on one side at least.
 fn followed(old: &[Row], new: &[Row], top: usize) -> Option<(usize, usize)> {
     let beside = |rows: &[Row], at: usize, a: &[Row], b: usize| {
-        let same = |x: Option<&Row>, y: Option<&Row>| match (x, y) {
-            (Some(x), Some(y)) => x.is(y),
-            (x, y) => x.is_none() && y.is_none(),
-        };
+        let same = |x: Option<&Row>, y: Option<&Row>| x.map(Row::key) == y.map(Row::key);
         same(rows.get(at + 1), a.get(b + 1))
             || same(
                 at.checked_sub(1).and_then(|i| rows.get(i)),
                 b.checked_sub(1).and_then(|i| a.get(i)),
             )
     };
-    (top..old.len()).find_map(|at| {
-        let next = new.iter().position(|row| row.is(&old[at]))?;
+    // Usually only the top row needs locating. After a filter or a fold,
+    // many consecutive rows may be gone. Avoid scanning the new list afresh
+    // for every one of them.
+    let key = old.get(top)?.key();
+    if let Some(next) = new.iter().position(|row| row.key() == key)
+        && beside(old, top, new, next)
+    {
+        return Some((top, next));
+    }
+    if top + 1 == old.len() || new.is_empty() {
+        return None;
+    }
+    let mut positions = HashMap::with_capacity(new.len());
+    for (at, row) in new.iter().enumerate() {
+        positions.entry(row.key()).or_insert(at);
+    }
+    (top + 1..old.len()).find_map(|at| {
+        let &next = positions.get(&old[at].key())?;
         beside(old, at, new, next).then_some((at, next))
     })
 }
@@ -502,12 +528,18 @@ fn shelf<T>(
     members: impl Iterator<Item = (T, f64, bool)>,
     mut render: impl FnMut(T) -> Row,
 ) {
+    // Activity and pinned Sessions have no page boundary. Keep their
+    // existing order without allocating paging and sorting tables.
+    if shown == usize::MAX {
+        rows.extend(members.map(|(item, ..)| render(item)));
+        return;
+    }
     let mut more = 0;
     let mut next = shown;
     let mut less = false;
     let members: Vec<_> = members.collect();
     let mut recent: Vec<_> = (0..members.len()).collect();
-    if members.len() > shown || (shown != usize::MAX && members.len() > INITIAL) {
+    if members.len() > shown || members.len() > INITIAL {
         recent.sort_by(|&a, &b| members[b].1.total_cmp(&members[a].1));
     }
     let mut listed = vec![false; members.len()];
@@ -525,7 +557,7 @@ fn shelf<T>(
             rows.push(render(row));
         }
     }
-    if shown != usize::MAX && (more > 0 || less) {
+    if more > 0 || less {
         rows.push(Row::Page {
             key,
             more,
@@ -802,18 +834,19 @@ impl Sidebar {
         let dated = !self.sidebar_state.filters.date.is_empty();
         let regroup = drawn.places || (drawn.days && dated);
         let moved = regroup && self.rebuild_sidebar(cx);
+        // Cards have a fixed height. Offscreen quotes pick up their latest
+        // text from the snapshot as soon as scrolling brings them into view.
         let quoted = || {
-            self.sidebar_rows.iter().any(|row| {
-                matches!(
-                    row,
-                    Row::Session {
-                        layout: "reply",
-                        ..
-                    }
-                )
+            let visible = self
+                .sidebar_list
+                .visible_range()
+                .unwrap_or(0..self.sidebar_rows.len());
+            self.sidebar_rows[visible].iter().any(|row| {
+                matches!(row, Row::Session { source: 0, layout: "reply", session, .. }
+                    if drawn.previews.contains(session))
             })
         };
-        if moved || drawn.ages || (drawn.previews && quoted()) {
+        if moved || drawn.ages || (!drawn.previews.is_empty() && quoted()) {
             App::notify(cx, self.session_rows.entity_id());
         }
     }
@@ -2250,9 +2283,10 @@ mod tests {
         assert_eq!(top(), (0, px(0.)));
     }
 
-    struct Rows(ListState);
+    struct Rows(ListState, usize);
     impl Render for Rows {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.1 += 1;
             div().size_full().child(
                 list(self.0.clone(), |_, _, _| {
                     div().h(px(34.)).into_any_element()
@@ -2263,13 +2297,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn momentum_at_a_sidebar_edge_stops_drawing_but_can_reverse(cx: &mut TestAppContext) {
+        let list =
+            ListState::new(50, ListAlignment::Top, px(240.)).with_uniform_item_height(px(34.));
+        let (rows, cx) = cx.add_window_view(|_, _| Rows(list.clone(), 0));
+        cx.simulate_resize(size(px(300.), px(400.)));
+        cx.run_until_parked();
+        let wheel = |cx: &mut gpui::VisualTestContext, delta| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(100.), px(100.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        for edge in [1., -1.] {
+            wheel(cx, edge * 4000.);
+            let before = rows.read_with(cx, |rows, _| rows.1);
+            let at_edge = list.scroll_px_offset_for_scrollbar();
+            for _ in 0..4 {
+                wheel(cx, edge * 5.);
+            }
+            assert_eq!(rows.read_with(cx, |rows, _| rows.1), before);
+            wheel(cx, -edge * 3.);
+            assert_eq!(
+                list.scroll_px_offset_for_scrollbar().y,
+                at_edge.y - px(edge * 3.)
+            );
+            assert!(rows.read_with(cx, |rows, _| rows.1) > before);
+        }
+    }
+
+    #[gpui::test]
     fn a_quick_scroll_goes_past_the_rows_that_were_drawn(cx: &mut TestAppContext) {
         let ids: Vec<_> = (0..200).map(|id| id.to_string()).collect();
         let ids: Vec<_> = ids.iter().map(String::as_str).collect();
         let rows = listed(&ids, &[("recent", &ids)]);
         let state = ListState::new(0, ListAlignment::Top, px(240.));
         assert!(replace_rows(&state, &[], &rows));
-        let (_, cx) = cx.add_window_view(|_, _| Rows(state.clone()));
+        let (_, cx) = cx.add_window_view(|_, _| Rows(state.clone(), 0));
         cx.simulate_resize(size(px(300.), px(400.)));
         cx.run_until_parked();
         cx.simulate_event(ScrollEvent {

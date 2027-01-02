@@ -305,7 +305,7 @@ impl Conversation {
             .text_size(px(p.chat_size))
             .line_height(relative(1.6));
         if index == 0 && history.before.is_some() {
-            body = body.child(if self.paging {
+            body = body.child(if self.paging == Some(crate::history::Edge::Earlier) {
                 self.older_edge(p, cx)
             } else {
                 // The normal edge also reads by itself. An archive waits.
@@ -395,7 +395,7 @@ impl Conversation {
                     .child(self.reply_footer(reply, window, cx)),
             );
         }
-        body = self.append_turn_files(body, turn, width, cx);
+        body = self.append_turn_files(body, turn, reply, width, cx);
         body = body
             .children(last_tasks.map(|tasks| self.task_list(history, turn, tasks, cx)))
             .children(self.fork_lines(turn, p, cx));

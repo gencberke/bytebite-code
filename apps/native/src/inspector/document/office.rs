@@ -5,7 +5,8 @@ mod layout;
 mod slide;
 mod word;
 pub(in crate::inspector) use flow::Anchor;
-pub(in crate::inspector) use layout::Content;
+pub(in crate::inspector) use layout::{Block, Body, Content};
+pub(in crate::inspector) use slide::Scene;
 
 use super::{Budget, Format, INVALID, LIMIT, MIB, Page, Position, Ranges};
 use quick_xml::{

@@ -29,6 +29,18 @@ pub struct TextViewMotion {
     stream_fade: Duration,
     stream_fade_stagger: Duration,
     stream_fade_easing: Easing,
+    steps: Option<FadeSteps>,
+}
+
+/// A fade that follows the updates and not the clock, so it is drawn with the
+/// frames that the text needs anyway.
+#[derive(Clone, Copy, Debug)]
+struct FadeSteps {
+    /// How transparent an update is when it arrives and after each later one.
+    levels: &'static [(f32, f32)],
+    /// How long the text waits for an update, and then for each further level.
+    rest: Duration,
+    tick: Duration,
 }
 
 impl Default for TextViewMotion {
@@ -37,6 +49,7 @@ impl Default for TextViewMotion {
             stream_fade: Duration::ZERO,
             stream_fade_stagger: Duration::ZERO,
             stream_fade_easing: Easing::default(),
+            steps: None,
         }
     }
 }
@@ -59,6 +72,24 @@ impl TextViewMotion {
     /// The curve the appended text fades in along.
     pub fn with_stream_fade_easing(mut self, easing: Easing) -> Self {
         self.stream_fade_easing = easing;
+        self
+    }
+
+    /// Fades with the updates instead of over time. An update paints its older
+    /// and its newer half with the first of `levels`, and each later update
+    /// takes it one level on; past the last it is opaque. Only when no update
+    /// comes for `rest` does the view draw a level of its own accord, and then
+    /// the others each `tick`.
+    ///
+    /// The app has weighed the system's reduced motion when it asks for this,
+    /// so the view does not ask the system again.
+    pub fn with_stepped_fade(
+        mut self,
+        levels: &'static [(f32, f32)],
+        rest: Duration,
+        tick: Duration,
+    ) -> Self {
+        self.steps = Some(FadeSteps { levels, rest, tick });
         self
     }
 
@@ -174,6 +205,9 @@ impl StreamFadeFrame {
 struct FadeSegment {
     range: Range<usize>,
     started_at: Instant,
+    /// The step that brought it, and whether it is the newer half of that.
+    born: u64,
+    newer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,19 +228,36 @@ pub(super) struct StreamFadeTracker {
     motion: TextViewMotion,
     pending: PendingUpdate,
     segments: Vec<(TextLeafKey, Vec<FadeSegment>)>,
+    /// How many updates and rests a stepped fade has seen.
+    step: u64,
+    /// The last step was a rest and no update.
+    resting: bool,
 }
 
 impl StreamFadeTracker {
     pub(super) fn set_motion(&mut self, motion: TextViewMotion) {
-        if motion.stream_fade.is_zero() {
+        if motion.stream_fade.is_zero() && motion.steps.is_none() {
             self.segments.clear();
             self.pending = PendingUpdate::None;
         }
         self.motion = motion;
     }
 
+    /// The step that is on screen and how long it may stay there, for a fade
+    /// that follows the updates.
+    pub(super) fn rest(&self) -> Option<(u64, Duration)> {
+        let wait = |steps: FadeSteps| if self.resting { steps.tick } else { steps.rest };
+        self.motion.steps.map(|steps| (self.step, wait(steps)))
+    }
+
+    /// No update came, so the text takes its next level without one.
+    pub(super) fn step_on(&mut self) {
+        self.step += 1;
+        self.resting = true;
+    }
+
     pub(super) fn is_enabled(&self) -> bool {
-        !self.motion.stream_fade.is_zero()
+        !self.motion.stream_fade.is_zero() || self.motion.steps.is_some()
     }
 
     /// The next update extends the current text, which is `len` bytes long.
@@ -255,6 +306,9 @@ impl StreamFadeTracker {
             }
             PendingUpdate::Extend { origin } => origin,
         };
+        self.step += 1;
+        self.resting = false;
+        let born = self.step;
 
         let mut affected = Vec::new();
         for block in new.blocks.iter().rev() {
@@ -297,10 +351,26 @@ impl StreamFadeTracker {
             if prefix >= len {
                 continue;
             }
+            if self.motion.steps.is_some() {
+                let middle = floor_char_boundary(leaf.chunks(), (prefix + len).div_ceil(2));
+                for (range, newer) in [(prefix..middle, false), (middle..len, true)] {
+                    if !range.is_empty() {
+                        segments.push(FadeSegment {
+                            range,
+                            started_at: now,
+                            born,
+                            newer,
+                        });
+                    }
+                }
+                continue;
+            }
             if self.motion.stream_fade_stagger.is_zero() {
                 segments.push(FadeSegment {
                     range: prefix..len,
                     started_at: now,
+                    born,
+                    newer: false,
                 });
                 continue;
             }
@@ -310,6 +380,8 @@ impl StreamFadeTracker {
                 segments.push(FadeSegment {
                     range: prefix..len,
                     started_at: now,
+                    born,
+                    newer: false,
                 });
                 continue;
             }
@@ -317,6 +389,8 @@ impl StreamFadeTracker {
                 segments.push(FadeSegment {
                     range,
                     started_at: now + step * ix as u32,
+                    born,
+                    newer: false,
                 });
             }
         }
@@ -333,9 +407,12 @@ impl StreamFadeTracker {
         if self.segments.is_empty() {
             return None;
         }
-        if reduce_motion || !self.is_enabled() {
+        if (reduce_motion && self.motion.steps.is_none()) || !self.is_enabled() {
             self.segments.clear();
             return None;
+        }
+        if let Some(steps) = self.motion.steps {
+            return self.stepped_frame(steps.levels);
         }
         let timing =
             Timing::new(self.motion.stream_fade).ease(self.motion.stream_fade_easing.clone());
@@ -349,6 +426,28 @@ impl StreamFadeTracker {
                 }
                 let fade_out = (1.0 - sample.directed_progress).clamp(0.0, 1.0);
                 fades.push((segment.range.clone(), fade_out));
+                true
+            });
+            if fades.is_empty() {
+                return false;
+            }
+            leaves.push((*key, fades));
+            true
+        });
+        (!leaves.is_empty()).then(|| Arc::new(StreamFadeFrame { leaves }))
+    }
+
+    fn stepped_frame(&mut self, levels: &[(f32, f32)]) -> Option<Arc<StreamFadeFrame>> {
+        let now = self.step;
+        let mut leaves = Vec::with_capacity(self.segments.len());
+        self.segments.retain_mut(|(key, segments)| {
+            let mut fades = Vec::with_capacity(segments.len());
+            segments.retain(|segment| {
+                let Some(&(older, newer)) = levels.get((now - segment.born) as usize) else {
+                    return false;
+                };
+                let level = if segment.newer { newer } else { older };
+                fades.push((segment.range.clone(), level));
                 true
             });
             if fades.is_empty() {

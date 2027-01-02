@@ -14,7 +14,7 @@ mod pictures;
 mod providers;
 use effort::{Effort, tunable};
 use list::Row;
-use providers::{Column, unavailable};
+use providers::unavailable;
 
 pub(in crate::desktop) use effort::effort_label;
 
@@ -52,7 +52,8 @@ pub(in crate::desktop) struct Picker {
     /// The next rows answer something else, so the cursor starts at the first.
     restart: bool,
     list: ListState,
-    column: Column,
+    /// The provider column beside the list.
+    column: FocusHandle,
     target: Option<Target>,
     /// The user came to the effort by choosing a model.
     chosen: bool,
@@ -149,7 +150,6 @@ impl Picker {
                 _ => {}
             }
         });
-        let column = Column::new(window, cx);
         let mut picker = Self {
             services: conversation.read(cx).services.clone(),
             conversation,
@@ -161,7 +161,7 @@ impl Picker {
             cursor: 0,
             restart: false,
             list: ListState::new(0, ListAlignment::Top, list::OVERDRAW),
-            column,
+            column: cx.focus_handle(),
             target: None,
             chosen: false,
             effort: None,
@@ -275,9 +275,7 @@ impl Picker {
         } else if self.effort.is_some() {
             self.show_models(window, cx);
         }
-        if self.effort.is_some() {
-            self.column.put_away();
-        } else {
+        if self.effort.is_none() {
             self.sync_rows(cx);
         }
     }
@@ -405,7 +403,7 @@ impl Picker {
         if !locked {
             content = content.children(project_default);
         }
-        // The column comes from behind the card, so the card cannot clip.
+        // The column stands outside the card, so the card cannot clip.
         div().relative().children(filter).child(
             panel(p)
                 .relative()

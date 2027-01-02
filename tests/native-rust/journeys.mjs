@@ -163,7 +163,7 @@ function replyTable() {
     reply: markdown(source).replaceAll(' |', '|').replaceAll('| ', '|'),
     steps: [
       ...completedSession().slice(0, -1),
-      wait({ dialog: false, copy_sha256: null }),
+      wait({ dialog: false, editor: true, copy_sha256: null }),
       capture,
       hitOutput('table_expand'),
       wait({ dialog: true }),
@@ -178,7 +178,7 @@ function replyTable() {
       ...copy('table_csv', csv(descending)),
       capture,
       press('escape'),
-      wait({ dialog: false }),
+      wait({ dialog: false, editor: true }),
       ...copy('inline_markdown', markdown(source)),
       capture
     ]
@@ -503,6 +503,7 @@ function disconnectedStop(alreadyPressed) {
 const fileAction = (focus, ...keys) => [{ op: focus }, press('space'), ...keys.map(press), press('popup_enter')]
 
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
+const refreshFiles = () => click(1226, 54)
 const crowdedTabs = ['Files', 'bravo.txt', 'baker.txt', 'alpha.txt', 'romero.txt']
 // Otherwise the next file takes this one's tab.
 const keepTab = (tab) => [
@@ -1565,6 +1566,50 @@ export function checkRedrawBudget(events) {
   for (const phase of [caret, still]) assert.equal(phase.sceneFrames, 0, 'a covered scene still draws')
 }
 
+function queueWhileReading() {
+  const draft = queueText
+  const stream = { totalBytes: 14400, fragments: 60, perTick: 2, intervalMs: 25 }
+  const ready = { status: 'working', editor: true, sending: false, draft_bytes: 0, fault: false }
+  const reading = { ...ready, history_at_end: false }
+  return {
+    stream,
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ ...ready, distinct_modes: true, reply_bytes: 'Codex peer is working.'.length + stream.totalBytes }),
+      { op: 'repeat', input: { scroll: { delta: 74, x: 710, y: 263 } }, count: 10, every_ms: 24 },
+      wait({ ...reading, queued: 0 }),
+      { op: 'text', text: queueText },
+      press('enter'),
+      wait({ ...reading, queued: 1 }),
+      // Steer returns to the live Turn and gives the field its focus back.
+      // Another Enter from the disappearing button must not send the draft.
+      { op: 'text', text: draft },
+      { op: 'check_draft', text: draft, queued_text: queueText },
+      { op: 'click_steer_queued' },
+      press('enter'),
+      wait({ ...ready, queued: 0, history_at_end: true, draft_bytes: draft.length }),
+      { op: 'check_draft', text: draft },
+      { op: 'repeat', input: { scroll: { delta: 74, x: 710, y: 263 } }, count: 10, every_ms: 24 },
+      wait({ ...reading, queued: 0, draft_bytes: draft.length }),
+      { op: 'text', text: savedQueueText.slice(draft.length) },
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 2, preparing_files: false, editor: true }),
+      { op: 'files', gesture: 'remove_sources' },
+      press('enter'),
+      wait({ ...reading, queued: 1, draft_files: 0 }),
+      // A Steer is delivered to the live Turn and should resume following.
+      { op: 'text', text: followUp },
+      press('modified_enter'),
+      wait({ ...ready, queued: 1, history_at_end: true }),
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', turns: 1, queued: 1, stop_pending: false })
+    ]
+  }
+}
+
 function coveredQueue(saving) {
   return {
     steps: [
@@ -1730,6 +1775,10 @@ export const journeys = {
       // Diagrams and formulas are drawn by a worker after the text settles.
       { op: 'sleep', ms: 2000 },
       capture,
+      hitOutput('diagram_expand'),
+      wait({ dialog: true, editor: false }),
+      press('escape'),
+      wait({ dialog: false, editor: true }),
       { op: 'scroll', x: 780, y: 400, delta: 2048 },
       { op: 'sleep', ms: 500 },
       capture
@@ -1788,26 +1837,31 @@ export const journeys = {
     steps: [
       ...completedSession(),
       {
-        ...wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'show all'], editor: true }),
+        ...wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'show all'], editor: true }),
         timeout_ms: 4500
       },
       { op: 'text', text: 'keep' },
       wait({ draft_bytes: 4 }),
       capture,
       { op: 'click_generated', file: 'show all' },
-      wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv'] }),
+      wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv', 'show all'] }),
       capture,
       { op: 'click_generated', file: 'z/report.csv' },
+      // The file opens over the window and leaves the side panel alone.
       wait({
-        panel_kind: 'file',
-        panel_loaded: true,
-        panel_error: false,
-        file_open: 'z/report.csv',
-        table_sample: [
-          ['output', 'value'],
-          ['z/report.csv', '42']
-        ]
+        file_open: null,
+        file_viewer: {
+          file: 'z/report.csv',
+          loaded: true,
+          table: [
+            ['output', 'value'],
+            ['z/report.csv', '42']
+          ]
+        }
       }),
+      capture,
+      press('escape'),
+      wait({ file_viewer: null, file_open: null }),
       wait({ turns: 1, queued: 0, sending: false, draft_bytes: 4 }),
       { op: 'check_draft', text: 'keep' },
       capture
@@ -2562,9 +2616,9 @@ export const journeys = {
       wait({ document_percent: 75, visible_document: [2, 2] }),
       capture,
       // Select the second page's title in the scaled PDF, using the private clipboard sink.
-      { op: 'pointer', action: 'press', x: 457, y: 179 },
-      { op: 'pointer', action: 'drag', x: 630, y: 179 },
-      { op: 'pointer', action: 'release', x: 630, y: 179 },
+      pointer('press', 451, 146),
+      pointer('drag', 630, 146),
+      pointer('release', 630, 146),
       press('copy_document'),
       { ...wait({ copy_sha256: createHash('sha256').update('Weekly activity').digest('hex') }), timeout_ms: 1600 },
       press('escape'),
@@ -2745,14 +2799,19 @@ export const journeys = {
       panel('files'),
       { op: 'mark', name: 'restore-file' },
       { op: 'await_signal', name: 'file-restored' },
-      click(1258, 54),
+      refreshFiles(),
       panel('files'),
       { op: 'focus_file_tree' },
       press('home'),
       wait({ tree_name: 'review.txt' }),
       press('space'),
       panel('file'),
-      wait({ file_open: 'review.txt', file_first_line: 'Recreated in the workspace.', turns: 1 }),
+      wait({
+        file_open: 'review.txt',
+        file_first_line: 'Recreated in the workspace.',
+        panel_diffs: [['review.txt', ['-initial', '+Recreated in the workspace.']]],
+        turns: 1
+      }),
       capture
     ]
   },
@@ -2782,7 +2841,7 @@ export const journeys = {
       press('down'),
       { op: 'mark', name: 'rename-selection' },
       { op: 'await_signal', name: 'selection-renamed' },
-      click(1258, 54),
+      refreshFiles(),
       panel('files'),
       { op: 'focus_panel_search' },
       capture,
@@ -4533,6 +4592,7 @@ export const journeys = {
   'covered-stream': coveredStream(false),
   'background-stream': coveredStream(true),
   'redraw-budget': redrawBudget,
+  'queue-reading': queueWhileReading(),
   'queue-documents': {
     steps: [
       ...typedQuestion(),
@@ -6012,6 +6072,19 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
   }
+  if (name === 'queue-reading') {
+    assert.equal(params('thread/start').length, 1)
+    assert.equal(params('thread/resume').length + params('thread/inject_items').length, 0)
+    const steers = params('turn/steer')
+    assert.deepEqual(
+      steers.map((steer) => steer.threadId),
+      [ids[0], ids[0]]
+    )
+    assert.deepEqual(
+      steers.map((steer) => steer.input.map((part) => part.text)),
+      [[queueText], [followUp]]
+    )
+  }
   if (name === 'queue-documents') {
     assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
   }
@@ -6606,6 +6679,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         'restore-stopped',
         'escape-stop',
         'queue-remove',
+        'queue-reading',
         'queue-documents'
       ].includes(name) ||
       offlineStop
@@ -6631,6 +6705,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           'mac-quit',
           'escape-stop',
           'queue-remove',
+          'queue-reading',
           'queue-documents',
           'main',
           'screens'

@@ -17,7 +17,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code), [OpenCode in Full access only (D-76)](#d-76-opencode-offers-only-full-access-and-stop-closes-its-process), [no Compact/Keep choice (D-78)](#d-78-no-compact-or-keep-choice-on-the-composer) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [filled state marks (D-104)](#d-104-state-marks-are-filled), [glass Session details (D-105)](#d-105-only-session-details-are-glass-over-the-scene), [model picker and effort (D-106)](#d-106-the-model-picker-keeps-two-steps-and-draws-effort-as-a-current), [open Session details (D-107)](#d-107-session-details-stay-open-beside-the-conversation), [Project rows (D-108)](#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits), [edits in the chat and changes in Files (D-109)](#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work), [no window capture (D-110)](#d-110-window-capture-leaves-the-scope), [Session details on the main frame (D-112)](#d-112-session-details-stand-on-the-main-frame), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session), [New session scenes (D-98)](#d-98-new-session-offers-five-scenes), [app icon (D-87)](#d-87-the-high-contrast-hammerhead-icon), [fixture history (D-75)](#d-75-fixtures-show-todays-design) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [file cards, one viewer and the soft edge (D-114)](#d-114-a-turn-ends-with-its-files-and-streamed-text-has-a-soft-edge), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [filled state marks (D-104)](#d-104-state-marks-are-filled), [glass Session details (D-105)](#d-105-only-session-details-are-glass-over-the-scene), [model picker and effort (D-106)](#d-106-the-model-picker-keeps-two-steps-and-draws-effort-as-a-current), [open Session details (D-107)](#d-107-session-details-stay-open-beside-the-conversation), [Project rows (D-108)](#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits), [edits in the chat and changes in Files (D-109)](#d-109-edits-fold-in-the-chat-and-files-shows-uncommitted-work), [no window capture (D-110)](#d-110-window-capture-leaves-the-scope), [Session details on the main frame (D-112)](#d-112-session-details-stand-on-the-main-frame), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session), [New session scenes (D-98)](#d-98-new-session-offers-five-scenes), [app icon (D-87)](#d-87-the-high-contrast-hammerhead-icon), [fixture history (D-75)](#d-75-fixtures-show-todays-design) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [Original T3 Code default (D-50, superseded)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -1320,7 +1320,7 @@ a separate mode to remember to switch on.
 
 ## D-61: Replies stream without a per-word fade
 
-Status: accepted
+Status: accepted; the native app adds a soft edge that the steps draw ([D-114](#d-114-a-turn-ends-with-its-files-and-streamed-text-has-a-soft-edge))
 
 Owner, 2026-11-22 ([GEN-193](https://linear.app/gencberke/issue/GEN-193)).
 
@@ -2375,8 +2375,8 @@ compared tabs, one list that holds the effort, and today's two steps.
 
 - The picker opens on the model's effort. The model's name opens the list, and
   choosing a model leads to its effort. The list holds every provider's models.
-- The provider column waits behind the card. A small tab outside the card's left
-  edge opens it by hover, click, keyboard or touch, and filters stack.
+- The provider column always stands outside the card's left edge beside the model
+  list, and filters stack (owner, 2027-01-02; it first hid behind a small tab).
 - Effort is a current of characters in the accent color, on the app's slider. It
   widens from one line to five and splashes against a wall at the chosen level.
   Every level is a dot, and there is no handle.
@@ -2509,3 +2509,27 @@ dropped, because names stopped being readable.
 [Workspace files](specs/workspace-files.md#preview-tab-and-open-files) owns the rules and
 the [checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
 pictures.
+
+## D-114: A Turn ends with its files, and streamed text has a soft edge
+
+Status: accepted
+
+Owner, 2027-01-02, from drawn previews ([GEN-410](https://linear.app/gencberke/issue/GEN-410)).
+The line being read should keep its place while a reply is written, when it ends and
+when it is opened again.
+
+- What explains stays where it was written. Files that the reply hands over stand in
+  one row at its end, each with a preview of what is in it, and not a second time as links.
+- A card grows over the window, and Escape returns to it. **Open in side panel** moves
+  the same view beside the conversation, so a video plays on while a prompt is written.
+- Everything that grows wears the dress of an opened picture: the scrim, its name and
+  details in the middle of the top and round buttons. There is no title bar.
+- New words come in faint and take their ink from the steps that follow. The steps of
+  D-61 draw it. Only text that pauses needs up to three frames of its own, so the cost
+  that D-61 removed does not return.
+- The reply's closing links name the files, as they work the same for each provider.
+  The measured files of D-109 fill in until agents hand over links reliably.
+
+The native app has it; the Tauri app keeps its cards and plain text.
+[Turn changes](specs/turn-changes.md#commands-and-events) owns the cards and
+[workspace files](specs/workspace-files.md#local-previews-and-focus-gen-397) the viewer.

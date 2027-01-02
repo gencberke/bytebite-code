@@ -11,10 +11,12 @@ pub(super) struct Shown {
     pub cx: HeadlessAppContext,
     pub window: WindowHandle<Root>,
     pub desktop: Entity<Desktop>,
+    /// A place for the files of a test.
+    pub folder: tempfile::TempDir,
 }
 
 impl Shown {
-    fn open() -> Self {
+    fn open(viewport: gpui::Size<Pixels>) -> Self {
         let (host, messages) = Host::open_or_activate("test").unwrap().unwrap();
         std::panic::set_hook(Box::new(|panic| eprintln!("{panic}")));
         let stream = host.connect().unwrap();
@@ -30,7 +32,7 @@ impl Shown {
         cx.update(gpui_component::init);
         let mut desktop = None;
         let window = cx
-            .open_window(size(px(1200.), px(800.)), |window, cx| {
+            .open_window(viewport, |window, cx| {
                 let view = cx.new(|cx| {
                     Desktop::new(Arc::new(host), messages, remote, stream, layout, window, cx)
                 });
@@ -42,6 +44,7 @@ impl Shown {
             cx,
             window,
             desktop: desktop.unwrap(),
+            folder: tempfile::tempdir().unwrap(),
         };
         shown.act(|this, window, cx| {
             window.activate_window();
@@ -79,6 +82,18 @@ impl Shown {
     pub fn read<R>(&mut self, read: impl FnOnce(&Desktop, &App) -> R) -> R {
         let desktop = self.desktop.clone();
         self.cx.update(|cx| read(desktop.read(cx), cx))
+    }
+
+    pub fn key(&mut self, key: &'static str) {
+        let key = Keystroke::parse(key).unwrap();
+        AnyWindowHandle::from(self.window)
+            .update(&mut self.cx, |_, window, cx| {
+                window.dispatch_keystroke(key.clone(), cx);
+                // The release of Enter presses the focused control.
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
+            })
+            .unwrap();
+        self.settle();
     }
 
     pub fn event(&mut self, update: serde_json::Value) {
@@ -172,6 +187,14 @@ fn in_child(name: &str) {
 /// Runs a test in a process of its own. The host takes its store from the
 /// environment, and trusts only a peer beside its own executable.
 pub(super) fn on_a_window(name: &str, run: impl FnOnce(&mut Shown)) {
+    on_sized_window(name, size(px(1200.), px(800.)), run)
+}
+
+pub(super) fn on_sized_window(
+    name: &str,
+    viewport: gpui::Size<Pixels>,
+    run: impl FnOnce(&mut Shown),
+) {
     if std::env::var_os(CHILD).is_none() {
         return in_child(name);
     }
@@ -181,5 +204,5 @@ pub(super) fn on_a_window(name: &str, run: impl FnOnce(&mut Shown)) {
         .build()
         .unwrap();
     let _guard = runtime.enter();
-    run(&mut Shown::open());
+    run(&mut Shown::open(viewport));
 }

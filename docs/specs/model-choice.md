@@ -21,8 +21,9 @@ keep models that are not wanted out of the choices.
   A provider that cannot be used says why in place of its models. A started
   Session lists its own provider alone
   ([D-6](../decisions.md#d-6-sessions-stay-with-their-provider)).
-- A tab outside the card's left edge opens the provider column. Its filters
-  stack and are kept when the picker opens again.
+- The provider column stands outside the card's left edge while the list shows,
+  if there is more than one provider to choose from. Its filters stack and are
+  kept when the picker opens again.
 - Effort is a slider without a handle. Each other level is a dot, and the
   current moves only for a moment after a change. Arrow keys work on it with a
   visible focus ring.

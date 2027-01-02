@@ -4,7 +4,7 @@
 
 use bytebite_code_contracts::{HistoryTextRef, HistoryTextValue};
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
-use gpui_base::text::TextViewState;
+use gpui_base::text::{TextViewMotion, TextViewState};
 use std::{
     cell::Cell,
     rc::Rc,
@@ -17,6 +17,15 @@ pub const STEP: Duration = Duration::from_millis(48);
 const CATCH_UP_STEPS: usize = 3;
 /// A shorter arrival is not worth splitting over several steps.
 const SHORT_ARRIVAL: usize = 32;
+
+/// New words come in faint and take more ink with each step that follows. The
+/// older half of a step is ahead, so the edge is a slope and not a block. It is
+/// how transparent both halves are. The steps of a stream draw it, which keeps
+/// a fade as cheap as the text itself (D-61).
+const SOFT_EDGE: &[(f32, f32)] = &[(0.72, 0.88), (0.37, 0.54), (0.08, 0.21)];
+/// Text that rests goes on without a step, until it has all its ink. A step can
+/// wait for a frame of the caret (`reveal_within`), which is no rest yet.
+const REST: Duration = Duration::from_millis(STEP.as_millis() as u64 * 3);
 
 /// The text of a message as its holder has it now.
 #[derive(Clone, Copy)]
@@ -107,6 +116,8 @@ pub struct Document {
     next: Option<Task<()>>,
     /// The next step waits for a frame that something else draws.
     held: bool,
+    /// New words fade in.
+    pub(super) soft: bool,
     /// The window was out of sight after the last frame of this message.
     pub(super) unseen: bool,
     _visibility: Option<Subscription>,
@@ -125,6 +136,7 @@ impl Document {
             stepped: None,
             next: None,
             held: false,
+            soft: false,
             unseen: false,
             _visibility: None,
         }
@@ -215,8 +227,9 @@ impl Document {
         if continues && self.shown == new.text.len() {
             return;
         }
-        self.next = None;
-        self.held = false;
+        self.pause_reveal();
+        // It did not arrive in sight, so it has no edge either.
+        self.soften(false, cx);
         if continues {
             self.reveal_to(new.text.len(), cx);
         } else {
@@ -225,10 +238,28 @@ impl Document {
         }
     }
 
-    /// Show what is known but not revealed yet, and wait for no step.
-    pub fn show_rest(&mut self, cx: &mut Context<Self>) {
+    /// Whether the words that arrive from now on fade in.
+    pub(super) fn soften(&mut self, soft: bool, cx: &mut App) {
+        if std::mem::replace(&mut self.soft, soft) == soft {
+            return;
+        }
+        let motion = if soft {
+            TextViewMotion::default().with_stepped_fade(SOFT_EDGE, REST, STEP)
+        } else {
+            TextViewMotion::default()
+        };
+        self.view.update(cx, |view, _| view.set_motion(motion));
+    }
+
+    /// Keep the last visible prefix until the owner calls `show` on return.
+    pub fn pause_reveal(&mut self) {
         self.next = None;
         self.held = false;
+    }
+
+    /// Show what is known but not revealed yet, and wait for no step.
+    pub fn show_rest(&mut self, cx: &mut Context<Self>) {
+        self.pause_reveal();
         if self.shown < self.text().len() {
             self.reveal_to(self.text().len(), cx);
         }
@@ -439,10 +470,17 @@ mod tests {
         let (frames, revealed, streamed) = state(&row, cx);
         assert_eq!(revealed, source.len());
         assert_eq!(frames - start, fragments.len());
-        // Nothing keeps drawing after the last word.
-        cx.executor().advance_clock(Duration::from_secs(2));
-        cx.run_until_parked();
-        assert_eq!(state(&row, cx).0, frames);
+        // The last words take their ink, and then nothing keeps drawing.
+        let rest = |cx: &mut VisualTestContext| {
+            for _ in 0..8 {
+                cx.executor().advance_clock(REST);
+                cx.run_until_parked();
+            }
+            state(&row, cx).0
+        };
+        let rested = rest(cx);
+        assert!(rested - frames <= 3, "{} more frames", rested - frames);
+        assert_eq!(rest(cx), rested);
         let streamed_height = height(cx);
 
         row.update(cx, |row, cx| {
@@ -452,6 +490,64 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(state(&row, cx).2, streamed);
         assert_eq!(height(cx), streamed_height);
+    }
+
+    /// What a reader has on screen stays where it is when the reply ends, and
+    /// when the same reply is opened again.
+    #[gpui::test]
+    fn the_end_of_a_reply_moves_nothing(cx: &mut TestAppContext) {
+        let pieces = [
+            ("table", "| A | B |\n| - | - |\n| 1 | 2 |\n"),
+            (
+                "two tables",
+                "| A |\n| - |\n| 1 |\n\nAnd:\n\n| B |\n| - |\n| 2 |\n",
+            ),
+            ("code", "```rust\nfn main() {}\n```\n"),
+            (
+                "long code",
+                "```rust\nfn a() {}\nfn b() {}\nfn c() {}\n\nfn d() {}\n```\n",
+            ),
+            ("list", "- one\n- two\n  - three\n\n1. four\n2. five\n"),
+            ("tasks", "- [ ] open\n- [x] done\n"),
+            ("quote", "> A line that somebody said.\n"),
+            ("heading", "## Result\n"),
+            ("rule", "---\n"),
+            (
+                "link",
+                "See [the page](https://example.com) and `src/main.rs`.\n",
+            ),
+            ("formula", "$$\nx^2 + y^2\n$$\n"),
+        ];
+        let (row, cx) = row("", cx);
+        let mut moved = Vec::new();
+        for (name, piece) in pieces {
+            let text = format!("Before it.\n\n{piece}\nAfter it.\n");
+            row.update(cx, |row, cx| {
+                row.document = cx.new(|cx| Document::new("", cx));
+                (row.text, row.completed) = (String::new(), false);
+                cx.notify();
+            });
+            arrive(&row, &text, cx);
+            cx.executor().advance_clock(STEP * 20);
+            cx.run_until_parked();
+            let streamed = height(cx);
+            row.update(cx, |row, cx| {
+                row.completed = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let ended = height(cx);
+            row.update(cx, |row, cx| {
+                row.document = cx.new(|cx| Document::new(&text, cx));
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let opened = height(cx);
+            if streamed != ended || ended != opened {
+                moved.push((name, streamed, ended, opened));
+            }
+        }
+        assert!(moved.is_empty(), "{moved:#?}");
     }
 
     #[gpui::test]
@@ -634,6 +730,11 @@ mod tests {
         cx.run_until_parked();
         cx.executor().advance_clock(STEP);
         arrive(&row, "second line\n", cx);
+        // The line takes its ink.
+        for _ in SOFT_EDGE {
+            cx.executor().advance_clock(REST);
+            cx.run_until_parked();
+        }
         let before = state(&row, cx).0;
         // The notice still belongs to the button on screen and can end there.
         cx.executor().advance_clock(Duration::from_secs(2));

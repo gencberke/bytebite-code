@@ -71,7 +71,8 @@ struct Message {
     frame: u64,
     turn: String,
     document: Entity<Document>,
-    _watch: gpui::Subscription,
+    // A paused reply has no observer and never asks for a frame.
+    watch: Option<gpui::Subscription>,
 }
 
 struct Cards {
@@ -82,8 +83,8 @@ struct Cards {
     blocks: Option<Rc<[Block]>>,
 }
 
-/// Rows out of the viewport are not drawn. What they held is dropped with the
-/// next frame, and stays while the whole transcript is out of the window.
+/// Rows out of the viewport are not drawn. Keep the last screen of a hidden
+/// tab and one bounded reply to return to while reading earlier Turns.
 #[derive(Default)]
 pub(super) struct Shown {
     frame: u64,
@@ -91,6 +92,7 @@ pub(super) struct Shown {
     /// A message drew itself after the last frame.
     drew: Rc<Cell<bool>>,
     messages: HashMap<String, Message>,
+    pub(super) live_reply: Option<gpui::EntityId>,
     cards: HashMap<String, Cards>,
     /// Items whose row reads their text or output from History directly.
     items: HashSet<String>,
@@ -100,11 +102,28 @@ pub(super) struct Shown {
 }
 
 impl Shown {
-    fn begin(&mut self) {
+    fn begin(&mut self, active: Option<&str>, cx: &mut App) {
         // This frame shows what one was still due for.
         self.late = None;
         let last = self.frame;
-        self.messages.retain(|_, message| message.frame == last);
+        let live_reply = self.live_reply.take();
+        self.messages.retain(|_, message| {
+            let document = &message.document;
+            if Some(document.entity_id()) != live_reply
+                || Some(message.turn.as_str()) != active
+                || document.read(cx).text().len() > HIDDEN_BYTES
+            {
+                return message.frame == last;
+            }
+            // A new parse would leave the reply empty for a frame on return.
+            // Keep its last layout, without waking this tab or parsing while
+            // the reader is elsewhere.
+            self.live_reply = live_reply;
+            if message.frame != last && message.watch.take().is_some() {
+                document.update(cx, |document, _| document.pause_reveal());
+            }
+            true
+        });
         self.cards.retain(|_, cards| cards.frame == last);
         self.items.clear();
         self.frame += 1;
@@ -113,7 +132,17 @@ impl Shown {
 
     fn mount(&mut self, id: &str, turn: &str, text: &str, cx: &mut App) -> Entity<Document> {
         let frame = self.frame;
-        if let Some(message) = self.messages.get_mut(id) {
+        if let Some(message) = self.messages.get_mut(id)
+            && (message.watch.is_some()
+                || (message.turn == turn && text.starts_with(message.document.read(cx).text())))
+        {
+            if message.watch.is_none() {
+                message.watch = Some(message.document.update(cx, |document, cx| {
+                    document.returned(cx);
+                    document.show(text, cx);
+                    document.watch(self.drew.clone(), cx)
+                }));
+            }
             message.frame = frame;
             return message.document.clone();
         }
@@ -125,7 +154,7 @@ impl Shown {
                 frame,
                 turn: turn.to_owned(),
                 document: document.clone(),
-                _watch: watch,
+                watch: Some(watch),
             },
         );
         document
@@ -135,10 +164,13 @@ impl Shown {
     /// has the height it will keep.
     pub(super) fn keep(&mut self, id: &str, cx: &App) -> bool {
         let frame = self.frame;
-        self.messages.get_mut(id).is_some_and(|message| {
-            message.frame = frame;
-            !message.document.read(cx).is_parsing(cx)
-        })
+        self.messages
+            .get_mut(id)
+            .filter(|message| message.watch.is_some())
+            .is_some_and(|message| {
+                message.frame = frame;
+                !message.document.read(cx).is_parsing(cx)
+            })
     }
 
     /// The same for everything that a settled Turn holds.
@@ -215,13 +247,20 @@ impl Shown {
 
     fn clear(&mut self) {
         self.messages.clear();
+        self.live_reply = None;
         self.cards.clear();
         self.items.clear();
     }
 
+    fn mounted(&self) -> impl Iterator<Item = &Message> {
+        self.messages
+            .values()
+            .filter(|message| message.watch.is_some())
+    }
+
     /// Show all text waiting in a paced reveal and drop its timer.
     fn settle(&self, cx: &mut App) {
-        for message in self.messages.values() {
+        for message in self.mounted() {
             message
                 .document
                 .update(cx, |document, cx| document.show_rest(cx));
@@ -230,7 +269,7 @@ impl Shown {
 
     /// Show what waited for a frame in the one that is due now.
     pub(super) fn release(&self, cx: &mut App) {
-        for message in self.messages.values() {
+        for message in self.mounted() {
             message
                 .document
                 .update(cx, |document, cx| document.release(cx));
@@ -256,10 +295,11 @@ impl Shown {
 
     /// Whether every long text in a Turn has the height it will keep.
     fn measured(&self, turn: &str, cx: &App) -> bool {
-        !self
-            .messages
-            .values()
-            .any(|message| message.turn == turn && message.document.read(cx).is_parsing(cx))
+        !self.messages.values().any(|message| {
+            message.frame == self.frame
+                && message.turn == turn
+                && message.document.read(cx).is_parsing(cx)
+        })
     }
 }
 
@@ -267,14 +307,14 @@ impl Conversation {
     pub(super) fn begin_frame(&self, window: &mut Window, cx: &mut ViewCx) {
         {
             let mut shown = self.conversation.shown.borrow_mut();
-            shown.begin();
+            shown.begin(self.active_turn().map(|t| t.id.as_str()), cx);
             shown.stepped = Some(cx.background_executor().now());
         }
         let mut returned = false;
         window.use_keyed_state(("transcript-frames", self.key), cx, |_, _| returned = true);
         if returned {
             let shown = self.conversation.shown.borrow();
-            for message in shown.messages.values() {
+            for message in shown.mounted() {
                 message
                     .document
                     .update(cx, |document, cx| document.returned(cx));
@@ -504,7 +544,7 @@ mod tests {
             if self.away {
                 return div().size_full();
             }
-            self.shown.borrow_mut().begin();
+            self.shown.borrow_mut().begin(None, cx);
             let weak = cx.weak_entity();
             div().size_full().child(
                 list(self.list.clone(), move |index, window, cx| {
@@ -609,7 +649,7 @@ mod tests {
         };
         let (call, thought) = (item("commandExecution", true), item("reasoning", true));
         // Folded rows, or rows out of the viewport.
-        shown.begin();
+        cx.update(|cx| shown.begin(None, cx));
         assert!(!draws(&shown, &call, ContentField::Output));
         assert!(!draws(&shown, &thought, ContentField::Text));
         // An open row, or a call without output yet, reads the item.
@@ -617,7 +657,7 @@ mod tests {
         assert!(draws(&shown, &call, ContentField::Output));
         assert!(draws(&shown, &thought, ContentField::Text));
         // Every frame asks again.
-        shown.begin();
+        cx.update(|cx| shown.begin(None, cx));
         assert!(!draws(&shown, &call, ContentField::Output));
         // Kinds that never fold do not register.
         assert!(draws(&shown, &item("plan", true), ContentField::Text));
@@ -643,7 +683,7 @@ mod tests {
         let tabs: Vec<_> = (0..3).map(|_| RefCell::new(Shown::default())).collect();
         let mut documents: Vec<gpui::WeakEntity<Document>> = Vec::new();
         for shown in &tabs {
-            shown.borrow_mut().begin();
+            cx.update(|cx| shown.borrow_mut().begin(None, cx));
             let document = cx.update(|cx| shown.borrow_mut().mount("row", "t", "0123456789", cx));
             documents.push(document.downgrade());
         }
@@ -669,9 +709,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_reply_out_of_sight_pauses_until_the_reader_returns(cx: &mut TestAppContext) {
+        let mut shown = Shown::default();
+        let document = cx.update(|cx| {
+            shown.begin(Some("t"), cx);
+            let document = shown.mount("row", "t", "First.", cx);
+            shown.live_reply = Some(document.entity_id());
+            document
+        });
+        let text = "First. A new sentence arrives during the current frame.";
+        document.update(cx, |document, cx| {
+            document.reveal_within(text, std::time::Duration::from_millis(45), cx);
+        });
+        cx.run_until_parked();
+        shown.take_drew();
+        cx.update(|cx| {
+            shown.begin(Some("t"), cx);
+            shown.begin(Some("t"), cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(
+            document.read_with(cx, |document, _| document.shown().to_owned()),
+            "First."
+        );
+        assert!(!shown.take_drew(), "no work for an offscreen reveal");
+        assert!(matches!(
+            shown.effect("row", &item("assistantMessage", true), ContentField::Text),
+            Effect::Quiet
+        ));
+        let returned = cx.update(|cx| shown.mount("row", "t", text, cx));
+        assert_eq!(
+            returned.read_with(cx, |document, _| document.shown().to_owned()),
+            text
+        );
+    }
+
+    #[gpui::test]
     fn settling_a_reveal_shows_all_its_text_at_once(cx: &mut TestAppContext) {
         let mut shown = Shown::default();
-        shown.begin();
+        cx.update(|cx| shown.begin(None, cx));
         let text = "A paragraph that is long enough to wrap.\n\n".repeat(100);
         let document = cx.update(|cx| shown.mount("row", "t", "", cx));
         document.update(cx, |document, cx| document.reveal(text.as_str(), cx));

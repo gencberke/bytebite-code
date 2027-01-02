@@ -2,7 +2,7 @@
 //! video player can send media events to the host.
 mod video;
 use super::*;
-use gpui::{AnyElement, App, Div, Stateful, div};
+use gpui::{AnyElement, App, Div, Stateful, div, px};
 use gpui_component::{Sizable, button::Button};
 use sha2::{Digest, Sha256};
 pub(super) use video::{Bookmark, Video};
@@ -233,7 +233,24 @@ impl Inspector {
         Some(expand.into_any_element())
     }
 
-    pub(super) fn html_body(&self, frame: HtmlFrame, cx: &Context<Self>) -> Div {
+    /// A window that lost its focus stopped the player. It starts again where
+    /// it was.
+    pub(super) fn play_again(&self, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let target = self.html_target().filter(HtmlFile::is_video)?;
+        Some(
+            tabs::strip::control("play-video", "Play video", p, cx, move |_, this, _, cx| {
+                if this.html_target().as_ref() == Some(&target) {
+                    cx.emit(InspectorEvent::PreviewHtml(target.clone()));
+                }
+            })
+            .size(px(56.))
+            .rounded_full()
+            .bg(p.popover)
+            .child(tabs::strip::glyph("play-sm", 24., p.foreground)),
+        )
+    }
+
+    pub(super) fn html_body(&self, frame: HtmlFrame, p: Palette, cx: &Context<Self>) -> Div {
         let mut body = div()
             .relative()
             .w_full()
@@ -245,7 +262,7 @@ impl Inspector {
             .items_center()
             .justify_center()
             .gap_2()
-            .text_color(Palette::current(cx).muted);
+            .text_color(p.muted);
         if let Some(error) = frame.error {
             body = body.p_3().child(error);
             if let (Some(id), Some(target)) =

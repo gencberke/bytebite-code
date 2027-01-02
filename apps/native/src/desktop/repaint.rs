@@ -257,6 +257,62 @@ mod window_tests {
     use serde_json::json;
 
     #[test]
+    fn activity_draws_only_changes_to_previews_in_view() {
+        on_a_window(
+            "desktop::repaint::window_tests::activity_draws_only_changes_to_previews_in_view",
+            |shown| {
+                shown.event(json!({"kind":"settingChanged","setting":{
+                "key":activity::SIDEBAR_SETTING_KEY,"value":{"view":"activity","cards":{"layout":"reply"}}
+            }}));
+                for index in 0..24 {
+                    shown.apply(json!({"kind":"sessionChanged","session":{
+                        "id":format!("row-{index}"),"title":format!("Session {index}"),
+                        "workspace":"/test","provider":"codex","providerInstance":"codex",
+                        "createdAtMs":1,"lastActivityAtMs":index + 1,"latestTurnStatus":"working",
+                        "latestTurnStartedAtMs":index + 1,"pendingRequests":0,
+                        "latestModelSelection":{"provider":"codex","model":"test"}
+                    }}));
+                }
+                shown.settle();
+                let (visible, outside) = shown.read(|this, cx| {
+                    let rail = this.sidebar.read(cx);
+                    assert!(rail.activity && rail.mounted());
+                    let list = &rail.sidebar_list;
+                    let mut cards =
+                        rail.sidebar_rows
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, row)| {
+                                let sidebar::Row::Session {
+                                    session,
+                                    layout: "reply",
+                                    ..
+                                } = row
+                                else {
+                                    return None;
+                                };
+                                let in_view = list
+                                    .bounds_for_item(index)
+                                    .is_some_and(|b| list.viewport_bounds().intersects(&b));
+                                Some((session.clone(), in_view))
+                            });
+                    let here = cards.clone().find(|c| c.1).unwrap().0;
+                    let there = cards.rfind(|c| !c.1).unwrap().0;
+                    (here, there)
+                });
+                let renders =
+                    |this: &Desktop, cx: &App| this.sidebar.read(cx).session_rows.read(cx).renders;
+                let before = shown.read(renders);
+                let quote = |session| json!({"kind":"sessionPreviewChanged","sessionId":session,"preview":"More work"});
+                shown.apply(quote(outside));
+                assert_eq!(shown.read(renders), before);
+                shown.apply(quote(visible));
+                assert!(shown.read(renders) > before);
+            },
+        );
+    }
+
+    #[test]
     fn background_work_of_a_settled_session_draws_nothing_that_did_not_change() {
         on_a_window(
             "desktop::repaint::window_tests::background_work_of_a_settled_session_draws_nothing_that_did_not_change",

@@ -369,18 +369,20 @@ impl Scene {
 
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
-        let keys = &mut Vec::new();
-        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
-        sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
+        let sources = &mut Vec::new();
+        sort_in_place(&mut self.shadows, sources, |shadow| (shadow.order, 0));
+        sort_in_place(&mut self.quads, sources, |quad| (quad.order, 0));
         self.paths.sort_by_key(|path| path.order);
-        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
-        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+        sort_in_place(&mut self.underlines, sources, |underline| {
+            (underline.order, 0)
+        });
+        sort_in_place(&mut self.monochrome_sprites, sources, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
-        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
+        sort_in_place(&mut self.subpixel_sprites, sources, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
-        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
+        sort_in_place(&mut self.polychrome_sprites, sources, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
         self.surfaces.sort_by_key(|surface| surface.order);
@@ -463,36 +465,42 @@ impl Scene {
     }
 }
 
-/// Sorts small `(key, index)` pairs instead of the primitives themselves, then moves each
-/// primitive into place once. Primitives are large, so a comparison sort that shuffles them
-/// directly spends most of its time copying. Ties keep insertion order, as `sort_by_key`
-/// does, because the index is part of what is sorted.
+/// A line of text or a live layer often has thousands of adjacent sprites
+/// with the same draw order and texture. Stably sort their runs so ties keep
+/// paint order, then move each large primitive once.
 fn sort_in_place<T: Copy>(
     primitives: &mut [T],
-    keys: &mut Vec<(u64, u32)>,
+    sources: &mut Vec<u32>,
     key: impl Fn(&T) -> (u32, u32),
 ) {
     if primitives.is_sorted_by_key(&key) {
         return;
     }
-    keys.clear();
-    keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
-        let (major, minor) = key(primitive);
-        ((major as u64) << 32 | minor as u64, index as u32)
-    }));
-    keys.sort_unstable();
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for run in primitives.chunk_by(|a, b| key(a) == key(b)) {
+        let end = start + run.len() as u32;
+        let (major, minor) = key(&run[0]);
+        runs.push(((major as u64) << 32 | minor as u64, start, end));
+        start = end;
+    }
+    runs.sort_by_key(|run| run.0);
+    sources.clear();
+    sources.reserve(primitives.len());
+    for (_, start, end) in runs {
+        sources.extend(start..end);
+    }
 
-    // `keys[target].1` is the source index for `target`. Follow each cycle of that
-    // permutation, marking visited slots by pointing them at themselves.
+    // Follow each cycle of the permutation. Mark visited slots as fixed points.
     for start in 0..primitives.len() {
-        if keys[start].1 as usize == start {
+        if sources[start] as usize == start {
             continue;
         }
         let displaced = primitives[start];
         let mut target = start;
         loop {
-            let source = keys[target].1 as usize;
-            keys[target].1 = target as u32;
+            let source = sources[target] as usize;
+            sources[target] = target as u32;
             if source == start {
                 primitives[target] = displaced;
                 break;

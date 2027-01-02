@@ -549,6 +549,11 @@ impl DisplayMap {
         self.rebuild_fold_projection();
     }
 
+    /// Height probe for a proposed text width, without moving any display position.
+    pub(crate) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
+        self.wrap_map.measured_rows(width, limit, cx)
+    }
+
     pub fn on_layout_changed(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
         self.wrap_map.on_layout_changed(wrap_width, cx);
         self.rebuild_fold_projection();

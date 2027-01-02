@@ -148,6 +148,10 @@ impl WrapMap {
         self.wrapper.set_font_spans(spans, cx);
     }
 
+    pub(super) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
+        self.wrapper.measured_rows(width, limit, cx)
+    }
+
     pub(super) fn on_layout_changed(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
         self.wrapper.set_wrap_width(wrap_width, cx);
     }

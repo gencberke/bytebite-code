@@ -1,5 +1,6 @@
 //! A picture at its full size within the window: a click zooms it where it was
-//! pressed, a drag moves it, and its name shows while the pointer moves.
+//! pressed, a drag moves it, and its name shows while the pointer moves. A file
+//! that opens over the window wears the same scrim, name and round buttons.
 use crate::{
     motion,
     theme::{self, Palette},
@@ -7,7 +8,7 @@ use crate::{
 };
 use bytebite_code_contracts::MotionPreference;
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, App, Context, CursorStyle, Div, FontWeight,
+    Animation, AnimationExt, AnyElement, AnyView, App, Context, CursorStyle, Div, FontWeight, Hsla,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
     Role, ScrollEvent, SharedString, Size, Task, Window, black, div, img, linear_color_stop,
     linear_gradient, point, prelude::*, px, size, svg,
@@ -84,6 +85,94 @@ struct Drag {
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// What lies over the window is dark in both themes.
+pub fn palette(own: Palette) -> Palette {
+    Palette {
+        ui_size: own.ui_size,
+        code_size: own.code_size,
+        motion: own.motion,
+        ..Palette::new(true, false)
+    }
+}
+
+/// The scrim of the window and the viewer's own one on it.
+pub fn scrim(own: Palette) -> Hsla {
+    let under = if own.dark { 0.56 } else { 0.36 };
+    black().opacity(1. - (1. - under) * (1. - SCRIM))
+}
+
+const SCRIM: f32 = 0.56;
+
+/// The name of what is shown and, fainter below it, what it is.
+pub fn name(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    lines: usize,
+    p: Palette,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.))
+        .text_center()
+        .text_color(p.foreground)
+        .child(
+            div()
+                .max_w_full()
+                .line_clamp(lines)
+                .text_size(px(p.ui_size))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .max_w_full()
+                .line_clamp(lines)
+                .text_size(px((p.ui_size - 2.).max(10.)))
+                .text_color(p.muted)
+                .child(detail.into()),
+        )
+}
+
+pub fn round_button(
+    id: &'static str,
+    label: &'static str,
+    icon: &'static str,
+    p: Palette,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .size(px(32.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(black().opacity(SCRIM))
+        .hover(move |button| button.bg(p.hover))
+        .focus_visible(move |button| button.shadow(p.focus_halo()))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            press(window, cx);
+        })
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .child(
+            svg()
+                .path(format!("icons/{icon}.svg"))
+                .size(px(16.))
+                .text_color(p.foreground),
+        )
+}
+
+pub const ASIDE: &str = "Open in side panel";
+/// The name stands in it. What is below starts at the same line for each file.
+pub const BAND: f32 = 64.;
+
 pub struct PictureView {
     source: Source,
     title: SharedString,
@@ -95,6 +184,8 @@ pub struct PictureView {
     was_named: bool,
     hide: Task<()>,
     close: Close,
+    /// Moves the picture beside the conversation.
+    aside: Option<Close>,
 }
 
 impl PictureView {
@@ -109,7 +200,13 @@ impl PictureView {
             was_named: false,
             hide: Task::ready(()),
             close: Rc::new(close),
+            aside: None,
         }
+    }
+
+    pub fn with_aside(mut self, aside: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.aside = Some(Rc::new(aside));
+        self
     }
 
     /// Called by the owner as it draws, so it does not ask for another frame.
@@ -257,7 +354,7 @@ impl PictureView {
             return None;
         }
         let shade = p.background;
-        let heading = div()
+        let heading = name(self.title.clone(), self.detail.clone(), 2, p)
             .absolute()
             .top_0()
             .left_0()
@@ -265,32 +362,11 @@ impl PictureView {
             .px(px(96.))
             .pt(px(12.))
             .pb(px(48.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.))
-            .text_center()
             .bg(linear_gradient(
                 180.,
                 linear_color_stop(shade.opacity(0.95), 0.),
                 linear_color_stop(shade.opacity(0.), 1.),
-            ))
-            .child(
-                div()
-                    .max_w_full()
-                    .line_clamp(2)
-                    .text_size(px(p.ui_size))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.title.clone()),
-            )
-            .child(
-                div()
-                    .max_w_full()
-                    .line_clamp(2)
-                    .text_size(px((p.ui_size - 2.).max(10.)))
-                    .text_color(p.muted)
-                    .child(self.detail.clone()),
-            );
+            ));
         let named = self.named;
         if theme::motion_reduced(motion, cx.reduce_motion()) {
             return named.then(|| heading.into_any_element());
@@ -306,40 +382,29 @@ impl PictureView {
         )
     }
 
-    fn close_button(&self, p: Palette, scrim: f32, window: &Window) -> AnyElement {
+    fn buttons(&self, p: Palette, window: &Window) -> AnyElement {
         let close = self.close.clone();
+        let close = round_button("close-picture", "Close", "x", p, move |window, cx| {
+            close(window, cx)
+        });
+        #[cfg(feature = "driver")]
+        let close = close.key_context("DriverAttachmentClose");
         div()
-            .id("close-picture")
-            .role(Role::Button)
-            .aria_label("Close")
-            .tab_index(0)
             .absolute()
             .top(px(12.))
             .right(px(12. + crate::window_frame::room(window)))
-            .size(px(32.))
             .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(black().opacity(scrim))
-            .hover(move |button| button.bg(p.hover))
-            .focus_visible(move |button| button.shadow(p.focus_halo()))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                close(window, cx);
-            })
-            .tooltip(|window, cx| Tooltip::new("Close").build(window, cx))
-            .map(|button: gpui::Stateful<Div>| {
-                #[cfg(feature = "driver")]
-                let button = button.key_context("DriverAttachmentClose");
-                button
-            })
-            .child(
-                svg()
-                    .path("icons/x.svg")
-                    .size(px(16.))
-                    .text_color(p.foreground),
-            )
+            .gap(px(8.))
+            .children(self.aside.clone().map(|aside| {
+                round_button(
+                    "picture-aside",
+                    ASIDE,
+                    "panel-right",
+                    p,
+                    move |window, cx| aside(window, cx),
+                )
+            }))
+            .child(close)
             .into_any_element()
     }
 }
@@ -348,8 +413,7 @@ impl Render for PictureView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let own = Palette::current(cx);
         // The viewer is dark in both themes, over the scrim of the window.
-        let (p, scrim) = (Palette::new(true, false), 0.56);
-        let under = if own.dark { 0.56 } else { 0.36 };
+        let p = palette(own);
         let preference = own.motion;
         let close = self.close.clone();
         let content = div()
@@ -401,12 +465,12 @@ impl Render for PictureView {
             }))
             .children(self.picture(window, cx))
             .children(self.heading(p, preference, cx))
-            .child(self.close_button(p, scrim, window));
+            .child(self.buttons(p, window));
         div()
             .absolute()
             .inset_0()
             .occlude()
-            .bg(black().opacity(1. - (1. - under) * (1. - scrim)))
+            .bg(scrim(own))
             .child(motion::dialog("picture-arrives", content, preference, cx))
     }
 }

@@ -218,7 +218,7 @@ impl Inspector {
         }));
     }
 
-    /// The other list, or the same one after another read, for this filter.
+    /// Switching between Files and Changed starts a new selection.
     pub(in crate::inspector) fn search_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.screen.file_query.trim().is_empty() {
             self.find_files(false, w, cx);
@@ -359,10 +359,8 @@ impl Inspector {
         let field = field.key_context("DriverPanelSearch");
         let only = self.tabs.only_changed();
         let bar = bar.child(field).children(self.changed_button(p, cx));
-        if !self.screen.file_query.trim().is_empty() {
-            return bar;
-        }
-        // A busy refresh keeps its place and ignores another press.
+        // Typing and refreshing both leave the controls under the pointer.
+        // A busy refresh ignores another press.
         let refresh = viewer::tool(
             "refresh",
             if self.loading {
@@ -384,13 +382,18 @@ impl Inspector {
         if only {
             return bar.child(refresh);
         }
-        let expanded = self.screen.page.rows.iter().any(|row| row.depth > 0);
+        let expanded =
+            self.screen.tree_interactive() && self.screen.page.rows.iter().any(|row| row.depth > 0);
         let collapse = viewer::tool(
             "collapse-folders",
             "chevron-down-up",
             "Collapse all folders",
             None,
-            p,
+            if expanded {
+                p
+            } else {
+                viewer::without_highlight(p)
+            },
             cx,
             move |this, w, cx| {
                 if generation != this.generation || !expanded || !this.screen.tree_interactive() {
@@ -411,12 +414,7 @@ impl Inspector {
             },
         )
         .size(px(28.))
-        .when(!expanded, |collapse| {
-            collapse
-                .opacity(0.5)
-                .tab_stop(false)
-                .hover(|collapse| collapse.bg(gpui::transparent_black()))
-        });
+        .when(!expanded, |collapse| collapse.opacity(0.5).tab_stop(false));
         bar.child(refresh).child(collapse)
     }
 

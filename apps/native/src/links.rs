@@ -809,6 +809,24 @@ fn normalize(parts: &[&str]) -> Option<String> {
     (!out.is_empty()).then(|| out.join("/"))
 }
 
+/// What a reader calls a file of this name, and its mark. "File" has no
+/// viewer of its own.
+pub fn file_kind(name: &str) -> (&'static str, &'static str) {
+    let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let kind = match ext.to_ascii_lowercase().as_str() {
+        "pdf" => "PDF",
+        "docx" => "Word",
+        "pptx" => return ("PowerPoint", "bar-chart"),
+        "xlsx" => "Excel",
+        "csv" | "tsv" => "Table",
+        "png" | "apng" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "Image",
+        "mp4" | "mov" | "m4v" | "webm" | "ogv" => "Video",
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" => "Audio",
+        _ => "File",
+    };
+    (kind, file_glyph(name))
+}
+
 /// The mark of a file by its name, as the beta draws it.
 pub fn file_glyph(name: &str) -> &'static str {
     let ext = name.rsplit('.').next().unwrap_or_default();

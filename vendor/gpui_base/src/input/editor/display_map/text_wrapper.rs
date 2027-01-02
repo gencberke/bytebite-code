@@ -217,6 +217,7 @@ fn measured_wrap_ranges(
     let WrapScratch {
         ends,
         opportunities,
+        max_breaks,
     } = scratch;
     let ends = GraphemeEnds::new(text, ends);
     opportunities.clear();
@@ -285,6 +286,9 @@ fn measured_wrap_ranges(
             ix: end,
             next_indent: indent as u32,
         });
+        if *max_breaks == Some(result.len()) {
+            break;
+        }
         first = ends.count_through(end);
         start = end;
     }
@@ -322,6 +326,8 @@ fn fitting_count(count: usize, mut fits: impl FnMut(usize) -> Option<bool>) -> O
 /// once per line.
 #[derive(Default)]
 struct WrapScratch {
+    /// A height probe can stop inside a single long paragraph.
+    max_breaks: Option<usize>,
     ends: Vec<usize>,
     opportunities: Vec<usize>,
 }
@@ -390,10 +396,12 @@ impl<'a> GraphemeEnds<'a> {
 /// What a rewrap keeps from the previous wrap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reuse {
-    /// The text, font, tab stops or inline metrics changed, so every line is remeasured.
+    /// A full replacement or a change of font or tab stops starts a new cache.
     Nothing,
     /// The font and tab stops are unchanged, so measurements are kept.
     Measurements,
+    /// Only count rows. Partial line results must not enter the display map.
+    Probe(usize),
 }
 
 /// Rows of `bytes_per_row` bytes for the `len` bytes of the line at `line_start`, cut at
@@ -712,6 +720,51 @@ impl TextWrapper {
         }
     }
 
+    /// Layout can try several widths before it assigns the field a size. Count
+    /// rows only up to the growth limit and keep the caret's actual map intact.
+    pub(crate) fn measured_rows(&mut self, width: Pixels, limit: usize, cx: &mut App) -> usize {
+        if self.lines_count() >= limit {
+            return limit;
+        }
+        let wrapped = self.wrap_width.is_some();
+        if !self.has_stale_rows()
+            && (self.wrap_width == Some(width)
+                || (wrapped && self.lines.summary().valid_widths.contains(width)))
+        {
+            return self.len().min(limit);
+        }
+
+        self.with_wrap_line(
+            Reuse::Probe(limit.saturating_sub(1)),
+            cx,
+            |this, wrap_line| {
+                let mut count = 0;
+                let mut lines = LinesFrom::new(&this.text, 0);
+                for line in this.lines.iter() {
+                    let (offset, text) =
+                        lines.next().unwrap_or((this.text.len(), Cow::Borrowed("")));
+                    count += if wrapped && line.valid_widths.contains(width) {
+                        line.lines_len()
+                    } else {
+                        Self::wrap_line_item(
+                            Some(width),
+                            this.wrapping_indent,
+                            &text,
+                            offset,
+                            this.generation,
+                            wrap_line,
+                        )
+                        .lines_len()
+                    };
+                    if count >= limit {
+                        return limit;
+                    }
+                }
+                count
+            },
+        )
+    }
+
     /// Wrap every line at `wrap_width` now. The same width changes nothing, and leaves the lines
     /// still waiting to wrap to the frames that wrap them.
     pub(crate) fn set_wrap_width(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
@@ -955,7 +1008,12 @@ impl TextWrapper {
         new_text: &Rope,
         cx: &mut App,
     ) {
-        self.update_wrapped(changed_text, range, new_text, Reuse::Nothing, cx);
+        let reuse = if range.start == 0 && range.end == self.text.len() {
+            Reuse::Nothing
+        } else {
+            Reuse::Measurements
+        };
+        self.update_wrapped(changed_text, range, new_text, reuse, cx);
     }
 
     /// Update the text wrapper for a sorted, disjoint batch of `(pre_edit_range, inserted_len)`
@@ -1002,7 +1060,12 @@ impl TextWrapper {
             }
         }
 
-        self.with_wrap_line(Reuse::Nothing, cx, |this, wrap_line| {
+        let reuse = if matches!(edits, [(range, _)] if range.start == 0 && range.end == old_len) {
+            Reuse::Nothing
+        } else {
+            Reuse::Measurements
+        };
+        self.with_wrap_line(reuse, cx, |this, wrap_line| {
             this.splice_row_ranges(changed_text, &row_splices, wrap_line);
         });
     }
@@ -1128,6 +1191,10 @@ impl TextWrapper {
             None
         };
         let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.max_breaks = match reuse {
+            Reuse::Probe(limit) => Some(limit),
+            _ => None,
+        };
         let mut char_widths = std::mem::take(&mut self.char_widths);
         #[cfg(test)]
         let fast_non_ascii = self.fast_non_ascii;
@@ -1246,6 +1313,7 @@ impl TextWrapper {
             MeasuredWrap::uncached(
                 line_wrapper
                     .wrap_line(&fragments, wrap_width, gpui::IndentAdjustment::SameIndent)
+                    .take(scratch.max_breaks.unwrap_or(usize::MAX))
                     .collect(),
             )
         };
@@ -1695,7 +1763,7 @@ impl TextWrapper {
     ///
     /// If the `text` is the same as the current text, do nothing.
     fn update_all(&mut self, text: &Rope, cx: &mut App) {
-        self.update(text, &(0..text.len()), &text, cx);
+        self.update_wrapped(text, &(0..text.len()), text, Reuse::Nothing, cx);
     }
 
     /// Return display point (with soft wrap) from the given byte offset in the text.

@@ -73,17 +73,58 @@ impl Cards {
 }
 
 impl Desktop {
+    /// The side panel or the viewer over the window, while it shows a file.
+    fn file_panel(&self, id: EntityId) -> Option<&Entity<Inspector>> {
+        self.file_viewer.panel(id).or_else(|| {
+            (self.show_inspector && self.inspector.entity_id() == id).then_some(&self.inspector)
+        })
+    }
+
+    pub(super) fn in_file_viewer(&self, page: &Page) -> bool {
+        matches!(&page.origin, Origin::File(file) if self.file_viewer.panel(file.panel).is_some())
+    }
+
     pub(super) fn file_selected(&self, page: &Page, cx: &App) -> bool {
         let Origin::File(file) = &page.origin else {
             return false;
         };
         self.state(cx).active == page.tab
-            && self.show_inspector
             && self.submissions.read(cx).online
             && self.model.read(cx).snapshot.epoch == file.epoch
-            && self.inspector.entity_id() == file.panel
-            && self.inspector.read(cx).html_id() == Some(page.id.as_str())
-            && self.inspector.read(cx).html_target().as_ref() == Some(&file.target)
+            && self.file_panel(file.panel).is_some_and(|panel| {
+                let panel = panel.read(cx);
+                panel.html_id() == Some(page.id.as_str())
+                    && panel.html_target().as_ref() == Some(&file.target)
+            })
+    }
+
+    /// The side panel took this running page over from the viewer.
+    pub(in crate::desktop) fn follow_page(&mut self, id: &str, cx: &mut Cx) {
+        let panel = self.inspector.read(cx);
+        let (holds, target) = (panel.html_id() == Some(id), panel.html_target());
+        let owner = self.inspector.entity_id();
+        self.pages.update(cx, |pages, _| {
+            if let Some(card) = pages.entries.get_mut(id)
+                && let Origin::File(file) = &mut card.page.origin
+                && let Some(target) = target.filter(|_| holds)
+            {
+                file.panel = owner;
+                file.target = target;
+            }
+        });
+    }
+
+    pub(super) fn watch_file(
+        &self,
+        file: &Selection,
+        cx: &mut Cx,
+    ) -> Option<(
+        crate::media::VideoPlayback,
+        async_channel::Receiver<()>,
+        u64,
+    )> {
+        let panel = self.file_panel(file.panel)?.clone();
+        panel.update(cx, |panel, _| panel.watch_video(&file.target))
     }
 
     pub(in crate::desktop) fn prune_file_pages(&mut self, cx: &mut Cx) {
@@ -102,12 +143,24 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
+        if self.show_inspector && !self.pages_covered(window, cx) {
+            let panel = self.inspector.clone();
+            self.preview_file_in(&panel, file, window, cx);
+        }
+    }
+
+    /// The caller knows that nothing lies over this panel.
+    pub(in crate::desktop) fn preview_file_in(
+        &mut self,
+        panel: &Entity<Inspector>,
+        file: &HtmlFile,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
         if !self.submissions.read(cx).online
-            || !self.show_inspector
             || !window.is_window_active()
-            || self.pages_covered(window, cx)
             || self.pages.read(cx).is_expanded()
-            || self.inspector.read(cx).html_target().as_ref() != Some(file)
+            || panel.read(cx).html_target().as_ref() != Some(file)
         {
             return;
         }
@@ -123,7 +176,7 @@ impl Desktop {
             label: file.path.clone(),
             id: format!("file-{}", id()),
             origin: Origin::File(Selection {
-                panel: self.inspector.entity_id(),
+                panel: panel.entity_id(),
                 epoch: self.model.read(cx).snapshot.epoch.clone(),
                 target: file.clone(),
             }),
@@ -157,7 +210,7 @@ impl Desktop {
         self.pages.update(cx, |pages, _| pages.close_files());
         let weak = cx.weak_entity();
         let key = page.id.clone();
-        self.inspector.update(cx, |panel, cx| {
+        panel.update(cx, |panel, cx| {
             panel.mount_html(
                 key.clone(),
                 move |cx| {

@@ -17,6 +17,7 @@ mod draft;
 mod editor;
 mod external;
 mod fading_line;
+mod file_viewer;
 mod hidden_history;
 mod intake;
 mod lifetime;
@@ -130,8 +131,6 @@ struct Conversation {
     foot: Entity<Region<Desktop, conversation::Foot>>,
     /// A second field in the foot that has the caret, such as a queue edit.
     foot_field: Option<(EntityId, gpui::Subscription)>,
-    /// The message field holds the focus, so its frame comes forward.
-    in_use: bool,
     services: Services,
     workspace: bytebite_code_native_client::workspace_access::LocalWorkspace,
     #[cfg(feature = "driver")]
@@ -149,6 +148,7 @@ struct Conversation {
     _caret: gpui::Subscription,
     draft: Draft,
     media: Entity<crate::media::Media>,
+    previews: Entity<conversation::Previews>,
     conversation: conversation::ConversationState,
     sending: Option<String>,
     deferred_delivery: Option<Box<conversation::Deferred>>,
@@ -172,7 +172,7 @@ struct Conversation {
     // Explicit navigation blocks conflicting actions. Recovery reads do not.
     opening: Option<u64>,
     loading: conversation::loading::Loading,
-    paging: bool,
+    paging: Option<crate::history::Edge>,
     list: ListState,
     expanded: HashSet<String>,
     pending_branch: Option<SwitchBranchRequest>,
@@ -211,9 +211,20 @@ impl Conversation {
             return;
         };
         let old = history.window();
+        let limited = history.limited;
         update(history);
         let new = history.window();
         let len = history.turns.len();
+        // The last resident row can stop being the live end when an earlier
+        // read fills the history budget. Layout must not follow this edge.
+        if history.has_newer && old != new {
+            self.list.set_follow_mode(FollowMode::Normal);
+        }
+        if old.start != new.start || limited != history.limited {
+            self.conversation
+                .page
+                .preserve(&self.list, history, new.start - old.start);
+        }
         if old == new {
             return;
         }
@@ -363,6 +374,7 @@ pub struct Desktop {
     preferences: Entity<Preferences>,
     inspector: Entity<Inspector>,
     show_inspector: bool,
+    file_viewer: file_viewer::FileViewer,
     panel_store: crate::inspector::PanelStore,
     panel_owner: Option<(String, String)>,
     panel_side: bool,
@@ -536,6 +548,7 @@ impl Desktop {
         )
         .detach();
         let inspector = Self::make_inspector(&host, window, cx);
+        let file_viewer = file_viewer::FileViewer::new(&host, window, cx);
         let activity = sidebar::activity_view(&model);
         let focus = cx.focus_handle();
         let branches = branches::State::open(host.branches(&dispatch));
@@ -703,6 +716,7 @@ impl Desktop {
             window_state,
             inspector,
             show_inspector: false,
+            file_viewer,
             panel_store: Default::default(),
             panel_owner: None,
             panel_side: false,
@@ -896,6 +910,7 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
+                this.resume_viewer_page(window, cx);
                 if let Some(details) = &this.details {
                     details.update(cx, |view, cx| view.refresh_changes(true, cx));
                 }
@@ -1011,7 +1026,8 @@ impl Desktop {
                     return;
                 }
                 match event {
-                    InspectorEvent::PanelChanged { .. } => return,
+                    // Only the viewer over the window has the way aside.
+                    InspectorEvent::PanelChanged { .. } | InspectorEvent::Aside => return,
                     InspectorEvent::StopTask(command) => {
                         let allowed = this.show_inspector
                             && !this.state(cx).on_remote_tab()
@@ -1331,7 +1347,7 @@ impl Desktop {
                                 crate::history::control_event(&mut history.control, &event);
                             }
                         } else {
-                            let following = tab.list.is_following_tail();
+                            let reading = tab.reader_anchor().map(|(position, _)| position);
                             // Text can also push old rows out of the budget.
                             let loaded = |tab: &Conversation| {
                                 let history = tab.history.as_ref()?;
@@ -1343,9 +1359,9 @@ impl Desktop {
                             };
                             let before = loaded(tab);
                             if matches!(event.update, ContentAppended { .. }) {
-                                tab.grow_history(|h| h.apply_visible(&event, following));
+                                tab.grow_history(|h| h.apply_visible(&event, reading));
                             } else {
-                                tab.update_history(|h| h.apply_visible(&event, following));
+                                tab.update_history(|h| h.apply_visible(&event, reading));
                             }
                             batch.histories.insert(key);
                             if loaded(tab) != before {
@@ -1709,7 +1725,14 @@ impl Desktop {
                 None => media.hide(cx),
             });
             let source = session.zip(workspace);
-            view.update(cx, |tab, _| tab.sync_media_order_source(source));
+            view.update(cx, |tab, cx| {
+                // A hidden conversation keeps no pixels for its file cards.
+                if source.is_none() {
+                    tab.previews
+                        .update(cx, |previews, cx| previews.show("", cx));
+                }
+                tab.sync_media_order_source(source)
+            });
         }
     }
 

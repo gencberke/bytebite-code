@@ -44,7 +44,8 @@ Expanding and closing keep the same running page, with whatever the reader did
 in it. Escape closes the larger view, also from inside the page unless the page
 uses the key itself. Inline JavaScript and CSS work, as do `data:` images and
 fonts. The page has a fixed height in the reply and scrolls inside it, so
-loading never moves the text around it.
+loading never moves the text around it. A table keeps the room of its actions
+while it is written, so the end of a reply moves nothing either.
 
 The owner's condition is that this stays cheap in performance, resource use
 and model quota ([D-92](../decisions.md#d-92-run-linked-html-pages-in-the-reply)).

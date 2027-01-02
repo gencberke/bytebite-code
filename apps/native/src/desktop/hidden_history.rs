@@ -32,7 +32,7 @@ fn needed(list: &ListState, latest: bool) -> Option<usize> {
 
 impl Conversation {
     fn releasable(&self) -> Option<Weight> {
-        if self.paging || self.opening.is_some() {
+        if self.paging.is_some() || self.opening.is_some() {
             return None;
         }
         self.history.as_ref().map(History::weight)
@@ -225,7 +225,7 @@ mod desktop_tests {
                         turn: Box::new(serde_json::from_value(turn(position)).unwrap()),
                     },
                 },
-                false,
+                Some(1),
             );
         }
         history

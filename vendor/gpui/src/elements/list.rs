@@ -10,8 +10,8 @@
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    Window, point, px, size,
+    Overflow, Pixels, Point, ScrollEvent, Size, Style, StyleRefinement, Styled, Window, point, px,
+    size,
 };
 use refineable::Refineable as _;
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
@@ -60,6 +60,9 @@ impl std::fmt::Debug for ListState {
 
 struct StateInner {
     last_layout_bounds: Option<Bounds<Pixels>>,
+    // Wheel events change the anchor between paints, but do not confirm
+    // the height of a row that was still being laid out.
+    last_layout_provisional: bool,
     last_padding: Option<Edges<Pixels>>,
     items: SumTree<ListItem>,
     scroll_anchor: Option<ScrollAnchor>,
@@ -163,6 +166,12 @@ pub struct ListScrollEvent {
     /// Whether the list has been scrolled.
     pub is_scrolled: bool,
 
+    /// Whether the wheel or trackpad is moving toward the start, even at the top edge.
+    pub toward_start: bool,
+
+    /// Whether the position moved, excluding momentum against a clamped edge.
+    pub moved: bool,
+
     /// Whether the list is currently in follow-tail mode (auto-scrolling to end).
     pub is_following_tail: bool,
 }
@@ -209,6 +218,7 @@ pub enum ListHorizontalSizingBehavior {
 
 struct LayoutItemsResponse {
     max_item_width: Pixels,
+    provisional: bool,
     scroll_top: ListOffset,
     item_layouts: VecDeque<ItemLayout>,
 }
@@ -310,6 +320,7 @@ impl ListState {
     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
         Self(Rc::new(RefCell::new(StateInner {
             last_layout_bounds: None,
+            last_layout_provisional: false,
             last_padding: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
@@ -467,12 +478,10 @@ impl ListState {
         let state = self.0.borrow();
         let bounds = state.last_layout_bounds?;
         let summary = state.items.summary();
-        if summary.has_unknown_height {
+        if summary.has_unknown_height || state.last_layout_provisional {
             return None;
         }
-        let padding = state.last_padding.unwrap_or_default();
-        let content_height = summary.height + padding.top + padding.bottom;
-        let scroll_max = (content_height - bounds.size.height).max(px(0.));
+        let scroll_max = state.scroll_limit(bounds.size.height);
         if scroll_max <= px(0.) {
             return None;
         }
@@ -554,7 +563,16 @@ impl ListState {
         cursor.seek(&Count(current_offset.item_ix), Bias::Right);
 
         let start_pixel_offset = cursor.start().height + current_offset.offset_in_item;
-        let new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
+        let end = state
+            .last_layout_bounds
+            .map(|bounds| state.scroll_limit(bounds.size.height));
+        let mut new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
+        if state.last_layout_provisional
+            && let Some(end) = end
+        {
+            // Do not turn an overshoot of a size hint into scroll_to_end.
+            new_pixel_offset = new_pixel_offset.min(end.max(start_pixel_offset));
+        }
         if new_pixel_offset > start_pixel_offset {
             cursor.seek_forward(&Height(new_pixel_offset), Bias::Right);
         } else {
@@ -566,6 +584,11 @@ impl ListState {
             offset_in_item: new_pixel_offset - cursor.start().height,
         };
         drop(cursor);
+        if distance > px(0.)
+            && let Some(end) = end
+        {
+            state.resume_at_end(new_pixel_offset >= end);
+        }
         state.set_scroll_anchor(Some(scroll_top));
     }
 
@@ -628,6 +651,18 @@ impl ListState {
             anchor.pending_end = false;
         }
         state.follow_state.stop_following();
+    }
+
+    /// Resume following when the reader next reaches the end. Unlike switching
+    /// to Tail mode, this preserves the current scroll position and any
+    /// pending adjustments from the last measurement.
+    pub fn follow_tail_on_return(&self) {
+        let mut state = self.0.borrow_mut();
+        if matches!(state.follow_state, FollowState::Normal) {
+            state.follow_state = FollowState::Tail {
+                is_following: false,
+            };
+        }
     }
 
     /// Sets a predicate queried after item layout to determine whether the measured height is stable.
@@ -776,6 +811,20 @@ impl ListState {
         Point::new(px(0.), -state.scroll_top(&state.logical_scroll_top()))
     }
 
+    /// The rows in view at the current scroll position, using the last measured
+    /// heights. Rows in the overdraw are not included. Returns `None` before layout.
+    pub fn visible_range(&self) -> Option<Range<usize>> {
+        let state = self.0.borrow();
+        let height = state.last_layout_bounds?.size.height;
+        let top = if state.scroll_anchor.is_none() && state.alignment == ListAlignment::Bottom {
+            state.list_offset_at_y(state.max_scroll_offset())
+        } else {
+            state.logical_scroll_top()
+        };
+        let range = StateInner::visible_range(&state.items, height, &top);
+        Some(range.start..range.end.min(state.items.summary().count))
+    }
+
     /// Return the bounds of the viewport in pixels.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.0.borrow().last_layout_bounds.unwrap_or_default()
@@ -856,9 +905,21 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    fn scroll_limit(&self, height: Pixels) -> Pixels {
+        let padding = self.last_padding.unwrap_or_default();
+        (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.))
+    }
+
+    // A reply may grow between a downward movement to the measured end
+    // and the next layout. Honor the position the reader actually saw.
+    fn resume_at_end(&mut self, reached: bool) {
+        if reached && !self.last_layout_provisional && !self.items.summary().has_unknown_height {
+            self.follow_state.start_following();
+        }
+    }
+
     fn scroll(
         &mut self,
-        scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
         current_view: EntityId,
@@ -871,30 +932,45 @@ impl StateInner {
             return;
         }
 
-        let padding = self.last_padding.unwrap_or_default();
-        let scroll_max =
-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
-
-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.set_scroll_anchor(None);
-        } else {
-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
-        }
-
+        let scroll_max = self.scroll_limit(height);
+        // Several wheel events can arrive before paint. Apply each one to the
+        // latest position, including reversals, edge clamps and list splices.
+        // A bottom-aligned list can keep an anchor just past the last item.
+        let top = self
+            .scroll_top(&self.logical_scroll_top())
+            .clamp(px(0.), scroll_max);
+        let new_scroll_top = (top - delta.y).clamp(px(0.), scroll_max);
+        let moved = new_scroll_top != top;
+        let previous = self.follow_state;
         if delta.y > px(0.) {
             self.follow_state.stop_following();
+        } else {
+            self.resume_at_end(new_scroll_top == scroll_max);
+        }
+        // Paging still needs edge events, but clamped momentum does not
+        // require another layout or a change to a provisional anchor.
+        let changed = moved || previous != self.follow_state;
+        if !changed && self.scroll_handler.is_none() {
+            return;
+        }
+        let position = self.list_offset_at_y(new_scroll_top);
+        if changed {
+            if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
+                self.set_scroll_anchor(None);
+            } else {
+                self.set_scroll_anchor(Some(position));
+            }
         }
 
         if let Some(handler) = self.scroll_handler.as_mut() {
-            let visible_range = Self::visible_range(&self.items, height, scroll_top);
+            let visible_range = Self::visible_range(&self.items, height, &position);
             handler(
                 &ListScrollEvent {
                     visible_range,
                     count: self.items.summary().count,
                     is_scrolled: self.scroll_anchor.is_some(),
+                    toward_start: delta.y > px(0.),
+                    moved,
                     is_following_tail: matches!(
                         self.follow_state,
                         FollowState::Tail { is_following: true }
@@ -905,7 +981,9 @@ impl StateInner {
             );
         }
 
-        cx.notify(current_view);
+        if changed {
+            cx.notify(current_view);
+        }
     }
 
     fn logical_scroll_top(&self) -> ListOffset {
@@ -942,10 +1020,24 @@ impl StateInner {
         }
     }
 
-    fn is_item_ready(&self, index: usize, cx: &App) -> bool {
-        self.item_measurement_ready
+    fn item_size(
+        &self,
+        item: &ListItem,
+        index: usize,
+        mut size: Size<Pixels>,
+        cx: &App,
+    ) -> (Size<Pixels>, bool) {
+        let ready = self
+            .item_measurement_ready
             .as_ref()
-            .is_none_or(|ready| ready(index, cx))
+            .is_none_or(|ready| ready(index, cx));
+        // Returning to an offscreen row can start an asynchronous layout.
+        // Its empty first frame must not pull the previous row into view,
+        // or clamp a reversal against a temporarily shortened list.
+        if !ready && let Some(previous) = item.size_hint() {
+            size.height = size.height.max(previous.height);
+        }
+        (size, ready)
     }
 
     fn is_provisional(&self) -> bool {
@@ -1017,7 +1109,7 @@ impl StateInner {
                 element.layout_as_root(available_item_space, window, cx)
             });
 
-            let ready = self.is_item_ready(ix, cx);
+            let (size, ready) = self.item_size(item, ix, size, cx);
             all_ready &= ready;
             item.with_measurement(size, ready)
         });
@@ -1080,11 +1172,11 @@ impl StateInner {
             let (size, ready) = if visible_height >= available_height
                 && let Some(size) = item.size()
             {
-                (size, self.is_item_ready(item_index, cx))
+                self.item_size(item, item_index, size, cx)
             } else {
                 let mut element = render_item(item_index, window, cx);
                 let element_size = element.layout_as_root(available_item_space, window, cx);
-                let ready = self.is_item_ready(item_index, cx);
+                let (element_size, ready) = self.item_size(item, item_index, element_size, cx);
                 if ix == 0
                     && ready
                     && let Some(anchor) = self.scroll_anchor.as_mut()
@@ -1134,7 +1226,7 @@ impl StateInner {
                     let item_index = cursor.start().0;
                     let mut element = render_item(item_index, window, cx);
                     let element_size = element.layout_as_root(available_item_space, window, cx);
-                    let ready = self.is_item_ready(item_index, cx);
+                    let (element_size, ready) = self.item_size(item, item_index, element_size, cx);
                     provisional |= !ready;
                     rendered_height += element_size.height;
                     measured_items.push_front(item.with_measurement(element_size, ready));
@@ -1197,8 +1289,8 @@ impl StateInner {
                         element.layout_as_root(available_item_space, window, cx)
                     };
 
+                    let (size, ready) = self.item_size(item, cursor.start().0, size, cx);
                     leading_overdraw += size.height;
-                    let ready = self.is_item_ready(cursor.start().0, cx);
                     measured_items.push_front(item.with_measurement(size, ready));
                     if !ready {
                         break;
@@ -1211,18 +1303,6 @@ impl StateInner {
 
         let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
         self.items = replace_item_range(&old_items, measured_range, measured_items);
-
-        // If follow_tail mode is on but the user scrolled away
-        // (is_following is false), check whether the current scroll
-        // position has returned to the bottom.
-        if !provisional && self.follow_state.has_stopped_following() {
-            let padding = self.last_padding.unwrap_or_default();
-            let total_height = self.items.summary().height + padding.top + padding.bottom;
-            let scroll_offset = self.scroll_top(&scroll_top);
-            if scroll_offset + available_height >= total_height - px(1.0) {
-                self.follow_state.start_following();
-            }
-        }
 
         // If none of the visible items are focused, check if an off-screen item is focused
         // and include it to be rendered after the visible items so keyboard interaction continues
@@ -1250,6 +1330,7 @@ impl StateInner {
 
         LayoutItemsResponse {
             max_item_width,
+            provisional,
             scroll_top,
             item_layouts,
         }
@@ -1583,7 +1664,18 @@ impl Element for List {
             }
         };
 
+        // Only the final layout can infer a return from a size change.
+        // A child can restore its position during prepaint after the first
+        // pass temporarily reached the bottom. Even a fractional trackpad
+        // step counts as leaving the tail.
+        if !layout.provisional && state.follow_state.has_stopped_following() {
+            let total_height = state.items.summary().height + padding.top + padding.bottom;
+            if state.scroll_top(&layout.scroll_top) >= total_height - bounds.size.height {
+                state.follow_state.start_following();
+            }
+        }
         state.last_layout_bounds = Some(bounds);
+        state.last_layout_provisional = layout.provisional;
         state.last_padding = Some(padding);
         ListPrepaintState { hitbox, layout }
     }
@@ -1607,17 +1699,12 @@ impl Element for List {
         // div-based scroll containers.
         let list_state = self.state.clone();
         let height = bounds.size.height;
-        let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
-        let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
-                accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
-                    &scroll_top,
                     height,
-                    pixel_delta,
+                    event.delta.pixel_delta(px(20.)),
                     current_view,
                     window,
                     cx,

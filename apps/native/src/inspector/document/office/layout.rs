@@ -44,6 +44,12 @@ pub(in crate::inspector) struct Cell {
     pub(super) pictures: Vec<(usize, usize)>,
 }
 
+impl Cell {
+    pub(in crate::inspector) fn words(&self) -> &str {
+        &self.text
+    }
+}
+
 pub(super) fn read(
     archive: &mut Archive,
     budget: &Budget,

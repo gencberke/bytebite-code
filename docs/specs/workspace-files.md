@@ -254,6 +254,10 @@ keeps a tab for every file.
 
 A file opens in its existing read-only tab. Expand file enlarges the same
 viewer over the window. Escape or its close button returns to the tab.
+In the native app a [file card](turn-changes.md#commands-and-events) opens in the
+same view over the window. It shows the name and details in the middle of the top,
+and **Open in side panel** moves the file there with its reading position and its
+running player.
 Images retain their zoom dialog. An HTML file starts as source and offers
 the isolated [page preview](visual-replies.md) on request. The Files tree
 uses compact rows, quiet type marks, capped indentation, visible extensions

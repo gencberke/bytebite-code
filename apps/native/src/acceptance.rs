@@ -243,6 +243,7 @@ enum Step {
     ClickEditQueued,
     ClickQueueEditor,
     ClickRemoveQueued,
+    ClickSteerQueued,
     ClickEditReview,
     ClickRemoveReview,
     AnswerQuestionBatch {
@@ -555,7 +556,7 @@ impl Plan {
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
         cx.set_global(crate::peer::ArchiveProbe(action_target));
         cx.set_global(crate::inspector::ChildProbe(action_target));
-        cx.set_global(crate::message::TableProbe(action_target));
+        cx.set_global(crate::message::ReplyProbe(action_target));
         cx.set_global(crate::preferences::ArchiveProbe {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
@@ -1114,6 +1115,7 @@ impl Plan {
                             key,
                             action_id,
                             center: None,
+                            hitbox: None,
                         })
                     })?;
                     frame(cx, deadline, true).await?;
@@ -1412,6 +1414,7 @@ impl Plan {
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
+                | Step::ClickSteerQueued
                 | Step::ClickEditReview
                 | Step::ClickRemoveReview
                 | Step::ClickApproval { .. }
@@ -1479,6 +1482,7 @@ impl Plan {
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
+                            Step::ClickSteerQueued => Control::SteerQueued,
                             Step::ClickEditReview => Control::EditReview,
                             Step::ClickRemoveReview => Control::RemoveReview,
                             Step::ClickApproval { control } => Control::Approval(*control),
@@ -1510,16 +1514,19 @@ impl Plan {
                                 key,
                                 action_id,
                                 center: None,
+                                hitbox: None,
                             })
                         })?;
-                        // Receipt and archive rows load asynchronously. Wait for
-                        // a painted target without repeating the click.
+                        // A worker can still be drawing a diagram, or a closing
+                        // dialog can still shield the button beneath it. Wait
+                        // for the target, then dispatch exactly one click.
                         loop {
                             frame(cx, deadline, true).await?;
                             if !matches!(
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
+                                    | OutputControl::DiagramExpand | OutputControl::InlineMarkdown
                                 ) | Control::TaskRow(_) | Control::Child(_) | Control::Approval(_)
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
@@ -1527,7 +1534,7 @@ impl Plan {
                                         | ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CancelWait
                                 )
                             ) || cx
-                                .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
+                                .update(|window, cx| cx.global::<ControlTarget>().ready(window))?
                             {
                                 break;
                             }
@@ -3078,6 +3085,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "file_expanded".into(),
                 json!(d.inspector.read(cx).expanded_file()),
             ),
+            (
+                "file_viewer".into(),
+                json!(d.file_viewer.driver_state(cx).map(|shown| json!({
+                    "file":shown["file_open"],"loaded":shown["loaded"],"table":shown["table_sample"]
+                }))),
+            ),
             ("panel_tab_focused".into(), json!(panel_tab_focused(w))),
             ("panel".into(), panel),
             (
@@ -3448,6 +3461,7 @@ pub(super) enum OutputControl {
     PageRetry,
     MessageLess,
     ReplyCopy,
+    DiagramExpand,
     TableExpand,
     TableSort,
     TableReset,
@@ -3682,6 +3696,7 @@ pub(super) enum Control {
     EditQueued,
     QueueEditor,
     RemoveQueued,
+    SteerQueued,
     EditReview,
     RemoveReview,
     Retry,
@@ -3710,6 +3725,7 @@ impl Control {
             Self::Output(OutputControl::PageRetry) => {
                 return d.pages.read(cx).missing_reply_retry(d.state(cx).active);
             }
+            Self::Output(OutputControl::DiagramExpand) => return Some("expand-diagram".into()),
             Self::Output(OutputControl::TableExpand) => return Some("expand-table".into()),
             Self::Output(OutputControl::TableSort) => return Some("sort-table-first".into()),
             Self::Output(OutputControl::TableReset) => return Some("reset-table".into()),
@@ -4195,6 +4211,7 @@ impl Control {
                 | OutputControl::DiffNext
                 | OutputControl::DiffLess
                 | OutputControl::ReplyCopy
+                | OutputControl::DiagramExpand
                 | OutputControl::TableExpand
                 | OutputControl::TableSort
                 | OutputControl::TableReset
@@ -4299,7 +4316,7 @@ impl Control {
                         .is_some_and(|t| !t.composer_read_only(cx))
                     && self.action_id(d, cx).is_some()
             }
-            Self::EditQueued | Self::RemoveQueued => {
+            Self::EditQueued | Self::RemoveQueued | Self::SteerQueued => {
                 d.state(cx).popover.is_none()
                     && tab.sending.is_none()
                     && d.summary(d.state(cx).active, cx).is_some_and(|s| {
@@ -4330,8 +4347,19 @@ struct ControlTarget {
     key: TabId,
     action_id: Option<String>,
     center: Option<Point<Pixels>>,
+    hitbox: Option<gpui::Hitbox>,
 }
 impl Global for ControlTarget {}
+
+impl ControlTarget {
+    fn ready(&self, window: &Window) -> bool {
+        self.center.is_some_and(|point| {
+            self.hitbox
+                .as_ref()
+                .is_none_or(|hit| hit.is_hovered_at(point, window))
+        })
+    }
+}
 
 pub(super) fn action_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
     if let Some(target) = visible::generated_target(id, cx) {
@@ -4352,8 +4380,11 @@ pub(super) fn retry_target(key: TabId) -> impl IntoElement {
 
 pub(super) fn control_target(key: TabId, control: Control) -> impl IntoElement {
     canvas(
-        |_, _, _| (),
-        move |bounds, _, window, cx| {
+        move |bounds, window, _| {
+            (control == Control::Output(OutputControl::InlineMarkdown))
+                .then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal))
+        },
+        move |bounds, hitbox, window, cx| {
             if control == Control::Output(OutputControl::MessageRetry)
                 && cx.has_global::<OutputFrame>()
                 && window.content_mask().bounds.contains(&bounds.center())
@@ -4372,6 +4403,7 @@ pub(super) fn control_target(key: TabId, control: Control) -> impl IntoElement {
                     let center = bounds.center();
                     if window.content_mask().bounds.contains(&center) {
                         target.center = Some(center);
+                        target.hitbox = hitbox;
                     }
                 }
             }

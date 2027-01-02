@@ -1,4 +1,6 @@
-//! Bounded exact substring widths survive width-only reflows, including wrap-boundary crossings.
+//! Exact substring widths survive reflows and local edits. A measurement is
+//! keyed by the whole string shaped, independent of where it occurs. Styled
+//! runs and inline elements bypass this cache.
 
 use gpui::Pixels;
 use std::{
@@ -43,7 +45,7 @@ impl WidthMeasurements {
         width
     }
 
-    /// Text/font/tab-size/indent/inline updates delimit reuse; old measurements cannot survive.
+    /// Drop the previous document or measurements for different text metrics.
     pub(super) fn clear(&mut self) {
         self.widths.clear();
         self.order.clear();
