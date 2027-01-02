@@ -344,6 +344,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.mode.is_auto_grow() || self.is_single_line() {
             if width_changed {
                 self.display_map.on_layout_changed(wrap_width, cx);
+                self.mode.update_auto_grow(&self.display_map);
             }
             return;
         }
@@ -4190,6 +4191,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             self.state.update(cx, |state, cx| {
                 let rows = state.display_map.wrap_row_count();
                 state.display_map.set_font(font, text_size, cx);
+                let tab_size = state.mode.tab_size().tab_size;
+                state.display_map.set_tab_size(tab_size, cx);
+                let indent = state.wrapping_indent;
+                if state
+                    .last_layout
+                    .as_ref()
+                    .is_none_or(|l| l.wrapping_indent != indent)
+                {
+                    state.display_map.set_wrapping_indent(indent, cx);
+                }
                 if state.display_map.wrap_row_count() != rows {
                     state.mode.update_auto_grow(&state.display_map);
                 }
@@ -4206,7 +4217,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             style.size.height = relative(1.).into();
             // At least `rows` tall (auto grow: the content's rows, capped at
             // `max_rows`); a taller parent still fills it.
-            let rows = state.mode.max_rows().min(state.mode.rows());
+            let rows = if state.mode.is_auto_grow() && state.soft_wrap {
+                // The last width's row count must not prevent shrinking at the new width.
+                state.mode.min_rows()
+            } else {
+                state.mode.max_rows().min(state.mode.rows())
+            };
             // Round up to a whole device pixel: taffy snaps lengths to the
             // nearest device pixel, which at fractional scales (e.g. 5/3)
             // would make the box shorter than its rows.
@@ -4222,9 +4238,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         }
         // Auto grow: the rows are only known once the text is wrapped at the
         // width layout gives the field, which a plain node would first learn
-        // in prepaint, a frame late. Measured, the field wraps at the offered
-        // width and takes its rows in the same layout pass, so it is drawn at
-        // its full height in the first frame it is drawn.
+        // in prepaint, a frame late. Measure the height here. Only prepaint
+        // commits the final width, which is also the one used by the next edit.
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
         let layout_id = window.request_measured_layout(
@@ -4240,9 +4255,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // No gutter in auto grow; only a left scrollbar's
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
-                        let wrap_width = Self::wrap_width(state, width - reserved);
-                        state.display_map.on_layout_changed(wrap_width, cx);
-                        state.mode.update_auto_grow(&state.display_map);
+                        if let Some(width) = Self::wrap_width(state, width - reserved) {
+                            let limit = state.mode.max_rows();
+                            return state
+                                .display_map
+                                .measured_rows(width, limit, cx)
+                                .max(state.mode.min_rows());
+                        }
                     }
                     state.mode.max_rows().min(state.mode.rows())
                 });
@@ -4335,11 +4354,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let wrap_width = Self::wrap_width(&state, text_width);
 
         let wrapping_indent = state.wrapping_indent;
-        let wrap_width_changed = state
-            .last_layout
-            .as_ref()
-            .map(|l| l.wrap_width != wrap_width)
-            .unwrap_or(true);
+        let wrap_width_changed = state.display_map.wrap_width() != wrap_width
+            || state
+                .last_layout
+                .as_ref()
+                .is_none_or(|l| l.wrap_width != wrap_width);
 
         let wrapping_indent_changed = state
             .last_layout
