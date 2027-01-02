@@ -3,13 +3,13 @@ use super::*;
 use ::core::prelude::v1::test;
 use gpui::TestAppContext;
 
-fn heading(key: &str) -> Row {
+fn heading(key: &str, count: usize) -> Row {
     Row::Heading {
         source: 0,
         show_count: true,
         key: format!("activity:{key}"),
         title: key.into(),
-        count: 1,
+        count,
         project: None,
         folded: None,
     }
@@ -27,13 +27,14 @@ fn card(id: &str) -> Row {
 
 #[test]
 fn a_section_is_passed_once_its_last_card_is_gone() {
+    let passed = |rows: &[Row], top| super::passed(rows, top).collect::<Vec<_>>();
     let rows = [
-        heading("needs-you"),
+        heading("needs-you", 1),
         card("a"),
-        heading("working"),
+        heading("working", 2),
         card("b"),
         card("c"),
-        heading("2027-01-02"),
+        heading("2027-01-02", 2),
         card("d"),
         card("e"),
     ];
@@ -46,7 +47,7 @@ fn a_section_is_passed_once_its_last_card_is_gone() {
     // A day is never listed.
     assert_eq!(passed(&rows, 7), [0, 2]);
     // A folded section has only its heading.
-    let folded = [heading("working"), heading("today"), card("d")];
+    let folded = [heading("working", 9), heading("today", 1), card("d")];
     assert_eq!(passed(&folded, 1), [0]);
 }
 
@@ -162,7 +163,7 @@ mod window {
         shown.read(|this, cx| {
             let rail = this.sidebar.read(cx);
             let top = rail.sidebar_list.logical_scroll_top().item_ix;
-            (passed(&rail.sidebar_rows, top).into_iter())
+            passed(&rail.sidebar_rows, top)
                 .map(|at| match &rail.sidebar_rows[at] {
                     Row::Heading { title, count, .. } => (title.clone(), *count),
                     _ => unreachable!(),

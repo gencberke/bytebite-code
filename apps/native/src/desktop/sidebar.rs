@@ -356,6 +356,16 @@ fn session_height(layout: &str) -> Pixels {
     })
 }
 
+/// The same line of the list, whatever it says now.
+#[derive(PartialEq, Eq, Hash)]
+enum RowKey<'a> {
+    Computer(usize),
+    Heading(&'a str),
+    Session(usize, &'a str),
+    Page(&'a str),
+    Empty,
+}
+
 impl Row {
     fn session_height(&self) -> Option<Pixels> {
         match self {
@@ -364,22 +374,15 @@ impl Row {
         }
     }
 
-    /// The same line of the list, whatever it says now.
-    fn is(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Row::Session {
-                    source, session, ..
-                },
-                Row::Session {
-                    source: other,
-                    session: next,
-                    ..
-                },
-            ) => source == other && session == next,
-            (Row::Heading { key, .. }, Row::Heading { key: other, .. })
-            | (Row::Page { key, .. }, Row::Page { key: other, .. }) => key == other,
-            _ => self == other,
+    fn key(&self) -> RowKey<'_> {
+        match self {
+            Self::Computer { source } => RowKey::Computer(*source),
+            Self::Heading { key, .. } => RowKey::Heading(key),
+            Self::Session {
+                source, session, ..
+            } => RowKey::Session(*source, session),
+            Self::Page { key, .. } => RowKey::Page(key),
+            Self::Empty => RowKey::Empty,
         }
     }
 
@@ -395,7 +398,11 @@ impl Row {
                     layout: other_layout,
                     ..
                 },
-            ) => self.is(other) && background == other_background && layout == other_layout,
+            ) => {
+                self.key() == other.key()
+                    && background == other_background
+                    && layout == other_layout
+            }
             _ => self == other,
         }
     }
@@ -423,18 +430,31 @@ fn replaced(old: &[Row], new: &[Row]) -> (std::ops::Range<usize>, usize) {
 /// neighbors, which every other row keeps on one side at least.
 fn followed(old: &[Row], new: &[Row], top: usize) -> Option<(usize, usize)> {
     let beside = |rows: &[Row], at: usize, a: &[Row], b: usize| {
-        let same = |x: Option<&Row>, y: Option<&Row>| match (x, y) {
-            (Some(x), Some(y)) => x.is(y),
-            (x, y) => x.is_none() && y.is_none(),
-        };
+        let same = |x: Option<&Row>, y: Option<&Row>| x.map(Row::key) == y.map(Row::key);
         same(rows.get(at + 1), a.get(b + 1))
             || same(
                 at.checked_sub(1).and_then(|i| rows.get(i)),
                 b.checked_sub(1).and_then(|i| a.get(i)),
             )
     };
-    (top..old.len()).find_map(|at| {
-        let next = new.iter().position(|row| row.is(&old[at]))?;
+    // Usually only the top row needs locating. After a filter or a fold,
+    // many consecutive rows may be gone. Avoid scanning the new list afresh
+    // for every one of them.
+    let key = old.get(top)?.key();
+    if let Some(next) = new.iter().position(|row| row.key() == key)
+        && beside(old, top, new, next)
+    {
+        return Some((top, next));
+    }
+    if top + 1 == old.len() || new.is_empty() {
+        return None;
+    }
+    let mut positions = HashMap::with_capacity(new.len());
+    for (at, row) in new.iter().enumerate() {
+        positions.entry(row.key()).or_insert(at);
+    }
+    (top + 1..old.len()).find_map(|at| {
+        let &next = positions.get(&old[at].key())?;
         beside(old, at, new, next).then_some((at, next))
     })
 }
@@ -508,12 +528,18 @@ fn shelf<T>(
     members: impl Iterator<Item = (T, f64, bool)>,
     mut render: impl FnMut(T) -> Row,
 ) {
+    // Activity and pinned Sessions have no page boundary. Keep their
+    // existing order without allocating paging and sorting tables.
+    if shown == usize::MAX {
+        rows.extend(members.map(|(item, ..)| render(item)));
+        return;
+    }
     let mut more = 0;
     let mut next = shown;
     let mut less = false;
     let members: Vec<_> = members.collect();
     let mut recent: Vec<_> = (0..members.len()).collect();
-    if members.len() > shown || (shown != usize::MAX && members.len() > INITIAL) {
+    if members.len() > shown || members.len() > INITIAL {
         recent.sort_by(|&a, &b| members[b].1.total_cmp(&members[a].1));
     }
     let mut listed = vec![false; members.len()];
@@ -531,7 +557,7 @@ fn shelf<T>(
             rows.push(render(row));
         }
     }
-    if shown != usize::MAX && (more > 0 || less) {
+    if more > 0 || less {
         rows.push(Row::Page {
             key,
             more,

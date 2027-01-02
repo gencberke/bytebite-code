@@ -6,18 +6,31 @@ use bytebite_code_native::{motion, theme, tooltip::Tooltip};
 
 const TRACKED: [&str; 3] = ["activity:needs-you", "activity:working", "activity:done"];
 
-/// The tracked headings with nothing left in view, for the row at the top of the list.
-fn passed(rows: &[Row], top: usize) -> Vec<usize> {
-    let heading = |row: &Row| matches!(row, Row::Heading { .. });
-    (0..top.min(rows.len()))
-        .filter(
-            |&at| matches!(&rows[at], Row::Heading { key, .. } if TRACKED.contains(&key.as_str())),
-        )
-        .filter(|&at| {
-            let members = rows[at + 1..].iter().take_while(|row| !heading(row));
-            at + 1 + members.count() <= top
-        })
-        .collect()
+/// Activity puts these sections first and never pages their cards. Step
+/// over each group by its count, or just the heading when folded. Neither
+/// a wheel event nor a frame of the glide should walk the offscreen cards.
+fn sections(rows: &[Row]) -> impl Iterator<Item = (&str, std::ops::Range<usize>)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let Row::Heading { key, count, .. } = rows.get(at)? else {
+            return None;
+        };
+        if !TRACKED.contains(&key.as_str()) {
+            return None;
+        }
+        let heading = at;
+        at += 1;
+        if matches!(rows.get(at), Some(Row::Session { .. })) {
+            at += count;
+        }
+        Some((key.as_str(), heading..at))
+    })
+}
+
+fn passed(rows: &[Row], top: usize) -> impl Iterator<Item = usize> + '_ {
+    sections(rows)
+        .take_while(move |(_, rows)| rows.end <= top)
+        .map(|(_, rows)| rows.start)
 }
 
 fn offset(list: &ListState) -> Pixels {
@@ -57,8 +70,8 @@ impl SessionRows {
             return;
         }
         let row = self.sidebar.read_with(cx, |view, _| {
-            (view.sidebar_rows.iter())
-                .position(|row| matches!(row, Row::Heading { key, .. } if *key == glide.key))
+            sections(&view.sidebar_rows)
+                .find_map(|(key, rows)| (key == glide.key).then_some(rows.start))
         });
         let Ok(Some(row)) = row else {
             return;
@@ -134,41 +147,37 @@ impl Sidebar {
             return None;
         }
         let top = self.sidebar_list.logical_scroll_top().item_ix;
-        let passed = passed(&self.sidebar_rows, top);
-        if passed.is_empty() {
-            return None;
-        }
+        let mut passed = passed(&self.sidebar_rows, top).peekable();
+        passed.peek()?;
         let p = sidebar_palette(Palette::current(cx));
-        let entries: Vec<_> = (passed.into_iter())
-            .filter_map(|at| {
-                let Row::Heading {
-                    key, title, count, ..
-                } = &self.sidebar_rows[at]
-                else {
-                    return None;
-                };
-                let name = SharedString::from(format!("{title}, {count}"));
-                let section = key.clone();
-                Some(
-                    action(
-                        format!("passed-{key}"),
-                        format!("Show {name}"),
-                        p,
-                        cx,
-                        move |this, _, cx| this.return_to(&section, cx),
-                    )
-                    .h(px(22.))
-                    .px(px(6.))
-                    .gap(px(4.))
-                    .rounded_full()
-                    // It goes once the list is back, so the text field keeps the focus.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-                    .children(self.section_mark(at, key, p, cx).map(Indicator::render))
-                    .child(caption(count.to_string(), p).text_color(p.foreground)),
+        let entries = passed.filter_map(|at| {
+            let Row::Heading {
+                key, title, count, ..
+            } = &self.sidebar_rows[at]
+            else {
+                return None;
+            };
+            let name = SharedString::from(format!("{title}, {count}"));
+            let section = key.clone();
+            Some(
+                action(
+                    format!("passed-{key}"),
+                    format!("Show {name}"),
+                    p,
+                    cx,
+                    move |this, _, cx| this.return_to(&section, cx),
                 )
-            })
-            .collect();
+                .h(px(22.))
+                .px(px(6.))
+                .gap(px(4.))
+                .rounded_full()
+                // It goes once the list is back, so the text field keeps the focus.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+                .children(self.section_mark(at, key, p, cx).map(Indicator::render))
+                .child(caption(count.to_string(), p).text_color(p.foreground)),
+            )
+        });
         let pill = row()
             .p(px(1.))
             .rounded_full()
