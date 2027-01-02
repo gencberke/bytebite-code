@@ -51,16 +51,16 @@ export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolea
 export function ActivityByAttentionSample() {
   return (
     <>
-      <SessionSection label="Needs you" count={4}>
+      <SessionSection cards label="Needs you" count={4}>
         <SessionCard session={sessions.outline} />
         <SessionCard session={sessions.idempotency} current />
         <SessionCard session={sessions.engineIpc} />
         <SessionCard session={sessions.relatedWork} />
       </SessionSection>
-      <SessionSection label="Working" count={1}>
+      <SessionSection cards label="Working" count={1}>
         <SessionCard session={sessions.literature} />
       </SessionSection>
-      <SessionSection label="Recent">
+      <SessionSection cards label="Recent">
         <SessionCard session={sessions.designReference} />
       </SessionSection>
     </>
@@ -71,15 +71,15 @@ export function ActivityByAttentionSample() {
 export function ActivityByLastActivitySample() {
   return (
     <>
-      <SessionSection label="Working" count={1}>
+      <SessionSection cards label="Working" count={1}>
         <SessionCard session={sessions.literature} />
       </SessionSection>
-      <SessionSection label="Today">
+      <SessionSection cards label="Today">
         <SessionCard session={sessions.designReference} />
         <SessionCard session={sessions.idempotency} current />
         <SessionCard session={sessions.engineIpc} />
       </SessionSection>
-      <SessionSection label="Yesterday">
+      <SessionSection cards label="Yesterday">
         <SessionCard session={{ ...sessions.flakyTest, timeLabel: '1d' }} />
       </SessionSection>
     </>
@@ -93,19 +93,23 @@ export function ActivityGroupingSample({ grouping }: { grouping: ActivityGroupin
   return (
     <>
       {grouping.attention && (
-        <SessionSection label="Needs you" count={1}>
+        <SessionSection cards label="Needs you" count={1}>
           {approval}
         </SessionSection>
       )}
-      <SessionSection label="Working" count={1}>
+      <SessionSection cards label="Working" count={1}>
         <SessionCard session={sessions.literature} />
       </SessionSection>
-      <SessionSection label={grouping.lastActivity ? 'Today' : 'Recent'}>
+      <SessionSection cards label={grouping.lastActivity ? 'Today' : 'Recent'}>
         <SessionCard session={sessions.designReference} />
         {!grouping.attention && approval}
         {!grouping.lastActivity && yesterday}
       </SessionSection>
-      {grouping.lastActivity && <SessionSection label="Yesterday">{yesterday}</SessionSection>}
+      {grouping.lastActivity && (
+        <SessionSection cards label="Yesterday">
+          {yesterday}
+        </SessionSection>
+      )}
     </>
   )
 }

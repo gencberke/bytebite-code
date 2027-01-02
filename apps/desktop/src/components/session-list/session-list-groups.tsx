@@ -43,6 +43,7 @@ export function SessionSection({
   action,
   children,
   expanded = true,
+  cards,
   onToggle,
   headless
 }: {
@@ -52,13 +53,19 @@ export function SessionSection({
   children: ReactNode
   expanded?: boolean
   onToggle?: () => void
+  /** Its rows are cards of several lines: space alone parts them, and the sections further. */
+  cards?: boolean
   /** What is above already names the section; the label stays for assistive technology. */
   headless?: boolean
 }) {
   const rowsId = useId()
   const Chevron = expanded ? ChevronDownMdIcon : ChevronRightMdIcon
   return (
-    <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
+    <section
+      aria-label={label}
+      data-slot="session-section"
+      className={cn('flex flex-col gap-0.5', cards ? 'not-first:mt-6' : 'not-first:mt-4')}
+    >
       {!headless && (
         <header
           className={cn(
@@ -92,7 +99,7 @@ export function SessionSection({
         </header>
       )}
       {expanded ? (
-        <div id={rowsId} className="contents">
+        <div id={rowsId} className={cards ? 'flex flex-col gap-2' : 'contents'}>
           {children}
         </div>
       ) : null}

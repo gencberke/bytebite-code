@@ -5,6 +5,7 @@ import type { ProjectView, SessionRowView, SessionState } from '@/components/ses
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
+import { plainReply } from '@/lib/plain-reply'
 import { providerMark } from './provider-mapping'
 import { automaticCompaction } from './compaction-notice-mapping'
 
@@ -57,11 +58,18 @@ export function sessionRow(
     unread: session.unread,
     state,
     lastActivityAtMs: session.lastActivityAtMs,
-    preview: session.latestTurnPreview ?? undefined,
+    preview: latestReply(session),
     hasBackgroundTask: !!backgroundActivity?.hasCommand,
     childCount: 0,
     provider: providerMark(session.provider)
   }
+}
+
+/** A waiting command is shown as written: its stars and underscores are not Markdown. */
+function latestReply(session: SessionSummary) {
+  const line = session.latestTurnPreview
+  if (!line || session.pendingRequests > session.pendingQuestions) return line ?? undefined
+  return plainReply(line) || undefined
 }
 
 export function projectViews(projects: Project[]): ProjectView[] {

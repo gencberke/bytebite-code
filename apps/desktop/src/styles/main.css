@@ -1333,6 +1333,17 @@
 }
 
 /*
+ * A card's Project and age on the sidebar: a step behind its latest reply. At the two highest
+ * transparency levels the desktop leaves no contrast to give away, so it stays as strong as the reply.
+ */
+@utility text-sidebar-faint {
+  color: color-mix(in srgb, var(--muted-foreground) 87%, transparent);
+  :root:is([data-window-material='high'], [data-window-material='max']) & {
+    color: var(--muted-foreground);
+  }
+}
+
+/*
  * One line of text that fades out at its end instead of ending in an ellipsis (after Codex's
  * sidebar). The fade covers the last 1.5rem of the box, so text that fits is never touched.
  */

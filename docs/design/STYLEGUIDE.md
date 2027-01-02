@@ -93,13 +93,14 @@ The shared shape lives in `components/session-list/session-surface.tsx`.
 
 Sidebar structure is drawn by two composites in `components/session-list/session-list-groups.tsx`: `SessionSection` (a sentence-case heading, an optional action such as New session at its end, `headless` where a tab above already names it, and space above; no rule between sections) and `ProjectGroup` (project header; its rows take `underProject` so titles start where the project name starts). Build sidebar lists from them rather than spacing headers by hand.
 
-Sidebar text has three steps:
+Sidebar text has four steps:
 
 | Step      | Token                               | Use for                                                                                                       |
 | --------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Primary   | `text-sidebar-foreground`           | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter.      |
-| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, the harness mark, the project on an Activity card. |
-| Faint     | `text-muted-foreground`             | The latest-turn preview only.                                                                                 |
+| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, the harness mark, the details of a Compact card.   |
+| Faint     | `text-muted-foreground`             | The latest-turn preview; a card's computer while online; the Project and age on the current card.             |
+| Faintest  | `text-sidebar-faint`                | The Project, age and an offline computer on an Activity card. It equals Faint at High and Max transparency.   |
 
 ## Chat surface
 

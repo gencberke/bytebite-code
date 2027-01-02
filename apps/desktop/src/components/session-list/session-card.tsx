@@ -140,6 +140,8 @@ export function SessionCard({
   )
   const line = 'relative flex min-w-0 items-center gap-2'
   const quiet = 'text-xs text-sidebar-secondary-foreground'
+  // The title leads, then the reply. The current card's fill costs contrast, so there it fades less.
+  const faint = cn('text-xs', current ? 'text-muted-foreground' : 'text-sidebar-faint')
 
   return (
     <SessionSurface
@@ -159,7 +161,7 @@ export function SessionCard({
     >
       {detailsFirst ? (
         <>
-          <div className={cn(line, quiet, 'min-h-4', leads && 'pl-6')}>
+          <div className={cn(line, faint, 'min-h-4', leads && 'pl-6')}>
             {place}
             <span className={end}>
               {children}
@@ -201,7 +203,7 @@ export function SessionCard({
             </span>
             {buttons}
           </div>
-          <div className={cn(line, quiet, leads && 'pl-6')}>
+          <div className={cn(line, faint, leads && 'pl-6')}>
             {place}
             {children}
             {age}
@@ -255,7 +257,7 @@ function SessionPlace({
           className={cn(
             'flex max-w-1/2 min-w-8 shrink-4 items-center gap-1',
             deviceAtEnd && 'ml-auto',
-            !device.online && 'text-muted-foreground'
+            device.online ? 'text-muted-foreground' : 'text-sidebar-faint'
           )}
         >
           <Device aria-hidden="true" className="size-3.5 shrink-0" />

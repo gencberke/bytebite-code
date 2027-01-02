@@ -659,6 +659,7 @@ export function SessionSidebar({
               key={section.id}
               label={section.label}
               count={section.count}
+              cards={cards.layout !== 'compact'}
               expanded={!preferences.folded.includes(section.id)}
               onToggle={() => toggleActivitySection(section.id)}
             >
