@@ -193,10 +193,7 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     })
     // The list opens by activity. This flow starts from the Project groups.
     const byActivity = document.querySelector<HTMLElement>('button[aria-label="Activity view"][aria-pressed="true"]')
-    if (byActivity)
-      await React.act(async () =>
-        document.querySelector<HTMLButtonElement>('button[aria-label="Projects view"]')!.click()
-      )
+    if (byActivity) await React.act(async () => byActivity.click())
   }
   try {
     window.localStorage.setItem('bytebite.lastProject', 'local-only')

@@ -85,6 +85,14 @@ export const PhoneIcon = createIcon('phone', '0 0 24 24', [
   ['rect', { x: 7, y: 2.5, width: 10, height: 19, rx: 2, ...line }],
   ['path', { d: 'M11 18.5h2', ...line }]
 ])
+/** Two opposite arrows: the order of a list. */
+export const SortIcon = createIcon('sort', '0 0 24 24', [
+  ['path', { d: 'M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5', ...line }]
+])
+/** Three shortening lines, as Codex marks how its list is arranged. */
+export const ListFilterIcon = createIcon('list-filter', '0 0 24 24', [
+  ['path', { d: 'M3.5 7h17M7 12h10M10 17h4', ...line }]
+])
 export const TextWrapIcon = fromLucide('text-wrap', TextWrap)
 export const ComputerIcon = fromLucide('monitor', Monitor)
 export const CoffeeIcon = fromLucide('coffee', Coffee)

@@ -13,9 +13,10 @@ import {
   sidebarRowId
 } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
+import { projectSortKey, type ProjectSortChoices } from '@/lib/project-sort'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
-import { listedSessions, orderedProjects, orderedSessions } from './session-list-mapping'
+import { listedSessions, orderedProjects, orderedSessions, sortedProjectSessions } from './session-list-mapping'
 import { subscribeToNothing } from './session-background-tasks'
 import { chooseSidebar } from './sidebar-preferences'
 
@@ -28,14 +29,20 @@ function backgroundOf(controller: SessionController) {
  * The Sessions in the order the sidebar lists them, in the view it shows: a delegated child its
  * active parent leads to is not among them (D-77, sixth outside review).
  */
-function projectOrder(controller: SessionController) {
+function projectOrder(controller: SessionController, computer?: string, sorts?: ProjectSortChoices) {
   const { sessions: all, projects } = controller.sidebar.read()
   const sessions = listedSessions(all)
   const allSessions = orderedSessions(sessions)
   const allProjects = orderedProjects(projects)
+  const remote = controller.source.draftScope === undefined ? undefined : (computer ?? '')
   return [
     ...allSessions.filter((row) => row.pinned),
-    ...allProjects.flatMap((project) => allSessions.filter((row) => !row.pinned && row.projectId === project.id)),
+    ...allProjects.flatMap((project) =>
+      sortedProjectSessions(
+        allSessions.filter((row) => !row.pinned && row.projectId === project.id),
+        sorts?.[projectSortKey(project.id, remote)]
+      )
+    ),
     ...allSessions.filter((row) => !row.pinned && !row.projectId)
   ]
 }
@@ -84,7 +91,10 @@ export function sessionNavigation(
     const parts = sources.map((source) => {
       const { controller } = source
       const sidebar = controller.sidebar.read()
-      const sessions = activity || step === 'waiting' ? listedSessions(sidebar.sessions) : projectOrder(controller)
+      const sessions =
+        activity || step === 'waiting'
+          ? listedSessions(sidebar.sessions)
+          : projectOrder(controller, source.id, preferences?.projectSort)
       for (const row of sessions) bySession.set(row, source)
       return {
         ...source,

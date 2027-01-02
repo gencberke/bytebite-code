@@ -5,6 +5,7 @@ import type { ProjectView, SessionRowView, SessionState } from '@/components/ses
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
+import type { ProjectSort } from '@/lib/project-sort'
 import { providerMark } from './provider-mapping'
 import { automaticCompaction } from './compaction-notice-mapping'
 
@@ -68,9 +69,24 @@ export function projectViews(projects: Project[]): ProjectView[] {
   return projects.map((project) => ({ id: project.id, name: project.name, root: project.root }))
 }
 
-/** The displayed order is based on creation time, never the activity that updates the row. */
+/** The default order: creation time, never the activity that updates the row. */
 export function orderedSessions(sessions: SessionSummary[]) {
   return [...sessions].sort((a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id))
+}
+
+/** A running Turn counts from its start, so a row moves when a Turn starts or ends and not on every event. */
+function settledActivity(session: SessionSummary) {
+  const running = session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
+  return (running ? session.latestTurnStartedAtMs : undefined) ?? session.lastActivityAtMs
+}
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+/** One Project's Sessions in the order chosen for it. Equal ones keep the default order. */
+export function sortedProjectSessions(sessions: SessionSummary[], sort: ProjectSort = 'created') {
+  const ordered = orderedSessions(sessions)
+  if (sort === 'activity') return ordered.sort((a, b) => settledActivity(b) - settledActivity(a))
+  if (sort === 'name') return ordered.sort((a, b) => byName.compare(a.title, b.title))
+  return ordered
 }
 export function orderedProjects(projects: Project[]) {
   return [...projects].sort(

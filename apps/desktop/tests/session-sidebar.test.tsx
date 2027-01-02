@@ -54,6 +54,12 @@ async function inDom(body: (window: JSDOM['window']) => Promise<void>) {
     Node: window.Node,
     MutationObserver: window.MutationObserver,
     CustomEvent: window.CustomEvent,
+    DOMRect: window.DOMRect,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
     getComputedStyle: window.getComputedStyle.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true
   }
@@ -462,6 +468,80 @@ test('typing outside Activity does not schedule more pointer listeners as the li
       assert.equal(await typingCost(40), single)
     } finally {
       registrations.mock.restore()
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('a Project orders its own Sessions, and its right-click menu changes that order', async () => {
+  await inDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { SessionSidebar } = await import('../src/screens/session-sidebar')
+    const rows = [
+      { ...session('b', 'One', 3), lastActivityAtMs: 30 },
+      // Its events are the newest, but its Turn started before the others were last active.
+      {
+        ...session('c', 'One', 2),
+        lastActivityAtMs: 99,
+        latestTurnStatus: 'working' as const,
+        latestTurnStartedAtMs: 5
+      },
+      { ...session('a', 'One', 1), lastActivityAtMs: 20 }
+    ]
+    const sessions = [...rows, ...rows.map((row) => ({ ...row, id: `${row.id}2`, projectId: 'Two' }))]
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const noOp = () => {}
+    const chosen: [string, string][] = []
+    const show = (projectSort?: Record<string, 'activity' | 'name'>) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <SessionSidebar
+              projects={[project('One', 0), project('Two', 1)]}
+              sessions={sessions}
+              projectSort={projectSort}
+              onProjectSortChange={(key, sort) => chosen.push([key, sort])}
+              onRenameDone={noOp}
+              onNew={noOp}
+              onSelect={noOp}
+              onCommand={async () => true}
+              commandId={() => 'test'}
+              sessionActions={() => ({ onRename: noOp, onTogglePin: noOp, onToggleUnread: noOp, onDelete: noOp })}
+            />
+          </TooltipProvider>
+        )
+      )
+    const group = (label: string) => container.querySelector<HTMLElement>(`section[aria-label="${label}"]`)!
+    const ids = (label: string) =>
+      [...group(label).querySelectorAll('[data-session-row-id]')].map((node) =>
+        node.getAttribute('data-session-row-id')
+      )
+    try {
+      await show()
+      assert.deepEqual(ids('One'), ['b', 'c', 'a'])
+      await show({ One: 'activity' })
+      assert.deepEqual(ids('One'), ['b', 'a', 'c'])
+      assert.deepEqual(ids('Two'), ['b2', 'c2', 'a2'], 'another Project keeps its order')
+      await show({ One: 'name' })
+      assert.deepEqual(ids('One'), ['a', 'b', 'c'])
+
+      await React.act(async () => {
+        group('One')
+          .querySelector('button')!
+          .dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      })
+      const item = (role: string, text: string) =>
+        [...window.document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(
+          (entry) => entry.textContent === text
+        )!
+      await React.act(async () => item('menuitem', 'Sort sessions').click())
+      assert.equal(item('menuitemradio', 'Name').getAttribute('aria-checked'), 'true')
+      await React.act(async () => item('menuitemradio', 'Last activity').click())
+      assert.deepEqual(chosen, [['One', 'activity']])
+    } finally {
       await React.act(async () => root.unmount())
     }
   })

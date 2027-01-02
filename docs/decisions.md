@@ -2468,6 +2468,19 @@ Status: accepted
 Owner, 2027-01-01 (GEN-83, GEN-345). The app will not capture other windows. Files,
 paste and drop stay the ways to attach an image. No capture was ever connected.
 
+## D-111: Each Project chooses how its Sessions are sorted
+
+Status: accepted
+
+Owner, 2027-01-01. A Project's "···" and right-click menus hold Sort sessions: Date
+created, Last activity or Name. The choice belongs to that Project and is saved.
+Date created stays the default, so activity moves no row until the user asks for it.
+D-108 still chooses five Sessions by last activity. They are then
+shown in the Project's own order.
+
+Why: a long-lived Project is easier to scan by recent work or by name, while others
+are better left still.
+
 ## D-112: Session details stand on the main frame
 
 Status: accepted
@@ -2519,7 +2532,7 @@ The line being read should keep its place while a reply is written, when it ends
 when it is opened again.
 
 - What explains stays where it was written. Files that the reply hands over stand in
-  one row at its end, each with a preview of what is in it, and not a second time as links.
+  a row at its end, with previews for the first twelve cards and no duplicate links.
 - A card grows over the window, and Escape returns to it. **Open in side panel** moves
   the same view beside the conversation, so a video plays on while a prompt is written.
 - Everything that grows wears the dress of an opened picture: the scrim, its name and
@@ -2533,3 +2546,20 @@ when it is opened again.
 The native app has it; the Tauri app keeps its cards and plain text.
 [Turn changes](specs/turn-changes.md#commands-and-events) owns the cards and
 [workspace files](specs/workspace-files.md#local-previews-and-focus-gen-397) the viewer.
+
+## D-115: One icon beside search switches the sidebar view
+
+Status: accepted
+
+Owner, 2027-01-01, after comparing tabs, a menu and two icons. It replaces the
+Projects and Activity buttons above the list.
+
+- Three shortening lines, after Codex, sit beside search. A press switches between
+  Projects and Activity. The icon stays pressed while Activity shows.
+- A right-click opens the view, the filters and the groups. The down arrow opens the
+  same menu. Computer is a filter like the others, so Clear filters removes it too.
+- The icon counts the filters in use, because they hide Sessions.
+- The Projects heading returns and holds Add project.
+
+Why: two words above the list read as headings, and the row they took is now the
+list's. The view is changed seldom enough to need no permanent labels.

@@ -501,7 +501,7 @@ async function newSession(p, resumeDraft = false) {
       : 'Starting a new session in the host project from the phone'
   )
   await click(p, 'Back to sessions')
-  if (!resumeDraft) await click(p, 'Projects view')
+  if (!resumeDraft) await click(p, 'Activity view') // It opens on Activity; a press shows Projects.
   await click(p, resumeDraft ? 'New session' : 'New session in remote-workbench')
   const text = resumeDraft ? firstMessage : 'Summarize the existing fixture in a new session.'
   let attachment

@@ -1,5 +1,7 @@
 // The sidebar's own words: its section and action labels, and how long ago a row was active.
 
+import type { ProjectSort } from '@/lib/project-sort'
+
 export const sidebarLabels = {
   sessions: 'Sessions',
   newSession: 'New session',
@@ -7,10 +9,17 @@ export const sidebarLabels = {
   pinned: 'Pinned',
   projects: 'Projects',
   addProject: 'Add project',
+  sortSessions: 'Sort sessions',
   recents: 'Recents',
   newProjectless: 'New session without a project',
   /** Folds a group's list back to its first Sessions. */
   showLess: 'Show less'
+}
+
+export const projectSortLabels: Record<ProjectSort, string> = {
+  created: 'Date created',
+  activity: 'Last activity',
+  name: 'Name'
 }
 
 /** Reveals the next page of a group's Sessions; the count is how many the next page adds (after T3 Code). */

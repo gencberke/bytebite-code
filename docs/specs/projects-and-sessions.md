@@ -146,10 +146,18 @@ Session is saved.
 ## List order
 
 1. Pinned Sessions from every Project, newest first.
-2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, and while folded what waits in it (below; [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
+2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, and while folded what waits in it (below; [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). By default, Sessions in a group are ordered by creation time, newest first.
 3. Sessions without a Project, newest first, in a Recents section below the groups.
 
-A Project group and Recents list the five Sessions used last, in the order above, then a "Show N more" row that
+**Sort sessions** in a Project’s “···” and context menus offers Date created, Last
+activity and Name. The choice applies to one Project and is saved in `general.sidebar`
+([D-111](../decisions.md#d-111-each-project-chooses-how-its-sessions-are-sorted)).
+While a Turn runs, Last activity uses its start, so streaming does not move the row.
+A Project on another computer offers only this choice. A phone does not offer it.
+Pinned and Recents keep creation order. ⌘↑/⌘↓ follow the order on screen.
+
+A Project group and Recents select the five Sessions used last and display them
+in the order above, then a "Show N more" row that
 reveals the rest 25 at a time and a "Show less" row that folds back to five (GEN-290, after T3
 Code's settled shelf). The limit never hides the selected Session, one being renamed, or one that
 needs the user or is at work: a Request, a working Turn, background tasks, a paused queue, an
@@ -242,7 +250,7 @@ The owner specified the three destinations, and at most two panes (2026-12-23). 
 
 ## UI
 
-- Sidebar: the Project view above, with group headers, the Pinned section and collapse; Add project sits at the end of the tab row in Projects. Search sits beside the app name. Projects and Activity sit above the list, below the navigation actions. The session row menu and each Session tab's "···" menu offer Rename (in place), Pin, Mark read or unread, Make this folder a project (when projectless), Move to project…, Copy IDs, Archive and Delete; [Fork](session-fork.md) appears only with a supported fork point. How a row and a group header look is in [surfaces](../design/surfaces.md#shell-and-sidebar).
+- Sidebar: the Project view above, with group headers, the Pinned section and collapse; Add project sits at the end of the Projects heading. Search and the icon that switches between Projects and Activity sit beside the app name. The session row menu and each Session tab's "···" menu offer Rename (in place), Pin, Mark read or unread, Make this folder a project (when projectless), Move to project…, Copy IDs, Archive and Delete; [Fork](session-fork.md) appears only with a supported fork point. How a row and a group header look is in [surfaces](../design/surfaces.md#shell-and-sidebar).
 - Window layout (GEN-317): macOS and Windows restore the main window size and position on launch. Linux restores the size and leaves placement to the compositor. Windows restores a maximized window as maximized and never reopens minimized. The window remembers sidebar visibility and both preferred panel widths across Sessions and launches. Fitting a narrow window temporarily reduces the displayed widths without replacing the preferences.
 - Drag a Session row or Activity card from either sidebar, or a tab from any pane. See [Multi-Session navigation](#multi-session-navigation). Clicking the current, read, loaded Session preserves its reading position.
 - Session tabs: each pane shows its open Sessions as tabs, each with its provider's mark, title and the Session's state as its sidebar row shows it, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. A tab closes by its close button or a middle click anywhere on it. Closing the current tab selects the tab that takes its place, else the one before it. Closing a pane's last tab collapses that pane when another remains. The last tab of the window leaves the draft's tab, which has no close button while it is alone. ⌘T is + and ⌘W closes the current tab. With one tab in the entire window ⌘W is left to the system, which closes the window. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.

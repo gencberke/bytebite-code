@@ -59,7 +59,7 @@ const rows: [title: string, provider: ProviderView, state: SessionState][] = [
 
 function SessionList() {
   return (
-    <SessionSection label="Projects" headless>
+    <SessionSection label="Projects">
       <ProjectGroup project={projects.bytebiteCode} onNewSession={noop}>
         {rows.map(([title, provider, state], index) => (
           <SessionRow

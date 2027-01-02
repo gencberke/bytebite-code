@@ -102,6 +102,9 @@ harness at bottom right. The previous three-line card is on the left for
 comparison. This approval covers the design. See the issue for app evidence.
 Later that day the owner replaced the filter bar with the device menu alone and
 moved the other filters into Activity settings. The cards are unchanged.
+On 2027-01-01 one icon beside search replaced the view buttons, the device menu
+and the settings button ([D-115](../decisions.md#d-115-one-icon-beside-search-switches-the-sidebar-view)).
+Use `app-shell/sidebar-view-toggle:views` and `menu`.
 
 **Files and continuous previews ([GEN-397](https://linear.app/gencberke/issue/GEN-397)).**
 The owner accepted the compact tab strip with tool icons, Files search

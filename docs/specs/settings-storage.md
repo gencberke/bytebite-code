@@ -218,10 +218,12 @@ or enforce that restriction on arbitrary values.
 - `general.sidebar` ([GEN-77](https://linear.app/gencberke/issue/GEN-77)): the
   sidebar's `{ view, activityGrouping: { attention, lastActivity } }`. The view
   is `"projects"` (default) or `"activity"`. Both grouping flags default to true.
+  An optional `projectSort` maps a Project to `"activity"` or `"name"`; another computer's
+  Project is keyed `computer/project`. A Project left out sorts by creation.
   Read a legacy `activityOrder` of `"attention"` or `"last-activity"` as that
   choice alone. Write the new shape only on a change ([Activity view](activity-view.md)).
-  The window applies it. The list buttons, ⌘1/⌘2 and Settings → General choose the
-  view. Activity settings changes grouping. Filter selections stay on the viewing device in `bytebite.activityFilters`. Each change shows at once
+  The window applies it. The view icon, ⌘1/⌘2 and Settings → General choose the
+  view. The icon's menu changes grouping. Filter selections stay on the viewing device in `bytebite.activityFilters`. Each change shows at once
   and saves the whole value in the order chosen. A refused or
   failed save returns the sidebar to the last saved value and says so where the
   user is. No secrets.

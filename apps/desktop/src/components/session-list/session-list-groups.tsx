@@ -1,28 +1,13 @@
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ChevronDownMdIcon,
-  ChevronRightMdIcon,
-  DotsHorizontalIcon,
-  PencilIcon,
-  PinIcon,
-  PlusIcon,
-  TrashIcon,
-  UnpinIcon
-} from '@/components/ui/icons'
+import { ChevronDownMdIcon, ChevronRightMdIcon, DotsHorizontalIcon, PlusIcon } from '@/components/ui/icons'
 import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
+import { ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { SessionTitleEditor } from './session-title-editor'
 import { ProjectIcon } from './project-icon'
+import { ProjectMenuItems, type ProjectMenuActions, type ProjectSortChoice } from './project-menu'
 import { deviceIcon } from '@/components/remote/remote-view'
 import { activityLabels } from './session-list-wording'
 import type { ProjectView, SessionDevice } from './session-list-view'
@@ -43,8 +28,7 @@ export function SessionSection({
   action,
   children,
   expanded = true,
-  onToggle,
-  headless
+  onToggle
 }: {
   label: string
   count?: number
@@ -52,45 +36,41 @@ export function SessionSection({
   children: ReactNode
   expanded?: boolean
   onToggle?: () => void
-  /** What is above already names the section; the label stays for assistive technology. */
-  headless?: boolean
 }) {
   const rowsId = useId()
   const Chevron = expanded ? ChevronDownMdIcon : ChevronRightMdIcon
   return (
     <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
-      {!headless && (
-        <header
-          className={cn(
-            'group/section flex h-control-xs items-center gap-2 pr-2 text-xs font-medium text-muted-foreground',
-            onToggle ? 'rounded-md transition-colors can-hover:hover:bg-sidebar-row-hover' : 'pl-2'
-          )}
-        >
-          {onToggle ? (
-            <RowButton
-              // The heading around it carries the hover.
-              variant="quiet"
-              aria-expanded={expanded}
-              aria-controls={expanded ? rowsId : undefined}
-              onClick={onToggle}
-              className="h-full flex-1 gap-1 pl-2"
-            >
-              <span className="min-w-0 truncate">{label}</span>
-              <Chevron
-                className={cn(
-                  'size-3.5 shrink-0',
-                  expanded &&
-                    'can-hover:opacity-0 can-hover:group-focus-within/section:opacity-100 can-hover:group-hover/section:opacity-100'
-                )}
-              />
-            </RowButton>
-          ) : (
-            <span className="min-w-0 flex-1 truncate">{label}</span>
-          )}
-          {count !== undefined && <span className="font-normal tabular-nums">{count}</span>}
-          {action}
-        </header>
-      )}
+      <header
+        className={cn(
+          'group/section flex h-control-xs items-center gap-2 pr-2 text-xs font-medium text-muted-foreground',
+          onToggle ? 'rounded-md transition-colors can-hover:hover:bg-sidebar-row-hover' : 'pl-2'
+        )}
+      >
+        {onToggle ? (
+          <RowButton
+            // The heading around it carries the hover.
+            variant="quiet"
+            aria-expanded={expanded}
+            aria-controls={expanded ? rowsId : undefined}
+            onClick={onToggle}
+            className="h-full flex-1 gap-1 pl-2"
+          >
+            <span className="min-w-0 truncate">{label}</span>
+            <Chevron
+              className={cn(
+                'size-3.5 shrink-0',
+                expanded &&
+                  'can-hover:opacity-0 can-hover:group-focus-within/section:opacity-100 can-hover:group-hover/section:opacity-100'
+              )}
+            />
+          </RowButton>
+        ) : (
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+        )}
+        {count !== undefined && <span className="font-normal tabular-nums">{count}</span>}
+        {action}
+      </header>
       {expanded ? (
         <div id={rowsId} className="contents">
           {children}
@@ -137,7 +117,8 @@ export function ProjectGroup({
   renaming,
   onRenameCommit,
   onRenameCancel,
-  actions
+  actions,
+  sort
 }: {
   project: ProjectView
   onNewSession?: () => void
@@ -147,18 +128,13 @@ export function ProjectGroup({
   renaming?: boolean
   onRenameCommit?: (name: string) => void
   onRenameCancel?: () => void
-  actions?: {
-    pinned: boolean
-    onRename: () => void
-    onPin: () => void
-    /** Absent at that end of the list. */
-    onMoveUp?: () => void
-    onMoveDown?: () => void
-    onRemove: () => void
-  }
+  actions?: ProjectMenuActions
+  /** Absent while the order cannot be saved. */
+  sort?: ProjectSortChoice
 }) {
   const rowsId = useId()
   const bar = useRef<HTMLButtonElement>(null)
+  const hasMenu = !!(actions || sort)
   const wasRenaming = useRef(renaming)
   // Closing the name editor returns focus to the bar it replaced, not to the page.
   useEffect(() => {
@@ -172,85 +148,75 @@ export function ProjectGroup({
       data-project-id={project.id}
       className="flex flex-col gap-0.5 not-first-of-type:mt-3"
     >
-      <div className="group/project flex h-control-md items-center gap-1 rounded-md pr-1 text-sidebar-foreground transition-colors can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
-        {renaming && onRenameCommit && onRenameCancel ? (
-          <span className="flex min-w-0 flex-1 items-center gap-2 pl-2">
-            <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
-            <SessionTitleEditor
-              title={project.name}
-              label="Project title"
-              onCommit={onRenameCommit}
-              onCancel={onRenameCancel}
-            />
-          </span>
-        ) : (
-          <RowButton
-            ref={bar}
-            title={project.root}
-            aria-description={project.root}
-            // The bar around it carries the hover.
-            variant="quiet"
-            aria-expanded={onToggle ? expanded : undefined}
-            aria-controls={onToggle && expanded ? rowsId : undefined}
-            disabled={!onToggle}
-            onClick={onToggle}
-            // ui-check-ignore disabled-opacity: a project that cannot fold is a label, not an unavailable action
-            className="h-full flex-1 gap-2 pl-2 disabled:opacity-100"
-          >
-            <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
-            <span className="min-w-0 flex-1 text-fade text-row">{project.name}</span>
-          </RowButton>
-        )}
-        {onNewSession ? (
-          <IconButton
-            size="xs"
-            label={`New session in ${project.name}`}
-            tooltip={project.root ? `New session in ${project.root}` : 'New session'}
-            aria-description={project.root}
-            onClick={onNewSession}
-            className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
-          >
-            <PlusIcon />
-          </IconButton>
-        ) : null}
-        {actions ? (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+      <ContextMenu>
+        {/* The name editor keeps the system's own text menu. */}
+        <ContextMenuTrigger asChild disabled={!hasMenu || renaming}>
+          <div className="group/project flex h-control-md items-center gap-1 rounded-md pr-1 text-sidebar-foreground transition-colors can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover data-[state=open]:bg-sidebar-row-hover">
+            {renaming && onRenameCommit && onRenameCancel ? (
+              <span className="flex min-w-0 flex-1 items-center gap-2 pl-2">
+                <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
+                <SessionTitleEditor
+                  title={project.name}
+                  label="Project title"
+                  onCommit={onRenameCommit}
+                  onCancel={onRenameCancel}
+                />
+              </span>
+            ) : (
+              <RowButton
+                ref={bar}
+                title={project.root}
+                aria-description={project.root}
+                // The bar around it carries the hover.
+                variant="quiet"
+                aria-expanded={onToggle ? expanded : undefined}
+                aria-controls={onToggle && expanded ? rowsId : undefined}
+                disabled={!onToggle}
+                onClick={onToggle}
+                // ui-check-ignore disabled-opacity: a project that cannot fold is a label, not an unavailable action
+                className="h-full flex-1 gap-2 pl-2 disabled:opacity-100"
+              >
+                <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
+                <span className="min-w-0 flex-1 text-fade text-row">{project.name}</span>
+              </RowButton>
+            )}
+            {onNewSession ? (
               <IconButton
                 size="xs"
-                label={`Project actions: ${project.name}`}
-                tooltip="Project actions"
-                className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
+                label={`New session in ${project.name}`}
+                tooltip={project.root ? `New session in ${project.root}` : 'New session'}
+                aria-description={project.root}
+                onClick={onNewSession}
+                className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
               >
-                <DotsHorizontalIcon />
+                <PlusIcon />
               </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-52">
-              <DropdownMenuItem onSelect={actions.onRename}>
-                <PencilIcon />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onPin}>
-                {actions.pinned ? <UnpinIcon /> : <PinIcon />}
-                {actions.pinned ? 'Unpin' : 'Pin'}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!actions.onMoveUp} onSelect={actions.onMoveUp}>
-                <ArrowUpIcon />
-                Move up
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!actions.onMoveDown} onSelect={actions.onMoveDown}>
-                <ArrowDownIcon />
-                Move down
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={actions.onRemove}>
-                <TrashIcon />
-                Remove…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
+            ) : null}
+            {hasMenu ? (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    size="xs"
+                    label={`Project actions: ${project.name}`}
+                    tooltip="Project actions"
+                    className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
+                  >
+                    <DotsHorizontalIcon />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-52">
+                  <ProjectMenuItems kind="dropdown" actions={actions} sort={sort} />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="min-w-52">
+          <p className="menu-label truncate">{project.name}</p>
+          <ContextMenuSeparator />
+          <ProjectMenuItems kind="context" actions={actions} sort={sort} />
+        </ContextMenuContent>
+      </ContextMenu>
       {expanded ? (
         <div id={rowsId} className="contents">
           {children}

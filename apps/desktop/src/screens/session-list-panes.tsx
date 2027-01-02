@@ -21,7 +21,7 @@ import { sessionMenuActions } from './session-commands'
 import { SessionSidebar, type SidebarPart } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
-import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
+import { chooseProjectSort, chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
 
 /** Reads what a row's hover card shows of a Session. */
 function previewReader(controller: SessionController) {
@@ -185,6 +185,8 @@ export function SidebarPane({
         onActivityGroupingChange={
           preferences ? (activityGrouping) => chooseSidebar(owner, { view: 'activity', activityGrouping }) : undefined
         }
+        projectSort={preferences?.projectSort}
+        onProjectSortChange={preferences ? (key, sort) => chooseProjectSort(owner, key, sort) : undefined}
         onSearch={props.onSearch}
       />
       {lists.map(({ id, other }) => other && <SessionArchiveChoice key={id} controller={other.controller} />)}

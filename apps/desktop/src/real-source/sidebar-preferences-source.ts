@@ -4,9 +4,10 @@ import {
   type SidebarPreferences,
   type SidebarPreferencesSource
 } from '../app-source/sidebar-preferences-source.ts'
+import { sameProjectSorts } from '../lib/project-sort.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
-/** The settings key of the sidebar view, Activity grouping and card layout. */
+/** The settings key of the sidebar view, Activity grouping, card layout and Project orders. */
 export const sidebarPreferencesKey = 'general.sidebar'
 const key = sidebarPreferencesKey
 
@@ -16,7 +17,8 @@ const same = (a: SidebarPreferences, b: SidebarPreferences) =>
   a.activityGrouping.lastActivity === b.activityGrouping.lastActivity &&
   a.cards.layout === b.cards.layout &&
   a.cards.harness === b.cards.harness &&
-  a.cards.computerNames === b.cards.computerNames
+  a.cards.computerNames === b.cards.computerNames &&
+  sameProjectSorts(a.projectSort, b.projectSort)
 
 /**
  * The sidebar choices in the engine's settings store, fed by the settings store's reads and events.

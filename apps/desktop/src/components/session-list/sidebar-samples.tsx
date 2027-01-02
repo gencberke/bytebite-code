@@ -24,7 +24,7 @@ export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolea
       <SessionSection label="Pinned" count={1}>
         <SessionRow session={sessions.question} />
       </SessionSection>
-      <SessionSection label="Projects" headless>
+      <SessionSection label="Projects">
         <ProjectGroup project={projects.bytebiteCode} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.designReference} />
           <SessionRow underProject session={sessions.engineIpc} />

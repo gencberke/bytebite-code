@@ -36,7 +36,6 @@ import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
 import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
-import { ActivityDeviceFilter } from './activity-device-filter'
 import type { ActivityFilters } from '@/lib/activity-filters'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
@@ -145,24 +144,21 @@ export function SessionScreen({
         }
         sidebar={
           <SidebarContent
-            actions={<SidebarSearchButton />}
-            filter={
-              <SidebarViewToggle
-                view={view}
-                onViewChange={setView}
-                settings={{
-                  grouping: activityGrouping,
-                  onGroupingChange: setActivityGrouping,
-                  filters,
-                  options: filterOptions,
-                  onFiltersChange: setFilters
-                }}
-                onAddProject={() => undefined}
-              >
-                {view === 'activity' && (
-                  <ActivityDeviceFilter filters={filters} devices={filterOptions.environment} onChange={setFilters} />
-                )}
-              </SidebarViewToggle>
+            actions={
+              <>
+                <SidebarViewToggle
+                  view={view}
+                  onViewChange={setView}
+                  settings={{
+                    grouping: activityGrouping,
+                    onGroupingChange: setActivityGrouping,
+                    filters,
+                    options: filterOptions,
+                    onFiltersChange: setFilters
+                  }}
+                />
+                <SidebarSearchButton />
+              </>
             }
             nav={
               <SidebarNavButton

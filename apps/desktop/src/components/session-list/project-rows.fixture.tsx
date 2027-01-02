@@ -169,7 +169,7 @@ function PlannedView() {
       <SessionSection label="Pinned" count={1}>
         <SessionRow session={pinned} />
       </SessionSection>
-      <SessionSection label="Projects" headless>
+      <SessionSection label="Projects">
         {sampleProjects.map((project) => (
           <PlannedProject key={project.name} project={project} />
         ))}
@@ -185,7 +185,7 @@ function TodayView() {
       <SessionSection label="Pinned" count={1}>
         <SessionRow session={pinned} />
       </SessionSection>
-      <SessionSection label="Projects" headless>
+      <SessionSection label="Projects">
         {sampleProjects.map(({ name, folded, sessions }) => (
           <ProjectGroup
             key={name}

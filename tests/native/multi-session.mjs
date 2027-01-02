@@ -109,7 +109,7 @@ async function previews(app, id, prompt) {
   await browser.$(activity).click()
   await until(async () => (await browser.$(activity).getAttribute('aria-pressed')) === 'true', 'Activity selected')
   await hover('activity-preview')
-  await browser.$('aside button[aria-label="Projects view"]').click()
+  await browser.$(activity).click()
   await until(async () => (await browser.$(activity).getAttribute('aria-pressed')) === 'false', 'Projects selected')
   await browser.$('button[aria-label="Hide sidebar"]').click()
   const edge = '[data-slot="sidebar-edge"]'

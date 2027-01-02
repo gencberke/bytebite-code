@@ -491,7 +491,7 @@ test('switching views and reordering select nothing, mark nothing read and keep 
     await show({ grouping: datesOnly })
     await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: true } : row)) })
     assert.equal(listed(sections()).length, sessions.length)
-    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Projects view"]')!.click())
+    await act(() => toggle().click())
     assert.deepEqual(viewChanges, ['activity', 'projects'])
     await show({ view: 'projects', rows: sessions })
 
@@ -658,14 +658,16 @@ function menus(act: (run: () => void) => Promise<void>) {
     const trigger = document.querySelector<HTMLElement>(`[aria-label^="${label}"]`)
     assert.ok(trigger, label)
     await settle()
-    await press(trigger, 'Enter')
+    // Enter switches the view; the down arrow opens its options.
+    await press(trigger, 'ArrowDown')
   }
   return {
+    item,
     pick,
     close,
     open,
     async filter(field: string, value: string) {
-      await open('Activity settings')
+      await open('Activity view')
       await pick(field)
       await pick(value)
       await close()
@@ -674,7 +676,7 @@ function menus(act: (run: () => void) => Promise<void>) {
 }
 const button = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)
-const settingsButton = () => document.querySelector('[aria-label^="Activity settings"]')
+const filterCount = () => document.querySelector('[aria-label="Activity view"]')!.getAttribute('aria-description')
 
 test('filtering across computers keeps identical Session and Project IDs separate and never changes selection', async () => {
   await withSidebar(async ({ show, sections, card, act, commands, selected }) => {
@@ -687,27 +689,21 @@ test('filtering across computers keeps identical Session and Project IDs separat
         session('second', { provider: 'Claude', projectId: 'docs' })
       ]
     })
-    await open('Computers, All computers')
-    await pick('Windows')
-    await close()
+    await filter('Computer', 'Windows')
     assert.deepEqual(listed(sections()), ['office/same', 'office/second'])
     assert.match(card('office/same').textContent!, /Windows.*Reading the tests/, 'a card names another computer')
     assert.match(document.body.textContent!, /1 hidden session needs you/)
-    assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings', 'the device is not counted there')
+    assert.equal(filterCount(), '1 filter')
     await filter('Project', 'app · Windows')
     assert.deepEqual(listed(sections()), ['office/same'])
-    assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings, 1 filter')
-    await open('Computers, Windows')
-    await pick('MacBook')
-    await close()
+    assert.equal(filterCount(), '2 filters')
+    await filter('Computer', 'MacBook')
     assert.deepEqual(listed(sections()), ['office/same'])
-    await open('Activity settings')
+    await open('Activity view')
     await pick('Clear filters')
     assert.equal(listed(sections()).length, 3)
-    assert.ok(
-      document.querySelector('[aria-label="Computers, 2 computers"]'),
-      'clearing the menu keeps the device choice'
-    )
+    assert.equal(filterCount(), null, 'clearing removes the computer choice too')
+    await close()
     await filter('Status', 'Working')
     await show({ view: 'projects' })
     assert.equal(listed(sections()).length, 3)
@@ -718,8 +714,11 @@ test('filtering across computers keeps identical Session and Project IDs separat
     await show({ mobile: true, grouping: { attention: false, lastActivity: false } })
     assert.equal(listed(sections()).length, 3)
     assert.equal(sections()[0]![0], 'Needs you')
-    assert.equal(settingsButton(), null)
-    assert.equal(document.querySelector('[aria-label^="Computers"]'), null)
+    assert.equal(
+      document.querySelector('[aria-label="Activity view"]')!.hasAttribute('aria-haspopup'),
+      false,
+      'a phone only switches the view'
+    )
     await show({ mobile: false, grouping: undefined })
 
     assert.deepEqual(selected, [])
@@ -733,13 +732,15 @@ test('filtering across computers keeps identical Session and Project IDs separat
 
 test('the open Session stays in a filtered list after opening reads it, until another opens or the filter changes', async () => {
   await withSidebar(async ({ show, sections, card, act }) => {
-    const { open, pick, close, filter } = menus(act)
+    const { item, open, pick, close, filter } = menus(act)
     const rows = [session('first', { unread: true }), session('second', { unread: true })]
     const readFirst = [{ ...rows[0]!, unread: false }, rows[1]!]
     const listedIds = () => [...listed(sections())].sort()
 
     await show({ view: 'activity', rows, selected: undefined })
-    assert.equal(document.querySelector('[aria-label^="Computers"]'), null, 'one computer leaves nothing to choose')
+    await open('Activity view')
+    assert.equal(item('Computer'), undefined, 'one computer leaves nothing to choose')
+    await close()
     await filter('Read status', 'Unread')
     assert.deepEqual(listedIds(), ['first', 'second'])
 
@@ -754,7 +755,7 @@ test('the open Session stays in a filtered list after opening reads it, until an
     await show({ rows: readFirst })
     assert.deepEqual(listedIds(), ['first', 'second'])
 
-    await open('Activity settings')
+    await open('Activity view')
     await pick('Clear filters')
     await close()
     await filter('Status', 'Working')

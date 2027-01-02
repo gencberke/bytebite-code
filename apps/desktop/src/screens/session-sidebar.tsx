@@ -16,6 +16,7 @@ import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/gene
 import type { SidebarView } from '@/app-source/sidebar-preferences-source'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
 import { defaultSessionCards, type SessionCardPreferences } from '@/lib/session-card-layout'
+import { projectSortKey, type ProjectSort, type ProjectSortChoices } from '@/lib/project-sort'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
@@ -45,7 +46,6 @@ import {
   rememberFilters,
   toggleActivitySection
 } from '@/app/activity-preferences'
-import { ActivityDeviceFilter } from '@/components/app-shell/activity-device-filter'
 import { ActivityNotice } from '@/components/app-shell/activity-notice'
 import type { ActivityFilters } from '@/lib/activity-filters'
 import { providerDisplayName } from './provider-mapping'
@@ -59,7 +59,8 @@ import {
   shellTurnStatus,
   shelvedSessions,
   sidebarProjects,
-  sidebarSessions
+  sidebarSessions,
+  sortedProjectSessions
 } from './session-list-mapping'
 import { worktreeView } from './session-checkouts'
 
@@ -111,10 +112,14 @@ type Props = SidebarPart & {
   activityGrouping?: ActivityGrouping
   /** How Activity draws its cards. */
   cards?: SessionCardPreferences
-  /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
+  /** Absent while the view cannot be chosen: the list shows Projects and offers no switch. */
   onViewChange?: (view: SidebarView) => void
   /** Changing the grouping also shows Activity. */
   onActivityGroupingChange?: (grouping: ActivityGrouping) => void
+  /** The Projects that do not use the default order, by `projectSortKey`. */
+  projectSort?: ProjectSortChoices
+  /** Absent while the order cannot be saved. */
+  onProjectSortChange?: (key: string, sort: ProjectSort) => void
 }
 
 type SidebarSessionItemProps = {
@@ -283,6 +288,8 @@ export function SessionSidebar({
   cards = defaultSessionCards,
   onViewChange,
   onActivityGroupingChange,
+  projectSort,
+  onProjectSortChange,
   ...own
 }: Props) {
   const { sessions, selected, renaming, backgroundTaskSessions, canOperate = true, onNew } = own
@@ -352,7 +359,8 @@ export function SessionSidebar({
   const activityGrouping = mobile ? defaultActivityGrouping : savedGrouping
   const kept = keptSession(preferences, own.id, selected)
   const options = useMemo(() => {
-    if (!activity || mobile) return {}
+    // The view button offers the filters in Projects too.
+    if (mobile) return {}
     const inputs = [...(others ?? [])]
     inputs.splice(before, 0, own)
     const providers = new Set<string>()
@@ -374,7 +382,7 @@ export function SessionSidebar({
       project,
       provider: [...providers].sort().map((id) => ({ id, label: providerDisplayName(id) }))
     }
-  }, [activity, mobile, own.id, own.device, own.projects, sessions, others, before])
+  }, [mobile, own.id, own.device, own.projects, sessions, others, before])
   const {
     sections,
     owners: cardOwners,
@@ -466,7 +474,7 @@ export function SessionSidebar({
   const renderShelf = (part: SidebarPart, id: GroupKey, members: SessionSummary[], underProject = false) => {
     const key = groupKey(part, id)
     const shown = shelves.get(key) ?? sessionShelf.initial
-    // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
+    // A group lists the first Sessions of its order; the selected, the renamed and any waiting Session stay listed.
     const { listed, more, nextShown, canShowLess } = shelvedSessions(
       members,
       shown,
@@ -510,15 +518,22 @@ export function SessionSidebar({
             )}
           </SessionSection>
         ) : null}
-        {groups.length ? (
+        {groups.length || part.onAddProject ? (
           <SessionSection
             label={sidebarLabels.projects}
-            // The Projects tab above already names them and holds Add project.
-            headless={!!onViewChange}
+            action={
+              part.onAddProject && (
+                <IconButton size="xs" label={sidebarLabels.addProject} className="-mr-1.5" onClick={part.onAddProject}>
+                  <PlusIcon />
+                </IconButton>
+              )
+            }
           >
             {groups.map(({ project, view, previous, next }) => {
               const key = groupKey(part, project.id)
               const expanded = !collapsed.has(key)
+              const sortKey = projectSortKey(project.id, remote ? (part.id ?? '') : undefined)
+              const sort = projectSort?.[sortKey] ?? 'created'
               const move = (neighbor: Project) =>
                 void onCommand({
                   kind: 'moveProject',
@@ -540,6 +555,12 @@ export function SessionSidebar({
                     )
                   }}
                   onNewSession={part.canOperate === false ? undefined : () => part.onNew(project)}
+                  // A phone shows a row's buttons at rest, so it keeps the saved order without a menu for it.
+                  sort={
+                    mobile || !onProjectSortChange
+                      ? undefined
+                      : { value: sort, onChange: (next) => onProjectSortChange(sortKey, next) }
+                  }
                   actions={
                     remote
                       ? undefined
@@ -560,7 +581,14 @@ export function SessionSidebar({
                         }
                   }
                 >
-                  {expanded ? renderShelf(part, project.id, shelved.byProject.get(project.id) ?? [], true) : null}
+                  {expanded
+                    ? renderShelf(
+                        part,
+                        project.id,
+                        sortedProjectSessions(shelved.byProject.get(project.id) ?? [], sort),
+                        true
+                      )
+                    : null}
                 </ProjectGroup>
               )
             })}
@@ -573,7 +601,12 @@ export function SessionSidebar({
             onToggle={() => toggle(recents)}
             action={
               !remote && (
-                <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => part.onNew(null)}>
+                <IconButton
+                  size="xs"
+                  label={sidebarLabels.newProjectless}
+                  className="-mr-1.5"
+                  onClick={() => part.onNew(null)}
+                >
                   <PlusIcon />
                 </IconButton>
               )
@@ -591,6 +624,23 @@ export function SessionSidebar({
       memory={memory}
       actions={
         <>
+          {onViewChange && (
+            <SidebarViewToggle
+              view={view}
+              onViewChange={onViewChange}
+              settings={
+                mobile || !onActivityGroupingChange
+                  ? undefined
+                  : {
+                      grouping: activityGrouping,
+                      onGroupingChange: onActivityGroupingChange,
+                      filters,
+                      options,
+                      onFiltersChange: rememberFilters
+                    }
+              }
+            />
+          )}
           <SidebarSearchButton onOpen={onSearch} />
           {mobile && canOperate && (
             <IconButton
@@ -604,31 +654,7 @@ export function SessionSidebar({
         </>
       }
       title={mobile ? sidebarLabels.sessions : undefined}
-      filter={
-        <SidebarViewToggle
-          view={view}
-          onViewChange={onViewChange}
-          settings={
-            mobile || !onActivityGroupingChange
-              ? undefined
-              : {
-                  grouping: activityGrouping,
-                  onGroupingChange: onActivityGroupingChange,
-                  filters,
-                  options,
-                  onFiltersChange: rememberFilters
-                }
-          }
-          devices={
-            mobile ? undefined : (
-              <ActivityDeviceFilter filters={filters} devices={options.environment ?? []} onChange={rememberFilters} />
-            )
-          }
-          onAddProject={own.onAddProject}
-        >
-          {mobileAccount}
-        </SidebarViewToggle>
-      }
+      filter={mobileAccount && <div className="flex shrink-0 flex-col px-2 pb-2">{mobileAccount}</div>}
       nav={
         mobile ? undefined : (
           <>

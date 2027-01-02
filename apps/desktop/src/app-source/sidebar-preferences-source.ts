@@ -6,6 +6,7 @@ import {
   sessionCardLayouts,
   type SessionCardPreferences
 } from '../lib/session-card-layout.ts'
+import { readProjectSorts, type ProjectSortChoices } from '../lib/project-sort.ts'
 import type { CommandReceipt } from '../generated/contracts'
 
 /** What the sidebar lists: Sessions under their Projects, or every Session by activity. */
@@ -16,6 +17,8 @@ export type SidebarPreferences = {
   view: SidebarView
   activityGrouping: ActivityGrouping
   cards: SessionCardPreferences
+  /** Absent while every Project keeps the default order. */
+  projectSort?: ProjectSortChoices
 }
 
 export const defaultSidebarPreferences: SidebarPreferences = {
@@ -55,15 +58,17 @@ function readCards(value: unknown): SessionCardPreferences {
 export function sidebarPreferencesFromSetting(value: unknown): SidebarPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultSidebarPreferences
   const stored = value as Record<string, unknown>
+  const projectSort = readProjectSorts(stored.projectSort)
   return {
     view: stored.view === 'activity' ? 'activity' : 'projects',
     activityGrouping: readGrouping(stored),
-    cards: readCards(stored.cards)
+    cards: readCards(stored.cards),
+    ...(projectSort && { projectSort })
   }
 }
 
 /**
- * The sidebar view, Activity grouping and card layout. A choice shows at once and is saved; a refused or failed save
+ * The sidebar view, Activity grouping, card layout and Project orders. A choice shows at once and is saved; a refused or failed save
  * returns the sidebar to the last saved choice, and the returned receipt says why.
  */
 export interface SidebarPreferencesSource {

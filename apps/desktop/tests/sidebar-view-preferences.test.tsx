@@ -220,11 +220,10 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     assert.deepEqual(stored, { view: 'projects', activityGrouping: datesOnly, cards })
     assert.equal(sidebarView(), 'Projects', 'Settings agrees')
 
-    assert.equal(container.querySelector('[aria-label="Activity settings"]'), null, 'Projects has no Activity settings')
     await press('2')
     await flush()
 
-    // The Activity tab's right-click opens its settings, which mark the saved order.
+    // The view button's right-click opens its options, which mark the saved order.
     await React.act(async () => {
       toggle().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
@@ -301,9 +300,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     const savedMessage = () => window.document.body.textContent?.includes('All changes saved')
     refuse = true
     const held = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
-    await React.act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Projects view"]')!.click()
-    )
+    await React.act(async () => toggle().click())
     assert.equal(toggle().getAttribute('aria-pressed'), 'false', 'the choice shows at once')
     held.release()
     await flush()
@@ -337,7 +334,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await press('ArrowDown')
     await flush()
     assert.equal(controller.read().selected, 'waiting', 'next follows the combined sidebar, even for an old request')
-    await key(container.querySelector('button[aria-label="Activity settings"]')!, 'Enter')
+    await key(toggle(), 'ArrowDown')
     for (const text of ['Status', 'Working']) {
       const item = [...window.document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
         (entry) => entry.textContent === text
@@ -392,6 +389,17 @@ test('saved Attention stays separate and an invalid flag leaves the other choice
     sidebarPreferencesFromSetting({ activityGrouping: { attention: false, lastActivity: 'bad' } }).activityGrouping,
     datesOnly
   )
+})
+
+test('Project orders survive a save, and the default order stores nothing', async () => {
+  const { sidebarPreferencesFromSetting } = await import('../src/app-source/sidebar-preferences-source')
+  const { withProjectSort } = await import('../src/lib/project-sort')
+  const read = sidebarPreferencesFromSetting({ projectSort: { one: 'name', two: 'activity', three: 'bad' } })
+  assert.deepEqual(read.projectSort, { one: 'name', two: 'activity' })
+  assert.equal('projectSort' in sidebarPreferencesFromSetting({ projectSort: { three: 'bad' } }), false)
+  const reset = withProjectSort(read.projectSort, 'one', 'created')
+  assert.deepEqual(reset, { two: 'activity' })
+  assert.equal(withProjectSort(reset, 'two', 'created'), undefined)
 })
 
 test('an accepted sidebar save does not undo a newer choice another window saved meanwhile', async () => {

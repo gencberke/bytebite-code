@@ -169,8 +169,12 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
   })
   const sidebar = (
     <SidebarContent
-      actions={<SidebarSearchButton />}
-      filter={<SidebarViewToggle view="projects" onViewChange={() => {}} />}
+      actions={
+        <>
+          <SidebarViewToggle view="projects" onViewChange={() => {}} />
+          <SidebarSearchButton />
+        </>
+      }
       nav={
         <>
           <SidebarNavButton

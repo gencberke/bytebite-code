@@ -228,9 +228,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       observed.shortcuts.push({ key, delivered: true })
     } catch {
       observed.shortcuts.push({ key, delivered: false, fallback: 'Activity view toggle' })
-      await browser()
-        .$(activity ? toggleSelector : 'button[aria-label="Projects view"]')
-        .click()
+      await browser().$(toggleSelector).click()
       await until(async () => (await pressed()) === activity, `toggle shows ${activity ? 'Activity' : 'Projects'}`)
     }
   }
@@ -290,9 +288,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
   const openGroupingMenu = async () => {
-    await openMenu(app, 'button[aria-label="Activity settings"]')
+    // A press would switch the view, so the keyboard opens its options.
+    await browser().execute((selector) => document.querySelector(selector).focus(), toggleSelector)
+    await browser().keys('ArrowDown')
     await until(async () => (await groupings()).length === 2, 'the Activity grouping menu opens')
-    observed.activity.orderMenuOpenedBy = 'Activity settings'
+    observed.activity.orderMenuOpenedBy = 'the view button'
   }
   const groupings = () =>
     browser().execute(() =>
