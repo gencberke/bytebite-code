@@ -603,7 +603,25 @@ impl Engine {
             Disposition::Steer => self.steered(state, scope, send)?,
             _ => self.queued(state, scope, send)?,
         };
-        self.commit(state, scope, send, digest, prepared, None)
+        let reply = self.commit(state, scope, send, digest, prepared, None)?;
+        if reply.delivery == AgentDelivery::Queued
+            && reply.held.is_none()
+            && send.mode.unwrap_or_default() == AgentSendMode::Auto
+            && parent_of(state, scope).is_ok_and(|parent| parent == send.session_id)
+            && let Some(pending) = state.sessions[&send.session_id]
+                .summary
+                .latest_steer
+                .as_ref()
+                .filter(|steer| steer.status == SteerStatus::Submitting)
+            && state
+                .runtime_turn(&send.session_id)
+                .is_some_and(|turn| turn.id == pending.turn_id)
+            && let Some(turn) = state.runtime_turn_mut(&send.session_id)
+        {
+            turn.deferred_child_messages
+                .insert(reply.message_id.clone());
+        }
+        Ok(reply)
     }
 
     fn steered(

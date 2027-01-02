@@ -85,7 +85,12 @@ impl PeerView {
     pub(super) fn queue(&self, cx: &Context<Self>) -> Option<Div> {
         let view = self.session.as_ref()?;
         let queue = &view.control.summary.queue;
-        if queue.entries.is_empty() && self.edit.is_none() && !(queue.paused && self.peer.manage())
+        let mut visible = bytebite_code_native_client::delivery::tray_messages(
+            &view.control.summary,
+            self.snapshot.as_ref(),
+        )
+        .peekable();
+        if visible.peek().is_none() && self.edit.is_none() && !(queue.paused && self.peer.manage())
         {
             return None;
         }
@@ -189,7 +194,7 @@ impl PeerView {
         {
             list=list.child(self.note("This queue includes incomplete or protected messages. Review and resume it on the host."));
         }
-        for (index, entry) in queue.entries.iter().enumerate() {
+        for (index, entry) in visible.enumerate() {
             list = list.child(entry.text.clone());
             let id = entry.id.clone();
             let original = entry.text.clone();

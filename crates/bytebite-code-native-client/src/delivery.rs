@@ -6,7 +6,7 @@ use crate::{
     dispatch::{Dispatch, Evidence, Receipts},
     drafts::{self, DraftStore, LOCAL, Outgoing},
 };
-use bytebite_code_contracts::{Command, CommandReceipt};
+use bytebite_code_contracts::{Command, CommandReceipt, QueuedMessage, SessionSummary, Snapshot};
 use bytebite_code_engine::{Engine, LocalSessions, LocalTarget};
 pub use drafts::{Action, Draft, Mode, ReceiptHints, ReviewComment, Shortcuts};
 use std::sync::Arc;
@@ -20,6 +20,26 @@ mod tests;
 const UNKNOWN: &str =
     "Could not verify the message receipt. Check the session before sending again.";
 const BUSY: &str = "The engine is busy or disconnected. Try again.";
+
+/// Only the presentation of the queue changes. Admission, recovery and Resume
+/// must still see every durable entry, including a delivery awaiting a receipt.
+pub fn tray_messages<'a>(
+    session: &'a SessionSummary,
+    snapshot: Option<&'a Snapshot>,
+) -> impl Iterator<Item = &'a QueuedMessage> {
+    session.queue.entries.iter().filter(move |message| {
+        (session.queue.paused || message.background_task_id.is_none())
+            && message.delegated_task_ids.is_none()
+            && message.child_request_id.is_none()
+            && message.child_request.is_none()
+            && !message.sender_session_id.as_ref().is_some_and(|sender| {
+                snapshot
+                    .and_then(|s| s.sessions.iter().find(|row| &row.id == sender))
+                    .and_then(|row| row.delegated_by.as_ref())
+                    .is_some_and(|link| link.parent_session_id == session.id)
+            })
+    })
+}
 
 pub type LocalMessages = (Composers, Receipts);
 

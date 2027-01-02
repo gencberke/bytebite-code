@@ -1556,7 +1556,10 @@ async fn serve() {
                             send(json!({"id":id,"result":{}})).await;
                         } else {
                             send(json!({"id":id,"result":{}})).await;
-                            if thread_state.active && ["inject-read", "inject-other-turn", "inject-other-text"].iter().any(|flag| dir.join(flag).exists()) {
+                            if dir.join("inject-late").exists() {
+                                tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+                            }
+                            if thread_state.active && ["inject-read", "inject-late", "inject-other-turn", "inject-other-text"].iter().any(|flag| dir.join(flag).exists()) {
                                 let target = if dir.join("inject-other-turn").exists() { "previous" } else { &turn };
                                 let body = if dir.join("inject-other-text").exists() { json!("another note") } else { p["items"][0]["content"][0]["text"].clone() };
                                 notify("item/started",json!({"threadId":thread,"turnId":target,"item":{"type":"userMessage","id":format!("note-{id}"),"content":[{"type":"text","text":body}]}})).await;

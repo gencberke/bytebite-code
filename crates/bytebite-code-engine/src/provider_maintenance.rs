@@ -2087,6 +2087,7 @@ mod tests {
                 provider_instance: "default".into(),
                 turn: Some(crate::RuntimeTurn {
                     offered_results: Default::default(),
+                    deferred_child_messages: Default::default(),
                     controls: tokio::sync::mpsc::unbounded_channel().0,
                     id: "turn".into(),
                     native_boundary: None,

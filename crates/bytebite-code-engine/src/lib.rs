@@ -176,6 +176,9 @@ struct RuntimeTurn {
     /// Results offered to this Turn by a wait remain replayable until its
     /// caller confirms receipt. Do not race them with a push.
     offered_results: std::collections::HashSet<String>,
+    /// Auto messages from this Turn's children delayed by another steer.
+    /// Explicit Queue messages and messages from an earlier Turn never qualify.
+    deferred_child_messages: std::collections::HashSet<String>,
     controls: mpsc::UnboundedSender<ProviderControl>,
     id: String,
     native_boundary: Option<String>,

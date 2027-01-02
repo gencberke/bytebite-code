@@ -400,6 +400,32 @@ async fn a_result_being_pushed_is_not_read_and_a_later_one_waits_for_its_own_pus
     fixture.ends_without_delivery_turn(&parent, prompt).await;
 }
 
+#[tokio::test]
+async fn a_late_receipt_for_the_same_push_avoids_a_second_delivery_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable-unsure parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:child");
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Uncertain)).await;
+    assert_eq!(
+        fixture.delivery_entries(&parent)[0].possible_repeat,
+        Some(true)
+    );
+    fixture.script.answer_steer(prompt);
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+    assert!(fixture.delivery_entries(&parent).is_empty());
+    assert_eq!(fixture.pushes().len(), 1);
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+}
+
 /// The Turn ends before the provider answers the push: the entry stays,
 /// marked, and the delivery Turn that takes it says it may repeat.
 #[tokio::test]
@@ -1248,6 +1274,41 @@ async fn check_introductions(enabled: bool) {
     );
     fixture.script.release("hold:child");
     fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn a_child_auto_message_waits_only_for_the_current_steer() {
+    use bytebite_code_contracts::agent_calls::AgentSendMode;
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable-deferred parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let child = fixture.script.token("hold:child");
+    fixture
+        .send(&child, send_call("parent", "First", None))
+        .await
+        .unwrap();
+    fixture.until_pushes(1).await;
+    for (text, mode) in [("Next turn", Some(AgentSendMode::Queue)), ("Second", None)] {
+        let reply = fixture
+            .send(&child, send_call("parent", text, mode))
+            .await
+            .unwrap();
+        assert_eq!(reply.delivery, AgentDelivery::Queued);
+    }
+    assert_eq!(fixture.pushes().len(), 1);
+    fixture.script.answer_steer(prompt);
+    fixture.until_pushes(2).await;
+    assert!(fixture.pushes()[1].starts_with(MESSAGE_LEAD));
+    assert!(fixture.pushes()[1].contains("Second"));
+    fixture.script.answer_steer(prompt);
+    until(|| fixture.delivery_entries(&parent).len() == 1).await;
+    assert_eq!(fixture.delivery_entries(&parent)[0].text, "Next turn");
 }
 
 /// A running child's message to its parent rides the push: the parent's

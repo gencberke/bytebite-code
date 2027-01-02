@@ -3,9 +3,9 @@
 //! takes the composer's place, so the Session's draft is never touched.
 use super::*;
 use bytebite_code_contracts::{
-    BackgroundTask, BackgroundTaskKind, BackgroundTaskState, ChildRequestKind, CommandRefusal,
-    InteractionMode, MessageAttachment, MessageAttachmentKind, ProviderCapabilities, ProviderCheck,
-    QueuedMessage, SkillSelection, SteerStatus,
+    BackgroundTask, BackgroundTaskKind, BackgroundTaskState, CommandRefusal, InteractionMode,
+    MessageAttachment, MessageAttachmentKind, ProviderCapabilities, ProviderCheck, QueuedMessage,
+    SkillSelection, SteerStatus,
 };
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
@@ -489,12 +489,6 @@ impl Controls {
 }
 
 fn queued_label(message: &QueuedMessage) -> String {
-    if let Some(notice) = &message.child_request {
-        return match notice.kind {
-            ChildRequestKind::Approval => format!("{} needs approval", notice.task_title),
-            ChildRequestKind::Question => format!("{} has a question", notice.task_title),
-        };
-    }
     let (text, refs) = crate::commands::split_session_references(&message.text);
     if !text.trim().is_empty() {
         // Two lines are shown. Line breaks would waste them.
@@ -1277,13 +1271,18 @@ impl Conversation {
         let p = Palette::current(cx);
         let session = self.summary(cx)?;
         let paused = session.queue.paused;
-        let entries: Vec<_> = session
-            .queue
-            .entries
-            .iter()
-            .filter(|m| paused || m.background_task_id.is_none())
-            .collect();
-        let next = entries.first()?;
+        if session.queue.entries.is_empty() {
+            return None;
+        }
+        let entries: Vec<_> = bytebite_code_native_client::delivery::tray_messages(
+            session,
+            Some(&self.services.model.read(cx).snapshot),
+        )
+        .collect();
+        let held = !paused && held(self, session);
+        if entries.is_empty() && !paused && !held {
+            return None;
+        }
         let collapsed = folded(cx);
         let observed = self.services.model.read(cx).queue_target(&session.id);
         let blocked = if tray.pending.is_some() {
@@ -1300,6 +1299,25 @@ impl Conversation {
             p,
             blocked,
             observed: observed.cloned(),
+        };
+        let status = if paused {
+            Some(self.paused_row(session, &control, cx))
+        } else {
+            held.then(|| self.held_row(session, &control, cx))
+        };
+        let tray = column()
+            .id(format!("queue-{key}"))
+            .role(Role::Group)
+            .min_h_0()
+            .flex_shrink(1.)
+            .bg(p.code)
+            .when(first, |inner| inner.rounded_t(px(11.)))
+            .text_size(px(small(p)))
+            .line_height(px(16.))
+            .children(status);
+        // Even an internal delivery may need an explicit Resume after Stop.
+        let Some(next) = entries.first() else {
+            return Some(tray);
         };
         let fold = control
             .button(
@@ -1349,12 +1367,6 @@ impl Conversation {
                     }),
             )
             .child(fold);
-        let held = !paused && held(self, session);
-        let status = if paused {
-            Some(self.paused_row(session, &control, cx))
-        } else {
-            held.then(|| self.held_row(session, &control, cx))
-        };
         let list = (!collapsed).then(|| {
             let mut list = column()
                 .id(format!("queue-list-{key}"))
@@ -1377,19 +1389,8 @@ impl Conversation {
             if count == 1 { "" } else { "s" }
         );
         Some(
-            column()
-                .id(format!("queue-{key}"))
-                .role(Role::Group)
-                .aria_label(name)
-                .min_h_0()
-                .flex_shrink(1.)
-                .bg(p.code)
-                // A hidden overflow still cuts square. The wash follows the corner.
-                .when(first, |inner| inner.rounded_t(px(11.)))
-                .text_size(px(small(p)))
-                .line_height(px(16.))
+            tray.aria_label(name)
                 .when(!collapsed, |inner| inner.pb(px(8.)))
-                .children(status)
                 .child(header)
                 .children(list),
         )
@@ -2404,6 +2405,59 @@ mod window {
                 input.focus(window, cx);
             });
         });
+    }
+
+    #[test]
+    fn internal_deliveries_have_no_cards_and_preserve_resume() {
+        on_a_window(
+            "desktop::conversation::queue::window::internal_deliveries_have_no_cards_and_preserve_resume",
+            |shown| {
+                shown.work(4_000_000_000_000);
+                let mut report = message("report", "Delegated task ended");
+                report["delegatedTaskIds"] = json!(["task"]);
+                report["possibleRepeat"] = json!(true);
+                let mut question = message("question", "Internal notice");
+                question["childRequestId"] = json!("request");
+                let mut child = summary("working", json!({"entries":[],"paused":false}));
+                child["session"]["id"] = json!("child");
+                child["session"]["delegatedBy"] = json!({"taskId":"task","parentSessionId":"one"});
+                shown.event(child);
+                let mut progress = message("progress", "Halfway");
+                progress["senderSessionId"] = json!("child");
+                let internal = json!([report, question, progress]);
+                queue(shown, internal.clone());
+                with_tab(shown, |tab, _, cx| {
+                    assert!(tab.queue_view(true, cx).is_none())
+                });
+                let mut mixed = internal.clone();
+                let mut other = message("other", "An independent Session");
+                other["senderSessionId"] = json!("other");
+                mixed
+                    .as_array_mut()
+                    .unwrap()
+                    .extend([message("own", "My follow-up"), other]);
+                queue(shown, mixed);
+                with_tab(shown, |tab, _, cx| {
+                    let session = tab.summary(cx).unwrap();
+                    let snapshot = &tab.services.model.read(cx).snapshot;
+                    let ids = bytebite_code_native_client::delivery::tray_messages(
+                        session,
+                        Some(snapshot),
+                    )
+                    .map(|entry| &*entry.id)
+                    .collect::<Vec<_>>();
+                    assert_eq!(ids, ["own", "other"]);
+                    assert!(tab.queue_view(true, cx).is_some());
+                });
+                shown.event(summary(
+                    "completed",
+                    json!({"paused":true,"entries":internal}),
+                ));
+                with_tab(shown, |tab, _, cx| {
+                    assert!(tab.queue_view(true, cx).is_some())
+                });
+            },
+        );
     }
 
     #[test]

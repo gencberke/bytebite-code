@@ -647,6 +647,7 @@ impl ProviderRuntime for Connection {
                                     reason: "no active turn".into(),
                                 }
                             } else if request.text.starts_with(UNSURE) {
+                                unanswered.push_back(command_id.clone());
                                 bytebite_code_provider::protocol::SteerResult::Uncertain {
                                     reason: "no answer in time".into(),
                                 }

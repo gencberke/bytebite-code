@@ -141,6 +141,7 @@ pub(crate) async fn drive(
         stopping,
         stop_queued: stopping,
         pending_steer: None,
+        late_note: None,
         steering_ready: false,
         granted_for_turn: false,
     };
@@ -610,6 +611,7 @@ struct TurnLoop<'a> {
     stopping: bool,
     stop_queued: bool,
     pending_steer: Option<steering::PendingSteer>,
+    late_note: Option<steering::PendingSteer>,
     steering_ready: bool,
     granted_for_turn: bool,
 }
@@ -678,7 +680,11 @@ impl TurnLoop<'_> {
                 &message,
                 &self.state.thread_id,
                 &self.state.turn_id,
-                &mut self.pending_steer,
+                if self.pending_steer.is_some() {
+                    &mut self.pending_steer
+                } else {
+                    &mut self.late_note
+                },
                 self.events,
             );
             if task_item_frame(&message) {
@@ -777,7 +783,7 @@ impl TurnLoop<'_> {
                 Ok(Wake::Again)
             }
             _ = time::sleep_until(idle_until(steer_deadline)), if steer_deadline.is_some() => {
-                self.pending_steer
+                self.late_note = self.pending_steer
                     .take()
                     .expect("pending steer timer")
                     .expire(self.events);
@@ -819,6 +825,7 @@ impl TurnLoop<'_> {
                 permit,
                 origin,
             }) => {
+                self.late_note = None;
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
                     steering::reject(self.events, command_id, "Codex cannot steer this turn now");
                 } else if origin == bytebite_code_provider::SteerOrigin::App {

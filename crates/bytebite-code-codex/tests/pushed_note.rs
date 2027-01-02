@@ -111,6 +111,11 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
                     received.recv().await
                 {
                     assert_eq!(command_id, "push");
+                    if control_files.contains(&"inject-late")
+                        && matches!(result, SteerResult::Uncertain { .. })
+                    {
+                        continue;
+                    }
                     return result;
                 }
             }
@@ -155,6 +160,13 @@ async fn a_pushed_result_enters_as_a_subagent_notice_and_never_as_a_steer() {
         item["content"][0]["text"],
         "<subagent_notification>\nDelegated task t1 (Storage) [completed]:\nSQLite\n</subagent_notification>"
     );
+}
+
+#[tokio::test]
+async fn a_recorded_note_can_be_consumed_after_the_steer_slot_is_free() {
+    let pushed = push(&["inject-late"], "Task t1 ended.").await;
+    assert!(matches!(pushed.result, Some(SteerResult::Applied)));
+    assert_eq!(requests(pushed.dir.path(), "thread/inject_items").len(), 1);
 }
 
 #[tokio::test]

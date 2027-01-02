@@ -44,18 +44,21 @@ impl PendingSteer {
         self.deadline
     }
 
-    pub fn expire(self, events: &mpsc::UnboundedSender<ProviderEvent>) {
+    /// Release the steer slot at the deadline, but keep one recorded note
+    /// eligible for an exact input receipt until the next steer or Turn end.
+    pub fn expire(self, events: &mpsc::UnboundedSender<ProviderEvent>) -> Option<Self> {
         let reason = match self.kind {
             Kind::Note { .. } => "Codex did not confirm the note in this turn",
             Kind::Steer => "Codex did not acknowledge the steer before the deadline",
         };
         report(
             events,
-            self.command_id,
+            self.command_id.clone(),
             SteerResult::Uncertain {
                 reason: reason.into(),
             },
         );
+        matches!(self.kind, Kind::Note { recorded: true, .. }).then_some(self)
     }
 }
 

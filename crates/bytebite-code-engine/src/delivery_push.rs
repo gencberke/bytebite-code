@@ -158,6 +158,7 @@ fn tail_start(text: &str, from: usize) -> usize {
 
 /// The queued entry a push would carry.
 enum Pushable {
+    Message(String),
     Results {
         entry_id: String,
         possible_repeat: bool,
@@ -239,13 +240,38 @@ impl Engine {
                 {
                     self.pushable_request(state, summary, turn.work_modes.as_ref(), entry)
                 }
+                (None, None)
+                    if !summary.queue.paused
+                        && state.runtime_turn(parent).is_some_and(|turn| {
+                            turn.deferred_child_messages.contains(&entry.id)
+                        })
+                        && entry
+                            .sender_session_id
+                            .as_ref()
+                            .and_then(|sender| state.sessions.get(sender))
+                            .and_then(|child| child.summary.delegated_by.as_ref())
+                            .is_some_and(|link| link.parent_session_id == parent) =>
+                {
+                    Ok(Some(Pushable::Message(entry.id.clone())))
+                }
                 _ => Ok(None),
             };
             match pushable {
                 Ok(None) => {}
-                Ok(found_entry) => {
-                    found = found_entry;
-                    break;
+                Ok(Some(candidate)) => {
+                    let covered = match &candidate {
+                        Pushable::Results { tasks, .. } => {
+                            state.open_task_waits.cover(parent, tasks)
+                        }
+                        Pushable::Request { task, .. } => state
+                            .open_task_waits
+                            .cover(parent, std::slice::from_ref(task.as_ref())),
+                        Pushable::Message(_) => false,
+                    };
+                    if !covered {
+                        found = Some(candidate);
+                        break;
+                    }
                 }
                 Err(error) => {
                     self.fail_storage_read(state, &error);
@@ -256,21 +282,21 @@ impl Engine {
         let Some(found) = found else {
             return;
         };
-        let covered = match &found {
-            Pushable::Results { tasks, .. } => state.open_task_waits.cover(parent, tasks),
-            Pushable::Request { task, .. } => state
-                .open_task_waits
-                .cover(parent, std::slice::from_ref(task.as_ref())),
-        };
-        if covered {
-            return;
-        }
         let target = SteerTarget {
             session_id: parent.to_string(),
             turn_id: turn.id.clone(),
             provider_instance: summary.provider_instance.clone(),
         };
+        let images = super::attachments::ImageCopies::default();
         let input = match found {
+            Pushable::Message(entry_id) => {
+                // One automatic attempt per message. Rejection keeps it for
+                // the queue without blocking unrelated results in this Turn.
+                if let Some(turn) = state.runtime_turn_mut(parent) {
+                    turn.deferred_child_messages.remove(&entry_id);
+                }
+                SteerInput::Queued(entry_id, &images)
+            }
             Pushable::Results {
                 entry_id,
                 possible_repeat,

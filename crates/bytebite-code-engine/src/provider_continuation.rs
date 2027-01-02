@@ -260,6 +260,7 @@ impl Engine {
             controls,
             id: turn_id.clone(),
             offered_results: Default::default(),
+            deferred_child_messages: Default::default(),
             native_boundary: None,
             final_usage: None,
             confirmed_work: false,

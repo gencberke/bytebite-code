@@ -814,7 +814,10 @@ interruption prevented the provider from receiving the input.
    An applied push delivers it; a refused or unconfirmed one leaves it to
    the queue below. A wait covering the task takes priority over a new
    push. An uncertain earlier push may already have reached the provider
-   ([failure modes](#failure-modes)).
+   ([failure modes](#failure-modes)). A late Codex input receipt can settle
+   a recorded result while the same push is still the latest in that working
+   Turn and its queue entry still awaits confirmation. A timeout alone
+   never retires it.
 3. **Queued.** Otherwise, the fallback for a result nobody read, the
    outcome joins one queued entry at the end of the parent's queue, as a background task's end does. Results of several tasks
    that settle before that entry starts ride in the same entry (T3
@@ -1085,6 +1088,12 @@ open:
 - **While the agent only waits** for its tasks, the parent's Turn folds the work
   so far, as for a provider's own subagents
   ([what the user sees](provider-subagents.md)).
+- **Native queue tray (GEN-419).** Result deliveries, child question notices
+  and messages from a delegated child to its parent stay out of the message
+  list, preview and count. Recoverable work still exposes Resume or the
+  background task controls when needed. A child's Auto message delayed by
+  another steer can enter the same Turn when that steer settles. Explicit
+  Queue messages stay queued.
 - **What the agent received, in the working Turn** (the owner's choice of
   2026-12-08, variant C; `eventLinesReceivedC`). A result pushed into the
   parent's working Turn shows as the child's end line among that Turn's
@@ -1114,8 +1123,7 @@ open:
 ### Telling the parent's agent its child asks
 
 T3 Code's `DelegatedTaskQuestionReactor` wakes the parent's agent when its
-child asks. The owner agreed on 2026-12-08 to the cheaper design here,
-which adds a visible queued line in the parent ("fine, no problem").
+child asks. ByteBite delivers a notice through the parent's existing queue.
 As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 
 - **One message per question.** Permissions never queue or push a review
@@ -1182,8 +1190,8 @@ As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 - **What the reader sees.** The text with its ids is for the parent's
   agent. The queued entry and the message it starts carry
   `child_request` (the task's title and whether the child asked for
-  approval or a question), so the queue tray shows "`<title>` asked
-  a question" (older history can still show "asked for approval"), and the Turn opens with the child's line
+  approval or a question). The native tray leaves the notice out while
+  the Request stays actionable in the dock. The Turn opens with the child's line
   in place of a user's message bubble: its mark without a state, its title
   and those words, neutral and past since the Request may long be answered,
   opening the child in the Subagents tab. A child no longer listed leaves

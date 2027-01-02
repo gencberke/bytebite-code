@@ -640,7 +640,29 @@ impl Engine {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
-        if pending(&session.summary, turn_id).is_none_or(|steer| steer.command_id != command_id) {
+        let Some(steer) = session
+            .summary
+            .latest_steer
+            .as_ref()
+            .filter(|steer| steer.turn_id == turn_id && steer.command_id == command_id)
+        else {
+            return;
+        };
+        // Codex can consume a recorded note on a later model step. Only a
+        // still-owned result in the same working Turn may take a late receipt.
+        let late = steer.status == SteerStatus::Uncertain
+            && matches!(result, SteerResult::Applied)
+            && session.summary.latest_turn_status == TurnStatus::Working
+            && state
+                .runtime_turn(session_id)
+                .is_some_and(|turn| turn.id == turn_id)
+            && session.summary.queue.entries.iter().any(|entry| {
+                Some(&entry.id) == steer.queue_message_id.as_ref()
+                    && entry.delegated_task_ids.is_some()
+                    && entry.delivery_turn_id.is_none()
+                    && entry.possible_repeat == Some(true)
+            });
+        if steer.status != SteerStatus::Submitting && !late {
             return;
         }
         let mut summary = session.summary.clone();
@@ -696,6 +718,8 @@ impl Engine {
                 // What it was pushed waits for a Turn of its own.
                 if unconfirmed_push {
                     live.refused_push_turn = Some(turn_id.to_string());
+                } else if late {
+                    live.refused_push_turn = None;
                 }
             });
         }
