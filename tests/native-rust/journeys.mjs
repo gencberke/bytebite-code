@@ -1828,7 +1828,10 @@ export const journeys = {
       { op: 'mark', name: 'details-open' },
       wait({ status: 'completed', turns: 1 }),
       capture,
-      { ...wait({ details: true, detail_changes: '1 file   +1   −0', inspector: false }), timeout_ms: 3500 },
+      {
+        ...wait({ details: true, detail_changes: '1 file', detail_lines: [1, 0], inspector: false }),
+        timeout_ms: 3500
+      },
       capture
     ]
   },
@@ -2087,14 +2090,18 @@ export const journeys = {
       childButton('back'),
       wait(childList),
       capture,
+      childButton('expand'),
+      wait(childList),
       childButton('select'),
       wait(childReport),
       { op: 'check_draft', text: parentNote },
       capture,
       childButton('back'),
       wait(childList),
+      // Two launches start expanded. Collapse and reopen before following the timeline link.
       childButton('group'),
       capture,
+      childButton('group'),
       childButton('timeline'),
       wait(childReport),
       childButton('open'),
@@ -2126,6 +2133,8 @@ export const journeys = {
       wait({ ...childList, turns: 2 }),
       { op: 'check_draft', text: parentNote },
       capture,
+      childButton('expand'),
+      wait({ ...childList, turns: 2 }),
       childButton('select'),
       wait({ ...childList, turns: 2, panel_kind: 'detail', child_followup: true }),
       childButton('open'),
@@ -3460,6 +3469,8 @@ export const journeys = {
       wait({ ...listedReply, menu: 'activity' }),
       sidebar('status'),
       capture,
+      press('left'),
+      wait({ ...listedReply, menu: 'activity' }),
       press('escape'),
       wait(listedReply),
       { op: 'action', action: 'new_session' },

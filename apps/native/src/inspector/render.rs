@@ -1,7 +1,8 @@
+#[cfg(feature = "driver")]
+use super::session::Detail;
 use super::{
     Action, Inspector, InspectorEvent, Location, Row, Style, Tab,
     names::{file_glyph, file_name},
-    session::Detail,
     tabs::strip::{control, glyph},
     viewer::{message, pending, scroll_area, tool, without_highlight},
 };

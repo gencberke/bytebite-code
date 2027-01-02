@@ -464,6 +464,20 @@ impl History {
         self.children.latest.get(session).map(String::as_str)
     }
 
+    /// A paged-in launch can outlive the bounded session index. Only the
+    /// report reader may fall back to it, after checking its parent and task.
+    pub fn inspection_target<'a>(&'a self, item: &'a str) -> Option<(&'a str, &'a Child)> {
+        let row = self.child_line(item)?;
+        match row
+            .delegated
+            .as_deref()
+            .and_then(|id| self.latest_child(id))
+        {
+            Some(latest) => Some((latest, self.child_line(latest)?)),
+            None => Some((item, row)),
+        }
+    }
+
     /// The inspector follows the newest task. An older request must stay a caption.
     pub fn request_child(&self, session: &str, position: u32, title: &str) -> Option<&str> {
         let id = self.latest_child(session)?;

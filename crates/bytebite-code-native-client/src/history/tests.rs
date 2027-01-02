@@ -96,8 +96,9 @@ fn delegated(id: &str, position: u32, turn: &str, session: &str, status: &str) -
 fn a_folded_launch_survives_paging_back_beyond_the_session_list() {
     let mut h = view();
     let mut old = turn(0);
-    old.launch_count = Some(1);
+    old.launch_count = Some(2);
     let first = delegated("first", 0, &old.id, "worker", "completed");
+    let other = delegated("other", 1, &old.id, "retired", "completed");
     let last = delegated("later", 2, "turn-1", "worker", "running");
     h.apply(&EngineEvent {
         sequence: 16,
@@ -112,12 +113,16 @@ fn a_folded_launch_survives_paging_back_beyond_the_session_list() {
         cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![old], 17),
         children: vec![(
-            page(Some("turn-0".into()), vec![first], 17),
+            page(Some("turn-0".into()), vec![first, other], 17),
             page(Some("turn-0".into()), vec![], 17),
         )],
     };
     assert_eq!(h.prepend(older), 1);
-    assert_eq!(h.launches("turn-0"), ["first"]);
+    assert_eq!(h.launches("turn-0"), ["first", "other"]);
+    assert_eq!(h.inspection_target("first").unwrap().0, "later");
+    assert_eq!(h.inspection_target("other").unwrap().0, "other");
+    assert_eq!(h.latest_child("retired"), None);
+    assert!(!h.current_child("other"));
     assert_eq!(h.child_line("first").unwrap().title, "first");
     assert!(h.carries_child("first"));
     assert_eq!(h.child_for_task("first"), Some("first"));

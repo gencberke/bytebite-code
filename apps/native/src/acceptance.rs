@@ -3042,6 +3042,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         if let Value::Object(editor) = d.driver_editor_state(cx) {
             base.extend(editor);
         }
+        let summary = d.driver_details(cx).and_then(|v| v.changes(cx));
         base.extend([
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
@@ -3049,8 +3050,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("panel_diffs".into(), panel["diffs"].clone()),
             (
                 "detail_changes".into(),
-                json!(d.driver_details(cx).and_then(|v| v.changes(cx))),
+                json!(summary.as_ref().map(|s| &s.label)),
             ),
+            ("detail_lines".into(), json!(summary.and_then(|s| s.lines))),
             ("panel_review".into(), panel["review"].clone()),
             ("panel_error".into(), panel["error"].clone()),
             ("child_detail".into(), panel["child"].clone()),
@@ -3492,6 +3494,7 @@ pub(super) enum ChildControl {
     Agents,
     Group,
     Timeline,
+    Expand,
     Select,
     Back,
     Open,
@@ -3904,12 +3907,14 @@ impl Control {
                 }
                 let prefix = match action {
                     ChildControl::Group => {
-                        return Some(format!("kept-children-{}-{}", d.state(cx).active, turn.id));
+                        let first = history.launches(&turn.id).first()?;
+                        return Some(format!("children-{}-{first}", d.state(cx).active));
                     }
                     ChildControl::Timeline => {
                         return Some(format!("child-{}-work-{}", d.state(cx).active, item.id));
                     }
-                    ChildControl::Select => "child-row",
+                    ChildControl::Expand => "child-row",
+                    ChildControl::Select => "child-activity",
                     ChildControl::Back => "child-back",
                     ChildControl::Open => "open-child",
                     ChildControl::Agents => return Some(format!("details-agent-{}", item.id)),

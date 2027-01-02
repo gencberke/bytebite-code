@@ -787,7 +787,11 @@ impl Inspector {
         )
         .tooltip(move |window, cx| Tooltip::new(full_title.clone()).build(window, cx));
         #[cfg(feature = "driver")]
-        let row = row.children((!expanded).then(|| self.agent_probe(entry, cx)).flatten());
+        let row = row.children(
+            (!expanded)
+                .then(|| self.agent_probe(entry, "child-row", cx))
+                .flatten(),
+        );
         let card = div().flex_none().child(row);
         if !expanded {
             return card;
@@ -841,7 +845,7 @@ impl Inspector {
                     .child("View activity")
                     .child(glyph("arrow-right", 14., p.foreground));
                     #[cfg(feature = "driver")]
-                    let open = open.children(self.agent_probe(entry, cx));
+                    let open = open.children(self.agent_probe(entry, "child-activity", cx));
                     open
                 })),
         )
@@ -849,12 +853,12 @@ impl Inspector {
 
     /// The driver presses a row to open its report, then View activity in it.
     #[cfg(feature = "driver")]
-    fn agent_probe(&self, entry: &Entry, cx: &gpui::App) -> Option<AnyElement> {
+    fn agent_probe(&self, entry: &Entry, control: &str, cx: &gpui::App) -> Option<AnyElement> {
         let Some(Detail::Child(child, _)) = &entry.target else {
             return None;
         };
         let probe = cx.try_global::<crate::inspector::ChildProbe>()?;
-        (probe.0)(&format!("child-row-{}-{}", child.epoch, child.item), cx)
+        (probe.0)(&format!("{control}-{}-{}", child.epoch, child.item), cx)
     }
 }
 

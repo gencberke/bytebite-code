@@ -285,7 +285,7 @@ impl Conversation {
         // The same way aside that the opened file has.
         let aside = (self.archive.is_none() && !missing).then(|| {
             icon(
-                format!("{id}-aside"),
+                format!("open-aside-{id}"),
                 format!("{ASIDE}: {name}"),
                 "panel-right",
                 p,

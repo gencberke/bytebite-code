@@ -928,28 +928,22 @@ impl Inspector {
         if !self.visible || self.session.as_ref().is_none_or(|s| s.id != *parent) {
             return;
         }
-        let Some(row) = history.child_line(item) else {
+        let Some((item, row)) = history.inspection_target(item) else {
             return;
         };
         let epoch = history.control.epoch.clone();
         let detail = if let Some(child) = row.delegated.as_deref() {
-            let Some(latest) = history.latest_child(child) else {
-                return;
-            };
-            let Some(current) = history.child_line(latest) else {
-                return;
-            };
-            let Some(task) = current.task.as_ref().filter(|task| !task.is_empty()) else {
+            let Some(task) = row.task.as_ref().filter(|task| !task.is_empty()) else {
                 return;
             };
             session::Detail::Child(
                 session::Child {
                     epoch,
                     parent: parent.clone(),
-                    item: latest.into(),
+                    item: item.into(),
                     task: task.clone(),
                     session: child.into(),
-                    position: current.position,
+                    position: row.position,
                 },
                 bytebite_code_contracts::HistoryWindow::Latest,
             )

@@ -690,8 +690,8 @@ impl Details {
     }
 
     #[cfg(feature = "driver")]
-    pub(super) fn changes(&self, cx: &App) -> Option<String> {
-        self.change_summary(cx).map(|changes| changes.label)
+    pub(super) fn changes(&self, cx: &App) -> Option<ChangeSummary> {
+        self.change_summary(cx)
     }
 
     fn change_summary(&self, cx: &App) -> Option<ChangeSummary> {
@@ -1145,16 +1145,15 @@ impl Details {
             let quiet = row().text_color(p.muted);
             return list.child(filled(quiet, glyph("compare", p), change.to_owned(), None));
         };
-        // The label is "7 files   +128   −14" as the panel has it.
-        let files = changes.label.split("   ").next().unwrap_or_default();
+        let files = &changes.label;
+        let action_label = match changes.lines {
+            Some((more, less)) => format!("Open Changes, {files}, +{more} −{less}"),
+            None => format!("Open Changes, {files}"),
+        };
         list.child(filled(
-            action(
-                "details-changes",
-                format!("Open Changes, {}", changes.label),
-                p,
-                cx,
-                |s, _, cx| s.show(Event::Changes, cx),
-            ),
+            action("details-changes", action_label, p, cx, |s, _, cx| {
+                s.show(Event::Changes, cx)
+            }),
             glyph("compare", p),
             format!("{files} changed"),
             (changes.lines).map(|(more, less)| change_counts(more, less, p).into_any_element()),
