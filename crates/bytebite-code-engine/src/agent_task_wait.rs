@@ -575,15 +575,25 @@ impl Engine {
         // Then the running ones, asking first, each with only the Requests
         // this caller was not told of; one that does not fit is counted.
         let mut told = vec![];
+        let mut recover_question = false;
         for (task, asking) in asking
             .into_iter()
             .map(|task| (task, true))
             .chain(quiet.into_iter().map(|task| (task, false)))
         {
+            let open_question = reply.timed_out
+                && !reported.is_empty()
+                && iter_unanswered(state, &task.child_session_id)
+                    .any(|request| request.question.is_some() && reported.contains(&request.id));
             let entry = self.task_reply(state, scope, task, room, &reported, None)?;
             let size = encoded_size(&entry) + 1;
             if size > room || (asking && entry.requests.is_empty()) {
                 continue;
+            }
+            // A disconnected caller may have missed the first reply. Keep
+            // once-per-Turn reporting, but point back to the open question.
+            if reply.timed_out && entry.open_requests > 0 && entry.requests.is_empty() {
+                recover_question |= open_question;
             }
             room -= size;
             told.extend(
@@ -593,6 +603,11 @@ impl Engine {
                     .map(|request| request.request_id.clone()),
             );
             reply.tasks.push(entry);
+        }
+        if recover_question {
+            reply.next = Some(
+                "Call task_status with a waiting task ID to read an open question again.".into(),
+            );
         }
         if let Some(hint) = super::agent_task_requests::request_hint(
             reply.tasks.iter().flat_map(|task| &task.requests),

@@ -33,26 +33,54 @@ fn is_wait_call(item: &Item) -> bool {
     work_title(item).is_some_and(|title| title == SUBAGENT_WAIT_TITLE || is_app_wait(title))
 }
 
-/// The Sessions whose own work a committed change may have started or ended.
-pub(super) struct WaitChanges(Vec<String>);
+/// Provider work, excluding the wait itself and child reports. An inline
+/// compaction is the provider working even though it is presented as a notice.
+fn own_item(item: &Item) -> bool {
+    match item.kind {
+        ItemKind::AssistantMessage
+        | ItemKind::CommandExecution
+        | ItemKind::FileChange
+        | ItemKind::WebSearch => true,
+        ItemKind::Tool | ItemKind::McpToolCall => !is_wait_call(item),
+        ItemKind::Notice => item.inline_compaction.is_some(),
+        _ => false,
+    }
+}
+
+/// Completed Items leave live state at commit. Remember new work that
+/// arrived already completed, but not a late end of a pre-wait Item.
+pub(super) struct WaitChanges(Vec<(String, bool)>);
 
 impl WaitChanges {
-    pub(super) fn of(changes: &[EntityUpdate]) -> Self {
-        let mut sessions: Vec<String> = vec![];
+    pub(super) fn of(state: &State, changes: &[EntityUpdate]) -> Self {
+        let mut sessions: Vec<(String, bool)> = vec![];
         for change in changes {
-            let session = match change {
+            let (session, finished) = match change {
                 EntityUpdate::ItemChanged { session_id, item }
                     if item.child_item_id.is_none()
                         && !matches!(item.kind, ItemKind::Subagent | ItemKind::Reasoning) =>
                 {
-                    session_id
+                    let finished = item.completed
+                        && state
+                            .sessions
+                            .get(session_id)
+                            .and_then(|session| session.summary.subagent_wait.as_deref())
+                            .is_some_and(|wait| {
+                                wait.resumed_at_ms.is_none()
+                                    && wait.turn_id == item.turn_id
+                                    && item.position >= wait.position
+                                    && own_item(item)
+                            });
+                    (session_id, finished)
                 }
                 EntityUpdate::TurnChanged { session_id, .. }
-                | EntityUpdate::RequestChanged { session_id, .. } => session_id,
+                | EntityUpdate::RequestChanged { session_id, .. } => (session_id, false),
                 _ => continue,
             };
-            if !sessions.contains(session) {
-                sessions.push(session.clone());
+            if let Some((_, worked)) = sessions.iter_mut().find(|(id, _)| id == session) {
+                *worked |= finished;
+            } else {
+                sessions.push((session.clone(), finished));
             }
         }
         Self(sessions)
@@ -82,7 +110,9 @@ fn own_work(state: &State, session_id: &str, turn_id: &str) -> (bool, bool) {
         .detail
         .items
         .iter()
-        .filter(|item| item.turn_id == turn_id && is_wait_call(item))
+        .filter(|item| {
+            item.turn_id == turn_id && item.child_item_id.is_none() && is_wait_call(item)
+        })
         .map(|item| item.position)
         .max();
     // A provider's own child asks through its parent's Session, and the parent still waits.
@@ -91,26 +121,37 @@ fn own_work(state: &State, session_id: &str, turn_id: &str) -> (bool, bool) {
             && request.child_item_id.is_none()
             && request.status == RequestStatus::Pending
     });
+    // A timed-out call can have left live state while the earlier words
+    // are still open. Its first post-wait position survives on the summary.
+    let boundary = session
+        .summary
+        .subagent_wait
+        .as_deref()
+        .filter(|wait| wait.turn_id == turn_id && wait.resumed_at_ms.is_none());
     let busy = asks
-        || open().any(|item| match item.kind {
-            ItemKind::AssistantMessage => called.is_none_or(|called| item.position > called),
-            ItemKind::CommandExecution | ItemKind::FileChange | ItemKind::WebSearch => true,
-            ItemKind::Tool | ItemKind::McpToolCall => !is_wait_call(item),
-            _ => false,
+        || open().any(|item| {
+            own_item(item)
+                && (item.kind != ItemKind::AssistantMessage
+                    || (called.is_none_or(|call| item.position > call)
+                        && boundary.is_none_or(|wait| item.position >= wait.position)))
         });
     (native, busy)
 }
 
 impl Engine {
     pub(super) fn show_subagent_waits(&self, state: &mut State, changes: WaitChanges) {
-        for session_id in changes.0 {
-            self.show_subagent_wait(state, &session_id);
+        for (session_id, finished) in changes.0 {
+            self.update_subagent_wait(state, &session_id, finished);
         }
     }
 
     /// Bring the Session's summary up to date with what its agent waits for.
     /// Cheap for a Session that never waited: it reads only its live Items.
     pub(super) fn show_subagent_wait(&self, state: &mut State, session_id: &str) {
+        self.update_subagent_wait(state, session_id, false);
+    }
+
+    fn update_subagent_wait(&self, state: &mut State, session_id: &str, finished: bool) {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
@@ -129,6 +170,7 @@ impl Engine {
             }
             Some(turn_id) => {
                 let (native, busy) = own_work(state, session_id, turn_id);
+                let busy = busy || finished;
                 if busy {
                     state.open_task_waits.worked(session_id);
                 }

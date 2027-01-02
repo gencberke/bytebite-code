@@ -298,6 +298,10 @@ async fn a_childs_question_ends_task_wait_and_its_answer_drops_the_notice() {
         (AgentTaskStatus::Waiting, 1, 0),
         "shown once in this Turn"
     );
+    // The first reply may have been lost after the engine sent it.
+    assert!(again.next.as_deref().unwrap().contains("task_status"));
+    let lookup = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(lookup.requests[0].request_id, request);
 
     let answer = fixture
         .call(
@@ -918,4 +922,85 @@ async fn a_parent_shows_that_its_agent_only_waits_and_where_it_went_on() {
     fixture.script.release("hold:parent");
     fixture.settled(&parent, 0).await;
     assert_eq!(wait(), None, "the ended Turn is one Turn");
+}
+
+#[tokio::test]
+async fn a_timeout_ends_on_compaction_or_a_call_reported_only_at_its_end() {
+    use bytebite_code_contracts::CompactionState;
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let control = || fixture.engine.read_session_control(&parent).unwrap();
+    let turn = control().latest_turn.unwrap().id;
+    let wait = || control().summary.subagent_wait.unwrap();
+    let compact = |state| {
+        fixture.engine.ingest(
+            &parent,
+            &turn,
+            ProviderEvent::InlineCompaction {
+                reference: "compact".into(),
+                state,
+            },
+        )
+    };
+    assert!(fixture.task_wait(&token, None, 1).await.unwrap().timed_out);
+    assert!(wait().resumed_at_ms.is_none());
+    compact(CompactionState::Running);
+    assert!(wait().resumed_at_ms.is_some(), "the provider is compacting");
+    compact(CompactionState::Completed);
+    assert!(fixture.task_wait(&token, None, 1).await.unwrap().timed_out);
+    assert!(wait().resumed_at_ms.is_none());
+    fixture.engine.ingest(
+        &parent,
+        &turn,
+        tool("ls", "List files", WorkStatus::Succeeded),
+    );
+    assert!(wait().resumed_at_ms.is_some(), "a short call is work too");
+    fixture.script.release("hold:child");
+    fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn an_older_open_message_does_not_split_a_repeated_wait() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let control = || fixture.engine.read_session_control(&parent).unwrap();
+    let turn = control().latest_turn.unwrap().id;
+    let wait = || control().summary.subagent_wait;
+    let ingest = |event| fixture.engine.ingest(&parent, &turn, event);
+    let message = |completed| ProviderEvent::ItemUpdated {
+        reference: "words".into(),
+        item_kind: ItemKind::AssistantMessage,
+        text: "Checking the queue.".into(),
+        completed,
+        work: None,
+    };
+    ingest(message(false));
+    ingest(tool("call", "bytebite-code.task_wait", WorkStatus::Running));
+    assert!(fixture.task_wait(&token, None, 1).await.unwrap().timed_out);
+    let first = wait().unwrap();
+    assert!(first.resumed_at_ms.is_none());
+    ingest(tool(
+        "call",
+        "bytebite-code.task_wait",
+        WorkStatus::Succeeded,
+    ));
+    assert_eq!(
+        wait().as_ref(),
+        Some(&first),
+        "the earlier message is still open"
+    );
+    ingest(message(true));
+    assert_eq!(wait(), Some(first), "a late completion is not new work");
+    fixture.script.release("hold:child");
+    fixture.script.release("hold:parent");
 }

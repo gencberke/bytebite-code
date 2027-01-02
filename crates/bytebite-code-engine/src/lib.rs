@@ -2152,7 +2152,7 @@ impl Engine {
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let children = delegated_children::ChildChanges::of(state, &changes);
-        let waits = subagent_wait::WaitChanges::of(&changes);
+        let waits = subagent_wait::WaitChanges::of(state, &changes);
         let notices = child_request_notices::NoticeChanges::of(
             state,
             &changes,
