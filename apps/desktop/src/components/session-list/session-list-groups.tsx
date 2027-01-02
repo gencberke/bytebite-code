@@ -28,6 +28,7 @@ export function SessionSection({
   action,
   children,
   expanded = true,
+  cards,
   onToggle
 }: {
   label: string
@@ -36,11 +37,17 @@ export function SessionSection({
   children: ReactNode
   expanded?: boolean
   onToggle?: () => void
+  /** Its rows are cards of several lines: space alone parts them, and the sections further. */
+  cards?: boolean
 }) {
   const rowsId = useId()
   const Chevron = expanded ? ChevronDownMdIcon : ChevronRightMdIcon
   return (
-    <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
+    <section
+      aria-label={label}
+      data-slot="session-section"
+      className={cn('flex flex-col gap-0.5', cards ? 'not-first:mt-6' : 'not-first:mt-4')}
+    >
       <header
         className={cn(
           'group/section flex h-control-xs items-center gap-2 pr-2 text-xs font-medium text-muted-foreground',
@@ -72,7 +79,7 @@ export function SessionSection({
         {action}
       </header>
       {expanded ? (
-        <div id={rowsId} className="contents">
+        <div id={rowsId} className={cards ? 'flex flex-col gap-2' : 'contents'}>
           {children}
         </div>
       ) : null}

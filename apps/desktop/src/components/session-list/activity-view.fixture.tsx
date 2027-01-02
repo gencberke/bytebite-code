@@ -26,10 +26,10 @@ export const combined = defineFixture({
 export const projectlessCards = defineFixture({
   render: () => (
     <SidebarFrame>
-      <SessionSection label={activityLabels.needsYou} count={1}>
+      <SessionSection cards label={activityLabels.needsYou} count={1}>
         <SessionCard session={{ ...sessions.question, project: undefined }} />
       </SessionSection>
-      <SessionSection label={activityLabels.recent}>
+      <SessionSection cards label={activityLabels.recent}>
         <SessionCard session={{ ...sessions.flakyTest, project: undefined, timeLabel: '2h' }} />
         <SessionCard session={sessions.designReference} />
       </SessionSection>
@@ -41,17 +41,17 @@ export const projectlessCards = defineFixture({
 export const olderDateGroups = defineFixture({
   render: () => (
     <SidebarFrame>
-      <SessionSection label={activityLabels.today}>
+      <SessionSection cards label={activityLabels.today}>
         <SessionCard session={sessions.designReference} />
       </SessionSection>
-      <SessionSection label={activityLabels.yesterday}>
+      <SessionSection cards label={activityLabels.yesterday}>
         <SessionCard session={{ ...sessions.flakyTest, timeLabel: '1d' }} />
       </SessionSection>
-      <SessionSection label={dateLabel(2026, 11, 27)}>
+      <SessionSection cards label={dateLabel(2026, 11, 27)}>
         <SessionCard session={{ ...sessions.settlementStates, timeLabel: '2d' }} />
         <SessionCard session={{ ...sessions.relatedWork, timeLabel: '2d' }} />
       </SessionSection>
-      <SessionSection label={dateLabel(2025, 12, 31)}>
+      <SessionSection cards label={dateLabel(2025, 12, 31)}>
         <SessionCard session={{ ...sessions.outline, timeLabel: '333d' }} />
       </SessionSection>
     </SidebarFrame>

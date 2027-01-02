@@ -265,6 +265,28 @@ async function withSidebar(
 
 const listed = (groups: [string, string[]][]) => groups.flatMap(([, ids]) => ids)
 
+test("a card's latest reply drops Markdown marks and keeps code and commands as written", async () => {
+  const { sessionRow } = await import('../src/screens/session-list-mapping')
+  const reply = (latestTurnPreview: string, pendingRequests = 0) =>
+    sessionRow(session('preview', { latestTurnPreview, pendingRequests })).preview
+
+  for (const [line, shown] of [
+    ['**ByteBite Code Native 0.5.0 kuruldu.** Uygulama açık.', 'ByteBite Code Native 0.5.0 kuruldu. Uygulama açık.'],
+    // The engine's cut can take the closing half.
+    ['**Her versiyon yükseltmede 84 dakika', 'Her versiyon yükseltmede 84 dakika'],
+    ['Archived bölümünü düzelttim ve `gen-41', 'Archived bölümünü düzelttim ve gen-41'],
+    ['See [the plan](docs/plan.md) and [status](docs/sta', 'See the plan and status'],
+    ['## Result **Fixed `a_b` in *two* places**', 'Result Fixed a_b in two places'],
+    ['- [x] Run `__init__` over `src/**/*.ts`', 'Run __init__ over src/**/*.ts'],
+    ['snake_case_name, 2 * 3 * 4 and src/**/*.ts stay', 'snake_case_name, 2 * 3 * 4 and src/**/*.ts stay']
+  ] as const)
+    assert.equal(reply(line), shown)
+
+  assert.equal(reply('```'), undefined)
+  const command = 'Wants to run echo `date` **/*.ts __tests__'
+  assert.equal(reply(command, 1), command)
+})
+
 test('Attention puts errors, then approvals, then questions in Needs you, running work in Working and the rest in Recent', async () => {
   await withSidebar(async ({ show, sections, card, container }) => {
     await show({ view: 'activity', grouping: attentionOnly })
