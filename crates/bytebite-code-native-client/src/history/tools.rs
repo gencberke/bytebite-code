@@ -334,7 +334,7 @@ fn valid_page(
 
 #[cfg(test)]
 mod tests {
-    use super::super::Older;
+    use super::super::TurnPage;
     use super::*;
     use serde_json::json;
 
@@ -376,7 +376,7 @@ mod tests {
         let read = |value| serde_json::from_value(value).unwrap();
         let mut h = History::from_page(
             serde_json::from_value(control).unwrap(),
-            Older {
+            TurnPage {
                 size: Default::default(),
                 cursor: None,
                 turns: serde_json::from_value(page(None, 10, json!([turn]))).unwrap(),

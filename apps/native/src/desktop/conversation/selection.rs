@@ -850,6 +850,62 @@ mod window {
     // The gpui glob otherwise shadows the standard test attribute.
     use ::core::prelude::v1::test;
 
+    fn comment(tab: &mut Conversation, initial: &str, window: &mut Window, cx: &mut ViewCx) {
+        let source = Source {
+            session: "one".into(),
+            parent: None,
+            generation: tab.generation,
+            turn: "turn".into(),
+            item: "reply".into(),
+            revision: HistoryTextRef {
+                id: "field".into(),
+                revision: "1".into(),
+            },
+        };
+        let at = point(px(500.), px(500.));
+        tab.conversation.passage = Some(Passage {
+            source: Origin::Selection(source, "node".into()),
+            text: "A reply.".into(),
+            token: "token".into(),
+            editor: Some(Conversation::comment_editor(
+                "token".into(),
+                initial,
+                at,
+                window,
+                cx,
+            )),
+            balloon: None,
+        });
+        tab.changed(cx);
+    }
+
+    #[test]
+    fn a_jump_cannot_replace_the_source_of_an_unsaved_comment() {
+        let name = "desktop::conversation::selection::window::a_jump_cannot_replace_the_source_of_an_unsaved_comment";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.act(|this, window, cx| {
+                let active = this.state(cx).active;
+                this.tabs[&active].update(cx, |tab, cx| {
+                    tab.history.as_mut().unwrap().has_newer = true;
+                    comment(tab, "Keep my comment", window, cx);
+                    tab.jump_latest(window, cx);
+                    assert!(tab.opening.is_none());
+                    assert!(tab.passage_changed(cx));
+                    let editor = tab
+                        .conversation
+                        .passage
+                        .as_ref()
+                        .unwrap()
+                        .editor
+                        .as_ref()
+                        .unwrap();
+                    assert_eq!(editor.input.read(cx).value().as_ref(), "Keep my comment");
+                });
+            });
+        });
+    }
+
     #[test]
     fn a_press_outside_an_empty_comment_leaves_the_keyboard_to_what_was_pressed() {
         let name = "desktop::conversation::selection::window::a_press_outside_an_empty_comment_leaves_the_keyboard_to_what_was_pressed";
@@ -858,32 +914,7 @@ mod window {
             shown.act(|this, window, cx| {
                 let active = this.state(cx).active;
                 this.tabs[&active].update(cx, |tab, cx| {
-                    let source = Source {
-                        session: "one".into(),
-                        parent: None,
-                        generation: tab.generation,
-                        turn: "turn".into(),
-                        item: "reply".into(),
-                        revision: HistoryTextRef {
-                            id: "field".into(),
-                            revision: "1".into(),
-                        },
-                    };
-                    let at = point(px(500.), px(500.));
-                    tab.conversation.passage = Some(Passage {
-                        source: Origin::Selection(source, "node".into()),
-                        text: "A reply.".into(),
-                        token: "token".into(),
-                        editor: Some(Conversation::comment_editor(
-                            "token".into(),
-                            "",
-                            at,
-                            window,
-                            cx,
-                        )),
-                        balloon: None,
-                    });
-                    tab.changed(cx);
+                    comment(tab, "", window, cx);
                 });
             });
             let state = |shown: &mut crate::desktop::test_window::Shown| {

@@ -1,5 +1,4 @@
-//! Evict from the front only when following live updates. Reading older
-//! work keeps the front anchored. Never reinterpret an engine cursor.
+//! Evict outside the reader's viewport first. Never reinterpret an engine cursor.
 use super::{BYTE_LIMIT, Boundary, ENTRY_LIMIT, History, HistoryItem, encoded};
 
 // Leave room for fragments after a full recount, without lowering the
@@ -162,7 +161,7 @@ impl History {
         excess.over(released)
     }
 
-    pub(super) fn trim(&mut self, following: bool) {
+    pub(super) fn trim(&mut self, reading: Option<u32>) {
         let reconcile = self.bytes > BYTE_LIMIT;
         let mut budget = self.budget(0, 0);
         if reconcile {
@@ -171,19 +170,27 @@ impl History {
         if !budget.full() || self.turns.is_empty() {
             return;
         }
-        if !following {
-            let first = self.turns[0].id.clone();
-            self.reserve_back(budget, Some(&first));
-            return;
-        }
         self.limited = true;
         self.unseen = self.unseen.max(self.through);
+        // While scrolling through a growing reply the live Turn can itself be
+        // the anchor. Drop whole Turns above it before cutting off newer work.
         let mut start = 0;
-        while budget.full() && start + 1 < self.turns.len() {
+        while budget.full()
+            && start + 1 < self.turns.len()
+            && reading.is_none_or(|position| self.turns[start].position < position)
+        {
             self.release_turn(&mut budget, start);
             start += 1;
         }
         self.forget_prefix(start);
+        // The removal already happened, even when no further eviction can
+        // satisfy the budget without removing the anchor itself.
+        self.bytes = budget.bytes;
+        if reading.is_some() && budget.full() {
+            let first = self.turns[0].id.clone();
+            self.reserve_back(budget, Some(&first), 0);
+            return;
+        }
         if budget.full() {
             let id = self.turns[0].id.clone();
             let rows = &self.items[&id];
@@ -230,9 +237,24 @@ impl History {
         self.bytes = budget.bytes;
     }
 
-    pub(super) fn has_space(&self, entries: usize, bytes: usize) -> bool {
-        // An automatic read may pause early. Only an explicit read reconciles the budget.
-        self.entries() + entries <= ENTRY_LIMIT && self.bytes + bytes <= BYTE_LIMIT
+    /// Admit a newer page by evicting only whole Turns above the reader.
+    pub(super) fn reserve_front(&mut self, entries: usize, bytes: usize, keep_from: usize) -> bool {
+        let mut budget = self.budget(entries, bytes);
+        let mut start = 0;
+        while budget.full() && start < keep_from && start + 1 < self.turns.len() {
+            self.release_turn(&mut budget, start);
+            start += 1;
+        }
+        if budget.full() {
+            return false;
+        }
+        if start > 0 {
+            self.limited = true;
+            self.forget_prefix(start);
+            self.unseen = self.unseen.max(self.through);
+        }
+        self.bytes = budget.bytes;
+        true
     }
 
     // Plan before mutating: a rejected page must not discard visible work.
@@ -241,19 +263,25 @@ impl History {
         entries: usize,
         bytes: usize,
         target: Option<&str>,
+        keep_through: usize,
     ) -> bool {
         let budget = self.budget(entries, bytes);
-        self.reserve_back(budget, target)
+        self.reserve_back(budget, target, keep_through)
     }
 
-    fn reserve_back(&mut self, mut budget: Budget, target: Option<&str>) -> bool {
+    fn reserve_back(
+        &mut self,
+        mut budget: Budget,
+        target: Option<&str>,
+        keep_through: usize,
+    ) -> bool {
         if !budget.full() {
             self.bytes = budget.bytes;
             return true;
         }
-        self.limited = true;
         let mut end = self.turns.len();
-        while budget.full() && end > 0 && Some(self.turns[end - 1].id.as_str()) != target {
+        while budget.full() && end > keep_through && Some(self.turns[end - 1].id.as_str()) != target
+        {
             end -= 1;
             self.release_turn(&mut budget, end);
         }
@@ -292,6 +320,7 @@ impl History {
         if budget.full() {
             return false;
         }
+        self.limited = true;
         let removed_newer = end < self.turns.len() || cut.is_some();
         self.forget_turns(end..self.turns.len());
         self.forget_prefix(start);
@@ -304,7 +333,10 @@ impl History {
                 self.forget_item(item);
             }
         }
-        self.has_newer |= removed_newer;
+        if removed_newer {
+            self.has_newer = true;
+            self.after = None;
+        }
         self.unseen = self.unseen.max(self.through);
         self.bytes = budget.bytes;
         true

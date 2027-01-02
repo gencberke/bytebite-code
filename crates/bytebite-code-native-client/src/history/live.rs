@@ -5,6 +5,47 @@ use bytebite_code_contracts::{
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// A forward read can return the Turn that is still being written. Keep
+/// its in-flight updates until the read's per-collection fences are known.
+/// This buffer belongs to one request and is dropped on cancellation.
+pub struct Forward {
+    since: u32,
+    overflow: bool,
+    events: Vec<EngineEvent>,
+    bytes: usize,
+}
+
+impl Forward {
+    pub(super) fn covers(&self, sequence: u32, last: u32) -> bool {
+        !self.overflow
+            && self.since <= sequence
+            && self
+                .events
+                .binary_search_by_key(&last, |e| e.sequence)
+                .is_ok()
+    }
+
+    pub fn record(&mut self, event: &EngineEvent) {
+        if !matches!(
+            event.update,
+            EngineUpdate::TurnChanged { .. }
+                | EngineUpdate::ItemChanged { .. }
+                | EngineUpdate::RequestChanged { .. }
+                | EngineUpdate::ContentAppended { .. }
+        ) || self.overflow
+        {
+            return;
+        }
+        self.bytes += encoded(event);
+        if self.events.len() == 256 || self.bytes > 2 * 1024 * 1024 {
+            self.events.clear();
+            self.overflow = true;
+        } else {
+            self.events.push(event.clone());
+        }
+    }
+}
+
 /// Never repeated, also not by another History of the same Session.
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
@@ -85,14 +126,53 @@ pub fn control_event(control: &mut SessionControl, event: &EngineEvent) {
 }
 
 impl History {
+    pub fn forward(&self) -> Forward {
+        Forward {
+            since: self.through,
+            overflow: false,
+            events: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// Existing rows and control saw the events as they happened. Only the
+    /// newly mounted rows need to catch up, each from its own read sequence.
+    pub(super) fn replay_forward(&mut self, replay: Forward, from: u32, reading: Option<u32>) {
+        for event in replay.events {
+            let here = |id: &str| {
+                self.turns
+                    .iter()
+                    .rev()
+                    .take_while(|t| t.position >= from)
+                    .any(|t| t.id == id)
+            };
+            let applies = match &event.update {
+                EngineUpdate::TurnChanged { turn, .. } => here(&turn.id),
+                EngineUpdate::RequestChanged { history, .. } => here(&history.turn_id),
+                EngineUpdate::ItemChanged { item, .. } => here(&item.turn_id),
+                EngineUpdate::ContentAppended { item_id, .. } => self
+                    .turns
+                    .iter()
+                    .rev()
+                    .take_while(|t| t.position >= from)
+                    .any(|t| self.items[&t.id].iter().any(|i| i.id == *item_id)),
+                _ => false,
+            };
+            if applies {
+                self.apply_row(&event, reading);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn apply(&mut self, event: &EngineEvent) {
-        self.apply_visible(event, true);
+        self.apply_visible(event, None);
     }
 
     /// The host buffers events during opening and discards this view on a
     /// connection gap. Do not skip an Item based on a newer control read.
-    pub fn apply_visible(&mut self, event: &EngineEvent, following: bool) {
+    /// `reading` is the position of the first visible Turn, or None at the live tail.
+    pub fn apply_visible(&mut self, event: &EngineEvent, reading: Option<u32>) {
         let seq = event.sequence;
         if seq <= self.through {
             return;
@@ -104,6 +184,22 @@ impl History {
             EngineUpdate::BackgroundTaskChanged { session_id, task } if session_id == id => {
                 self.tasks.change(task, seq);
             }
+            EngineUpdate::ItemChanged { session_id, item }
+                if session_id == id
+                    && item.session_id == *id
+                    && item.kind == ItemKind::Subagent =>
+            {
+                self.children.change(item, seq);
+            }
+            _ => {}
+        }
+        self.apply_row(event, reading);
+    }
+
+    fn apply_row(&mut self, event: &EngineEvent, reading: Option<u32>) {
+        let seq = event.sequence;
+        let id = &self.control.session_id;
+        match &event.update {
             EngineUpdate::TurnChanged { session_id, turn }
                 if session_id == id && turn.session_id == *id =>
             {
@@ -153,9 +249,6 @@ impl History {
             EngineUpdate::ItemChanged { session_id, item }
                 if session_id == id && item.session_id == *id =>
             {
-                if item.kind == ItemKind::Subagent {
-                    self.children.change(item, seq);
-                }
                 if item.child_item_id.is_none() {
                     self.item_changed(item, seq);
                 }
@@ -265,14 +358,14 @@ impl History {
                 }
                 self.bytes = self.bytes.saturating_add(added).saturating_sub(removed);
                 if self.bytes > BYTE_LIMIT {
-                    self.trim(following)
+                    self.trim(reading)
                 }
                 return;
             }
             _ => return,
         }
         if self.entries() > ENTRY_LIMIT || self.bytes > BYTE_LIMIT {
-            self.trim(following)
+            self.trim(reading)
         }
     }
 

@@ -243,6 +243,7 @@ enum Step {
     ClickEditQueued,
     ClickQueueEditor,
     ClickRemoveQueued,
+    ClickSteerQueued,
     ClickEditReview,
     ClickRemoveReview,
     AnswerQuestionBatch {
@@ -1412,6 +1413,7 @@ impl Plan {
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
+                | Step::ClickSteerQueued
                 | Step::ClickEditReview
                 | Step::ClickRemoveReview
                 | Step::ClickApproval { .. }
@@ -1479,6 +1481,7 @@ impl Plan {
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
+                            Step::ClickSteerQueued => Control::SteerQueued,
                             Step::ClickEditReview => Control::EditReview,
                             Step::ClickRemoveReview => Control::RemoveReview,
                             Step::ClickApproval { control } => Control::Approval(*control),
@@ -3682,6 +3685,7 @@ pub(super) enum Control {
     EditQueued,
     QueueEditor,
     RemoveQueued,
+    SteerQueued,
     EditReview,
     RemoveReview,
     Retry,
@@ -4299,7 +4303,7 @@ impl Control {
                         .is_some_and(|t| !t.composer_read_only(cx))
                     && self.action_id(d, cx).is_some()
             }
-            Self::EditQueued | Self::RemoveQueued => {
+            Self::EditQueued | Self::RemoveQueued | Self::SteerQueued => {
                 d.state(cx).popover.is_none()
                     && tab.sending.is_none()
                     && d.summary(d.state(cx).active, cx).is_some_and(|s| {

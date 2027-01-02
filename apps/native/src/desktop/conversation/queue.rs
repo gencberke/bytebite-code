@@ -476,9 +476,13 @@ impl Controls {
     ) -> Stateful<Div> {
         let observed = self.observed.clone();
         let blocked = reason.or_else(|| self.blocked.map(str::to_owned));
-        self.button(name, label, look, blocked, cx, move |this, _, cx| {
+        self.button(name, label, look, blocked, cx, move |this, window, cx| {
             if let Some(observed) = &observed {
-                this.queue_command(command(), observed, cx);
+                let command = command();
+                let steer = matches!(command, Command::SteerQueuedMessage { .. });
+                if this.queue_command(command, observed, cx) && steer {
+                    this.after_queued_steer(window, cx);
+                }
             }
         })
     }
@@ -591,16 +595,26 @@ impl Conversation {
         })
     }
 
-    fn queue_command(&mut self, command: Command, observed: &LocalTarget, cx: &mut ViewCx) {
+    fn after_queued_steer(&mut self, window: &mut Window, cx: &mut ViewCx) {
+        self.jump_latest(window, cx);
+        // Steer removes its own button. Return focus now, never on
+        // a delayed receipt after the user may have moved on.
+        if self.conversation.passage.is_none() && !self.composer_read_only(cx) {
+            self.ignore_stray_enter(cx);
+            cx.emit(Event::FocusSteeredDraft);
+        }
+    }
+
+    fn queue_command(&mut self, command: Command, observed: &LocalTarget, cx: &mut ViewCx) -> bool {
         let Some(session) = self.summary(cx) else {
-            return;
+            return false;
         };
         if self.conversation.queue.pending.is_some()
             || session.archive.is_some()
             || self.opening.is_some()
             || self.history.is_none()
         {
-            return;
+            return false;
         }
         let sends_next = matches!(
             &command,
@@ -609,7 +623,7 @@ impl Conversation {
         if sends_next && self.next_has_unsaved_edits(session, cx) {
             self.services.notices.show(EDIT_FIRST.into(), cx);
             cx.emit(Event::QueueChanged);
-            return;
+            return false;
         }
         let current = match &command {
             Command::StopAllBackgroundTasks { session_id, .. } => {
@@ -667,7 +681,7 @@ impl Conversation {
                 cx,
             );
             cx.emit(Event::QueueChanged);
-            return;
+            return false;
         }
         if self.services.submissions.send_observed(
             Purpose::Queue,
@@ -681,6 +695,9 @@ impl Conversation {
             }
             tray.pending = Some(command);
             cx.emit(Event::QueueChanged);
+            true
+        } else {
+            false
         }
     }
 
@@ -865,7 +882,6 @@ impl Conversation {
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
-                this.note_field_use(window, cx);
                 if matches!(event, InputEvent::Change) {
                     this.queue_edit_typed(input, window, cx);
                 }
@@ -1636,7 +1652,7 @@ impl Conversation {
                     entry.id.clone(),
                 );
                 let turn = target.unwrap_or_default().to_owned();
-                actions = actions.child(control.command(
+                let steer = control.command(
                     &format!("steer-{}", entry.id),
                     "Steer",
                     Look::Text("arrow-curved-right"),
@@ -1649,7 +1665,13 @@ impl Conversation {
                         expected_turn_id: turn.clone(),
                         expected_provider_instance: session.1.clone(),
                     },
+                );
+                #[cfg(feature = "driver")]
+                let steer = steer.relative().child(acceptance::control_target(
+                    self.key,
+                    acceptance::Control::SteerQueued,
                 ));
+                actions = actions.child(steer);
             }
             if waiting(entry) && !steered && self.editor.loaded() {
                 let message = entry.id.clone();
@@ -2555,6 +2577,45 @@ mod window {
             assert_eq!(drafts(shown), all("Mine\n\nFirst!?x"));
             keys(shown, &["enter"]);
             assert!(tried_to_send(shown));
+        });
+    }
+
+    #[test]
+    fn a_queued_steer_leaves_an_unfinished_command_in_the_draft() {
+        let name = "desktop::conversation::queue::window::a_queued_steer_leaves_an_unfinished_command_in_the_draft";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            write(shown, "");
+            keys(shown, &["/"]);
+            assert!(shown.read(|this, cx| this.suggestions.read(cx).is_open()));
+            with_tab(shown, |tab, window, cx| tab.after_queued_steer(window, cx));
+            keys(shown, &["enter"]);
+            assert!(!shown.read(|this, cx| this.suggestions.read(cx).is_open()));
+            assert_eq!(drafts(shown).1, "/");
+            assert!(!tried_to_send(shown));
+        });
+    }
+
+    #[test]
+    fn a_queued_steer_in_the_other_pane_returns_to_that_panes_draft() {
+        let name = "desktop::conversation::queue::window::a_queued_steer_in_the_other_pane_returns_to_that_panes_draft";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            write(shown, "First");
+            let first = shown.read(|this, cx| this.state(cx).active);
+            shown.act(|this, window, cx| this.toggle_split(window, cx));
+            shown.settle();
+            assert_ne!(shown.read(|this, cx| this.state(cx).active), first);
+            write(shown, "Other");
+            // Keyboard activation has no preceding mouse down to select the pane.
+            shown.act(|this, window, cx| {
+                this.tabs[&first].update(cx, |tab, cx| tab.after_queued_steer(window, cx));
+            });
+            shown.settle();
+            assert_eq!(shown.read(|this, cx| this.state(cx).active), first);
+            keys(shown, &["enter", "cmd-down", "!"]);
+            assert_eq!(drafts(shown).1, "First!");
+            assert!(!tried_to_send(shown));
         });
     }
 

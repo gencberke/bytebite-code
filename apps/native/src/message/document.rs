@@ -215,8 +215,7 @@ impl Document {
         if continues && self.shown == new.text.len() {
             return;
         }
-        self.next = None;
-        self.held = false;
+        self.pause_reveal();
         if continues {
             self.reveal_to(new.text.len(), cx);
         } else {
@@ -225,10 +224,15 @@ impl Document {
         }
     }
 
-    /// Show what is known but not revealed yet, and wait for no step.
-    pub fn show_rest(&mut self, cx: &mut Context<Self>) {
+    /// Keep the last visible prefix until the owner calls `show` on return.
+    pub fn pause_reveal(&mut self) {
         self.next = None;
         self.held = false;
+    }
+
+    /// Show what is known but not revealed yet, and wait for no step.
+    pub fn show_rest(&mut self, cx: &mut Context<Self>) {
+        self.pause_reveal();
         if self.shown < self.text().len() {
             self.reveal_to(self.text().len(), cx);
         }

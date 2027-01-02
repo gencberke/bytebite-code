@@ -182,7 +182,6 @@ impl Desktop {
         )
         .detach();
         let foot = Region::fitted(cx, Self::draw_foot);
-        conversation::watch_growth(&input, foot.entity_id(), cx).detach();
         let view = cx.new(|cx| Conversation {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
             _caret: cx.observe(&input, Conversation::caret_drawn),
@@ -198,7 +197,6 @@ impl Desktop {
             body: Region::new(cx, Conversation::draw_body),
             foot,
             foot_field: None,
-            in_use: false,
             services: Services {
                 model: self.model.clone(),
                 submissions: self.submissions.clone(),
@@ -237,7 +235,7 @@ impl Desktop {
             generation: 0,
             opening: None,
             loading: Default::default(),
-            paging: false,
+            paging: None,
             list: Conversation::timeline(cx),
             expanded: HashSet::new(),
             pending_branch: None,

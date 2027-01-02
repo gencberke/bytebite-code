@@ -3,6 +3,7 @@
 use super::conversation::{Event, ViewCx};
 use super::navigation::{edited_text, editor_text};
 use super::*;
+use crate::commands::split_session_references;
 
 pub(super) const SAVE_FAILURE: &str = "Could not save draft changes. ";
 
@@ -74,14 +75,6 @@ impl Conversation {
         self.changed(cx);
     }
 
-    // Another app in front also reports a blur. The composer keeps its field then.
-    pub(super) fn note_field_use(&mut self, window: &Window, cx: &mut ViewCx) {
-        let in_use = self.writing_field().focus_handle(cx).is_focused(window);
-        if std::mem::replace(&mut self.in_use, in_use) != in_use {
-            App::notify(cx, self.foot.entity_id());
-        }
-    }
-
     pub(super) fn input_event(
         &mut self,
         input: &Entity<TextareaState>,
@@ -89,7 +82,6 @@ impl Conversation {
         window: &mut Window,
         cx: &mut ViewCx,
     ) {
-        self.note_field_use(window, cx);
         if self.archive.is_some() || !self.editor.loaded() {
             return;
         }
@@ -100,14 +92,19 @@ impl Conversation {
         match event {
             InputEvent::Change => {
                 let value = input.read(cx).text().to_string();
-                if editor_text(&self.draft.text) == value {
+                if split_session_references(&self.draft.text).0 == value {
                     return;
                 }
                 self.accept_enter();
-                self.draft.text = edited_text(&self.draft.text, value.clone());
-                let visible = editor_text(&self.draft.text);
-                if visible != value {
-                    input.update(cx, |editor, cx| editor.set_value(visible, window, cx));
+                // Keep the field's allocation. Only a new trailing reference
+                // changes its visible prefix and needs a replacement.
+                let typed = value.len();
+                self.draft.text = edited_text(&self.draft.text, value);
+                let (visible, _) = split_session_references(&self.draft.text);
+                if visible.len() != typed {
+                    input.update(cx, |editor, cx| {
+                        editor.set_value(visible.to_owned(), window, cx)
+                    });
                 }
                 if !self.is_side(cx) {
                     self.schedule_save(cx);

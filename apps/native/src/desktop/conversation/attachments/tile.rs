@@ -194,7 +194,7 @@ impl Conversation {
             fit,
             key: format!(
                 "thumb/{key}/{}/{:?}/{scope}",
-                self.generation,
+                self.conversation.scroll.page,
                 self.services.model.read(cx).snapshot.epoch
             ),
             engine: self.workspace.clone(),

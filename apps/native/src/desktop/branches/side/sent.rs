@@ -308,7 +308,13 @@ impl Conversation {
     }
 }
 impl Desktop {
-    pub(in crate::desktop) fn retry_side_request(&mut self, key: TabId, turn: &str, cx: &mut Cx) {
+    pub(in crate::desktop) fn retry_side_request(
+        &mut self,
+        key: TabId,
+        turn: &str,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
         let Some(request) = self.failed_side_request(key, turn, cx) else {
             return;
         };
@@ -332,7 +338,7 @@ impl Desktop {
             Some(target),
             Some(turn),
         );
-        self.tabs[&key].update(cx, |tab, _| match result {
+        self.tabs[&key].update(cx, |tab, cx| match result {
             Ok(edits::Submitted { token, checking }) => {
                 if let Some(request) = self.branches.cards.sent.get_mut(&session) {
                     request.retry = Some(token.clone());
@@ -340,7 +346,9 @@ impl Desktop {
                 tab.sending = Some(token);
                 tab.checking_delivery = checking;
                 tab.fault = None;
-                tab.list.scroll_to_end();
+                if !checking {
+                    tab.jump_latest(window, cx);
+                }
             }
             Err(error) => {
                 tab.set_uncertain(self.composers.has_pending(&tab.editor));

@@ -9,6 +9,7 @@ const REPLAY_LIMIT: usize = 256;
 const REPLAY_BYTES: usize = 2 * 1024 * 1024;
 
 pub(in crate::desktop) enum Destination {
+    Latest,
     Turn(navigator::Destination),
     Task(background::Origin),
 }
@@ -61,6 +62,7 @@ struct Intent {
 pub(in crate::desktop) struct Loading {
     pending: Option<Intent>,
     replay: Option<Replay>,
+    pub(super) forward: Option<crate::history::Forward>,
     wake: Option<Task<()>>,
     pub(in crate::desktop) behind: bool,
 }
@@ -98,10 +100,14 @@ impl Loading {
 
     fn cancel(&mut self) {
         self.pending = None;
+        self.forward = None;
         self.wake = None;
     }
 
     pub(in crate::desktop) fn record(&mut self, event: &EngineEvent) {
+        if let Some(forward) = &mut self.forward {
+            forward.record(event);
+        }
         let Some(replay) = &mut self.replay else {
             return;
         };
@@ -156,20 +162,25 @@ impl Conversation {
     pub(in crate::desktop) fn cancel_loading(&mut self) {
         self.generation += 1;
         self.opening = None;
+        self.paging = None;
         self.loading.cancel();
-        self.conversation.navigator.begin(false);
+        self.conversation.navigator.begin(None);
     }
 
-    fn history_failed(&mut self, message: String) {
+    fn history_failed(&mut self, latest: bool, message: String) {
         if self.loading.behind
             && let Some(history) = self.history.as_mut()
         {
             history.has_newer = true;
         }
-        self.fault = Some(message);
+        if latest {
+            self.conversation.newer_failed = Some(paging::NewerFailure::Latest(message));
+        } else {
+            self.fault = Some(message);
+        }
     }
 
-    fn reader_anchor(&self) -> Option<(u32, Pixels)> {
+    pub(in crate::desktop) fn reader_anchor(&self) -> Option<(u32, Pixels)> {
         let h = self.history.as_ref()?;
         if !h.has_newer && self.list.is_following_tail() {
             return None;
@@ -245,7 +256,7 @@ impl Conversation {
         if self.opening.is_some() {
             self.cancel_loading();
         }
-        self.conversation.navigator.begin(false);
+        self.conversation.navigator.begin(None);
         if let Some(history) = self.history.take() {
             self.disclose_find(&history, &history.turns[index], &hit);
             self.history = Some(history);
@@ -275,7 +286,7 @@ impl Conversation {
     ) {
         let position = match &destination {
             Destination::Turn(turn) => Some(turn.position),
-            Destination::Task(_) => None,
+            Destination::Task(_) | Destination::Latest => None,
         };
         self.read_history(position, Some(destination), None, window, cx);
     }
@@ -292,10 +303,14 @@ impl Conversation {
             return;
         }
         self.loading.cancel();
-        self.conversation.navigator.begin(destination.is_some());
+        self.conversation.scroll.moved.set(false);
+        self.conversation
+            .navigator
+            .begin(destination.as_ref().map(|target| (self.generation, target)));
+        self.conversation.newer_failed = None;
         self.generation += 1;
         self.opening = Some(self.generation);
-        self.paging = false;
+        self.paging = None;
         self.conversation.older_failed = None;
         self.conversation.older_asks = false;
         if self.history.is_none() {
@@ -390,16 +405,22 @@ impl Conversation {
             .as_ref()
             .is_some_and(|reveal| !reveal.live(self, cx));
         let destination_valid = intent.destination.as_ref().is_none_or(|d| match d {
+            Destination::Latest => true,
             Destination::Turn(turn) => turn.valid(self, intent.generation, cx),
             Destination::Task(task) => task.valid(self, window, cx),
         });
+        // The engine can answer between a thumb move and the next paint.
+        // Even then the still-visible page belongs to the reader.
+        if self.conversation.scroll.moved.get() {
+            self.cancel_turn_jump();
+        }
         let Some(replay) = self.loading.finish() else {
             self.start_history(window, cx);
             return;
         };
         if self.opening == Some(intent.generation) {
             self.opening = None;
-            self.conversation.navigator.begin(false);
+            self.conversation.navigator.begin(None);
         }
         if !valid
             || self.session.as_ref() != Some(&intent.session)
@@ -447,10 +468,11 @@ impl Conversation {
                 }
                 return;
             }
+            let latest = matches!(intent.destination, Some(Destination::Latest));
             match result {
                 Ok(history) => {
                     if let Err(message) = self.publish_history(intent, history, replay) {
-                        self.history_failed(message);
+                        self.history_failed(latest, message);
                         if self.history.is_none() {
                             self.read_fallback_control(window, cx);
                         }
@@ -459,7 +481,7 @@ impl Conversation {
                     }
                 }
                 Err(error) => {
-                    self.history_failed(error);
+                    self.history_failed(latest, error);
                     self.changed(cx);
                     return;
                 }
@@ -546,13 +568,24 @@ impl Conversation {
         // cannot prove coverage of a gap in an earlier collection.
         let transcript = replay.transcript();
         if let Some(events) = transcript {
+            let reading = intent.position.or_else(|| {
+                if let Some(Destination::Turn(turn)) = &intent.destination {
+                    return Some(turn.position);
+                }
+                if let Some(reveal) = &intent.reveal {
+                    return history
+                        .turns
+                        .iter()
+                        .find(|turn| turn.id == reveal.target.turn_id)
+                        .map(|turn| turn.position);
+                }
+                if let Some(Destination::Task(task)) = &intent.destination {
+                    return task.position(&history);
+                }
+                None
+            });
             for event in events {
-                history.apply_visible(
-                    event,
-                    intent.position.is_none()
-                        && intent.destination.is_none()
-                        && intent.reveal.is_none(),
-                );
+                history.apply_visible(event, reading);
             }
         } else {
             // Even control events can overflow. Do not replace a newer
@@ -571,7 +604,9 @@ impl Conversation {
                 crate::history::control_event(&mut history.control, event);
             }
         }
+        let latest = matches!(intent.destination, Some(Destination::Latest));
         let anchor = match intent.destination {
+            Some(Destination::Latest) => None,
             Some(Destination::Turn(turn)) => {
                 if !turn.accepts(&history) {
                     return Err("Could not open this turn. Select it to retry.".into());
@@ -599,7 +634,9 @@ impl Conversation {
                 None => intent.position.map(|p| (p, px(0.))),
             },
         };
-        if intent.refresh && (self.paging || anchor.is_none() != intent.position.is_none()) {
+        if intent.refresh
+            && (self.paging.is_some() || anchor.is_none() != intent.position.is_none())
+        {
             return Ok(());
         }
         let target = if let Some((position, offset_in_item)) = anchor {
@@ -619,6 +656,21 @@ impl Conversation {
         } else {
             None
         };
+        if intent.refresh
+            && let Some(target) = target
+        {
+            // A refreshed page can start on a different day or lose its
+            // paging notice while retaining the same visible Turn.
+            let shift = self.list.logical_scroll_top().item_ix as i64 - target.item_ix as i64;
+            self.conversation.page.preserve(&self.list, &history, shift);
+        } else {
+            // A deliberate jump or a new Session owns its new position.
+            self.conversation.page = Default::default();
+            self.conversation.scroll = std::rc::Rc::new(PageScroll {
+                page: self.conversation.scroll.page.wrapping_add(1),
+                ..Default::default()
+            });
+        }
         self.list.reset(history.turns.len());
         if let Some(target) = target {
             self.list.set_follow_mode(FollowMode::Normal);
@@ -635,7 +687,11 @@ impl Conversation {
             entry.observed = history.control.sequence;
         }
         self.install_history(history);
-        if !intent.refresh {
+        self.conversation.newer_failed = None;
+        self.conversation.newer_blocked = None;
+        // A send can begin this read. Its receipt owns the composer error,
+        // in either order of completion.
+        if !intent.refresh && !latest {
             self.fault = None;
         }
         Ok(())
@@ -804,6 +860,129 @@ mod find_tests {
     use crate::desktop::test_window::on_a_window;
     use ::core::prelude::v1::test;
     use bytebite_code_contracts::SessionFindPosition;
+
+    #[test]
+    fn a_latest_read_and_a_delivery_keep_their_own_failures_in_either_order() {
+        on_a_window(
+            "desktop::conversation::loading::find_tests::a_latest_read_and_a_delivery_keep_their_own_failures_in_either_order",
+            |shown| {
+                shown.work(1);
+                for receipt_first in [true, false] {
+                    for accepted in [false, true] {
+                        shown.act(|this, window, cx| {
+                            let active = this.state(cx).active;
+                            this.tabs[&active].update(cx, |tab, cx| {
+                                let page = tab.history.as_ref().unwrap();
+                                let fresh = History::fixture(
+                                    page.control.clone(),
+                                    page.turns[0].clone(),
+                                    page.items["turn"][0].clone(),
+                                );
+                                tab.history.as_mut().unwrap().has_newer = true;
+                                tab.list.set_follow_mode(FollowMode::Normal);
+                                tab.enqueue(None, Some(Destination::Latest), None, false, cx);
+                                let intent = tab.loading.start().unwrap();
+                                let receipt = serde_json::from_value(serde_json::json!({
+                                    "commandId":"sent","accepted":accepted,"sessionId":"one",
+                                    "error":if accepted { None } else { Some("Message refused") }
+                                }))
+                                .unwrap();
+                                let deliver =
+                                    |tab: &mut Conversation,
+                                     window: &mut Window,
+                                     cx: &mut ViewCx| {
+                                        let next = edits::Opened {
+                                            editor: tab.editor.clone(),
+                                            draft: tab.draft.clone(),
+                                            uncertain: false,
+                                        };
+                                        tab.install_delivery(next, &receipt, true, window, cx);
+                                    };
+                                if receipt_first {
+                                    deliver(tab, window, cx);
+                                }
+                                let read = if accepted {
+                                    Err("Read failed".into())
+                                } else {
+                                    Ok(fresh)
+                                };
+                                tab.finish_history(intent, read, window, cx);
+                                if !receipt_first {
+                                    deliver(tab, window, cx);
+                                }
+                                assert_eq!(
+                                    tab.fault.as_deref(),
+                                    (!accepted).then_some("Message refused")
+                                );
+                                assert_eq!(
+                                    tab.conversation
+                                        .newer_failed
+                                        .as_ref()
+                                        .map(paging::NewerFailure::message),
+                                    accepted.then_some("Read failed")
+                                );
+                                assert_eq!(tab.history.as_ref().unwrap().has_newer, accepted);
+                                assert_eq!(tab.list.is_following_tail(), !accepted);
+                            });
+                        });
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn a_thumb_move_cancels_the_latest_read_even_before_paint_or_release() {
+        use gpui_base::ScrollbarHandle;
+        on_a_window(
+            "desktop::conversation::loading::find_tests::a_thumb_move_cancels_the_latest_read_even_before_paint_or_release",
+            |shown| {
+                shown.work(1);
+                shown.act(|this, window, cx| {
+                    let active = this.state(cx).active;
+                    this.tabs[&active].update(cx, |tab, cx| {
+                        let page = tab.history.as_mut().unwrap();
+                        page.has_newer = true;
+                        let mut last = page.turns[0].clone();
+                        last.position = 9;
+                        page.control.latest_turn = Some(last.clone());
+                        let latest = History::fixture(
+                            page.control.clone(),
+                            last,
+                            page.items["turn"][0].clone(),
+                        );
+                        tab.list.set_follow_mode(FollowMode::Normal);
+                        let handle = HistoryScroll {
+                            list: tab.list.clone(),
+                            first: page.turns[0].position,
+                            last: 9,
+                            newer: true,
+                            seek: std::rc::Rc::new(Seek {
+                                scroll: tab.conversation.scroll.clone(),
+                                ..Default::default()
+                            }),
+                        };
+                        // Hold the physical read slot so the test controls its completion.
+                        tab.loading.replay = Some(Replay::default());
+                        tab.jump_latest(window, cx);
+                        assert!(tab.loading.finish().is_none());
+                        let intent = tab.loading.start().unwrap();
+                        let height = handle.viewport_bounds().size.height;
+                        assert!(height > px(0.));
+                        handle.start_drag();
+                        handle.set_offset(point(px(0.), -height * 4.5));
+                        tab.finish_history(intent, Ok(latest), window, cx);
+                        assert_eq!(tab.history.as_ref().unwrap().turns[0].position, 1);
+                        assert!(tab.opening.is_none());
+                        assert!(!tab.list.is_following_tail());
+                        assert_eq!(handle.seek.released(), None);
+                        handle.end_drag();
+                        assert_eq!(handle.seek.released(), Some(0.5));
+                    });
+                });
+            },
+        );
+    }
 
     #[test]
     fn a_hit_on_the_loaded_page_is_shown_without_reading_history_again() {

@@ -63,7 +63,13 @@ impl Conversation {
         retry.pending = None;
         true
     }
-    fn dispatch_retry(&mut self, mut pending: Box<Pending>, repeating: bool, cx: &mut ViewCx) {
+    fn dispatch_retry(
+        &mut self,
+        mut pending: Box<Pending>,
+        repeating: bool,
+        window: &Window,
+        cx: &mut ViewCx,
+    ) {
         let sent = self.services.submissions.read(cx).retry(&mut pending);
         if !sent {
             self.services.notices.show(
@@ -78,7 +84,9 @@ impl Conversation {
         if sent {
             self.sending = Some(pending.token().to_owned());
             self.fault = None;
-            self.list.scroll_to_end();
+            if !repeating {
+                self.jump_latest(window, cx);
+            }
         }
         if sent || repeating {
             self.conversation.retry.pending = Some(pending);
@@ -191,7 +199,7 @@ impl Conversation {
         }
         let previous = self.conversation.retry.pending.take();
         if let Some(pending) = previous.filter(|p| p.turn() == target.message.turn_id) {
-            self.dispatch_retry(pending, true, cx);
+            self.dispatch_retry(pending, true, window, cx);
             return;
         }
         let engine = self.workspace.clone();
@@ -227,7 +235,7 @@ impl Conversation {
                     return;
                 }
                 match result {
-                    Ok(prepared) => this.dispatch_retry(Box::new(prepared), false, cx),
+                    Ok(prepared) => this.dispatch_retry(Box::new(prepared), false, w, cx),
                     Err(error) => this.fault = Some(error),
                 }
             },

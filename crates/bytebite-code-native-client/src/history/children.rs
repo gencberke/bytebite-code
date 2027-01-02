@@ -283,7 +283,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::Older;
+    use crate::history::TurnPage;
     use bytebite_code_contracts::{BackgroundTasksSnapshot, EngineEvent, EngineUpdate, TurnStatus};
     use serde_json::json;
 
@@ -307,7 +307,7 @@ mod tests {
         .unwrap();
         let mut history = History::from_page(
             control,
-            Older {
+            TurnPage {
                 size: Default::default(),
                 cursor: None,
                 turns,

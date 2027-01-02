@@ -74,9 +74,15 @@ pub(super) struct ConversationState {
     gallery: GalleryOrder,
     gallery_generation: u64,
     /// Why the last read of older messages gave none. It waits for a retry.
-    older_failed: Option<String>,
+    pub(super) older_failed: Option<String>,
+    /// A failed jump leaves the current page and delivery status intact.
+    newer_failed: Option<paging::NewerFailure>,
+    /// The next Turn could not fit without evicting the reader.
+    newer_blocked: Option<(crate::history::Boundary, u32)>,
     /// The history has no room for older messages that nobody asked for.
     older_asks: bool,
+    pub(super) page: std::rc::Rc<paging::PageAnchor>,
+    scroll: std::rc::Rc<PageScroll>,
     media_order: Option<Vec<String>>,
     media_source: Option<(String, String)>,
     pub(super) navigator: navigator::State,
@@ -338,6 +344,8 @@ fn plain_user_message(text: &str) -> bool {
 /// The way back to the end shows beyond this distance from it.
 const FAR: Pixels = px(48.);
 
+const TURN_TOP: Pixels = px(32.);
+
 /// A notice of results that the agent received during its work.
 fn delivers(item: &HistoryItem) -> bool {
     item.kind == ItemKind::Notice
@@ -519,16 +527,11 @@ impl Desktop {
     }
 }
 
-/// A field draws itself. The foot makes room for its lines, but not at each
-/// phase of the caret.
-pub(super) fn watch_growth(
-    field: &Entity<TextareaState>,
-    foot: EntityId,
-    cx: &mut Cx,
-) -> gpui::Subscription {
-    let mut last = field.read(cx).text().len();
+/// A comment or an edit can grow inside the foot without changing the draft.
+fn watch_growth(field: &Entity<TextareaState>, foot: EntityId, cx: &mut Cx) -> gpui::Subscription {
+    let mut last = field.read(cx).fitted_rows();
     cx.observe(field, move |_, field, cx| {
-        let now = field.read(cx).text().len();
+        let now = field.read(cx).fitted_rows();
         if std::mem::replace(&mut last, now) != now {
             App::notify(cx, foot);
         }
@@ -540,6 +543,9 @@ pub(super) fn watch_growth(
 pub(super) struct Foot {
     key: TabId,
     width: f32,
+    /// An edit invalidates the field itself. Only a change in its fitted height
+    /// needs to move the transcript, including equal-length edits that rewrap.
+    rows: usize,
 }
 
 impl Conversation {
@@ -606,6 +612,7 @@ impl Conversation {
                 .set(self.transcript_renders.get() + 1);
             acceptance::visible::start_transcript(self.key, window, cx);
         }
+        self.conversation.page.begin(&self.list, history);
         let timeline = list(self.list.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| this.turn_part(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
@@ -656,11 +663,17 @@ impl Conversation {
         }
         let first = h.turns.first()?.position;
         let generation = self.generation;
-        let name = format!("history-scroll-{}-{generation}", self.key);
+        // Keep the thumb and its capture for as long as the displayed page
+        // survives. Opening or cancelling a jump only changes the read generation.
+        let scroll = &self.conversation.scroll;
+        let name = format!("history-scroll-{}-{}", self.key, scroll.page);
         let state = window.use_keyed_state(name.clone(), cx, |_, cx| {
             (
                 cx.focus_handle().tab_index(0).tab_stop(true),
-                std::rc::Rc::new(Seek::default()),
+                std::rc::Rc::new(Seek {
+                    scroll: scroll.clone(),
+                    ..Default::default()
+                }),
             )
         });
         let (focus, seek) = state.read(cx).clone();
@@ -668,6 +681,15 @@ impl Conversation {
             let weak = cx.weak_entity();
             window.defer(cx, move |w, cx| {
                 let _ = weak.update(cx, |tab, cx| tab.seek_history(generation, ratio, w, cx));
+            });
+        } else if scroll.moved.get() && self.opening.is_some() {
+            let weak = cx.weak_entity();
+            window.defer(cx, move |_, cx| {
+                let _ = weak.update(cx, |tab, cx| {
+                    if tab.generation == generation && tab.cancel_turn_jump() {
+                        tab.changed(cx);
+                    }
+                });
             });
         }
         let handle = HistoryScroll {
@@ -723,32 +745,51 @@ impl Conversation {
         let Some(last) = &h.control.latest_turn else {
             return;
         };
+        if !self.scrolls_resident_page(generation) {
+            return;
+        }
+        let generation = self.generation;
         let position = ((ratio * (last.position as f32 + 1.)) as u32).min(last.position);
         let target = navigator::Destination::at(h, position);
         if ratio < 1. {
             self.navigate_turn(generation, target, w, cx);
-        } else if target.valid(self, generation, cx) && self.can_leave_selection(cx) {
-            self.dismiss_selection(cx);
+        } else if target.valid(self, generation, cx) {
             self.jump_latest(w, cx);
         }
     }
 
-    fn jump_latest(&mut self, w: &Window, cx: &mut ViewCx) {
+    pub(in crate::desktop) fn jump_latest(&mut self, w: &Window, cx: &mut ViewCx) {
+        // A send, too, can start a read that replaces the source of a
+        // comment. Leave that page in place while the comment is unsaved.
+        if !self.can_leave_selection(cx) {
+            return;
+        }
+        self.dismiss_selection(cx);
         let Some(h) = &self.history else { return };
         if h.needs_latest_read(self.services.submissions.read(cx).online) {
-            self.load(w, cx);
+            // Keep the resident page in place until the latest read succeeds.
+            // A wheel event can supersede this jump just like a Turn jump.
+            self.load_destination(loading::Destination::Latest, w, cx);
         } else {
             self.cancel_turn_jump();
-            self.conversation.navigator.begin(false);
+            self.conversation.navigator.begin(None);
+            self.conversation.newer_failed = None;
             self.list.set_follow_mode(FollowMode::Tail);
-            self.list.scroll_to_end();
             cx.notify();
         }
     }
 }
 
+/// A drag changes the preview before the next frame can dispatch its seek.
+#[derive(Default)]
+struct PageScroll {
+    page: u64,
+    moved: std::cell::Cell<bool>,
+}
+
 #[derive(Default)]
 struct Seek {
+    scroll: std::rc::Rc<PageScroll>,
     start: std::cell::Cell<Option<f32>>,
     cancelled: std::cell::Cell<bool>,
     preview: std::cell::Cell<Option<f32>>,
@@ -821,9 +862,16 @@ impl gpui_base::ScrollbarHandle for HistoryScroll {
     fn set_offset(&self, offset: Point<Pixels>) {
         let range = self.viewport_bounds().size.height * self.last as f32;
         if !self.seek.cancelled.get() && range > px(0.) {
-            self.seek
-                .preview
-                .set(Some((-offset.y / range).clamp(0., 1.)));
+            let ratio = (-offset.y / range).clamp(0., 1.);
+            if self
+                .seek
+                .start
+                .get()
+                .is_none_or(|start| (start - ratio).abs() > f32::EPSILON)
+            {
+                self.seek.scroll.moved.set(true);
+            }
+            self.seek.preview.set(Some(ratio));
         }
     }
 
@@ -930,7 +978,14 @@ impl Desktop {
             }
             let tab = self.tabs[&key].read(cx);
 
-            if reload || away_from_end(&tab.list) {
+            let error = tab.conversation.newer_failed.as_ref();
+            let adjacent = matches!(error, Some(paging::NewerFailure::Adjacent(..)));
+            if reload || error.is_some() || away_from_end(&tab.list) {
+                let label = if error.is_some() {
+                    "Retry"
+                } else {
+                    "Jump to latest"
+                };
                 let generation = tab.generation;
                 // It floats over the text, so its fills are opaque.
                 let solid = Palette {
@@ -947,7 +1002,7 @@ impl Desktop {
                         .child(
                             action(
                                 format!("latest-{key}"),
-                                "Jump to latest",
+                                label,
                                 solid,
                                 cx,
                                 move |this, w, cx| {
@@ -960,7 +1015,13 @@ impl Desktop {
                                         return;
                                     }
                                     this.release_find(key, cx);
-                                    this.tabs[&key].update(cx, |tab, cx| tab.jump_latest(w, cx));
+                                    this.tabs[&key].update(cx, |tab, cx| {
+                                        if adjacent {
+                                            tab.retry_newer(w, cx);
+                                        } else {
+                                            tab.jump_latest(w, cx);
+                                        }
+                                    });
                                 },
                             )
                             .px(px(12.))
@@ -971,8 +1032,14 @@ impl Desktop {
                             .shadow(p.floating_shadow())
                             .text_size(px((p.ui_size - 2.).max(10.)))
                             .text_color(p.foreground)
+                            .max_w_full()
                             .child(mark("arrow-down", 16., p.foreground))
-                            .child("Jump to latest"),
+                            .when_some(error, |button, error| {
+                                button.child(
+                                    div().min_w_0().truncate().child(error.message().to_owned()),
+                                )
+                            })
+                            .child(label),
                         ),
                 );
             }
@@ -990,13 +1057,14 @@ impl Desktop {
                 move |this, w, cx| this.tabs[&key].update(cx, |tab, cx| tab.load(w, cx)),
             ));
         }
-        let foot = Foot { key, width };
+        let tab = self.tabs[&key].read(cx);
+        let rows = tab.writing_field().read(cx).fitted_rows();
+        let foot = Foot { key, width, rows };
         let style = StyleRefinement::default()
             .w_full()
             .max_w(px(COLUMN + 24.))
             .flex_shrink_0();
-        let foot = Region::mount(&self.tabs[&key].read(cx).foot, foot, style, window, cx);
-        let tab = self.tabs[&key].read(cx);
+        let foot = Region::mount(&tab.foot, foot, style, window, cx);
         let side = tab.is_side(cx);
         let mut pane = column().size_full().min_h_0().items_center();
         // Empty forks and controls-only reads have no first list row.
@@ -1023,7 +1091,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
-        let &Foot { key, width } = foot;
+        let &Foot { key, width, .. } = foot;
         if !self.tabs.contains_key(&key) {
             return Empty.into_any_element();
         }
@@ -1064,9 +1132,9 @@ impl Desktop {
             );
         }
         let composer = if self.tabs[&key].read(cx).is_side(cx) {
-            self.side_composer(key, tray, p, cx)
+            self.side_composer(key, tray, p, window, cx)
         } else {
-            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., tray, cx))
+            self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., tray, window, cx))
         };
         let tab = self.tabs[&key].read(cx);
         if tab.history.is_none()
@@ -1168,27 +1236,22 @@ impl Conversation {
             return div().into_any_element();
         };
         let p = transcript(Palette::current(cx));
-        let mut body = column()
-            .w_full()
-            .max_w(px(COLUMN))
-            .gap(px(12.))
-            .text_size(px(p.chat_size))
-            .line_height(relative(1.6));
+        let mut heading = Vec::new();
         if index == 0 && h.before.is_some() {
-            body = body.child(self.older_edge(p, cx));
+            heading.push(self.older_edge(p, cx).into_any_element());
         }
         // Scroll with the loaded window, after its paging control and before lineage.
         if index == 0
             && let Some(notice) = self.workspace_notice(p, cx)
         {
-            body = body.child(notice.mb(px(12.)));
+            heading.push(notice.mb(px(12.)).into_any_element());
         }
         if index == 0
             && turn.position == 0
             && h.before.is_none()
             && let Some(inherited) = self.inherited_view(p, window, cx)
         {
-            body = body.child(inherited);
+            heading.push(inherited.into_any_element());
         }
         let mut end_told = false;
         if turn.origin == bytebite_code_contracts::TurnOrigin::Provider
@@ -1203,15 +1266,16 @@ impl Conversation {
                 .and_then(|id| {
                     self.child_event(h, &turn.id, id, children::Told::Ended, window, cx)
                 });
-            if child.is_some() {
+            if let Some(child) = child {
                 end_told = true;
-                body = body.children(child);
+                heading.push(child.into_any_element());
             } else if let Some(task) = task {
-                let end = self.task_end_line(task, window, cx);
-                end_told = end.is_some();
-                body = body.children(end);
+                if let Some(end) = self.task_end_line(task, window, cx) {
+                    end_told = true;
+                    heading.push(end.into_any_element());
+                }
             } else {
-                body = body.child(
+                heading.push(
                     button(
                         format!("background-task-{key}-{}", turn.id),
                         "View background task",
@@ -1221,24 +1285,41 @@ impl Conversation {
                             cx.emit(Event::ShowTask(session_id.clone(), task_id.clone()))
                         },
                     )
-                    .self_start(),
+                    .self_start()
+                    .into_any_element(),
                 );
             }
         }
         if index == 0 && h.limited {
-            body = body.child(caption(
-                "Only part of this history is loaded. Search to jump to an earlier message.",
-                p,
-            ));
+            heading.push(
+                caption(
+                    "Only part of this history is loaded. Search to jump to an earlier message.",
+                    p,
+                )
+                .into_any_element(),
+            );
         }
         if let Some(day) = line::day_label(h, index) {
-            body = body.child(
+            heading.push(
                 row()
                     .w_full()
                     .justify_center()
-                    .child(caption(day, p).text_color(faint(p))),
+                    .child(caption(day, p).text_color(faint(p)))
+                    .into_any_element(),
             );
         }
+        let first = heading.len();
+        let body = column()
+            .w_full()
+            .max_w(px(COLUMN))
+            .gap(px(12.))
+            .text_size(px(p.chat_size))
+            .line_height(relative(1.6))
+            .children(heading);
+        let mut body = self
+            .conversation
+            .page
+            .watch(body, index, turn.position, first);
         let items = h.items.get(&turn.id).map(Vec::as_slice).unwrap_or_default();
         let user = turn
             .user_message
@@ -1550,7 +1631,7 @@ impl Conversation {
             .w_full()
             .items_center()
             .px(px(12.))
-            .pt(px(if index == 0 { 32. } else { 0. }))
+            .pt(if index == 0 { TURN_TOP } else { px(0.) })
             .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
             .child(
                 body.children(self.standalone_task_ends(turn, window, cx))
@@ -1971,6 +2052,14 @@ impl Conversation {
                         return Some(body.children(parts).into_any_element());
                     }
                     let document = self.document(&id, &item.turn_id, text, cx);
+                    if !item.completed
+                        && self
+                            .active_turn()
+                            .is_some_and(|turn| turn.id == item.turn_id)
+                    {
+                        self.conversation.shown.borrow_mut().live_reply =
+                            Some(document.entity_id());
+                    }
                     let run = self.history.as_ref().and_then(|h| h.text_run(item));
                     body = body.child(message::owned(
                         &id,
@@ -2379,6 +2468,349 @@ mod scrollbar_tests {
                         .child(self.0.bar()),
                 )
         }
+    }
+
+    #[gpui::test]
+    fn measuring_a_possible_width_keeps_the_composer_caret_on_its_line(cx: &mut TestAppContext) {
+        struct Editor(Entity<TextareaState>);
+
+        impl Render for Editor {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Textarea::new(&self.0)
+            }
+        }
+
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let field = cx.update(|window, cx| {
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, 8)
+                    .default_value(
+                        "İstanbul'da bir küçük yazı, iki satır ve bir emoji 🦀. ".repeat(4),
+                    )
+            })
+        });
+        let editor = cx.update(|_, cx| cx.new(|_| Editor(field.clone())));
+        let space = |width| {
+            size(
+                AvailableSpace::Definite(px(width)),
+                AvailableSpace::MinContent,
+            )
+        };
+        let lines = |cx: &App| {
+            let map = field.read(cx).display_map();
+            (map.wrap_row_count(), map.version())
+        };
+        cx.draw(point(px(0.), px(0.)), space(500.), |_, _| {
+            editor.clone().into_any_element()
+        });
+        let before = cx.update(|_, cx| lines(cx));
+        assert!(
+            (2..8).contains(&before.0),
+            "unexpected initial count: {before:?}"
+        );
+        // Flex layout probes a narrow column, then gives this field its original width.
+        cx.draw(point(px(0.), px(0.)), space(500.), |window, cx| {
+            let mut probe = editor.clone().into_any_element();
+            let narrow = probe.layout_as_root(space(92.), window, cx);
+            assert!(narrow.height > field.read(cx).text_bounds().unwrap().size.height);
+            assert_eq!(lines(cx), before, "measuring moved the displayed text");
+            editor.clone().into_any_element()
+        });
+        for width in [120., 640.] {
+            cx.draw(point(px(0.), px(0.)), space(width), |_, _| {
+                editor.clone().into_any_element()
+            });
+            field.read_with(cx, |state, _| {
+                let rows = state.display_map().wrap_row_count().clamp(1, 8) as f32;
+                let height = state.text_bounds().unwrap().size.height;
+                let fitted = state.line_height().unwrap() * rows;
+                assert!(
+                    (height - fitted).abs() <= px(1.),
+                    "{height:?} vs {fitted:?}"
+                );
+            });
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_stationary_cursor_settles_once_after_scrolling_past_text(cx: &mut TestAppContext) {
+        struct Rows(ListState);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |index, _, _| {
+                    div()
+                        .h(px(50.))
+                        .w_full()
+                        .when(index % 2 == 0, |row| row.cursor_text())
+                        .into_any_element()
+                })
+                .size(px(100.))
+            }
+        }
+        let rows = ListState::new(8, ListAlignment::Top, px(50.)).measure_all();
+        let (_, cx) = cx.add_window_view(|_, _| Rows(rows.clone()));
+        let at = point(px(10.), px(10.));
+        let scroll = |delta: f32, w: &mut Window, cx: &mut App| {
+            w.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-delta))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.draw(cx).clear(cx);
+        };
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: at,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        assert_eq!(cx.cursor_style(), CursorStyle::IBeam);
+        cx.update(|w, cx| scroll(50., w, cx));
+        assert_eq!(rows.logical_scroll_top().item_ix, 1);
+        assert_eq!(cx.cursor_style(), CursorStyle::IBeam);
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.update(|w, cx| scroll(1., w, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.run_until_parked();
+        assert_eq!(cx.cursor_style(), CursorStyle::IBeam);
+        // A key release need not paint a frame. The final shape must still arrive.
+        cx.update(|w, cx| {
+            w.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: Keystroke::parse("x").unwrap(),
+                }),
+                cx,
+            );
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(cx.cursor_style(), CursorStyle::Arrow);
+        cx.update(|w, cx| scroll(50., w, cx));
+        assert_eq!(cx.cursor_style(), CursorStyle::Arrow);
+        cx.update(|w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(11.), px(10.)),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        assert_eq!(cx.cursor_style(), CursorStyle::IBeam);
+        cx.update(|w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: at,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            scroll(50., w, cx);
+        });
+        assert_eq!(cx.cursor_style(), CursorStyle::IBeam);
+        cx.update(|w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        assert_eq!(cx.cursor_style(), CursorStyle::Arrow);
+    }
+
+    #[gpui::test]
+    fn trackpad_events_between_frames_keep_the_reader_in_a_growing_conversation(
+        cx: &mut TestAppContext,
+    ) {
+        let list = ListState::new(10, ListAlignment::Top, px(240.)).measure_all();
+        list.set_follow_mode(FollowMode::Tail);
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Transcript(HistoryScroll {
+                list: list.clone(),
+                first: 0,
+                last: 9,
+                newer: false,
+                seek: Default::default(),
+            })
+        });
+        let scroll = |delta: f32, w: &mut Window, cx: &mut App| {
+            w.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(100.), px(80.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        };
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(list.is_following_tail());
+            scroll(0.5, w, cx);
+            w.draw(cx).clear(cx);
+            assert!(
+                !list.is_following_tail(),
+                "even a fractional step leaves the live tail"
+            );
+            // A reversal before paint must not throw out the first movement.
+            scroll(24., w, cx);
+            scroll(-3., w, cx);
+            w.draw(cx).clear(cx);
+            let before = list.logical_scroll_top();
+            assert_eq!(before.item_ix, 6);
+            assert_eq!(before.offset_in_item, px(18.5));
+            list.splice(10..10, 1);
+            w.draw(cx).clear(cx);
+            assert_eq!(list.logical_scroll_top(), before);
+            assert_eq!(list.is_scrolled_to_end(), Some(false));
+            scroll(-500., w, cx);
+            // An incoming Turn can arrive between the wheel event and paint.
+            list.splice(11..11, 1);
+            w.draw(cx).clear(cx);
+            assert!(
+                list.is_following_tail(),
+                "scrolling back to the end resumes following even when the reply grows"
+            );
+            assert_eq!(
+                list.bounds_for_item(11).unwrap().bottom(),
+                list.viewport_bounds().bottom(),
+                "the new Turn is in sight on that very frame"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn an_unfinished_layout_does_not_scroll_back_to_the_previous_turn(cx: &mut TestAppContext) {
+        struct Paged(ListState, std::rc::Rc<std::cell::Cell<Option<f32>>>);
+        impl Render for Paged {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let height = self.1.clone();
+                list(self.0.clone(), move |index, _, _| {
+                    let height = if index == 0 {
+                        500.
+                    } else {
+                        height.get().unwrap_or(20.)
+                    };
+                    div().h(px(height)).into_any_element()
+                })
+                .size(px(200.))
+            }
+        }
+
+        let height = std::rc::Rc::new(std::cell::Cell::new(Some(500.)));
+        let list = ListState::new(2, ListAlignment::Top, px(0.));
+        let status = height.clone();
+        list.set_item_measurement_readiness(move |index, _| index == 0 || status.get().is_some());
+        list.set_follow_mode(FollowMode::Tail);
+        let (_, cx) = cx.add_window_view(|_, _| Paged(list.clone(), height.clone()));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let end = list.logical_scroll_top();
+            assert_eq!(end.item_ix, 1);
+            assert_eq!(end.offset_in_item, px(300.));
+            list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            window.draw(cx).clear(cx);
+            height.set(None);
+            list.scroll_to_end();
+            window.draw(cx).clear(cx);
+            assert_eq!(list.logical_scroll_top(), end);
+            assert_eq!(list.is_scrolled_to_end(), None);
+            assert!(list.bounds_for_item(1).is_none());
+            // Pausing or changing direction does not make the old height final.
+            list.pause_following_tail();
+            let paused = list.is_scrolled_to_end();
+            list.scroll_by(px(-40.));
+            window.draw(cx).clear(cx);
+            assert_eq!(list.logical_scroll_top().offset_in_item, px(260.));
+            // Two deltas before the next paint reach the previous end.
+            list.scroll_by(px(20.));
+            list.scroll_by(px(20.));
+            assert!(!list.is_following_tail());
+            assert_eq!(paused, None);
+            assert_eq!(list.is_scrolled_to_end(), None);
+            list.scroll_by(px(4000.));
+            assert_eq!(list.logical_scroll_top(), end);
+            height.set(Some(2000.));
+            window.draw(cx).clear(cx);
+            assert_eq!(list.logical_scroll_top(), end);
+            assert!(!list.is_following_tail());
+            assert_eq!(list.is_scrolled_to_end(), Some(false));
+        });
+    }
+
+    #[gpui::test]
+    fn removing_a_heading_near_the_bottom_does_not_resume_following(cx: &mut TestAppContext) {
+        struct Paged(ListState);
+
+        impl Render for Paged {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let paged = self.0.item_count() > 1;
+                list(self.0.clone(), move |index, _, _| {
+                    if !paged {
+                        return div().h(px(260.)).into_any_element();
+                    }
+                    if index == 0 {
+                        return div().h(px(100.)).into_any_element();
+                    }
+                    // The heading went to the new first Turn. Its message
+                    // had been 10 px above the viewport, 10 px from the tail.
+                    canvas(
+                        |bounds, window, _| {
+                            let mut view = window.content_mask().bounds;
+                            view.origin.y = bounds.top() + px(10.);
+                            window.request_autoscroll(view);
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .h(px(220.))
+                    .w_full()
+                    .into_any_element()
+                })
+                .size(px(200.))
+            }
+        }
+
+        let rows = ListState::new(1, ListAlignment::Top, px(0.));
+        rows.set_follow_mode(FollowMode::Tail);
+        rows.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: px(50.),
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Paged(rows.clone()));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(!rows.is_following_tail());
+        rows.splice(0..0, 1);
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            rows.logical_scroll_top(),
+            ListOffset {
+                item_ix: 1,
+                offset_in_item: px(10.)
+            }
+        );
+        assert!(!rows.is_following_tail());
     }
 
     #[gpui::test]

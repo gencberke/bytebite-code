@@ -1565,6 +1565,50 @@ export function checkRedrawBudget(events) {
   for (const phase of [caret, still]) assert.equal(phase.sceneFrames, 0, 'a covered scene still draws')
 }
 
+function queueWhileReading() {
+  const draft = queueText
+  const stream = { totalBytes: 14400, fragments: 60, perTick: 2, intervalMs: 25 }
+  const ready = { status: 'working', editor: true, sending: false, draft_bytes: 0, fault: false }
+  const reading = { ...ready, history_at_end: false }
+  return {
+    stream,
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ ...ready, distinct_modes: true, reply_bytes: 'Codex peer is working.'.length + stream.totalBytes }),
+      { op: 'repeat', input: { scroll: { delta: 74, x: 710, y: 263 } }, count: 10, every_ms: 24 },
+      wait({ ...reading, queued: 0 }),
+      { op: 'text', text: queueText },
+      press('enter'),
+      wait({ ...reading, queued: 1 }),
+      // Steer returns to the live Turn and gives the field its focus back.
+      // Another Enter from the disappearing button must not send the draft.
+      { op: 'text', text: draft },
+      { op: 'check_draft', text: draft, queued_text: queueText },
+      { op: 'click_steer_queued' },
+      press('enter'),
+      wait({ ...ready, queued: 0, history_at_end: true, draft_bytes: draft.length }),
+      { op: 'check_draft', text: draft },
+      { op: 'repeat', input: { scroll: { delta: 74, x: 710, y: 263 } }, count: 10, every_ms: 24 },
+      wait({ ...reading, queued: 0, draft_bytes: draft.length }),
+      { op: 'text', text: savedQueueText.slice(draft.length) },
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 2, preparing_files: false, editor: true }),
+      { op: 'files', gesture: 'remove_sources' },
+      press('enter'),
+      wait({ ...reading, queued: 1, draft_files: 0 }),
+      // A Steer is delivered to the live Turn and should resume following.
+      { op: 'text', text: followUp },
+      press('modified_enter'),
+      wait({ ...ready, queued: 1, history_at_end: true }),
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', turns: 1, queued: 1, stop_pending: false })
+    ]
+  }
+}
+
 function coveredQueue(saving) {
   return {
     steps: [
@@ -4533,6 +4577,7 @@ export const journeys = {
   'covered-stream': coveredStream(false),
   'background-stream': coveredStream(true),
   'redraw-budget': redrawBudget,
+  'queue-reading': queueWhileReading(),
   'queue-documents': {
     steps: [
       ...typedQuestion(),
@@ -6012,6 +6057,19 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
   }
+  if (name === 'queue-reading') {
+    assert.equal(params('thread/start').length, 1)
+    assert.equal(params('thread/resume').length + params('thread/inject_items').length, 0)
+    const steers = params('turn/steer')
+    assert.deepEqual(
+      steers.map((steer) => steer.threadId),
+      [ids[0], ids[0]]
+    )
+    assert.deepEqual(
+      steers.map((steer) => steer.input.map((part) => part.text)),
+      [[queueText], [followUp]]
+    )
+  }
   if (name === 'queue-documents') {
     assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
   }
@@ -6606,6 +6664,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         'restore-stopped',
         'escape-stop',
         'queue-remove',
+        'queue-reading',
         'queue-documents'
       ].includes(name) ||
       offlineStop
@@ -6631,6 +6690,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           'mac-quit',
           'escape-stop',
           'queue-remove',
+          'queue-reading',
           'queue-documents',
           'main',
           'screens'

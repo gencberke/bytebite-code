@@ -239,6 +239,7 @@ Object.assign(env, {
   RUST_BACKTRACE: '1'
 })
 if (generatedFiles) env.BYTEBITE_CODE_NATIVE_MEASURE_PANES = '1'
+if (name === 'queue-reading') env.BYTEBITE_CODE_NATIVE_MEASURE_HISTORY = '1'
 if (name === 'workspace-notice') {
   assert.ok(!values.occluded && !values.background, 'Capture a visible workspace tooltip')
   delete env.BYTEBITE_CODE_WORKSPACE

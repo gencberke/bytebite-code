@@ -240,6 +240,7 @@ impl Desktop {
         key: TabId,
         tray: Option<AnyElement>,
         p: Palette,
+        window: &Window,
         cx: &mut Cx,
     ) -> Div {
         let recovery = self.tabs[&key].update(cx, |tab, cx| {
@@ -401,7 +402,8 @@ impl Desktop {
             })
         };
         let field = composer::field_text(input, p, cx).disabled(!tab.editor.loaded() || closing);
-        let card = self.side_frame(key, quote_row(quotes), field, tab.in_use, send, cx);
+        let in_use = input.focus_handle(cx).is_focused(window);
+        let card = self.side_frame(key, quote_row(quotes), field, in_use, send, cx);
         status.children(tray).child(card)
     }
 }
@@ -755,7 +757,6 @@ impl Desktop {
             }
             return;
         }
-        let foot = tab.foot.entity_id();
         let editor = self.branches.cards.drafts.remove(parent).unwrap();
         let field = editor.input;
         let mut draft = editor.draft;
@@ -769,13 +770,11 @@ impl Desktop {
         field.update(cx, |input, cx| {
             input.set_placeholder("Ask a follow-up", w, cx)
         });
-        conversation::watch_growth(&field, foot, cx).detach();
         self.tabs[&key].update(cx, |tab, cx| {
             tab._listen = cx.subscribe_in(&field, w, Conversation::input_event);
             tab._caret = cx.observe(&field, Conversation::caret_drawn);
             tab.input = field;
             tab.draft = draft;
-            tab.note_field_use(w, cx);
             App::notify(cx, tab.foot.entity_id());
         });
     }

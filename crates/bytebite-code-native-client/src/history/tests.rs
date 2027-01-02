@@ -69,7 +69,7 @@ fn view() -> History {
     turns.has_older = true;
     History::from_page(
         control,
-        Older {
+        TurnPage {
             size: Default::default(),
             cursor: None,
             turns,
@@ -343,7 +343,7 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     });
     assert_eq!(view.request_sequence("turn-1"), Some(settled));
     assert_eq!(view.requests["turn-1"][0].id, "request");
-    let older = || Older {
+    let older = || TurnPage {
         size: Default::default(),
         cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![turn(0)], 15),
@@ -388,7 +388,7 @@ fn newer_requests_remain_reachable_when_the_turn_overview_lags_one_page() {
     later.id = "request-100".into();
     later.position = 100;
     assert_eq!(
-        view.prepend(Older {
+        view.prepend(TurnPage {
             size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![older], 16),
@@ -918,7 +918,7 @@ fn evicted_turn_boundary_can_move_back_without_demoting_live_control() {
             position: 2
         })
     );
-    let older = |cursor| Older {
+    let older = |cursor| TurnPage {
         size: Default::default(),
         cursor,
         turns: page(None, vec![turn(1)], 1_020),
@@ -964,7 +964,7 @@ fn unloaded_fragments_fence_only_the_affected_history_rows() {
         let mut item = call();
         item.id = id.into();
         item.turn_id = "turn-0".into();
-        Older {
+        TurnPage {
             size: Default::default(),
             cursor: Some(Boundary::Cursor("edge".into())),
             turns: page(None, vec![turn(0)], 20),
@@ -977,8 +977,8 @@ fn unloaded_fragments_fence_only_the_affected_history_rows() {
     for seq in 21..=500 {
         h.apply(&outside_fragment("stream", seq));
     }
-    assert_eq!(h.try_prepend(previous("stream")), Err(PageError::Stale));
-    assert_eq!(h.try_prepend(previous("archived")), Ok(1));
+    assert_eq!(h.try_prepend(previous("stream"), 0), Err(PageError::Stale));
+    assert_eq!(h.try_prepend(previous("archived"), 0), Ok(1));
     assert_eq!(h.try_prepend_items(activity()), Ok(1));
 
     let mut h = view();
@@ -1005,7 +1005,7 @@ fn reading_keeps_the_first_activity_while_live_control_advances() {
                 item: Box::new(extra),
             },
         },
-        false,
+        Some(1),
     );
     assert!(h.has_newer);
     assert_eq!(h.items["turn-1"][0].id, "reply");
@@ -1018,11 +1018,75 @@ fn reading_keeps_the_first_activity_while_live_control_advances() {
                 turn: Box::new(turn(2)),
             },
         },
-        false,
+        Some(1),
     );
     assert_eq!(h.window(), window);
     assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 2);
     assert!(h.entries() <= ENTRY_LIMIT);
+}
+
+#[test]
+fn a_reader_inside_the_live_turn_keeps_it_when_new_activity_fills_the_page() {
+    let mut h = view();
+    for position in 2..=997 {
+        stream_item(&mut h, position);
+    }
+    h.apply(&EngineEvent {
+        sequence: 1_020,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    let mut item = h.items["turn-1"][0].clone();
+    item.turn_id = "turn-2".into();
+    for position in 1..=2 {
+        item.position = position;
+        item.id = format!("live-{position}");
+        h.apply_visible(
+            &EngineEvent {
+                sequence: 1_020 + position,
+                update: EngineUpdate::ItemChanged {
+                    session_id: "s".into(),
+                    item: Box::new(item.clone()),
+                },
+            },
+            Some(2),
+        );
+    }
+    assert_eq!(h.turns[0].id, "turn-2");
+    assert_eq!(h.items["turn-2"][0].id, "live-1");
+    assert_eq!(h.items["turn-2"][1].id, "live-2");
+    assert!(h.before.is_some() && !h.has_newer);
+    assert!(h.entries() <= ENTRY_LIMIT);
+}
+
+#[test]
+fn a_prefetch_cannot_evict_the_last_visible_turn_to_make_room() {
+    let mut h = view();
+    for position in 2..=999 {
+        stream_item(&mut h, position);
+    }
+    let cursor = h.before.clone();
+    let previous = || TurnPage {
+        size: Default::default(),
+        cursor: cursor.clone(),
+        turns: page(None, vec![turn(0)], 1_020),
+        children: vec![(
+            page(Some("turn-0".into()), vec![], 1_020),
+            page(Some("turn-0".into()), vec![], 1_020),
+        )],
+    };
+    assert_eq!(h.entries(), ENTRY_LIMIT);
+    assert_eq!(h.try_prepend(previous(), 1), Err(PageError::Full));
+    assert_eq!(h.before, cursor);
+    assert_eq!(h.items["turn-1"][0].id, "reply");
+    assert!(!h.has_newer);
+    // The same page may replace the Turn after an explicit user request.
+    assert_eq!(h.try_prepend(previous(), 0), Ok(1));
+    assert!(h.has_newer);
+    assert_eq!(h.turns[0].id, "turn-0");
+    assert_eq!(h.control.latest_turn.unwrap().id, "turn-1");
 }
 
 fn near_full_window() -> (History, String) {
@@ -1059,7 +1123,7 @@ fn settling_a_retained_item_does_not_evict_older_work() {
                 item: Box::new(item),
             },
         },
-        true,
+        None,
     );
     let rows = &h.items["turn-1"];
     assert_eq!(rows.last().unwrap().completed, completed);
@@ -1096,7 +1160,7 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
                 output_dropped_bytes: None,
             },
         },
-        false,
+        Some(1),
     );
     assert_eq!(h.items["turn-1"].len(), 9);
     assert_eq!(
@@ -1132,7 +1196,7 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
                 output_dropped_bytes: None,
             },
         },
-        false,
+        Some(1),
     );
     assert!(h.bytes <= BYTE_LIMIT - 512 * 1024);
     assert_eq!(h.items["turn-1"][0].id, "reply");
@@ -1217,7 +1281,7 @@ fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
     requests.has_newer = true;
     let mut history = History::from_page(
         view().control,
-        Older {
+        TurnPage {
             size: Default::default(),
             cursor: None,
             turns: page(None, vec![turn(1)], 10),
@@ -1308,7 +1372,7 @@ fn a_page_out_of_view_releases_old_turns_and_keeps_its_place_and_live_end() {
     let older = |sequence| {
         let position = first_position(&anchor) - 1;
         let id = Some(format!("turn-{position}"));
-        Older {
+        TurnPage {
             size: Default::default(),
             cursor: Some(anchor.clone()),
             turns: page(None, vec![turn(position)], sequence),
@@ -1321,8 +1385,8 @@ fn a_page_out_of_view_releases_old_turns_and_keeps_its_place_and_live_end() {
     let end = h.window().end;
     h.apply(&changed(21, 41));
     assert_eq!(h.window().end, end + 1);
-    assert_eq!(h.try_prepend(older(39)), Err(PageError::Stale));
-    assert_eq!(h.try_prepend(older(41)), Ok(1));
+    assert_eq!(h.try_prepend(older(39), 0), Err(PageError::Stale));
+    assert_eq!(h.try_prepend(older(41), 0), Ok(1));
 
     // Even without a place to keep, the last Turn stays.
     h.release_older(usize::MAX, h.weight());
@@ -1399,6 +1463,144 @@ fn many_turns(total: u32) -> History {
         });
     }
     h
+}
+
+fn later(after: Boundary, position: u32, sequence: u32) -> TurnPage {
+    let turn = turn(position);
+    let mut turns = page(None, vec![turn.clone()], sequence);
+    turns.after_cursor = Some(format!("after-{position}"));
+    TurnPage {
+        size: Default::default(),
+        cursor: Some(after),
+        turns,
+        children: vec![(
+            page(Some(turn.id.clone()), vec![], sequence),
+            page(Some(turn.id), vec![], sequence),
+        )],
+    }
+}
+
+#[test]
+fn reaching_a_live_turn_replays_only_its_missing_fragments() {
+    for read in [20, 21] {
+        let mut h = view();
+        h.has_newer = true;
+        h.after = Some("start".into());
+        let mut forward = h.forward();
+        let mut incoming = later(h.newer_boundary().unwrap(), 2, 20);
+        let mut item = h.items["turn-1"][0].clone();
+        item.id = "live".into();
+        item.turn_id = "turn-2".into();
+        item.text = if read == 20 {
+            value("update", "1")
+        } else {
+            value("updated", "2")
+        };
+        incoming.children[0].0 = page(Some(item.turn_id.clone()), vec![item], read);
+        let event = outside_fragment("live", 21);
+        forward.record(&event);
+        h.apply(&event);
+        let settled = EngineEvent {
+            sequence: 22,
+            update: EngineUpdate::TurnChanged {
+                session_id: "s".into(),
+                turn: Box::new(TurnOverview {
+                    status: TurnStatus::Completed,
+                    ..turn(2)
+                }),
+            },
+        };
+        forward.record(&settled);
+        h.apply(&settled);
+        assert_eq!(h.try_append(incoming, 0, Some(forward)), Ok(1));
+        assert_eq!(h.turns[1].status, TurnStatus::Completed);
+        assert_eq!(h.items["turn-2"][0].text, value("updated", "2"));
+        assert_eq!(h.items["turn-1"][0].text, value(&"a".repeat(512), "1"));
+        assert!(!h.has_newer);
+    }
+}
+
+#[test]
+fn an_incomplete_forward_replay_keeps_the_original_view() {
+    let mut h = view();
+    h.has_newer = true;
+    h.after = Some("start".into());
+    let mut forward = h.forward();
+    let incoming = later(h.newer_boundary().unwrap(), 2, 20);
+    for sequence in 21..=277 {
+        let event = EngineEvent {
+            sequence,
+            update: EngineUpdate::TurnChanged {
+                session_id: "s".into(),
+                turn: Box::new(turn(2)),
+            },
+        };
+        forward.record(&event);
+        h.apply(&event);
+    }
+    assert_eq!(
+        h.try_append(incoming, 0, Some(forward)),
+        Err(PageError::Stale)
+    );
+    assert!(h.has_newer);
+    assert_eq!(h.turns.len(), 1);
+    assert_eq!(h.control.sequence, 277);
+}
+
+#[test]
+fn moving_forward_keeps_the_viewport_and_rejects_a_stale_live_turn() {
+    let mut h = many_turns(999);
+    let window = h.window();
+    // Positions can have gaps. The latest live Turn is outside this page.
+    h.has_newer = true;
+    h.apply(&EngineEvent {
+        sequence: 1_100,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(1_005)),
+        },
+    });
+    let cursor = h.newer_boundary().unwrap();
+    let next = |seq| later(cursor.clone(), 1_005, seq);
+    assert_eq!(h.try_append(next(1_099), 1, None), Err(PageError::Stale));
+    assert_eq!(h.try_append(next(1_100), 0, None), Err(PageError::Full));
+    assert_eq!(h.window(), window);
+    assert_eq!(h.items["turn-1"][0].id, "reply");
+    assert_eq!(h.try_append(next(1_100), 1, None), Ok(1));
+    assert_eq!(h.window(), window.start + 1..window.end + 1);
+    assert_eq!(h.turns.first().unwrap().position, 2);
+    assert_eq!(h.turns.last().unwrap().position, 1_005);
+    assert!(h.weight().over(Weight::PAGE).is_zero());
+    assert!(!h.has_newer);
+    assert!(h.newer_boundary().is_none());
+    assert_eq!(h.try_append(next(1_100), 1, None), Err(PageError::Stale));
+}
+
+#[test]
+fn a_new_turn_during_a_forward_read_stays_reachable_without_a_gap() {
+    let mut h = view();
+    h.has_newer = true;
+    h.after = Some("start".into());
+    let page = later(h.newer_boundary().unwrap(), 2, 20);
+    h.apply(&EngineEvent {
+        sequence: 21,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(3)),
+        },
+    });
+    assert_eq!(h.try_append(page, 0, None), Ok(1));
+    assert!(h.has_newer);
+    assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 3);
+    let next = h.newer_boundary().unwrap();
+    assert_eq!(next, Boundary::Cursor("after-2".into()));
+    assert_eq!(h.try_append(later(next, 3, 21), 0, None), Ok(1));
+    assert!(!h.has_newer);
+    assert_eq!(
+        h.turns.iter().map(|t| t.position).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(h.items["turn-1"][0].id, "reply");
 }
 
 #[test]

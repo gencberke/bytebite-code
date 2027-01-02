@@ -10,20 +10,32 @@ fn positions(current: u32, last: u32) -> std::ops::RangeInclusive<u32> {
     first..=first.saturating_add(8).min(last)
 }
 
+struct Jump {
+    from: u64,
+    latest: bool,
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct State {
-    pending: bool,
+    pending: Option<Jump>,
     pub(super) task: Option<super::background::Origin>,
     chosen: Option<u32>,
-    scrolling: Option<Task<()>>,
+    scrolling: Option<(Instant, Task<()>)>,
 }
 
 impl State {
-    pub(in crate::desktop) fn begin(&mut self, pending: bool) {
+    pub(in crate::desktop) fn begin(&mut self, jump: Option<(u64, &loading::Destination)>) {
         *self = Self {
-            pending,
+            pending: jump.map(|(from, target)| Jump {
+                from,
+                latest: matches!(target, loading::Destination::Latest),
+            }),
             ..Self::default()
         };
+    }
+
+    fn seeking_latest(&self) -> bool {
+        self.pending.as_ref().is_some_and(|jump| jump.latest)
     }
 
     pub(in crate::desktop) fn choose(&mut self, position: u32) {
@@ -123,7 +135,7 @@ impl Destination {
                 }))
             && (tab.generation == generation
                 && tab.session.as_ref() == Some(&self.session)
-                && (tab.opening.is_none() || tab.conversation.navigator.pending)
+                && (tab.opening.is_none() || tab.conversation.navigator.pending.is_some())
                 && tab.history.as_ref().is_some_and(|h| {
                     h.control.summary.archive.is_some() == tab.archive.is_some()
                         && self.same_session(h)
@@ -245,10 +257,23 @@ struct Hover {
 }
 
 impl Conversation {
+    // A jump invalidates history reads immediately, but until it finishes
+    // the preceding frame still scrolls this same resident page.
+    pub(super) fn scrolls_resident_page(&self, generation: u64) -> bool {
+        self.generation == generation
+            || (self
+                .conversation
+                .navigator
+                .pending
+                .as_ref()
+                .is_some_and(|jump| jump.from == generation)
+                && self.history.is_some())
+    }
+
     pub(super) fn cancel_turn_jump(&mut self) -> bool {
         // Only scrolling a resident page can cancel a jump. A queued jump
         // can still own the first transcript read when the list is empty.
-        if !self.conversation.navigator.pending || self.history.is_none() {
+        if self.conversation.navigator.pending.is_none() || self.history.is_none() {
             return false;
         }
         // The resident history also receives every event during a jump.
@@ -268,17 +293,38 @@ impl Conversation {
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |event, window, cx| {
             let weak = weak.clone();
-            let scrolled = event.is_scrolled;
-            let older = event.visible_range.start <= 2 && scrolled && !event.is_following_tail;
+            let moved = event.moved;
+            let up = event.toward_start;
             window.defer(cx, move |window, cx| {
                 let _ = weak.update(cx, |tab, cx| {
-                    if scrolled {
+                    // Momentum pushing against the loaded end agrees with an
+                    // outstanding jump to latest. A reversal still cancels it.
+                    if !moved && !up && tab.conversation.navigator.seeking_latest() {
+                        return;
+                    }
+                    if moved || tab.conversation.navigator.pending.is_some() {
                         tab.reader_scrolled(window, cx);
+                    } else if !up
+                        && !tab.list.is_following_tail()
+                        && tab.list.is_scrolled_to_end() == Some(true)
+                        && tab.history.as_ref().is_some_and(|h| {
+                            !h.needs_latest_read(tab.services.submissions.read(cx).online)
+                        })
+                    {
+                        // An explicit Turn jump can end exactly at the bottom
+                        // in Normal mode. A downward step there resumes live.
+                        tab.reader_scrolled(window, cx);
+                        tab.list.set_follow_mode(FollowMode::Tail);
+                        App::notify(cx, tab.body.entity_id());
                     }
-                    if older {
-                        tab.older(window, cx);
+                    if up {
+                        tab.near_older_edge(window, cx);
+                    } else {
+                        tab.near_newer_edge(window, cx);
                     }
-                    cx.emit(Event::Prune);
+                    if moved {
+                        cx.emit(Event::Prune);
+                    }
                 });
             });
         });
@@ -293,22 +339,52 @@ impl Conversation {
         let Some(h) = self.history.as_ref().filter(|h| !h.turns.is_empty()) else {
             return;
         };
+        // Search and explicit jumps hold a position in Normal mode. Once the
+        // reader scrolls again, the actual live edge can resume following.
+        if h.needs_latest_read(self.services.submissions.read(cx).online) {
+            self.list.set_follow_mode(FollowMode::Normal);
+        } else {
+            self.list.follow_tail_on_return();
+        }
         let Some(last) = h.control.latest_turn.as_ref().filter(|t| t.position > 0) else {
             return;
         };
         let frozen = current(self, h, last.position);
-        let scrolling = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(140))
-                .await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                this.conversation.navigator.chosen = None;
-                cx.notify();
-            });
-        });
         let state = &mut self.conversation.navigator;
         state.choose(frozen);
-        state.scrolling = Some(scrolling);
+        // A trackpad can deliver several deltas in one frame. Keep one timer
+        // for the gesture and move its deadline with the last delta.
+        let deadline = cx.background_executor().now() + Duration::from_millis(140);
+        if let Some((due, _)) = &mut state.scrolling {
+            *due = deadline;
+            return;
+        }
+        let scrolling = cx.spawn_in(window, async move |this, cx| {
+            let mut due = deadline;
+            loop {
+                let wait = due.saturating_duration_since(cx.background_executor().now());
+                cx.background_executor().timer(wait).await;
+                let next = this.update_in(cx, |this, _, cx| {
+                    let state = &mut this.conversation.navigator;
+                    let end = state.scrolling.as_ref()?.0;
+                    if end > cx.background_executor().now() {
+                        return Some(end);
+                    }
+                    state.scrolling = None;
+                    let chosen = state.chosen.take();
+                    if let Some(h) = this.history.as_ref().filter(|h| !h.turns.is_empty())
+                        && let Some(last) = &h.control.latest_turn
+                        && chosen != Some(current(this, h, last.position))
+                    {
+                        App::notify(cx, this.body.entity_id());
+                    }
+                    None
+                });
+                let Ok(Some(end)) = next else { break };
+                due = end;
+            }
+        });
+        state.scrolling = Some((deadline, scrolling));
     }
 
     pub(super) fn scroll_marks(
@@ -321,17 +397,35 @@ impl Conversation {
         if self.state(cx).covered() || !self.visible_conversation(cx) || delta == px(0.) {
             return;
         }
-        if self.generation != generation {
+        if !self.scrolls_resident_page(generation) {
             return;
         }
-        let older = delta < px(0.) && self.list.logical_scroll_top().item_ix <= 2;
-        self.reader_scrolled(window, cx);
-        self.list.scroll_by(delta);
-        if older {
-            self.older(window, cx);
+        let left = (self.list.max_offset_for_scrollbar().y
+            + self.list.scroll_px_offset_for_scrollbar().y)
+            .max(px(0.));
+        if delta > px(0.) && self.conversation.navigator.seeking_latest() && left == px(0.) {
+            return;
+        }
+        if delta > px(0.) && self.history.as_ref().is_some_and(|h| h.has_newer) {
+            // A page can arrive before paint. Never carry an overshoot
+            // beyond the resident edge into unseen messages.
+            if left == px(0.) {
+                self.near_newer_edge(window, cx);
+                return;
+            }
+            self.reader_scrolled(window, cx);
+            self.list.scroll_by(delta.min(left));
+        } else {
+            self.reader_scrolled(window, cx);
+            self.list.scroll_by(delta);
+        }
+        if delta < px(0.) {
+            self.near_older_edge(window, cx);
+        } else {
+            self.near_newer_edge(window, cx);
         }
         cx.emit(Event::Prune);
-        cx.notify();
+        App::notify(cx, self.body.entity_id());
     }
 
     pub(super) fn navigate_turn(
@@ -354,7 +448,7 @@ impl Conversation {
                 return;
             }
             self.cancel_turn_jump();
-            self.conversation.navigator.begin(false);
+            self.conversation.navigator.begin(None);
             self.conversation.navigator.choose(target.position);
             self.list.set_follow_mode(FollowMode::Normal);
             self.list.scroll_to(ListOffset {
