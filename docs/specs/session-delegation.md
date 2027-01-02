@@ -85,8 +85,8 @@ The agent:
 
 The user:
 
-- Sees each delegated child as one row in the parent's Turn, with the child's
-  provider mark, title, time, state and latest work, and opens its detail in the side panel's
+- Sees each delegated task as one row in the parent's Turn, with the child's
+  provider mark, title and current activity or outcome, and opens its detail in the side panel's
   Subagents tab, with Open Session to go to the child Session itself. The
   line stands for the `delegate` call that started the child, which leaves no
   row of its own, so children delegated one after another share one "N
@@ -998,9 +998,9 @@ where the rules above leave a detail open:
 The child entry is the provider subagents entry
 ([presentation](provider-subagents.md#presentation)) with these differences:
 
-- **Follow-ups.** Chat, the Subagents list and Session counts identify a
-  delegated child by its Session. Its latest task supplies its single row
-  and updates an open detail. Reports and result deliveries stay at their
+- **Follow-ups.** The composer notch, the Subagents list and Session counts identify a
+  delegated child by its Session, and its latest task updates an open detail. In chat
+  every task keeps its own row where it was launched (owner, 2027-01-02). Reports and result deliveries stay at their
   original positions and retain their task outcomes.
 - **Provider mark.** The child's own provider mark, not the parent's.
 - **Facts.** Brief, model, outcome and result are always known, so nothing is

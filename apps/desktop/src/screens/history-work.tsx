@@ -29,8 +29,7 @@ import { inlineCompaction } from './compaction-notice-mapping'
 import { useQuestionReceipts } from './history-receipts'
 import { isSteerItem } from './steer-mapping'
 import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
-import { currentChild } from './subagent-index'
-import { DelegatedEndLines, LatestDelegated, SubagentLines } from './subagent-lines'
+import { DelegatedEndLines, SubagentLines } from './subagent-lines'
 
 const groupedTool = (item: HistoryItem) =>
   !!item.work &&
@@ -561,7 +560,6 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
-  const latest = useContext(LatestDelegated)
   const childTasks = new Set<string>()
   for (const item of rows) {
     const child = item.subagent
@@ -606,9 +604,9 @@ function WorkRows({
     const delegated = delegatedTaskOf(item)
     if (delegated && childTasks.has(delegated)) continue
     // Children launched together share one header, as a tool run's calls do. A settled Turn's
-    // running child stays below the folded work instead (`KeptSubagents`).
+    // running child stays below the folded work instead (`KeptSubagents`). A follow-up task to the
+    // same child is a launch of its own, so the earlier task keeps its line.
     if (item.kind === 'subagent') {
-      if (currentChild(item, latest) !== item) continue
       if (!active && !owner.childItemId && childRunning(item)) {
         adjacentChildren = false
         continue

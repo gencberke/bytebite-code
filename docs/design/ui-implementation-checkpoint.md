@@ -232,10 +232,13 @@ states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResult
 The model line in `subagentsTabModels`, task names and disclosure cues in
 `subagentsTabTasks` and the centered tool group in `side-panel/panel-tabs:newTabTools`
 are provisional follow-ups.
-The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
-`delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
-So is `severalAfterTurn`: running children in one folded group and the
-unfinished task list last, after the Turn (requested 2026-12-22).
+The detail header in `delegatedChild` and `splitPanelSettled` is provisional pending owner review.
+So is the unfinished task list last, after the Turn, in `severalAfterTurn` (requested 2026-12-22).
+
+The owner approved one-line chat rows, the composer notch and a Turn that folds around its
+launches on 2027-01-02 (`session-timeline/subagent-launch-draft`). The rows and the notch are
+connected in source and component tests. Native verification is pending. The folding Turn and the
+waiting state need the engine's launch list and wait state first.
 
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an

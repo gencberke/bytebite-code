@@ -29,6 +29,7 @@ export function OpenSessionDock({
   modelLabel,
   questions,
   versionNotice,
+  notch,
   onInspect
 }: {
   controller: SessionController
@@ -37,6 +38,8 @@ export function OpenSessionDock({
   modelLabel: ModelLabel
   questions: SessionQuestions
   versionNotice: ReactNode
+  /** The subagents at work, standing on the tray and the composer. */
+  notch?: ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
 }) {
   const { selected, work: control } = view
@@ -71,6 +74,7 @@ export function OpenSessionDock({
         <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
       ) : null}
       {versionNotice}
+      {notch}
       <ComposerTray>
         {!storageError &&
         view.control?.pendingRequests.some((request) => !request.question && request.status === 'pending')

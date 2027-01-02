@@ -31,6 +31,8 @@ export type ChildWorkView = {
   elapsedLabel?: string
   /** The last completed public message of the current run. */
   progress?: string
+  /** What it does right now: its latest tool call, or its latest message before it made one. */
+  activity?: string
   /** The brief it was given. */
   brief?: string
   /** Its reported result or summary, once it settled. */

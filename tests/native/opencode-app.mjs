@@ -126,7 +126,7 @@ export async function openCodeStates(app, { shot }) {
   await app.send('Delegate a sleep probe to a subagent.')
   const child = browser.$('[data-slot="child-work-row"]')
   await child.waitForDisplayed({ timeout: 30000 })
-  await until(async () => /running/.test(await child.getText()), 'the subagent works')
+  await until(() => child.$('[data-slot="child-work-mark"][data-state="running"]').isExisting(), 'the subagent works')
   observed.childRunning = await child.getText()
   const [first] = await until(async () => {
     const launches = await app.launches()
@@ -160,7 +160,7 @@ export async function openCodeStates(app, { shot }) {
   for (const bar of await browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
   const stoppedLine = () =>
     browser.execute(() => document.querySelector('[data-slot="child-work-row"]')?.textContent ?? '')
-  await until(async () => /done/.test(await stoppedLine()), 'the subagent ends with the Stop')
+  await until(async () => /stopped|outcome/.test(await stoppedLine()), 'the subagent ends with the Stop')
   observed.childStopped = await stoppedLine()
   observed.cancelSent = (await app.received()).some((frame) => frame.method === 'session/cancel')
   assert.equal(observed.cancelSent, false, 'no session/cancel with a child open')

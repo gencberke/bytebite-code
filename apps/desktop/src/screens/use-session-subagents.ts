@@ -58,7 +58,8 @@ export function useSubagentList(history: SessionHistoryState) {
   // The inspector has no Retry action while the first list is unavailable.
   // Resume that unfinished window once. Completed lists have no next read.
   useEffect(() => history.onReconnect(retry), [history, retry])
-  return { list: page as SubagentList, error, retry, reading: !!next }
+  // Another reader of the same page can finish what failed here.
+  return { list: page as SubagentList, error: next ? error : undefined, retry, reading: !!next }
 }
 
 /** A detail observes only its child. Returning to the list reads the latest snapshot. */

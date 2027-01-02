@@ -2,7 +2,7 @@ import { createContext, type ReactNode } from 'react'
 import type { ChildWorkView } from '@/components/session-timeline/child-work-view'
 import { childWorkTitle } from '@/components/session-timeline/child-work-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
-import type { ApprovalRequest, BackgroundTask, ChildRequests, HistoryItem } from '@/generated/contracts'
+import type { ApprovalRequest, BackgroundTask, ChildRequests, HistoryItem, Subagent } from '@/generated/contracts'
 import { elapsedLabel } from './background-task-mapping'
 
 /**
@@ -122,6 +122,15 @@ export function subagentCounts(items: readonly HistoryItem[]) {
 }
 
 /**
+ * What a running child does now: its latest tool call, or its latest message before it made one. A
+ * delegated child's command still comes with the shell that wraps it, which says nothing to a
+ * reader, so its message stands until the engine sends the command alone.
+ */
+function currentActivity({ progress, lastMessage }: Subagent) {
+  return progress && !/\b(?:ba|z)?sh -l?c\b/.test(progress) ? progress : lastMessage
+}
+
+/**
  * A provider's own subagent as its line, its list row and its detail; `undefined` for any other
  * Item. A running child's elapsed time is its clock's (`ChildElapsed`), not part of the view.
  */
@@ -156,6 +165,7 @@ export function childWorkView(
         ? undefined
         : elapsedLabel(child.startedAtMs, child.endedAtMs),
     progress: child.lastMessage,
+    activity: child.state === 'running' ? currentActivity(child) : undefined,
     brief: child.brief,
     result: child.result,
     failure: child.failure,

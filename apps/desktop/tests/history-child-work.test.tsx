@@ -312,9 +312,9 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(group.textContent!, /1 awaiting approval/, 'a child with a pending Request waits')
   assert.match(row('ping').textContent!, /Explore/, 'a reported role still identifies the child')
   assert.match(row('ping').textContent!, /awaiting approval/)
-  assert.ok(row('ping').textContent!.includes(`Checking main.rs ${'a'.repeat(222)}😀…`))
+  assert.doesNotMatch(row('ping').textContent!, /Checking main/, 'what it waits for stands in place of its work')
   assert.match(row('pong').textContent!, /failed/)
-  assert.match(row('pong').textContent!, /Pong crashed\./)
+  assert.doesNotMatch(row('pong').textContent!, /Pong crashed/, 'the reason is read in the panel')
   assert.equal(row('ping').querySelector('[aria-expanded]'), null, 'a line never opens in place')
   assert.equal(
     row('ping').querySelector('button')!.getAttribute('aria-label'),
@@ -588,11 +588,10 @@ test('the newest child stays reachable at the list limit and another child canno
     engine.changeTurn({ ...turn, status: 'completed', settledAtMs: Date.now() })
     await settle()
   })
-  const group = [...ui.container.querySelectorAll<HTMLElement>('[data-slot="child-work-group"] button')].at(-1)!
+  const group = [...ui.container.querySelectorAll<HTMLElement>('[data-slot="child-work-group"]')].at(-1)!
   assert.match(group.textContent!, /2 subagents/, 'new children that outlive their Turn stay below the folded work')
-  await ui.act(async () => group.click())
   const row = ui.container.querySelector<HTMLElement>('[data-slot="child-work-row"][data-child-id="Review"] button')
-  assert.ok(row, 'and open to a line each')
+  assert.ok(row, 'with a line each')
   const renders = recordRenders(t)
   await ui.act(async () => {
     row.click()
@@ -825,7 +824,9 @@ test('Back focuses the first visible row when the child opened from the list was
     first.click()
   })
   await ui.act(async () => {
-    const activity = [...ui.container.querySelectorAll('button')].find((button) => button.textContent === 'View activity')!
+    const activity = [...ui.container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'View activity'
+    )!
     activity.click()
   })
   const back = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')!
@@ -1176,8 +1177,7 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
   await act(() => groupToggle().click())
   await select(other.id)
   assert.match(find('[data-slot="child-work-group"]')!.textContent!, /3 subagents.*3 running/)
-  assert.equal(open(groupToggle()), 'false', 'children that outlived their Turn start folded under one header')
-  await act(() => groupToggle().click())
+  assert.equal(open(groupToggle()), 'true', 'a few children that outlived their Turn keep their lines in sight')
   await select(session.id)
   assert.equal(open(groupToggle()), 'false', 'a folded group stays folded after another Session')
 
@@ -1201,7 +1201,7 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
   assert.match(tasks().textContent!, /Tasks 1\/3Audit with agents$/, 'folded, the list names the current step')
 
   await select(other.id)
-  assert.equal(open(groupToggle()), 'true', 'an opened group stays open')
+  assert.equal(open(groupToggle()), 'true', 'another Session keeps its own')
   await select(session.id)
   assert.equal(open(tasks().querySelector('button')!), 'false', 'the folded list stays folded')
   await act(() => tasks().querySelector('button')!.click())
@@ -1218,16 +1218,138 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
   assert.ok(tasks().querySelector('[aria-label="Completion not reported"]'), 'no agent works on the step any more')
 })
 
+test("the composer's notch follows subagents at work and keeps an end until the user has seen it", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('notch', {
+    status: 'working',
+    summary: { workspace: '/projects/notch', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  const child = (id: string, position: number, patch: Partial<Subagent> & Pick<Subagent, 'state'>) =>
+    historyItem(session.id, turn.id, id, position, {
+      kind: 'subagent',
+      completed: patch.state !== 'running',
+      subagent: subagent({ title: id, ...patch })
+    })
+  const ended = { endedAtMs: Date.now() }
+  const items = [
+    child('Earlier', 1, { state: 'completed', ...ended }),
+    child('Review', 2, { state: 'running', progress: 'Reading queue.rs', lastMessage: 'Starting.' }),
+    child('Research', 3, { state: 'running' })
+  ]
+  engine.items.set(turn.id, items)
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  const act = (change: () => unknown) =>
+    ui.act(async () => {
+      await change()
+      for (let step = 0; step < 4; step++) await settle()
+    })
+  await act(() => app.controller.select(session.id))
+  const notch = () => ui.container.querySelector<HTMLElement>('[data-slot="subagent-notch"]')
+  const label = () => notch()?.getAttribute('aria-label')
+  const badge = () => notch()?.querySelector('[data-slot="child-work-mark"]')?.getAttribute('data-state')
+  const settleChild = (index: number, state: Subagent['state']) =>
+    act(() => {
+      const item = { ...items[index]!, completed: true, subagent: { ...items[index]!.subagent!, state, ...ended } }
+      items[index] = item
+      engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+    })
+  assert.equal(label(), 'Subagents. Review: running, Research: running', 'one that ended before is no news')
+  const line = (id: string) => ui.container.querySelector(`[data-slot="child-work-row"][data-child-id="${id}"]`)!
+  assert.match(line('Review').textContent!, /Reading queue\.rs$/, 'a line at work says what it does now')
+  assert.match(line('Research').textContent!, /running$/, 'or that it runs while it reported nothing')
+
+  await settleChild(1, 'stopped')
+  assert.equal(label(), 'Subagents. Review: stopped, Research: running')
+  assert.equal(badge(), 'running')
+  assert.match(line('Review').textContent!, /stopped/, 'a stopped child never reads as done')
+  await settleChild(2, 'completed')
+  assert.equal(label(), 'Subagents. Review: stopped, Research: done', 'the last end stays in sight')
+  assert.equal(badge(), 'neutral')
+
+  await act(() => notch()!.click())
+  assert.ok(ui.container.querySelector('[data-slot="subagents-panel"]'), 'it opens the Subagents tab')
+  assert.equal(notch(), null, 'where the ends are seen')
+})
+
+test("a new message clears the notch's ended subagents, and a failed read says so", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('sent', {
+    status: 'working',
+    summary: { workspace: '/projects/sent', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  const running = historyItem(session.id, turn.id, 'Review', 1, {
+    kind: 'subagent',
+    completed: false,
+    subagent: subagent({ title: 'Review', state: 'running' })
+  })
+  engine.items.set(turn.id, [running])
+  const allow = engine.fail(
+    ({ name, args }) => name === 'read_session_subagents' && args.list === true,
+    new Error('List transport unavailable')
+  )
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  const act = (change: () => unknown) =>
+    ui.act(async () => {
+      await change()
+      for (let step = 0; step < 4; step++) await settle()
+    })
+  await act(() => app.controller.select(session.id))
+  const notch = () => ui.container.querySelector<HTMLElement>('[data-slot="subagent-notch"]')
+  const label = () => notch()?.getAttribute('aria-label') ?? ''
+  assert.match(label(), /Could not read the subagents/, 'the failure is not silent')
+  allow()
+  await act(() => notch()!.click())
+  assert.match(ui.container.querySelector('[data-slot="subagents-panel"]')!.textContent!, /Review/)
+  assert.equal(label(), 'Subagents. Review: running', 'the read in the tab it opens serves the notch too')
+  await act(() => ui.container.querySelector<HTMLElement>('button[aria-label="Close side panel"]')!.click())
+
+  await act(() => {
+    const item = {
+      ...running,
+      completed: true,
+      subagent: { ...running.subagent!, state: 'completed' as const, endedAtMs: Date.now() }
+    }
+    engine.items.set(turn.id, [item])
+    engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+    engine.changeTurn({ ...turn, status: 'completed', settledAtMs: Date.now() })
+  })
+  assert.match(label(), /Review: done/)
+  const turnNamed = (id: string, origin: TurnOverview['origin'], position: number) => ({
+    ...turn,
+    id,
+    origin,
+    position,
+    status: 'working' as const
+  })
+  await act(() => engine.changeTurn(turnNamed('woken', 'provider', turn.position + 1)))
+  assert.match(label(), /Review: done/, 'a Turn the child woke is not the user')
+  await act(() => engine.changeTurn(turnNamed('next', 'user', turn.position + 2)))
+  assert.equal(notch(), null)
+})
+
 test('the focused subagent follows its row from Active to Done', async (t) => {
   const ui = await renderApp(t)
   const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')
-  const show = (state: 'running' | 'completed') => ui.render(
-    <SubagentsPanel
-      entries={[{ child: { id: 'child', title: 'Child', state } }]}
-      onSelect={() => {}}
-      onBack={() => {}}
-    />
-  )
+  const show = (state: 'running' | 'completed') =>
+    ui.render(
+      <SubagentsPanel
+        entries={[{ child: { id: 'child', title: 'Child', state } }]}
+        onSelect={() => {}}
+        onBack={() => {}}
+      />
+    )
   await show('running')
   const row = () => ui.container.querySelector<HTMLButtonElement>('button[data-child-id="child"]')!
   row().focus()
@@ -1239,22 +1361,32 @@ test('reading a fork keeps an inherited paragraph in place without reporting sou
   const ui = await renderApp(t)
   const { SessionView } = await import('../src/components/session-view/session-view')
   const reports: import('../src/components/session-view/session-view').HistoryViewport[] = []
-  const show = () => ui.render(
-    <SessionView
-      composer={null}
-      history={{ firstVisiblePosition: 0, hasOlder: false, loading: false, onLoad() {}, onViewport: (view) => reports.push(view) }}
-      timeline={
-        <>
-          <div data-turn-id="original" data-session-id="source" data-inherited="true">
-            <div data-item-id="reply">
-              <div data-slot="chat-markdown"><pre>Diagram</pre><p>Reading here</p></div>
+  const show = () =>
+    ui.render(
+      <SessionView
+        composer={null}
+        history={{
+          firstVisiblePosition: 0,
+          hasOlder: false,
+          loading: false,
+          onLoad() {},
+          onViewport: (view) => reports.push(view)
+        }}
+        timeline={
+          <>
+            <div data-turn-id="original" data-session-id="source" data-inherited="true">
+              <div data-item-id="reply">
+                <div data-slot="chat-markdown">
+                  <pre>Diagram</pre>
+                  <p>Reading here</p>
+                </div>
+              </div>
             </div>
-          </div>
-          <div data-turn-id="local" data-session-id="fork" />
-        </>
-      }
-    />
-  )
+            <div data-turn-id="local" data-session-id="fork" />
+          </>
+        }
+      />
+    )
   await show()
   const scroll = ui.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
   Object.defineProperties(scroll, { scrollHeight: { value: 2000 }, clientHeight: { value: 400 } })
@@ -1270,10 +1402,11 @@ test('reading a fork keeps an inherited paragraph in place without reporting sou
   place('pre', 0, 500)
   place('p', 500, 400)
   place('[data-turn-id="local"]', 900, 900)
-  const move = async (top: number) => ui.act(async () => {
-    scroll.scrollTop = top
-    scroll.dispatchEvent(new window.Event('scroll'))
-  })
+  const move = async (top: number) =>
+    ui.act(async () => {
+      scroll.scrollTop = top
+      scroll.dispatchEvent(new window.Event('scroll'))
+    })
   await move(800)
   assert.deepEqual(reports.at(-1)?.visibleIds, ['local'])
   assert.equal(reports.at(-1)?.anchorId, 'local')
@@ -1296,10 +1429,14 @@ test('a fork opens the source message attachment in its own preview', async (t) 
   const attachment = { id: 'file', name: 'draft.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
   engine.changeTurn({ ...turn, userMessage: { ...turn.userMessage!, attachments: [attachment] } })
   const fork = engine.addSession('fork', {
-    summary: { fork: { sourceId: source.id, sourceReference: 'ref', turnId: turn.id, position: turn.position, boundary: null } }
+    summary: {
+      fork: { sourceId: source.id, sourceReference: 'ref', turnId: turn.id, position: turn.position, boundary: null }
+    }
   })
   engine.handlers.set('read_message_attachment', ({ sessionId }) => ({
-    attachment, textPreview: sessionId === source.id ? 'hello' : 'wrong session', dataBase64: ''
+    attachment,
+    textPreview: sessionId === source.id ? 'hello' : 'wrong session',
+    dataBase64: ''
   }))
   const app = await openRealController(engine)
   t.after(() => app.close())
@@ -1321,15 +1458,20 @@ test('open Session details refreshes when a queued photo steer settles on the sa
   const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine({})
   const steer = {
-    commandId: 'command', itemId: 'notice', turnId: 'reader-t1', queueMessageId: 'queued',
-    text: '', reason: null, status: 'submitting' as const
+    commandId: 'command',
+    itemId: 'notice',
+    turnId: 'reader-t1',
+    queueMessageId: 'queued',
+    text: '',
+    reason: null,
+    status: 'submitting' as const
   }
   const session = engine.addSession('reader', { status: 'working', summary: { latestSteer: steer } })
   let applied = false
   const photo = { id: 'photo', name: 'photo.png', kind: 'image', mimeType: 'image/png', sizeBytes: 50 }
-  engine.handlers.set('session_attachments', () => applied
-    ? { total: 1, entries: [[steer.itemId, photo]] }
-    : { total: 0, entries: [] })
+  engine.handlers.set('session_attachments', () =>
+    applied ? { total: 1, entries: [[steer.itemId, photo]] } : { total: 0, entries: [] }
+  )
   engine.handlers.set('read_message_attachment', () => ({ attachment: photo, dataBase64: '', textPreview: null }))
   const app = await openRealController(engine)
   t.after(() => app.close())

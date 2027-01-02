@@ -103,8 +103,7 @@ const exploreDoneActivity = <ToolRun run={exploreActivity.done} />
 /**
  * Every subagent state on the compact timeline row: 4 visible states (running, waiting, done,
  * failed), one unified subagent icon across all states, and status communicated only by the
- * ring/dot beside it and the state text. Stopped, unreported, and restart-lost group under
- * muted "done" on the row.
+ * ring/dot beside it and the state text. Stopped, unreported and restart-lost have their own words.
  */
 export const allStates = defineFixture({
   render: () => (
@@ -116,7 +115,7 @@ export const allStates = defineFixture({
           <ChildWorkRow child={childWork.pingWaiting} providerMark={codexMark} />
           <ChildWorkRow child={childWork.exploreAsking} providerMark={claudeMark} />
         </Labeled>
-        <Labeled name="Settled (done — completed, stopped, unreported, lost at restart; failed with red dot)">
+        <Labeled name="Settled (completed, stopped, unreported, lost at restart, failed)">
           <ChildWorkRow child={childWork.pingCompleted} providerMark={codexMark} />
           <ChildWorkRow child={childWork.pingStopped} providerMark={codexMark} />
           <ChildWorkRow child={childWork.researcherEnded} providerMark={antigravityMark} />
@@ -231,7 +230,7 @@ export const splitPanelAfterTurn = defineFixture({
   )
 })
 
-/** Split view: stopped / unreported / lost-at-restart subagents show muted "done" on the row and explain why in the right side panel. */
+/** Split view: stopped / unreported / lost-at-restart subagents name their ending on the row and explain why in the right side panel. */
 export const splitPanelUnreported = defineFixture({
   render: () => (
     <SplitSessionFrame
@@ -416,9 +415,9 @@ export const subagentsTabReportedResults = defineFixture({
 })
 
 /**
- * After the Turn (GEN-319, owner's request of 2026-12-22): its running children share one folded
+ * After the Turn (GEN-319, owner's request of 2026-12-22): its running children share one
  * header above the reply, and its unfinished task list stays last with the current step at work.
- * Below, the same Turn with the group opened and the list folded.
+ * Above, the reader folded the group; below, it is as it starts, with the list folded.
  */
 export const severalAfterTurn = defineFixture({
   render: () => (
