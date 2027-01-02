@@ -50,6 +50,9 @@ export function platformMarkers(source) {
  */
 export function checkPlatformSeams(sources, lists) {
   const seams = new Set(lists.seams.flatMap((seam) => seam.files))
+  const testGatesOnly = new Set(
+    lists.testsOfOnePlatform.filter((group) => group.testGatesOnly).flatMap((group) => group.files)
+  )
   const ledgers = [
     ['production code to be confined later', new Set(lists.confinedLater.map((entry) => entry.file))],
     ["tests of one platform's mechanism", new Set(lists.testsOfOnePlatform.flatMap((group) => group.files))]
@@ -62,9 +65,13 @@ export function checkPlatformSeams(sources, lists) {
   for (const [file, source] of sources) {
     const markers = platformMarkers(source)
     const known = seams.has(file) || ledgers.some(([, files]) => files.has(file))
-    if (markers.length && !known)
+    // A gated test module in a view must not exempt that view's production code.
+    const outside = testGatesOnly.has(file)
+      ? markers.find(({ text }) => !/^#\[cfg\(all\(test,\s*.+\)\)\]$/.test(text))
+      : !known && markers[0]
+    if (outside)
       problems.push(
-        `${file}:${markers[0].line} names a platform outside a platform seam: ${markers[0].text}\n` +
+        `${file}:${outside.line} names a platform outside a platform seam: ${outside.text}\n` +
           '    Move the difference behind a seam, or list the file in scripts/platform-seam-list.mjs with its reason.'
       )
     for (const [name, files] of ledgers)
@@ -87,6 +94,8 @@ function rustSources() {
       '--',
       'crates',
       'apps/desktop/src-tauri',
+      'apps/native',
+      'apps/native-page',
       'services/remote',
       'apps/remote/transport/src'
     ],

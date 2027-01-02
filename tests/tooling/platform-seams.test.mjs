@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { checkPlatformSeams, platformMarkers } from '../../scripts/platform-seams.mjs'
 
 const lists = (overrides = {}) => ({
@@ -85,4 +90,33 @@ test('a file listed twice or missing from the tree is reported', () => {
     'crates/engine/src/store.rs is listed more than once',
     'crates/engine/src/gone.rs is listed but does not exist'
   ])
+})
+
+test('the platform inventory includes new Rust files in the GPUI desktop and page helper', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bytebite-platforms-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+  execFileSync('git', ['init', '-q'], { cwd, env })
+  for (const app of ['native', 'native-page']) {
+    const directory = join(cwd, 'apps', app, 'src')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'probe.rs'), '#[cfg(unix)]\nfn probe() {}\n')
+  }
+  const runner = fileURLToPath(new URL('../../scripts/platform-seams.mjs', import.meta.url))
+  const inventory = execFileSync(process.execPath, [runner, '--list'], {
+    cwd,
+    env,
+    encoding: 'utf8'
+  })
+  assert.match(inventory, /apps\/native\/src\/probe\.rs/)
+  assert.match(inventory, /apps\/native-page\/src\/probe\.rs/)
+})
+
+test('a platform-specific test gate does not admit a production platform dependency in the same view', () => {
+  const file = 'apps/native/src/desktop/view.rs'
+  const gate = '#[cfg(all(test, feature = "driver", target_os = "macos"))]\nmod tests;'
+  const registry = lists({ seams: [], testsOfOnePlatform: [{ files: [file], testGatesOnly: true }] })
+  assert.deepEqual(checkPlatformSeams(sources({ [file]: gate }), registry), [])
+  const mixed = sources({ [file]: gate + '\n#[cfg(windows)]\nfn render() {}' })
+  assert.match(checkPlatformSeams(mixed, registry).join('\n'), /view\.rs:3/)
 })

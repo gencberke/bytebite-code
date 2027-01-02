@@ -61,6 +61,7 @@ export const SEAMS = [
       'crates/bytebite-code-runtime/src/linux/process.rs',
       'crates/bytebite-code-runtime/src/linux/supervisor.rs',
       'crates/bytebite-code-runtime/src/probe.rs',
+      'crates/bytebite-code-runtime/src/root_exit.rs',
       'crates/bytebite-code-runtime/src/sign_in.rs',
       'crates/bytebite-code-runtime/src/windows.rs'
     ]
@@ -84,9 +85,15 @@ export const SEAMS = [
   },
   {
     seam: 'Provider install and update detection',
-    files: ['crates/bytebite-code-runtime/src/provider_installation.rs']
+    files: [
+      'crates/bytebite-code-runtime/src/provider_installation.rs',
+      'crates/bytebite-code-runtime/src/installed_version.rs'
+    ]
   },
-  { seam: 'Store ownership lock', files: ['crates/bytebite-code-engine/src/history_store.rs'] },
+  {
+    seam: 'Store ownership lock',
+    files: ['crates/bytebite-code-engine/src/history_store.rs', 'crates/bytebite-code-engine/src/profile_copy.rs']
+  },
   { seam: 'History storage volume', files: ['crates/bytebite-code-engine/src/history_space_volume.rs'] },
   {
     seam: 'Pinned workspace access',
@@ -106,6 +113,7 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/folder_link.rs',
       'crates/bytebite-code-checkpoint/src/working_changes.rs',
       'crates/bytebite-code-checkpoint/src/working_changes/current/unix.rs',
+      'crates/bytebite-code-checkpoint/src/verified_files.rs',
       'crates/bytebite-code-checkpoint/src/working_file.rs',
       'crates/bytebite-code-checkpoint/src/workspace.rs',
       'crates/bytebite-code-checkpoint/src/workspace/windows.rs',
@@ -150,6 +158,7 @@ export const SEAMS = [
       'crates/bytebite-code-native-client/src/drafts/attachments.rs',
       'crates/bytebite-code-native-client/src/drafts/database.rs',
       'crates/bytebite-code-native-client/src/host/store.rs',
+      'crates/bytebite-code-native-client/src/host/transfer.rs',
       'crates/bytebite-code-native-client/src/host/crash.rs',
       'crates/bytebite-code-engine/src/local_errors.rs',
       'crates/bytebite-code-engine/src/provider_log.rs',
@@ -178,6 +187,9 @@ export const SEAMS = [
   {
     seam: 'Notifications and badge',
     files: [
+      'apps/native/src/notifications.rs',
+      'apps/native/src/notifications/macos.rs',
+      'apps/native/src/notifications/windows.rs',
       'apps/desktop/src-tauri/src/notifications.rs',
       'apps/desktop/src-tauri/src/notifications/windows.rs',
       'apps/desktop/src-tauri/src/notifications/linux.rs'
@@ -185,14 +197,21 @@ export const SEAMS = [
   },
   {
     seam: 'Exact clipboard text',
-    files: ['apps/desktop/src-tauri/src/clipboard.rs', 'apps/desktop/src-tauri/src/clipboard_gtk.rs']
+    files: [
+      'apps/native/src/clipboard.rs',
+      'apps/desktop/src-tauri/src/clipboard.rs',
+      'apps/desktop/src-tauri/src/clipboard_gtk.rs'
+    ]
   },
   { seam: 'Standalone Codex process environment', files: ['crates/bytebite-code-codex/src/runtime.rs'] },
   {
     seam: 'App update installation and relaunch',
     files: ['apps/desktop/src-tauri/src/app_updates.rs', 'apps/desktop/src-tauri/src/app_updates/linux.rs']
   },
-  { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
+  {
+    seam: 'Keep awake',
+    files: ['apps/desktop/src-tauri/src/keep_awake.rs', 'apps/native/src/awake.rs', 'apps/native/src/awake/platform.rs']
+  },
   {
     seam: 'Window: frame, material, close and quit, single instance',
     files: [
@@ -204,8 +223,61 @@ export const SEAMS = [
     ]
   },
   {
+    seam: 'GPUI window material, system frame, refresh rate and display placement',
+    files: [
+      'apps/native/src/appearance.rs',
+      'apps/native/src/appearance/material.rs',
+      'apps/native/src/desktop/display_rate.rs',
+      'apps/native/src/desktop/region.rs',
+      'apps/native/src/desktop/window_layout.rs',
+      'apps/native/src/window_frame.rs'
+    ]
+  },
+  {
+    seam: 'Native close, quit and window visibility',
+    files: [
+      'apps/native/src/desktop/lifetime.rs',
+      'apps/native/src/desktop/lifetime/quit.rs',
+      'apps/native/src/mac_quit.rs'
+    ]
+  },
+  {
+    seam: 'Native shortcuts and terminal key translation',
+    files: ['apps/native/src/desktop/menus/shortcuts.rs', 'apps/native/src/terminal/keyboard.rs']
+  },
+  {
+    seam: 'Launch at login',
+    files: ['apps/native/src/preferences/launch_at_login.rs']
+  },
+  {
+    seam: 'Isolated native web content and the Linux page process',
+    files: [
+      'apps/native-page/src/main.rs',
+      'apps/native/src/desktop/pages.rs',
+      'apps/native/src/desktop/pages/runner.rs',
+      'apps/native/src/preview.rs',
+      'apps/native/src/preview/linux/launch.rs',
+      'apps/native/src/preview/macos.rs',
+      'apps/native/src/preview/windows.rs',
+      'apps/native/src/preview/windows/isolation.rs',
+      'apps/native/src/preview/windows/profile.rs',
+      'apps/native/src/preview/windows/protocol.rs'
+    ]
+  },
+  {
+    seam: 'Private render process limits',
+    files: ['apps/native/src/render_process.rs']
+  },
+  {
+    seam: 'Open local files for the native peer and custom scene',
+    files: ['apps/native/src/peer/files/local.rs', 'apps/native/src/scene/custom.rs']
+  },
+  {
     seam: 'Test drivers',
     files: [
+      'apps/native/src/acceptance.rs',
+      'apps/native/src/acceptance/x11.rs',
+      'apps/native/src/page_probe.rs',
       'apps/desktop/src-tauri/src/acceptance.rs',
       'crates/bytebite-code-native-client/src/host/acceptance.rs',
       'crates/bytebite-code-codex/src/bin/bytebite-code-scripted-codex.rs',
@@ -221,6 +293,82 @@ export const SEAMS = [
 
 /** Production code that names a platform outside a seam today, and where it belongs. */
 export const CONFINED_LATER = [
+  {
+    file: 'crates/bytebite-code-remote/src/host.rs',
+    reason: 'checks Windows terminal liveness in the host loop instead of the terminal expiry service'
+  },
+  {
+    file: 'apps/native/src/desktop.rs',
+    reason: 'connects taskbar, power and page lifecycle events that belong in the native window services'
+  },
+  {
+    file: 'apps/native/src/desktop/chrome.rs',
+    reason: 'accounts for system window controls and Linux page focus in the title bar'
+  },
+  {
+    file: 'apps/native/src/desktop/details/export.rs',
+    reason: 'chooses the macOS export handoff in the view instead of the platform service'
+  },
+  {
+    file: 'apps/native/src/desktop/intake/files.rs',
+    reason: 'opens Unix attachments without blocking, which belongs in pinned file access'
+  },
+  {
+    file: 'apps/native/src/desktop/primitives.rs',
+    reason: 'formats the shortcut modifier outside the keyboard map'
+  },
+  {
+    file: 'apps/native/src/inspector/document/view/text_layer.rs',
+    reason: 'selects the text shortcut modifier outside the keyboard map'
+  },
+  {
+    file: 'apps/native/src/inspector/files.rs',
+    reason: 'checks Windows path separators in the file tree instead of workspace path handling'
+  },
+  {
+    file: 'apps/native/src/inspector/tabs.rs',
+    reason: 'normalizes Windows links inside the tab model instead of workspace path handling'
+  },
+  {
+    file: 'apps/native/src/main.rs',
+    reason: 'wires platform-specific window, startup and shutdown services at the binary entry point'
+  },
+  {
+    file: 'apps/native/src/media.rs',
+    reason: 'recognizes Windows drive prefixes outside workspace path handling'
+  },
+  {
+    file: 'apps/native/src/preferences/appearance.rs',
+    reason: 'selects system appearance options in the view instead of the appearance service'
+  },
+  {
+    file: 'apps/native/src/preferences/notifications.rs',
+    reason: 'describes platform-specific behavior in the view instead of the notification service'
+  },
+  {
+    file: 'apps/native/src/preferences/work.rs',
+    reason: 'chooses keyboard labels and the macOS work setting in the view'
+  },
+  {
+    file: 'apps/native/src/search/commands.rs',
+    reason: 'selects shortcut labels outside the keyboard map'
+  },
+  {
+    file: 'apps/native/src/startup.rs',
+    reason: 'selects launch behavior and key bindings outside the window and shortcut services'
+  },
+  {
+    file: 'apps/native/src/terminal/render.rs',
+    reason: 'selects the system monospace font outside the appearance service'
+  },
+  {
+    file: 'apps/native/src/theme.rs',
+    reason: 'chooses macOS material colors outside the appearance service'
+  },
+  {
+    file: 'apps/native/src/usage/ui.rs',
+    reason: 'selects the system monospace font outside the appearance service'
+  },
   {
     file: 'apps/desktop/src-tauri/src/main.rs',
     reason:
@@ -242,6 +390,62 @@ export const CONFINED_LATER = [
  * Windows run does not cover; a file leaves when its tests run on both.
  */
 export const TESTS_OF_ONE_PLATFORM = [
+  {
+    reason: 'GPUI views with a macOS test gate only. All other platform references still fail',
+    testGatesOnly: true,
+    files: [
+      'apps/native/src/desktop/branches/side.rs',
+      'apps/native/src/desktop/choices/model.rs',
+      'apps/native/src/desktop/choices/workspace.rs',
+      'apps/native/src/desktop/composer/subagent_notch.rs',
+      'apps/native/src/desktop/conversation/caret.rs',
+      'apps/native/src/desktop/conversation/line.rs',
+      'apps/native/src/desktop/conversation/loading.rs',
+      'apps/native/src/desktop/conversation/navigator.rs',
+      'apps/native/src/desktop/conversation/notices.rs',
+      'apps/native/src/desktop/conversation/notices/proposal.rs',
+      'apps/native/src/desktop/conversation/paging.rs',
+      'apps/native/src/desktop/conversation/queue.rs',
+      'apps/native/src/desktop/conversation/rows.rs',
+      'apps/native/src/desktop/conversation/selection.rs',
+      'apps/native/src/desktop/conversation/shown.rs',
+      'apps/native/src/desktop/conversation/turn_files.rs',
+      'apps/native/src/desktop/conversation/work.rs',
+      'apps/native/src/desktop/conversation/work/diff.rs',
+      'apps/native/src/desktop/details.rs',
+      'apps/native/src/desktop/hidden_history.rs',
+      'apps/native/src/desktop/intake.rs',
+      'apps/native/src/desktop/pages/file.rs',
+      'apps/native/src/desktop/repaint.rs',
+      'apps/native/src/desktop/sidebar.rs',
+      'apps/native/src/inspector.rs',
+      'apps/native/src/inspector/changes/comment.rs',
+      'apps/native/src/inspector/files/changed.rs'
+    ]
+  },
+  {
+    reason: 'macOS view, driver and frame cost checks',
+    files: [
+      'apps/native/src/desktop/conversation.rs',
+      'apps/native/src/desktop/requests/tests.rs',
+      'apps/native/src/desktop/sidebar/passed/tests.rs',
+      'apps/native/src/inspector/changes.rs',
+      'apps/native/src/scene/backdrop.rs',
+      'apps/native/src/scene/frame.rs'
+    ]
+  },
+  {
+    reason: 'Windows and Linux clipboard error feedback',
+    files: ['apps/native/src/message.rs']
+  },
+  {
+    reason: 'Linux page sandbox isolation',
+    files: ['apps/native-page/tests/sandbox.rs']
+  },
+  {
+    reason: 'Unix checkpoint capture costs, file permissions and metadata changes',
+    files: ['crates/bytebite-code-checkpoint/src/turn_capture/cost_tests.rs']
+  },
   {
     reason: 'Skill ownership tests use the folder link implementation of the three supported desktop platforms',
     files: ['crates/bytebite-code-engine/src/extension_proposals_tests.rs']
