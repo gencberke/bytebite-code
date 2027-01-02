@@ -184,10 +184,13 @@ measured file follows unless the reply links or shows it. A link inside the repl
 stays a link, and an archive keeps all of them.
 
 - A row holds three cards, or two in a narrow pane. “Show N more” reveals the rest.
-- A card shows the first page, slide, rows, lines or the picture of the file as it is
-  now. Previews are read one at a time near the viewport, and only the last twelve stay.
-  A video shows a play mark and starts no player.
-- It says when the file changed after the Turn or is no longer in the folder.
+- Only the first twelve cards of a Turn can preview the current file. Audio and
+  video count toward the twelve. A video shows a play mark and starts no player.
+  Later cards keep their icon, name, type and any recorded size. Moving the pointer
+  over a card never loads a preview or opens a file.
+- The conversation reads visible previews one at a time and keeps at most twelve,
+  preserving those still in view. A preview shows the first page, slide, rows,
+  lines or picture and reports a changed size or a missing file.
 - A press opens it over the window without the side panel. A user whose file links open
   in the editor gets the editor.
 

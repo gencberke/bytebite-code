@@ -3,7 +3,7 @@
 //! found joins them, so a file without a link is not lost.
 use super::*;
 use bytebite_code_contracts::TurnChanges;
-use bytebite_code_native::{media::viewer::ASIDE, tooltip::Tooltip};
+use bytebite_code_native::media::viewer::ASIDE;
 mod previews;
 use previews::Key;
 pub(in crate::desktop) use previews::Previews;
@@ -149,11 +149,14 @@ impl Conversation {
             &files[..columns.min(files.len())]
         };
         let card = (width - GAP * (columns - 1) as f32) / columns as f32;
+        // Preview eligibility follows the file's position, even if some
+        // earlier cards are videos or have scrolled out of sight.
+        let mut previews = std::iter::repeat_n(card, previews::LIMIT);
         let mut group = column().w_full().gap(px(GAP));
         for line in shown.chunks(columns) {
             let mut row = row().w_full().items_start().gap(px(GAP));
             for file in line {
-                row = row.child(self.file_card(turn, file, &fold, card, p, cx));
+                row = row.child(self.file_card(turn, file, &fold, previews.next(), p, cx));
             }
             for _ in line.len()..columns {
                 row = row.child(div().flex_1().min_w_0());
@@ -185,24 +188,31 @@ impl Conversation {
         turn: &TurnOverview,
         file: &Handed,
         fold: &str,
-        width: f32,
+        preview_width: Option<f32>,
         p: Palette,
         cx: &mut ViewCx,
     ) -> impl IntoElement + use<> {
         let name = file.path.rsplit('/').next().unwrap_or(&file.path);
         let (kind, glyph) = links::file_kind(name);
-        let key = Key {
-            turn: turn.id.clone(),
-            path: file.path.clone(),
+        let (art, missing, now, watch) = if let Some(width) = preview_width
+            && self.archive.is_none()
+            && !matches!(kind, "Video" | "Audio")
+        {
+            let key = Key {
+                turn: turn.id.clone(),
+                path: file.path.clone(),
+            };
+            let preview = self.previews.read(cx).get(&key);
+            let room = size(px(width), px(PREVIEW));
+            (
+                preview.and_then(|preview| preview.draw(room, p)),
+                preview.is_some_and(|preview| preview.missing()),
+                preview.and_then(|preview| preview.bytes),
+                Previews::watch(&self.previews, key, cx),
+            )
+        } else {
+            (None, false, None, None)
         };
-        // An archive keeps no workspace to read from.
-        let readable = self.archive.is_none() && !matches!(kind, "Video" | "Audio");
-        let previews = self.previews.read(cx);
-        let preview = previews.get(&key);
-        let room = size(px(width), px(PREVIEW));
-        let art = preview.and_then(|preview| preview.draw(room, p));
-        let missing = preview.is_some_and(|preview| preview.missing());
-        let now = preview.and_then(|preview| preview.bytes);
         let detail = if missing {
             "No longer in the folder".to_owned()
         } else if file.size.zip(now).is_some_and(|(then, now)| then != now) {
@@ -213,10 +223,6 @@ impl Conversation {
                 None => kind.to_owned(),
             }
         };
-        let watch = (readable && preview.is_none()).then(|| {
-            self.previews
-                .update(cx, |previews, cx| previews.watch(key, cx))
-        });
         let art = art.unwrap_or_else(|| {
             let mark = if kind == "Video" {
                 row()
@@ -237,41 +243,45 @@ impl Conversation {
         let id = format!("{fold}-{}", file.path);
         let open = self.open_handed(turn, file, false, cx);
         let group: SharedString = format!("{id}-card").into();
-        let tip = file.path.clone();
-        let card = action(id.clone(), format!("Open {name}, {detail}"), p, cx, open)
-            .flex_col()
-            .items_stretch()
-            .gap_0()
-            .w_full()
-            .h_auto()
-            .rounded(px(12.))
-            .overflow_hidden()
-            .bg(p.user_message)
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(PREVIEW))
-                    .overflow_hidden()
-                    .child(art)
-                    .children(watch),
-            )
-            .child(
-                column()
-                    .w_full()
-                    .min_w_0()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .line_height(px(17.))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(p.ui_size))
-                            .child(name.to_owned()),
-                    )
-                    .child(caption(detail, p).truncate()),
-            );
+        let card = action(
+            id.clone(),
+            format!("Open {}, {detail}", file.path),
+            p,
+            cx,
+            open,
+        )
+        .flex_col()
+        .items_stretch()
+        .gap_0()
+        .w_full()
+        .h_auto()
+        .rounded(px(12.))
+        .overflow_hidden()
+        .bg(p.user_message)
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(PREVIEW))
+                .overflow_hidden()
+                .child(art)
+                .children(watch),
+        )
+        .child(
+            column()
+                .w_full()
+                .min_w_0()
+                .px(px(12.))
+                .py(px(8.))
+                .line_height(px(17.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(p.ui_size))
+                        .child(name.to_owned()),
+                )
+                .child(caption(detail, p).truncate()),
+        );
         // The same way aside that the opened file has.
         let aside = (self.archive.is_none() && !missing).then(|| {
             icon(
@@ -391,7 +401,7 @@ mod tests {
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
 mod drawn {
     use super::*;
-    use crate::desktop::test_window::{Shown, on_a_window};
+    use crate::desktop::test_window::{Shown, on_a_window, on_sized_window};
     use bytebite_code_native_client::workspace_access::LocalWorkspace;
     use core::prelude::v1::test;
     use serde_json::json;
@@ -403,7 +413,7 @@ mod drawn {
         [Cities](Cities.xlsx)\n\n[Clip](Clip.mp4)\n\n[Gone](gone.csv)\n";
 
     /// A Session of the real engine whose last Turn handed over real files.
-    fn hand_over(shown: &mut Shown) {
+    fn hand_over(shown: &mut Shown, markdown: &str) {
         // The window's own engine has no provider that could start a Session.
         let files = shown.folder.path().join("files");
         std::fs::create_dir(&files).unwrap();
@@ -436,7 +446,7 @@ mod drawn {
         let id = session.id.clone();
         let reply = json!({
             "id":"reply","sessionId":id,"turnId":"turn","position":1,
-            "kind":"assistantMessage","completed":true,"createdAtMs":1,"text":text(TEXT)
+            "kind":"assistantMessage","completed":true,"createdAtMs":1,"text":text(markdown)
         });
         let turn = json!({
             "id":"turn","sessionId":id,"position":1,"origin":"user","status":"completed",
@@ -527,10 +537,67 @@ mod drawn {
     }
 
     #[test]
+    fn a_grid_larger_than_the_preview_cache_stops_reading() {
+        let name = "desktop::conversation::turn_files::drawn::a_grid_larger_than_the_preview_cache_stops_reading";
+        on_sized_window(name, size(px(1200.), px(1500.)), |shown| {
+            // Five rows fit on a tall screen. A missing file also has a
+            // finished preview and must not be retried on every frame.
+            // The video takes the first position without reading a preview.
+            // A free cache slot must not make the thirteenth card eligible.
+            let links = std::iter::once("[Clip](Clip.mp4)\n\n".to_owned())
+                .chain((1..15).map(|i| format!("[Report {i}](gone-{i}.csv)\n\n")))
+                .collect::<String>();
+            hand_over(shown, &links);
+            let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+            shown.act(|this, _, cx| {
+                let key = this.state(cx).active;
+                let previews = this.tabs[&key].read(cx).previews.clone();
+                let count = changes.clone();
+                cx.observe(&previews, move |_, _, _| {
+                    count.set(count.get() + 1);
+                })
+                .detach();
+                this.tabs[&key].update(cx, |tab, cx| {
+                    tab.fold(&format!("turn-files-{key}-{}-turn", tab.generation), cx);
+                });
+            });
+            let loaded = |shown: &mut Shown| {
+                shown.read(|this, cx| {
+                    let tab = this.tabs[&this.state(cx).active].read(cx);
+                    let previews = tab.previews.read(cx);
+                    (1..15)
+                        .filter(|i| {
+                            previews
+                                .get(&Key {
+                                    turn: "turn".into(),
+                                    path: format!("gone-{i}.csv"),
+                                })
+                                .is_some_and(|card| card.missing())
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+            for _ in 0..60 {
+                shown.settle();
+                if loaded(shown).len() >= 11 {
+                    break;
+                }
+            }
+            let settled = changes.get();
+            for _ in 0..5 {
+                shown.settle();
+            }
+            assert_eq!(loaded(shown), (1..12).collect::<Vec<_>>());
+            picture(shown, "preview-limit");
+            assert_eq!(changes.get(), settled, "the expanded row never settled");
+        });
+    }
+
+    #[test]
     fn a_card_opens_its_file_over_the_window_and_not_the_side_panel() {
         let name = "desktop::conversation::turn_files::drawn::a_card_opens_its_file_over_the_window_and_not_the_side_panel";
         on_a_window(name, |shown| {
-            hand_over(shown);
+            hand_over(shown, TEXT);
             for _ in 0..60 {
                 shown.settle();
             }
