@@ -1868,6 +1868,9 @@ impl Desktop {
         // An expanded preview owns Escape. A hidden Find bar, queue edit
         // or Stop shortcut must not act on the same key.
         if key == "escape" && self.expanded_preview(cx) {
+            if !event.keystroke.modifiers.modified() && self.escape_file_viewer(window, cx) {
+                cx.stop_propagation();
+            }
             return;
         }
         if key == "escape"
@@ -2136,6 +2139,7 @@ impl Desktop {
     fn settle_frame(&mut self, window: &mut Window, cx: &mut Cx) {
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
+        self.sync_file_viewer(window, cx);
         self.rest_scene(window, cx);
         self.sync_file_drag(window, cx);
         self.settle_side_width(window, cx);
@@ -2149,7 +2153,9 @@ impl Desktop {
                 .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
         }
         let covered = self.pages_covered(window, cx);
-        if covered && self.pages.read(cx).active() {
+        // The viewer over the window covers every page but its own.
+        let pages_gone = covered && (!self.file_viewer.is_open() || self.page_obscured(window, cx));
+        if pages_gone && self.pages.read(cx).active() {
             self.pages.update(cx, |pages, _| pages.cover());
         }
         // A conversation mounts and drops its pages while it is drawn.
@@ -2386,10 +2392,7 @@ impl Desktop {
                     ),
             )
         } else {
-            // Its own Close stays below the window's.
-            let drawn = window_frame::is_drawn(window);
-            self.expanded_page(cx)
-                .map(|page| page.when(drawn, |page| page.pt(px(BAR + 8.))))
+            self.expanded_page(window, cx)
         };
         self.sync_updated_notice(window, cx);
         if let Some(view) = standalone {
@@ -2466,6 +2469,7 @@ impl Desktop {
         root.children(self.passage_overlay(window, cx))
             .children(self.attachment_overlay(window, cx))
             .children(picture)
+            .children(self.file_viewer.element())
             .children(self.import_overlay(window, cx))
             .children(self.restart_alert(window, cx))
             .children(self.question_overlay(cx))

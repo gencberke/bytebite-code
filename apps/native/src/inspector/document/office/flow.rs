@@ -37,6 +37,9 @@ impl Anchor {
     }
 }
 
+/// The width of a Word page over the window, at no zoom.
+const PAGE: f32 = 820.;
+
 impl Inspector {
     pub(in crate::inspector) fn mount_office(&mut self, cx: &mut Context<Self>) {
         self.screen.page.office.pictures.mount(cx);
@@ -273,10 +276,15 @@ impl Inspector {
             .flex_col()
             .w_full()
             .min_h(px(if slide { 220. } else { 450. } * zoom))
+            // Over the window a page is as wide as one can be read.
+            .when(self.covers_window(), |paper| {
+                paper.max_w(px(PAGE * zoom)).mx_auto().p(px(40.))
+            })
             .bg(p.background)
+            .text_color(p.foreground)
             .border_1()
             .border_color(p.border)
-            .p_4()
+            .when(!self.covers_window(), |paper| paper.p_4())
             .gap_2()
             .child(div().text_size(px(11.)).text_color(p.muted).child(format!(
                 "{} {}",

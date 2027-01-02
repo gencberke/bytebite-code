@@ -36,18 +36,6 @@ impl Shown {
         self.settle();
     }
 
-    fn key(&mut self, key: &'static str) {
-        let key = Keystroke::parse(key).unwrap();
-        AnyWindowHandle::from(self.window)
-            .update(&mut self.cx, |_, window, cx| {
-                window.dispatch_keystroke(key.clone(), cx);
-                // The release of Enter presses the focused control.
-                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
-            })
-            .unwrap();
-        self.settle();
-    }
-
     fn tab<R>(&mut self, read: impl FnOnce(&Conversation, &App) -> R) -> R {
         self.read(|this, cx| read(this.tabs[&this.state(cx).active].read(cx), cx))
     }

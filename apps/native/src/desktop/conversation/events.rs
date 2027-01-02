@@ -31,6 +31,8 @@ pub(in crate::desktop) enum Event {
     Prune,
     ShowTask(String, String),
     File(String, FileReference),
+    // The file of a card and the focus that it gives back.
+    OpenCard(String, String, Option<WeakFocusHandle>),
     Subagent(String, String),
     CancelWait(std::rc::Rc<archive_wait::CancelWait>, u64),
     Passage(String, selection::Choice),
@@ -246,6 +248,10 @@ impl Desktop {
                     .update(cx, |view, cx| view.show_task(session, task, w, cx));
             }
             File(session, reference) => self.file_link(key, session, reference.clone(), w, cx),
+            OpenCard(session, path, card) => {
+                let card = card.clone().unwrap_or_else(|| self.focus.downgrade());
+                self.open_file_viewer(key, session, path.clone(), card, w, cx)
+            }
             Subagent(session, item) => self.view_subagent(key, session, item, w, cx),
             CancelWait(request, generation) => {
                 self.cancel_wait(request, Some((key, *generation)), w, cx)

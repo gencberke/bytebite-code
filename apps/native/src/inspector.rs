@@ -1,5 +1,6 @@
 //! Workspace and Session inspector. Only the host may navigate to a
 //! Session or add an explicitly submitted review snapshot to the composer.
+mod card_preview;
 mod changes;
 pub mod code;
 mod document;
@@ -9,11 +10,13 @@ pub(crate) fn render_document() -> bool {
     document::serve()
 }
 mod editor;
+pub use card_preview::CardPreview;
 pub use editor::{EditorAttempt, EditorOrigin, EditorStatus};
 mod files;
 mod html;
 mod markdown;
 mod names;
+mod over_window;
 pub use html::{HtmlFile, HtmlFrame};
 mod picture;
 mod reader;
@@ -48,6 +51,8 @@ impl gpui::Global for ChildProbe {}
 
 pub enum InspectorEvent {
     Close,
+    /// The file over the window goes on in the side panel.
+    Aside,
     PanelChanged {
         id: String,
         workspace: String,
@@ -180,6 +185,8 @@ struct Page {
     image: Option<picture::Picture>,
     raster: Option<document::Frame>,
     image_size: (u32, u32),
+    /// The size of the file, when a document does not know it.
+    bytes: Option<u64>,
     document: Option<document::Position>,
     office: document::office::Content,
     binding: Option<String>,
@@ -394,6 +401,8 @@ pub struct Inspector {
     error: Option<String>,
     visible: bool,
     html: Option<html::Preview>,
+    /// It has no tabs and covers the window while it is shown.
+    over: bool,
 }
 
 impl Inspector {
@@ -580,6 +589,7 @@ impl Inspector {
             error: None,
             visible: false,
             html: None,
+            over: false,
         }
     }
 

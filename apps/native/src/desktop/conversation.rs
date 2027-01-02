@@ -52,6 +52,7 @@ mod steer;
 mod stopped;
 mod task_list;
 mod turn_files;
+pub(super) use turn_files::Previews;
 mod work;
 use line::{faint, timestamp};
 
@@ -1624,7 +1625,7 @@ impl Conversation {
             body = body.children(self.reply_fork(turn, true, p, cx));
         }
         if !live {
-            body = self.append_turn_files(body, turn, width, cx);
+            body = self.append_turn_files(body, turn, final_message, width, cx);
         }
         column()
             .id(self.turn_name(&turn.id))
@@ -2085,7 +2086,10 @@ impl Conversation {
                 if let Some(cards) = cards.filter(|_| hit.is_none() || part.is_some()) {
                     let generation = self.generation;
                     let media = self.media.clone();
-                    for (index, block) in cards.iter().enumerate() {
+                    let kept = final_turn
+                        .filter(|_| hit.is_none())
+                        .map_or(cards.len(), |turn| self.blocks_in_reply(turn, &cards, cx));
+                    for (index, block) in cards.iter().enumerate().take(kept) {
                         let node = format!(
                             "{id}-{}-{}-{index}",
                             generation, item.text.text_ref.revision

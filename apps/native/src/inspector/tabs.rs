@@ -372,6 +372,15 @@ impl Tabs {
     pub(super) fn listing(&self) -> Option<&changes::Listing> {
         self.deck.changes.as_ref()
     }
+    /// The file over the window has no neighbors.
+    pub(super) fn show_only(&mut self, path: &str, workspace: &str) {
+        let file = Key::workspace_file(path, workspace);
+        self.deck = Deck {
+            order: vec![file.clone()],
+            current: file,
+            ..Deck::default()
+        };
+    }
     #[cfg(all(test, target_os = "macos"))]
     pub(super) fn show_files(&mut self) {
         self.deck.show(Key::Tool(Tab::Files));
@@ -747,6 +756,30 @@ impl Inspector {
         }
         self.resume_panel(w, cx);
         self.panel_changed(cx);
+    }
+    /// Makes room for a file that comes with its own screen.
+    pub(super) fn show_moved(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let key = Key::workspace_file(path, &session.workspace);
+        if !self.tabs.deck.can_show(&key) {
+            self.tabs.deck.limited = true;
+            cx.notify();
+            return false;
+        }
+        self.park(cx);
+        self.tabs.deck.show(key.clone());
+        self.tabs.deck.positions.remove(&key);
+        self.tabs.deck.links.remove(&key);
+        self.reveal_tab();
+        true
+    }
+    pub(super) fn remember_binding(&mut self) {
+        let deck = &mut self.tabs.deck;
+        if deck.binding.is_none() {
+            deck.binding.clone_from(&self.screen.page.binding);
+        }
     }
     pub(super) fn tree_anchor(&mut self) -> files::TreeAnchor {
         if matches!(self.screen.location, Location::Root(Tab::Files))

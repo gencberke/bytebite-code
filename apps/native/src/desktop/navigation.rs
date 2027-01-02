@@ -181,6 +181,9 @@ impl Desktop {
             },
         )
         .detach();
+        let engine = self.host.workspace.clone();
+        let previews = cx.new(|cx| conversation::Previews::new(engine, cx));
+        cx.observe(&previews, |_, _, cx| cx.notify()).detach();
         let foot = Region::fitted(cx, Self::draw_foot);
         let view = cx.new(|cx| Conversation {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
@@ -211,6 +214,7 @@ impl Desktop {
             archive: None,
             archive_restore: None,
             media,
+            previews,
             conversation: Default::default(),
             session,
             input,

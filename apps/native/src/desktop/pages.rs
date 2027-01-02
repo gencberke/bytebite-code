@@ -292,11 +292,15 @@ impl Cards {
 
 impl Desktop {
     pub(super) fn pages_covered(&self, window: &mut Window, cx: &mut Cx) -> bool {
+        self.expanded_preview(cx) || self.page_obscured(window, cx)
+    }
+
+    /// The same for the page of a file that is itself over the window.
+    pub(super) fn page_obscured(&self, window: &mut Window, cx: &mut Cx) -> bool {
         !window.is_visible()
             || self.closing()
             || self.state(cx).covered()
             || self.state(cx).peeking()
-            || self.expanded_preview(cx)
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || window.has_active_dialog(cx)
@@ -307,7 +311,12 @@ impl Desktop {
     }
 
     fn page_wanted(&self, page: &Page, window: &mut Window, cx: &mut Cx, verify: bool) -> bool {
-        !self.pages_covered(window, cx)
+        let covered = if self.in_file_viewer(page) {
+            self.page_obscured(window, cx)
+        } else {
+            self.pages_covered(window, cx)
+        };
+        !covered
             && (!page.is_file() || (window.is_window_active() && self.file_selected(page, cx)))
             && self
                 .state(cx)
@@ -453,6 +462,30 @@ impl Desktop {
         true
     }
 
+    fn focus_video(&self, id: &str, _window: &mut Window, cx: &mut Cx) {
+        let host = self.pages.read(cx).entries.get(id).filter(
+            |card| matches!(&card.page.origin, Origin::File(file) if file.target.is_video()),
+        );
+        if let Some(host) = host.and_then(|card| card.host.clone()) {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            host.focus_video();
+            #[cfg(target_os = "linux")]
+            host.focus_video(_window, cx);
+        }
+    }
+
+    /// Space plays what the card was clicked for.
+    fn focus_viewer_video(&self, id: &str, window: &mut Window, cx: &mut Cx) {
+        let pages = self.pages.read(cx);
+        if pages
+            .entries
+            .get(id)
+            .is_some_and(|card| self.in_file_viewer(&card.page))
+        {
+            self.focus_video(id, window, cx);
+        }
+    }
+
     pub(super) fn activate_card(&mut self, page: &Page, window: &mut Window, cx: &mut Cx) {
         if !self.page_wanted(page, window, cx, true) {
             return;
@@ -472,19 +505,7 @@ impl Desktop {
             });
             self.escape = None;
             self.focus.focus(window, cx);
-            if matches!(&page.origin, Origin::File(file) if file.target.is_video())
-                && let Some(host) = self
-                    .pages
-                    .read(cx)
-                    .entries
-                    .get(&page.id)
-                    .and_then(|card| card.host.clone())
-            {
-                #[cfg(any(target_os = "windows", target_os = "macos"))]
-                host.focus_video();
-                #[cfg(target_os = "linux")]
-                host.focus_video(window, cx);
-            }
+            self.focus_video(&page.id, window, cx);
         } else if !self
             .pages
             .read(cx)
@@ -657,44 +678,65 @@ impl Conversation {
     }
 }
 impl Desktop {
-    pub(super) fn expanded_page(&self, cx: &Cx) -> Option<Div> {
+    /// A page of a reply over the window, in the dress of an opened file.
+    pub(super) fn expanded_page(&self, window: &Window, cx: &Cx) -> Option<Div> {
+        use crate::media::viewer;
         let pages = self.pages.read(cx);
         let card = pages.entries.get(pages.expanded.as_ref()?)?;
-        let p = Palette::current(cx);
+        let own = Palette::current(cx);
+        let p = viewer::palette(own);
         let host = card.host.as_ref()?;
-        let content = column()
-            .size_full()
-            .bg(p.popover)
-            .rounded(px(12.))
-            .overflow_hidden()
-            .shadow_lg()
-            .child(
-                row()
-                    .h(px(36.))
-                    .px(px(12.))
-                    .gap(px(8.))
-                    .child(mark("globe", 14., p.muted))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .child(card.page.label.clone()),
-                    )
-                    .child(icon("restore-card", "Close", "x", p, cx, |this, w, cx| {
-                        this.return_from_page(w, cx);
-                    })),
-            )
-            .child(div().w_full().flex_1().min_h_0().child(host.element()));
+        let label = &card.page.label;
+        let name = label.rsplit('/').next().unwrap_or(label).to_owned();
+        let kind = match crate::links::file_kind(&name).0 {
+            "File" => "Interactive preview",
+            kind => kind,
+        };
+        let weak = cx.weak_entity();
+        let close = viewer::round_button("restore-card", "Close", "x", p, move |window, cx| {
+            let _ = weak.update(cx, |this, cx| this.return_from_page(window, cx));
+        });
         Some(
-            div()
+            column()
                 .absolute()
                 .inset_0()
                 .size_full()
-                .p(px(16.))
-                .bg(black().opacity(if p.dark { 0.56 } else { 0.36 }))
+                .px(px(16.))
+                .pb(px(16.))
+                .bg(viewer::scrim(own))
                 .occlude()
-                .child(content),
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w_full()
+                        .h(px(viewer::BAND))
+                        .child(
+                            viewer::name(name, kind, 1, p)
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .px(px(112.))
+                                .pt(px(12.)),
+                        )
+                        .child(
+                            close
+                                .absolute()
+                                .top(px(12.))
+                                .right(px(bytebite_code_native::window_frame::room(window))),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .rounded(px(12.))
+                        .overflow_hidden()
+                        .bg(own.popover)
+                        .child(host.element()),
+                ),
         )
     }
 }

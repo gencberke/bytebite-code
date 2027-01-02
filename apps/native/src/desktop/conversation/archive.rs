@@ -395,7 +395,7 @@ impl Conversation {
                     .child(self.reply_footer(reply, window, cx)),
             );
         }
-        body = self.append_turn_files(body, turn, width, cx);
+        body = self.append_turn_files(body, turn, reply, width, cx);
         body = body
             .children(last_tasks.map(|tasks| self.task_list(history, turn, tasks, cx)))
             .children(self.fork_lines(turn, p, cx));

@@ -1,5 +1,5 @@
 use super::{
-    Action, Inspector, Location, Row, Style, Tab,
+    Action, Inspector, InspectorEvent, Location, Row, Style, Tab,
     names::{file_glyph, file_name},
     session::Detail,
     tabs::strip::{control, glyph},
@@ -406,14 +406,17 @@ impl Inspector {
         let view = match &self.picture_view {
             Some(view) => view.clone(),
             None => {
-                let this = cx.weak_entity();
+                let (this, aside) = (cx.weak_entity(), cx.weak_entity());
+                let over = self.over;
                 let view = cx.new(|_| {
-                    PictureView::new(move |window, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.document_expanded {
-                                this.toggle_document_size(window, cx);
-                            }
-                        });
+                    let view = PictureView::new(move |window, cx| {
+                        let _ = this.update(cx, |this, cx| this.leave_full_size(window, cx));
+                    });
+                    if !over {
+                        return view;
+                    }
+                    view.with_aside(move |_, cx| {
+                        let _ = aside.update(cx, |_, cx| cx.emit(InspectorEvent::Aside));
                     })
                 });
                 self.picture_view.insert(view).clone()
@@ -539,28 +542,71 @@ impl Render for Inspector {
         {
             self.renders += 1;
         }
-        let p = Palette::current(cx);
+        if !self.can_expand_file() && !self.rereading {
+            self.document_expanded = false;
+        }
+        let covers = self.covers_window();
+        let root = self.content(covers, window, cx);
+        if covers
+            && self.screen.page.image.is_some()
+            && let Some(overlay) = self.picture_overlay(window, cx)
+        {
+            return div()
+                .size_full()
+                .children((!self.over).then_some(root))
+                .child(overlay)
+                .into_any_element();
+        }
+        // It would hold the pixels of a picture that is no longer open.
+        self.picture_view = None;
+        if covers {
+            return div()
+                .size_full()
+                .child(self.dressed(root, window, cx))
+                .into_any_element();
+        }
+        let root = root.id("inspector");
+        if self.document_number.is_some() {
+            return root
+                .capture_key_down(cx.listener(Self::document_escape))
+                .track_focus(&self.preview_focus)
+                .into_any_element();
+        }
+        root.into_any_element()
+    }
+}
+
+impl Inspector {
+    /// The open tab below the strip, or only its body over the window.
+    fn content(&mut self, covers: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let own = Palette::current(cx);
+        // A message on the scrim is light in both themes.
+        let p = if covers && !self.on_sheet() {
+            crate::media::viewer::palette(own)
+        } else {
+            own
+        };
         let mut root = div()
-            .id("inspector")
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(crate::appearance::page(cx))
             .text_size(px((p.ui_size - 1.).max(11.)))
-            .text_color(p.foreground)
-            .border_l_1()
-            .border_color(p.border)
-            .child(self.tab_strip(Some(window), cx));
+            .text_color(p.foreground);
+        if !covers {
+            root = root
+                .bg(crate::appearance::page(cx))
+                .border_l_1()
+                .border_color(p.border)
+                .child(self.tab_strip(Some(window), cx));
+        }
         if !self.visible || self.session.is_none() {
-            return root
-                .child(
-                    div()
-                        .p_3()
-                        .text_color(p.muted)
-                        .child("Open a session to inspect its workspace."),
-                )
-                .into_any_element();
+            return root.child(
+                div()
+                    .p_3()
+                    .text_color(p.muted)
+                    .child("Open a session to inspect its workspace."),
+            );
         }
         if self.file_limit_reached() {
             root = root.child(
@@ -571,7 +617,7 @@ impl Render for Inspector {
             );
         }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
-            return root.child(self.open_page(cx)).into_any_element();
+            return root.child(self.open_page(cx));
         }
         self.mount_document(cx);
         self.mount_office(cx);
@@ -579,9 +625,6 @@ impl Render for Inspector {
             picture.mount(cx);
         }
         self.sync_document_number(window, cx);
-        if !self.can_expand_file() && !self.rereading {
-            self.document_expanded = false;
-        }
         let file = matches!(self.screen.location, Location::File { .. });
         if matches!(self.screen.location, Location::Root(Tab::Files)) {
             let root = root.child(self.file_toolbar(cx));
@@ -592,8 +635,7 @@ impl Render for Inspector {
                     root.child(self.changed_body(p, cx))
                 }
                 None => root.child(self.files_body(p, cx)),
-            }
-            .into_any_element();
+            };
         }
         if matches!(self.screen.location, Location::Root(Tab::Session)) {
             // A failed refresh says so above the children it already had.
@@ -611,42 +653,42 @@ impl Render for Inspector {
                 root.child(self.failed(error.clone(), p, cx))
             } else {
                 root.child(pending("Loading content…", p))
-            }
-            .into_any_element();
+            };
         }
-        root = root.child(if file {
-            self.file_header(cx)
-        } else if let Some(header) = self.report_header(cx) {
-            header
-        } else {
-            self.navigation(cx)
-        });
+        if !covers {
+            root = root.child(if file {
+                self.file_header(cx)
+            } else if let Some(header) = self.report_header(cx) {
+                header
+            } else {
+                self.navigation(cx)
+            });
+        }
         if let Some(error) = &self.error {
-            return root
-                .child(self.failed(error.clone(), p, cx))
-                .into_any_element();
+            return root.child(self.failed(error.clone(), p, cx));
         }
         if !self.shows_body()
             && (self.screen.page.rows.is_empty() || self.screen.page.title.is_empty())
         {
-            return root
-                .child(pending(
-                    if file {
-                        "Loading file"
-                    } else {
-                        "Loading content…"
-                    },
-                    p,
-                ))
-                .into_any_element();
+            return root.child(pending(
+                if file {
+                    "Loading file"
+                } else {
+                    "Loading content…"
+                },
+                p,
+            ));
         }
         if self.screen.page.report.is_some() {
-            return root.child(self.report_body(window, cx)).into_any_element();
+            return root.child(self.report_body(window, cx));
         }
         if file && self.screen.page.checked && self.shows_body() {
             root = root.children(self.editor_notice(cx));
             if let Some(frame) = self.html_frame(cx) {
-                return root.child(self.html_body(frame, cx)).into_any_element();
+                return root.child(self.html_body(frame, p, cx));
+            }
+            if covers && let Some(play) = self.play_again(p, cx) {
+                return root.child(message(p).child(play));
             }
             if self.document_index().is_some() {
                 root = root.on_key_down(cx.listener(Self::document_key));
@@ -670,15 +712,14 @@ impl Render for Inspector {
             let document = page.title.rsplit_once('.').is_some_and(|(_, ext)| {
                 matches!(ext.to_ascii_lowercase().as_str(), "docx" | "pptx" | "pdf")
             });
-            return root
-                .child(if document && page.rows.is_empty() {
-                    self.failed(reason.clone(), p, cx)
-                } else {
-                    message(p).child(reason.clone())
-                })
-                .into_any_element();
+            return root.child(if document && page.rows.is_empty() {
+                self.failed(reason.clone(), p, cx)
+            } else {
+                message(p).child(reason.clone())
+            });
         }
-        if !page.notice.is_empty() {
+        // On the scrim the line of details says it, see `full_size_name`.
+        if !page.notice.is_empty() && (!covers || self.on_sheet()) {
             root = root.child(
                 div()
                     .flex_none()
@@ -756,45 +797,6 @@ impl Render for Inspector {
         } else {
             root = root.child(div().flex_1());
         }
-        let pictured = self.expanded_file() && self.screen.page.image.is_some();
-        if pictured && let Some(overlay) = self.picture_overlay(window, cx) {
-            return div()
-                .size_full()
-                .child(root)
-                .child(overlay)
-                .into_any_element();
-        }
-        // It would hold the pixels of a picture that is no longer open.
-        self.picture_view = None;
-        let expanded = self.expanded_file();
-        if expanded || self.document_number.is_some() {
-            root = root.capture_key_down(cx.listener(Self::document_escape));
-            if !expanded {
-                root = root.track_focus(&self.preview_focus);
-            }
-        }
-        if expanded {
-            let size = window.viewport_size();
-            let overlay = root
-                .w(size.width)
-                .h(size.height)
-                // The panel can be translucent. This covers the whole window.
-                .bg(p.background)
-                .occlude()
-                .role(gpui::Role::Dialog)
-                .aria_label(self.screen.page.title.clone())
-                .focus_trap("inspector", &self.preview_focus);
-            // Keep the same element path so Markdown, image scroll and text
-            // selection stay with the original viewer at either size.
-            return div()
-                .size_full()
-                .child(gpui::deferred(
-                    gpui::anchored()
-                        .position(gpui::point(px(0.), px(0.)))
-                        .child(overlay),
-                ))
-                .into_any_element();
-        }
-        root.into_any_element()
+        root
     }
 }

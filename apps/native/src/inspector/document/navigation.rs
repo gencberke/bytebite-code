@@ -144,8 +144,8 @@ impl Inspector {
             });
             self.preview_focus.focus(window, cx);
             window.prevent_default();
-        } else if self.expanded_file() {
-            self.toggle_document_size(window, cx);
+        } else if self.covers_window() {
+            self.leave_full_size(window, cx);
         } else {
             return;
         }

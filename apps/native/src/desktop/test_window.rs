@@ -11,6 +11,8 @@ pub(super) struct Shown {
     pub cx: HeadlessAppContext,
     pub window: WindowHandle<Root>,
     pub desktop: Entity<Desktop>,
+    /// A place for the files of a test.
+    pub folder: tempfile::TempDir,
 }
 
 impl Shown {
@@ -42,6 +44,7 @@ impl Shown {
             cx,
             window,
             desktop: desktop.unwrap(),
+            folder: tempfile::tempdir().unwrap(),
         };
         shown.act(|this, window, cx| {
             window.activate_window();
@@ -79,6 +82,18 @@ impl Shown {
     pub fn read<R>(&mut self, read: impl FnOnce(&Desktop, &App) -> R) -> R {
         let desktop = self.desktop.clone();
         self.cx.update(|cx| read(desktop.read(cx), cx))
+    }
+
+    pub fn key(&mut self, key: &'static str) {
+        let key = Keystroke::parse(key).unwrap();
+        AnyWindowHandle::from(self.window)
+            .update(&mut self.cx, |_, window, cx| {
+                window.dispatch_keystroke(key.clone(), cx);
+                // The release of Enter presses the focused control.
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
+            })
+            .unwrap();
+        self.settle();
     }
 
     pub fn event(&mut self, update: serde_json::Value) {

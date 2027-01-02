@@ -17,6 +17,7 @@ mod draft;
 mod editor;
 mod external;
 mod fading_line;
+mod file_viewer;
 mod hidden_history;
 mod intake;
 mod lifetime;
@@ -147,6 +148,7 @@ struct Conversation {
     _caret: gpui::Subscription,
     draft: Draft,
     media: Entity<crate::media::Media>,
+    previews: Entity<conversation::Previews>,
     conversation: conversation::ConversationState,
     sending: Option<String>,
     deferred_delivery: Option<Box<conversation::Deferred>>,
@@ -372,6 +374,7 @@ pub struct Desktop {
     preferences: Entity<Preferences>,
     inspector: Entity<Inspector>,
     show_inspector: bool,
+    file_viewer: file_viewer::FileViewer,
     panel_store: crate::inspector::PanelStore,
     panel_owner: Option<(String, String)>,
     panel_side: bool,
@@ -545,6 +548,7 @@ impl Desktop {
         )
         .detach();
         let inspector = Self::make_inspector(&host, window, cx);
+        let file_viewer = file_viewer::FileViewer::new(&host, window, cx);
         let activity = sidebar::activity_view(&model);
         let focus = cx.focus_handle();
         let branches = branches::State::open(host.branches(&dispatch));
@@ -712,6 +716,7 @@ impl Desktop {
             window_state,
             inspector,
             show_inspector: false,
+            file_viewer,
             panel_store: Default::default(),
             panel_owner: None,
             panel_side: false,
@@ -905,6 +910,7 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
+                this.resume_viewer_page(window, cx);
                 if let Some(details) = &this.details {
                     details.update(cx, |view, cx| view.refresh_changes(true, cx));
                 }
@@ -1020,7 +1026,8 @@ impl Desktop {
                     return;
                 }
                 match event {
-                    InspectorEvent::PanelChanged { .. } => return,
+                    // Only the viewer over the window has the way aside.
+                    InspectorEvent::PanelChanged { .. } | InspectorEvent::Aside => return,
                     InspectorEvent::StopTask(command) => {
                         let allowed = this.show_inspector
                             && !this.state(cx).on_remote_tab()
@@ -1718,7 +1725,14 @@ impl Desktop {
                 None => media.hide(cx),
             });
             let source = session.zip(workspace);
-            view.update(cx, |tab, _| tab.sync_media_order_source(source));
+            view.update(cx, |tab, cx| {
+                // A hidden conversation keeps no pixels for its file cards.
+                if source.is_none() {
+                    tab.previews
+                        .update(cx, |previews, cx| previews.show("", cx));
+                }
+                tab.sync_media_order_source(source)
+            });
         }
     }
 
