@@ -2375,8 +2375,8 @@ compared tabs, one list that holds the effort, and today's two steps.
 
 - The picker opens on the model's effort. The model's name opens the list, and
   choosing a model leads to its effort. The list holds every provider's models.
-- The provider column waits behind the card. A small tab outside the card's left
-  edge opens it by hover, click, keyboard or touch, and filters stack.
+- The provider column always stands outside the card's left edge beside the model
+  list, and filters stack (owner, 2027-01-02; it first hid behind a small tab).
 - Effort is a current of characters in the accent color, on the app's slider. It
   widens from one line to five and splashes against a wall at the chosen level.
   Every level is a dot, and there is no handle.

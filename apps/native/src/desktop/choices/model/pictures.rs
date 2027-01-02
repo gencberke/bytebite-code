@@ -126,6 +126,37 @@ fn press(shown: &mut Shown, key: &'static str) {
     shown.settle();
 }
 
+fn click(shown: &mut Shown, position: Point<Pixels>) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    let events = [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }),
+    ];
+    for event in events {
+        AnyWindowHandle::from(shown.window)
+            .update(&mut shown.cx, |_, window, cx| {
+                window.dispatch_event(event, cx)
+            })
+            .unwrap();
+        shown.settle();
+    }
+}
+
 fn labels(picker: &Picker) -> Vec<String> {
     let mut labels = vec![];
     for row in &picker.rows {
@@ -172,11 +203,14 @@ fn the_picker_opens_on_the_effort_and_keeps_its_filters() {
         assert!(every.contains(&"default/large".to_owned()));
         in_each_theme(shown, "models");
 
-        // The keyboard brings the column out and turns a provider on.
+        // The column is there without a step to open it. Shift-Tab reaches its
+        // last mark, the arrows walk up to Codex and the first mark holds them.
         press(shown, "shift-tab");
-        press(shown, "enter");
-        on_picker(shown, |picker, window, _| {
-            assert!(picker.column.first.is_focused(window));
+        for _ in 0..4 {
+            press(shown, "up");
+        }
+        on_picker(shown, |picker, window, cx| {
+            assert!(picker.column.contains_focused(window, cx));
         });
         press(shown, "space");
         let only = ["default/large", "default/mini"];
@@ -186,6 +220,28 @@ fn the_picker_opens_on_the_effort_and_keeps_its_filters() {
         toggle(shown);
         on_picker(shown, |picker, window, cx| picker.show_models(window, cx));
         assert_eq!(on_picker(shown, |picker, _, _| labels(picker)), only);
+
+        // Filters stack. A press on a mark leaves the keys with the search,
+        // and so does turning every filter off.
+        let searching = |shown: &mut Shown| {
+            on_picker(shown, |picker, window, cx| {
+                picker.search.focus_handle(cx).contains_focused(window, cx)
+            })
+        };
+        assert!(searching(shown));
+        let claude = on_picker(shown, |picker, _, _| {
+            // The four marks stand 32 px apart in the middle of the card's left side.
+            let list = picker.list.viewport_bounds();
+            let card =
+                Bounds::from_corners(list.origin - point(px(0.), px(37.)), list.bottom_right());
+            point(card.left() - px(23.), card.center().y - px(16.))
+        });
+        click(shown, claude);
+        assert_eq!(on_picker(shown, |picker, _, _| labels(picker)).len(), 5);
+        assert!(searching(shown));
+        on_picker(shown, |picker, window, cx| picker.clear_filters(window, cx));
+        assert_eq!(on_picker(shown, |picker, _, _| labels(picker)), every);
+        assert!(searching(shown));
     });
 }
 
